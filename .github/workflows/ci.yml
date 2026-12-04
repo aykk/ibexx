@@ -36,10 +36,14 @@ jobs:
           sudo apt-get install -y -q bubblewrap
           # ubuntu 24.04 blocks unprivileged user namespaces, which bubblewrap needs
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # prove it works here, so the sandbox tests cannot pass by skipping
+          bwrap --ro-bind / / --unshare-pid true
+          echo "IBEXX_REQUIRE_SANDBOX=1" >> "$GITHUB_ENV"
       - name: Build
         run: cargo build --all-targets --locked
       - name: Test
-        run: cargo test --locked
+        # every test file runs even after one fails, so the log shows all that is broken
+        run: cargo test --locked --no-fail-fast
 
   lint:
     runs-on: ubuntu-latest
