@@ -16,9 +16,8 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # macos and windows are not supported yet. their jobs show how far each is
-    # without blocking a merge.
-    continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
+    # a hung test must not hold a runner for hours
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
