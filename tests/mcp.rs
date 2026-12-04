@@ -126,10 +126,16 @@ fn an_older_server_is_greeted_with_a_session_and_its_tool_runs() {
     let methods: Vec<&str> = sent
         .iter()
         .map(|line| {
-            ["server/discover", "initialize", "notifications/initialized", "tools/list", "tools/call"]
-                .into_iter()
-                .find(|m| line.contains(&format!("\"method\":\"{m}\"")))
-                .unwrap_or("other")
+            [
+                "server/discover",
+                "initialize",
+                "notifications/initialized",
+                "tools/list",
+                "tools/call",
+            ]
+            .into_iter()
+            .find(|m| line.contains(&format!("\"method\":\"{m}\"")))
+            .unwrap_or("other")
         })
         .collect();
     assert_eq!(
@@ -142,7 +148,11 @@ fn an_older_server_is_greeted_with_a_session_and_its_tool_runs() {
             "tools/call"
         ]
     );
-    assert!(sent[4].contains(r#""arguments":{"word":"hello"}"#), "{}", sent[4]);
+    assert!(
+        sent[4].contains(r#""arguments":{"word":"hello"}"#),
+        "{}",
+        sent[4]
+    );
     assert!(
         !sent[4].contains("io.modelcontextprotocol"),
         "an older server is not sent the newer protocol's fields"
@@ -155,15 +165,26 @@ fn a_newer_server_gets_no_session_and_every_request_names_the_version() {
     let server = Server::start("fake", &fake.command, &fake.ws).unwrap();
     assert!(server.modern());
 
-    let names: Vec<String> = server.tools().unwrap().into_iter().map(|t| t.name).collect();
-    assert_eq!(names, vec!["first", "second"], "an empty cursor is followed");
+    let names: Vec<String> = server
+        .tools()
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert_eq!(
+        names,
+        vec!["first", "second"],
+        "an empty cursor is followed"
+    );
     assert_eq!(
         server.call("first", &json!({})).unwrap(),
         "from the newer server"
     );
 
     let sent = requests(&fake);
-    assert!(sent.iter().all(|l| !l.contains("\"method\":\"initialize\"")));
+    assert!(sent
+        .iter()
+        .all(|l| !l.contains("\"method\":\"initialize\"")));
     assert!(sent
         .iter()
         .all(|l| l.contains(r#""io.modelcontextprotocol/protocolVersion":"2026-07-28""#)));
@@ -195,7 +216,10 @@ fn a_ping_from_the_server_in_the_middle_of_a_call_is_answered() {
     assert_eq!(server.call("slow", &json!({})).unwrap(), "after the ping");
     let sent = requests(&fake);
     let pong = sent.last().unwrap();
-    assert!(pong.contains(r#""id":"p1""#) && pong.contains(r#""result":{}"#), "{pong}");
+    assert!(
+        pong.contains(r#""id":"p1""#) && pong.contains(r#""result":{}"#),
+        "{pong}"
+    );
 }
 
 #[test]
@@ -203,7 +227,10 @@ fn a_tool_that_asks_the_person_for_input_is_reported_not_hung_on() {
     let fake = fake(NEWER);
     let server = Server::start("fake", &fake.command, &fake.ws).unwrap();
     let error = server.call("second", &json!({})).unwrap_err();
-    assert!(error.to_string().contains("asked the person for input"), "{error}");
+    assert!(
+        error.to_string().contains("asked the person for input"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -223,7 +250,9 @@ fn tools_are_named_after_their_server_and_count_as_network() {
     let server = Server::start("my files", &fake.command, &fake.ws).unwrap();
     let tools = tools_of(&server).unwrap();
     assert_eq!(tools[0].name(), "my_files__shout");
-    assert!(tools[0].description().starts_with("From the outside tool server `my files`."));
+    assert!(tools[0]
+        .description()
+        .starts_with("From the outside tool server `my files`."));
     assert_eq!(tools[0].effect(&json!({})), ibexx::effects::Effect::Network);
 }
 
@@ -257,7 +286,12 @@ fn run(fake: &Fake, extra: &[&str]) -> Output {
 
 fn events(ws: &Path) -> String {
     let sessions = ws.join(".ibexx/sessions");
-    let dir = fs::read_dir(sessions).unwrap().next().unwrap().unwrap().path();
+    let dir = fs::read_dir(sessions)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     fs::read_to_string(dir.join("events.jsonl")).unwrap()
 }
 

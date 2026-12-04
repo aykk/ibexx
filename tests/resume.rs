@@ -67,7 +67,12 @@ fn record(ws: &Path) -> Vec<ClimbEvent> {
 /// The finished record, read strictly: every line must be whole.
 fn finished(ws: &Path) -> Vec<ClimbEvent> {
     let climbs = ws.join(".ibexx").join("climbs");
-    let dir = fs::read_dir(climbs).unwrap().next().unwrap().unwrap().path();
+    let dir = fs::read_dir(climbs)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     read_log(&dir.join("climb.jsonl")).unwrap()
 }
 
@@ -146,10 +151,7 @@ fn a_climb_killed_twice_still_resumes_to_the_same_end() {
 
     let (_guard, ws) = project();
     run_and_kill(&ws, Duration::from_millis(700));
-    let mut second = climb(&ws, &["--resume"])
-        .process_group(0)
-        .spawn()
-        .unwrap();
+    let mut second = climb(&ws, &["--resume"]).process_group(0).spawn().unwrap();
     sleep(Duration::from_millis(900));
     let group = format!("-{}", second.id());
     let _ = Command::new("kill").args(["-9", "--", &group]).status();
@@ -193,7 +195,12 @@ fn a_torn_last_line_in_the_record_is_dropped_and_that_attempt_runs_again() {
     let (_guard, ws) = project();
     run_and_kill(&ws, Duration::from_millis(1200));
     let climbs = ws.join(".ibexx").join("climbs");
-    let dir = fs::read_dir(&climbs).unwrap().next().unwrap().unwrap().path();
+    let dir = fs::read_dir(&climbs)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     let path = dir.join("climb.jsonl");
     let mut text_now = fs::read_to_string(&path).unwrap();
     text_now.push_str(r#"{"type":"attempt","attempt":9,"verd"#);

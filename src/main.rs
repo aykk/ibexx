@@ -536,8 +536,7 @@ fn real_main() -> Result<()> {
                 let agent = session_in(&setup, &workspace, Some(&store), budget.clone(), &dir)?;
                 (agent, dir, messages)
             } else {
-                let (agent, dir) =
-                    start_session(&setup, &workspace, Some(&store), budget.clone())?;
+                let (agent, dir) = start_session(&setup, &workspace, Some(&store), budget.clone())?;
                 (agent, dir, Vec::new())
             };
             let outcome = if carry_on {

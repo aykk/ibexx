@@ -266,7 +266,10 @@ impl Server {
                 _ => return Ok(found),
             }
         }
-        bail!("the server `{}` never finished listing its tools", self.name)
+        bail!(
+            "the server `{}` never finished listing its tools",
+            self.name
+        )
     }
 
     /// Run one tool. A tool that reports failure comes back as an error

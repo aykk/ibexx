@@ -500,7 +500,8 @@ mod tests {
 
     #[test]
     fn calls_in_tool_call_tags_or_a_list_are_recovered() {
-        let tagged = "<tool_call>{\"name\": \"write_file\", \"arguments\": {\"path\": \"a\"}}</tool_call>";
+        let tagged =
+            "<tool_call>{\"name\": \"write_file\", \"arguments\": {\"path\": \"a\"}}</tool_call>";
         assert_eq!(extract_text_tool_calls(tagged, &tools()).len(), 1);
         let list = "[{\"name\": \"write_file\", \"arguments\": {\"path\": \"a\"}}, {\"name\": \"write_file\", \"arguments\": {\"path\": \"b\"}}]";
         assert_eq!(extract_text_tool_calls(list, &tools()).len(), 2);
