@@ -281,7 +281,7 @@ impl OpenAiCompat {
     }
 }
 
-/// Where the json object that opens at `start` closes, if it does.
+/// Where the JSON object that opens at `start` closes, if it does.
 fn object_end(bytes: &[u8], start: usize) -> Option<usize> {
     let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
     for (i, &b) in bytes.iter().enumerate().skip(start) {
@@ -310,7 +310,7 @@ fn object_end(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-/// The json objects in `text` that open a line or follow a `<tool_call>` tag,
+/// The JSON objects in `text` that open a line or follow a `<tool_call>` tag,
 /// alone or in a list. An object in the middle of a sentence is left out: that
 /// is a model talking about a call, not making one.
 fn objects_at_line_starts(text: &str) -> Vec<&str> {
@@ -338,11 +338,11 @@ fn objects_at_line_starts(text: &str) -> Vec<&str> {
     found
 }
 
-/// Some models, notably local ones behind ollama's openai-compat endpoint,
-/// write their tool calls as json in `content` instead of in `tool_calls`:
+/// Some models, notably local ones behind Ollama's OpenAI-compatible endpoint,
+/// write their tool calls as JSON in `content` instead of in `tool_calls`:
 /// bare, in a code fence, in `<tool_call>` tags, one or several, with or
 /// without a sentence before them. Recover those that name a known tool, so a
-/// model that just answers in json cannot hijack a turn.
+/// model that just answers in JSON cannot hijack a turn.
 fn extract_text_tool_calls(text: &str, tools: &[ToolSpec]) -> Vec<ToolCall> {
     let mut calls = Vec::new();
     for object in objects_at_line_starts(text) {
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn text_embedded_tool_call_is_recovered() {
-        // the exact shape ollama returns for qwen2.5-coder
+        // the exact shape Ollama returns for qwen2.5-coder
         let text = r#"{"name": "write_file", "arguments": {"path": "calc.py", "content": "x"}}"#;
         let calls = extract_text_tool_calls(text, &tools());
         assert_eq!(calls.len(), 1);
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn json_answer_with_an_unknown_name_is_not_a_tool_call() {
-        // a model legitimately answering in json must not be hijacked
+        // a model legitimately answering in JSON must not be hijacked
         let text = r#"{"name": "Alice", "age": 30}"#;
         assert!(extract_text_tool_calls(text, &tools()).is_empty());
     }
