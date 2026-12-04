@@ -24,7 +24,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     defaults:
       run:
-        # bash on every runner, so `sh` is on the path on windows too
+        # bash on every runner, so `sh` is on the path on Windows too
         shell: bash
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q bubblewrap
-          # ubuntu 24.04 blocks unprivileged user namespaces, which bubblewrap needs
+          # Ubuntu 24.04 blocks unprivileged user namespaces, which bubblewrap needs
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           # prove it works here, so the sandbox tests cannot pass by skipping
           bwrap --ro-bind / / --unshare-pid true
