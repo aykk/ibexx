@@ -17,7 +17,7 @@ harness.
 
 ## Status
 
-What exists and is covered by tests (99 tests, all passing on Linux):
+What exists and is covered by tests (107 tests, all passing on Linux):
 
 | Part | What it does |
 |---|---|
@@ -33,7 +33,8 @@ What exists and is covered by tests (99 tests, all passing on Linux):
 | Undo and fork | `ibexx undo` puts the workspace back; `ibexx fork` writes a save point out as a separate workspace. |
 | Allowances | Limits on tokens and tool calls, arranged as a tree: each attempt has its own, inside one for the whole climb. |
 | Logs | Append-only JSON Lines: one file per agent session, one per climb. |
-| Steering | Write a note into a session's `inbox` file and the agent reads it before its next turn. |
+| Steering | Write a note into a session's `inbox` file and the agent reads it before its next turn, or before it finishes if the note came late. |
+| Conversations | `ibexx run --continue` sends another message into the latest conversation. `ibexx chat` takes one message per line; a line typed while the agent works reaches it at its next step. |
 | Tools | `read_file`, `list_dir`, `search`, `write_file`, `edit_file`, `shell`. |
 | Tool servers | `--mcp name=command` starts an outside tool server (MCP over stdio; both the 2026-07-28 protocol and the older one that opens a session). Its tools go through the effect gate as `network`. Refused together with `--hide`, because a server could read the hidden paths. |
 | Models | A scripted model for deterministic runs, and an adapter for chat-completions endpoints. Tool calls a model wrote as text instead are taken too, one or several, when each starts a line: bare, in a code fence or in `<tool_call>` tags. |
@@ -207,6 +208,8 @@ tried against the attacks in `tests/sandbox.rs` and `tests/agent_cmd.rs`.
 | `ibexx climb <task> --score <cmd>` | Hill-climb. See above. `--allow` defaults to `read,write`. |
 | `ibexx climb <task> --score <cmd> --resume` | Carry on the latest climb if it was cut off. Give the same task and options again; a different task, score or guarded path is refused. The workspace as found is saved first. |
 | `ibexx run <task>` | Run the agent once. `--allow` lists effects that need no approval (default `read`). `--yes` approves the rest without asking. `--hide` and `--protect` work here too. |
+| `ibexx run <message> --continue` | Send another message into the latest conversation, with everything said so far still in view. |
+| `ibexx chat` | Talk with the agent, one message per line. A line typed while it works is passed to it as a note. `/exit` ends. `--continue` picks the latest conversation up again. Plain lines of text: no streaming, no full-screen interface. |
 | `ibexx log` | Show the latest session's events. `--climb` shows the latest climb, one line per attempt. |
 | `ibexx undo` | Restore the workspace to how it was before the latest `run` session. `--last` reverts only the last turn that changed something. |
 | `ibexx snapshot` | Take a save point and print its id. |
@@ -237,6 +240,7 @@ Everything is under `.ibexx/` in the workspace, which ignores itself in git:
 .ibexx/snapshots/<id>.json  one manifest per save point
 .ibexx/sessions/<session>/events.jsonl
 .ibexx/sessions/<session>/inbox
+.ibexx/sessions/<session>/messages.json   the conversation, for --continue
 .ibexx/climbs/<climb>/climb.jsonl
 ```
 

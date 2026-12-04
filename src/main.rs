@@ -1,19 +1,20 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
-use ibexx::agent::{Agent, Stop, SAVE_POINT, START_POINT};
+use ibexx::agent::{take_note, Agent, Stop, SAVE_POINT, START_POINT};
 use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::effects::{Approver, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::mcp;
-use ibexx::model::{Model, OpenAiCompat, ScriptedModel};
+use ibexx::model::{Message, Model, OpenAiCompat, ScriptedModel};
 use ibexx::sandbox::Sandbox;
 use ibexx::snapshot::{Store, STORE_DIR};
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
 use std::fs;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Parser)]
@@ -103,6 +104,20 @@ enum Cmd {
     /// Run the agent on a task.
     Run {
         task: String,
+        /// Carry on the latest conversation in this workspace: the task is
+        /// sent as its next message, with everything said so far still in view.
+        #[arg(long = "continue")]
+        carry_on: bool,
+        #[command(flatten)]
+        agent: AgentArgs,
+    },
+    /// Talk with the agent, one message per line. A line typed while it is
+    /// working reaches it at its next step, so you can change direction
+    /// without waiting for it to finish.
+    Chat {
+        /// Pick up the latest conversation in this workspace.
+        #[arg(long = "continue")]
+        carry_on: bool,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -263,10 +278,26 @@ fn start_session(
     budget: Budget,
 ) -> Result<(Agent, PathBuf)> {
     let session_dir = stamped_dir(&sessions_dir(workspace))?;
+    let agent = session_in(setup, workspace, store, budget, &session_dir)?;
+    Ok((agent, session_dir))
+}
+
+/// An agent that logs into an existing session directory.
+fn session_in(
+    setup: &Setup,
+    workspace: &Path,
+    store: Option<&Arc<Store>>,
+    budget: Budget,
+    session_dir: &Path,
+) -> Result<Agent> {
     let log = Arc::new(EventLog::open(session_dir.join("events.jsonl"))?);
     let inbox = session_dir.join("inbox");
-    fs::write(&inbox, "")?;
-    let agent = Agent {
+    // Made if missing, and left alone if a note is already waiting in it.
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&inbox)?;
+    Ok(Agent {
         model: setup.model.clone(),
         tools: setup.tools.clone(),
         policy: setup.policy.clone(),
@@ -276,8 +307,198 @@ fn start_session(
         store: store.cloned(),
         inbox: Some(inbox),
         max_turns: setup.max_turns,
+    })
+}
+
+/// The file in a session directory that holds the conversation so far.
+const MESSAGES: &str = "messages.json";
+
+fn save_messages(session_dir: &Path, messages: &[Message]) -> Result<()> {
+    // Written under another name first, so a crash cannot leave half a file.
+    let tmp = session_dir.join("messages.json.tmp");
+    fs::write(&tmp, serde_json::to_vec(messages)?)?;
+    fs::rename(&tmp, session_dir.join(MESSAGES))?;
+    Ok(())
+}
+
+/// The latest session that holds a conversation, and what was said in it.
+fn latest_conversation(workspace: &Path) -> Result<(PathBuf, Vec<Message>)> {
+    let nothing = || anyhow!("there is no conversation to continue in this workspace");
+    let mut dirs: Vec<PathBuf> = fs::read_dir(sessions_dir(workspace))
+        .map_err(|_| nothing())?
+        .filter_map(|d| d.ok())
+        .map(|d| d.path())
+        .filter(|p| p.join(MESSAGES).exists())
+        .collect();
+    dirs.sort();
+    let dir = dirs.pop().ok_or_else(nothing)?;
+    let messages = serde_json::from_slice(&fs::read(dir.join(MESSAGES))?)
+        .context("reading the saved conversation")?;
+    Ok((dir, messages))
+}
+
+/// Where a line typed into a chat goes.
+#[derive(Clone, Copy)]
+enum Ear {
+    /// The agent is waiting: the line is the next message.
+    Idle,
+    /// The agent is working: the line is a note for its next step.
+    Working,
+    /// The agent asked whether an action is allowed: the line is the answer.
+    Asking,
+}
+
+/// The chat loop. One thread owns the input for the whole chat, because a
+/// line means something different depending on what the agent is doing.
+fn chat(
+    mut setup: Setup,
+    workspace: &Path,
+    carry_on: bool,
+    ask_approval: bool,
+    budget: Budget,
+) -> Result<()> {
+    let store = Arc::new(Store::for_workspace(workspace)?);
+    let (session_dir, mut messages) = if carry_on {
+        latest_conversation(workspace)?
+    } else {
+        (stamped_dir(&sessions_dir(workspace))?, Vec::new())
     };
-    Ok((agent, session_dir))
+    let inbox = session_dir.join("inbox");
+    let ear = Arc::new(Mutex::new(Ear::Idle));
+    let (said_tx, said_rx) = mpsc::channel::<String>();
+    let (answer_tx, answer_rx) = mpsc::channel::<String>();
+    {
+        let (ear, inbox) = (ear.clone(), inbox.clone());
+        thread::spawn(move || {
+            for line in io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                let now = *ear.lock().expect("ear lock poisoned");
+                let leaving = matches!(line.trim(), "/exit" | "/quit");
+                match now {
+                    Ear::Asking => {
+                        let _ = answer_tx.send(line);
+                    }
+                    Ear::Working if !leaving => {
+                        if !line.trim().is_empty() {
+                            let note = fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&inbox)
+                                .and_then(|mut file| writeln!(file, "{line}"));
+                            if let Err(error) = note {
+                                eprintln!("ibexx: could not pass that on: {error}");
+                            }
+                        }
+                    }
+                    _ => {
+                        if said_tx.send(line).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            // The senders drop here, which ends the chat when the input ends.
+        });
+    }
+
+    if ask_approval {
+        let ear = ear.clone();
+        let answers = Mutex::new(answer_rx);
+        setup.policy = setup
+            .policy
+            .clone()
+            .with_approver(Arc::new(move |tool, args, effect| {
+                *ear.lock().expect("ear lock poisoned") = Ear::Asking;
+                eprint!("ibexx: allow `{tool}` ({effect}) with {args}? [y/N] ");
+                let _ = io::stderr().flush();
+                let answer = answers
+                    .lock()
+                    .expect("answers lock poisoned")
+                    .recv()
+                    .unwrap_or_default();
+                *ear.lock().expect("ear lock poisoned") = Ear::Working;
+                matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+            }));
+    }
+
+    let agent = session_in(&setup, workspace, Some(&store), budget, &session_dir)?;
+    // What the person just sent, so the screen can tell it from a note that
+    // came in while the agent was working.
+    let sent = Arc::new(Mutex::new(String::new()));
+    {
+        let sent = sent.clone();
+        agent.log.observe(move |event| match event {
+            Event::ModelResponse {
+                text, tool_calls, ..
+            } => {
+                if let Some(text) = text {
+                    println!("{}", text.trim());
+                }
+                for call in tool_calls {
+                    println!("  {} {}", call.name, short(&call.args.to_string(), 80));
+                }
+            }
+            Event::ToolResult {
+                tool,
+                ok: false,
+                output,
+                ..
+            } => println!("  {tool} failed: {}", short(output, 80)),
+            Event::UserMessage { text } if *text != *sent.lock().expect("sent lock poisoned") => {
+                println!("  got your note: {}", short(text, 80));
+            }
+            _ => {}
+        });
+    }
+
+    let at_terminal = io::stdin().is_terminal();
+    if at_terminal {
+        println!("Type a message and press enter. A line typed while it works reaches it at its next step. /exit ends the chat.");
+    }
+    loop {
+        // A line that came in just as the last turn ended is the next message.
+        let next = match take_note(&inbox)? {
+            Some(text) => Some(text),
+            None => {
+                if at_terminal {
+                    print!("> ");
+                    io::stdout().flush()?;
+                }
+                said_rx.recv().ok()
+            }
+        };
+        let Some(line) = next else { break };
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if matches!(line, "/exit" | "/quit") {
+            break;
+        }
+        *sent.lock().expect("sent lock poisoned") = line.to_string();
+        *ear.lock().expect("ear lock poisoned") = Ear::Working;
+        let result = if messages.is_empty() {
+            agent.start(&mut messages, line)
+        } else {
+            agent.follow_up(&mut messages, line)
+        };
+        *ear.lock().expect("ear lock poisoned") = Ear::Idle;
+        match result {
+            Ok(outcome) => match &outcome.stop {
+                Stop::Done => {}
+                Stop::MaxTurns => println!("(stopped at the turn limit)"),
+                Stop::Budget(reason) => println!("(stopped: {reason})"),
+            },
+            Err(error) => eprintln!("ibexx: {error:#}"),
+        }
+        save_messages(&session_dir, &messages)?;
+        io::stdout().flush()?;
+    }
+    eprintln!(
+        "ibexx: session {}. `ibexx chat --continue` picks it up again.",
+        session_dir.display()
+    );
+    Ok(())
 }
 
 fn real_main() -> Result<()> {
@@ -288,16 +509,42 @@ fn real_main() -> Result<()> {
         .with_context(|| format!("workspace {} not found", cli.workspace.display()))?;
 
     match cli.command {
-        Cmd::Run { task, agent: args } => {
+        Cmd::Chat {
+            carry_on,
+            agent: args,
+        } => {
+            if args.agent_cmd.is_some() {
+                bail!("--agent works with climb only");
+            }
+            let setup = setup(&args, &workspace, &[Effect::Read])?;
+            let budget = Budget::new(args.max_tokens, args.max_tool_calls);
+            chat(setup, &workspace, carry_on, !args.yes, budget)?;
+        }
+        Cmd::Run {
+            task,
+            carry_on,
+            agent: args,
+        } => {
             if args.agent_cmd.is_some() {
                 bail!("--agent works with climb only");
             }
             let setup = setup(&args, &workspace, &[Effect::Read])?;
             let store = Arc::new(Store::for_workspace(&workspace)?);
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
-            let (agent, session_dir) =
-                start_session(&setup, &workspace, Some(&store), budget.clone())?;
-            let outcome = agent.run(&task)?;
+            let (agent, session_dir, mut messages) = if carry_on {
+                let (dir, messages) = latest_conversation(&workspace)?;
+                let agent = session_in(&setup, &workspace, Some(&store), budget.clone(), &dir)?;
+                (agent, dir, messages)
+            } else {
+                let (agent, dir) = start_session(&setup, &workspace, Some(&store), budget.clone())?;
+                (agent, dir, Vec::new())
+            };
+            let outcome = if carry_on {
+                agent.follow_up(&mut messages, &task)?
+            } else {
+                agent.start(&mut messages, &task)?
+            };
+            save_messages(&session_dir, &messages)?;
             if let Some(text) = &outcome.text {
                 println!("{text}");
             }
