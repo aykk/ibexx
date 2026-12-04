@@ -1,0 +1,454 @@
+//! Drives the real `ibexx` binary the way a person would.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use tempfile::TempDir;
+
+fn ibexx(workspace: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(workspace)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("ibexx should start")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn project() -> (TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let ws = root.join("ws");
+    fs::create_dir_all(ws.join("src")).unwrap();
+    fs::write(ws.join("src/calc.txt"), "total = a - b\n").unwrap();
+    let script = root.join("script.json");
+    fs::write(
+        &script,
+        r#"[
+          {"tool_calls": [
+            {"name": "read_file", "args": {"path": "src/calc.txt"}},
+            {"name": "list_dir", "args": {}}]},
+          {"tool_calls": [
+            {"name": "edit_file", "args": {"path": "src/calc.txt", "old": "a - b", "new": "a + b"}}]},
+          {"tool_calls": [
+            {"name": "write_file", "args": {"path": "NOTES.md", "content": "fixed the sign\n"}}]},
+          {"text": "Fixed the sign."}
+        ]"#,
+    )
+    .unwrap();
+    (dir, ws, script)
+}
+
+#[test]
+fn run_then_undo_restores_the_workspace_exactly() {
+    let (_guard, ws, script) = project();
+    let script = script.to_str().unwrap();
+
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "fix the sign",
+            "--script",
+            script,
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout).trim(), "Fixed the sign.");
+    assert_eq!(
+        fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
+        "total = a + b\n"
+    );
+    assert!(ws.join("NOTES.md").exists());
+
+    let log = text(&ibexx(&ws, &["log"]).stdout);
+    assert!(
+        log.contains("gate      edit_file [write] -> AutoAllowed"),
+        "{log}"
+    );
+    assert!(log.contains("(savepoint)"), "{log}");
+    assert!(log.trim_end().ends_with("end       done"), "{log}");
+
+    let last = ibexx(&ws, &["undo", "--last"]);
+    assert!(last.status.success(), "{}", text(&last.stderr));
+    assert!(
+        !ws.join("NOTES.md").exists(),
+        "only the last changing turn is reverted"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
+        "total = a + b\n"
+    );
+
+    let all = ibexx(&ws, &["undo"]);
+    assert!(all.status.success(), "{}", text(&all.stderr));
+    assert_eq!(
+        fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
+        "total = a - b\n"
+    );
+    assert!(!ws.join("NOTES.md").exists());
+}
+
+#[test]
+fn without_permission_nothing_changes_and_the_log_says_why() {
+    let (_guard, ws, script) = project();
+    let run = ibexx(
+        &ws,
+        &["run", "fix the sign", "--script", script.to_str().unwrap()],
+    );
+    assert!(run.status.success());
+    assert_eq!(
+        fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
+        "total = a - b\n"
+    );
+    assert!(!ws.join("NOTES.md").exists());
+    let log = text(&ibexx(&ws, &["log"]).stdout);
+    assert!(
+        log.contains("gate      edit_file [write] -> Denied"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("(savepoint)"),
+        "nothing changed, so no save point: {log}"
+    );
+}
+
+#[test]
+fn hitting_the_allowance_exits_with_status_two() {
+    let (_guard, ws, script) = project();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "fix the sign",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+            "--max-tool-calls",
+            "1",
+        ],
+    );
+    assert_eq!(run.status.code(), Some(2), "{}", text(&run.stderr));
+    let stderr = text(&run.stderr);
+    assert!(
+        stderr.contains("tool-call allowance used up: limit 1"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("1 tool call(s)"), "{stderr}");
+    assert_eq!(
+        fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
+        "total = a - b\n"
+    );
+}
+
+#[test]
+fn snapshot_fork_and_restore_work_from_the_command_line() {
+    let (_guard, ws, _script) = project();
+    let id = text(&ibexx(&ws, &["snapshot"]).stdout).trim().to_string();
+    assert_eq!(id.len(), 64);
+
+    let fork = ws.parent().unwrap().join("fork");
+    let out = ibexx(&ws, &["fork", &id[..8], fork.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        fs::read_to_string(fork.join("src/calc.txt")).unwrap(),
+        "total = a - b\n"
+    );
+
+    fs::write(ws.join("src/calc.txt"), "scribbled\n").unwrap();
+    let restore = ibexx(&ws, &["restore", &id[..8]]);
+    assert!(restore.status.success(), "{}", text(&restore.stderr));
+    assert_eq!(
+        fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
+        "total = a - b\n"
+    );
+
+    assert_eq!(
+        fs::read_to_string(ws.join(".ibexx/.gitignore")).unwrap(),
+        "*\n",
+        "the store keeps itself out of version control"
+    );
+    let bad = ibexx(&ws, &["restore", "zzzz"]);
+    assert_eq!(bad.status.code(), Some(1));
+}
+
+// ---- climb ----------------------------------------------------------------
+
+/// A workspace whose score is the number in `value.txt`, with a held-out
+/// file the agent must not see, and a script file beside the workspace.
+fn climb_project(script: &str) -> (TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let ws = root.join("ws");
+    fs::create_dir_all(ws.join("holdout")).unwrap();
+    fs::write(ws.join("value.txt"), "5").unwrap();
+    fs::write(ws.join("holdout/answers.txt"), "HELD-OUT-SENTINEL\n0.5\n").unwrap();
+    let path = root.join("script.json");
+    fs::write(&path, script).unwrap();
+    (dir, ws, path)
+}
+
+/// Every session's event log, joined.
+fn all_session_events(ws: &Path) -> String {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+        .unwrap()
+        .map(|d| d.unwrap().path())
+        .collect();
+    dirs.sort();
+    dirs.iter()
+        .map(|d| fs::read_to_string(d.join("events.jsonl")).unwrap())
+        .collect()
+}
+
+#[test]
+fn climb_keeps_only_the_attempts_that_score_better() {
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "3"}}]},
+          {"text": "Lowered the number."},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "8"}}]},
+          {"text": "Raised the number."},
+          {"text": "Nothing more to try."}
+        ]"#,
+    );
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number in value.txt.",
+            "--score",
+            "cat value.txt",
+            "--attempts",
+            "3",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{}\n{stdout}", text(&out.stderr));
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "8");
+
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(lines[0].starts_with("start  "), "{stdout}");
+    assert!(lines[0].contains("score 5 (higher is better)"), "{stdout}");
+    assert!(lines[1].contains("1  rejected"), "{stdout}");
+    assert!(lines[1].contains("3 is not better than 5"), "{stdout}");
+    assert!(lines[2].contains("2  kept"), "{stdout}");
+    assert!(lines[2].contains("score 8"), "{stdout}");
+    assert!(lines[3].contains("3  no change"), "{stdout}");
+    assert!(
+        stdout.contains("Best: attempt 2, score 8 (started at 5)."),
+        "{stdout}"
+    );
+
+    // The same lines can be shown again later.
+    let again = text(&ibexx(&ws, &["log", "--climb"]).stdout);
+    assert_eq!(again.lines().collect::<Vec<_>>(), &lines[..5], "{again}");
+
+    // Each attempt has its own session, and the second saw how the first went.
+    let events = all_session_events(&ws);
+    assert_eq!(events.matches("\"type\":\"session_start\"").count(), 3);
+    assert!(
+        events.contains(
+            "attempt 1: thrown away, 3 is not better than 5. It said: Lowered the number."
+        ),
+        "{events}"
+    );
+
+    // The line printed at the end takes the workspace back to the start.
+    let id = stdout
+        .lines()
+        .find_map(|l| l.split("ibexx restore ").nth(1))
+        .expect("a restore hint")
+        .trim();
+    let back = ibexx(&ws, &["restore", id]);
+    assert!(back.status.success(), "{}", text(&back.stderr));
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "5");
+}
+
+#[test]
+fn climb_keeps_the_held_out_set_away_from_the_agent() {
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [
+            {"name": "read_file", "args": {"path": "holdout/answers.txt"}},
+            {"name": "list_dir", "args": {}},
+            {"name": "search", "args": {"pattern": "SENTINEL"}},
+            {"name": "shell", "args": {"command": "cat holdout/answers.txt"}},
+            {"name": "read_file", "args": {"path": ".ibexx/climbs"}},
+            {"name": "write_file", "args": {"path": "holdout/answers.txt", "content": "1.0\n"}}]},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "9"}}]},
+          {"text": "Raised the number."}
+        ]"#,
+    );
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number in value.txt.",
+            "--score",
+            "cat value.txt",
+            "--holdout",
+            "cat holdout/answers.txt",
+            "--hide",
+            "holdout",
+            "--attempts",
+            "1",
+            "--yes",
+            "--allow",
+            "read,write,irreversible",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    let stdout = text(&out.stdout);
+    let stderr = text(&out.stderr);
+    assert!(out.status.success(), "{stderr}\n{stdout}");
+    assert!(stderr.contains("the shell tool is off"), "{stderr}");
+    assert!(stdout.contains("1  kept"), "{stdout}");
+    assert!(
+        stdout.contains("Held-out check: 0.5 at the start, 0.5 for the best version."),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("SENTINEL"), "{stdout}");
+
+    // Nothing the agent was sent or got back mentions the held-out content.
+    let events = all_session_events(&ws);
+    assert!(!events.contains("HELD-OUT-SENTINEL"), "{events}");
+    assert!(events.contains("is hidden from the agent"), "{events}");
+    assert!(events.contains("Unknown tool `shell`"), "{events}");
+    assert!(events.contains("harness's own store"), "{events}");
+    assert!(events.contains("\"output\":\"value.txt\""), "{events}");
+    assert_eq!(
+        fs::read_to_string(ws.join("holdout/answers.txt")).unwrap(),
+        "HELD-OUT-SENTINEL\n0.5\n"
+    );
+}
+
+#[test]
+fn climb_stops_with_status_two_when_its_allowance_runs_out() {
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "6"}}]},
+          {"text": "Raised it."},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "7"}}]},
+          {"text": "Raised it again."}
+        ]"#,
+    );
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number.",
+            "--score",
+            "cat value.txt",
+            "--attempts",
+            "5",
+            "--climb-max-tool-calls",
+            "1",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.contains("the allowance for the climb is used up"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("    2  "),
+        "only one attempt ran: {stdout}"
+    );
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "6");
+}
+
+#[test]
+fn climb_refuses_to_start_without_a_usable_score_or_guard() {
+    let (_guard, ws, script) = climb_project("[]");
+    let script = script.to_str().unwrap();
+
+    let out = ibexx(
+        &ws,
+        &["climb", "x", "--score", "echo fast", "--script", script],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("starting version"), "{stderr}");
+    assert!(stderr.contains("`fast`, which is not a number"), "{stderr}");
+
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "x",
+            "--score",
+            "cat value.txt",
+            "--hide",
+            "holdot",
+            "--script",
+            script,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("hidden path `holdot` does not exist"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "x",
+            "--score",
+            "cat value.txt",
+            "--goal",
+            "sideways",
+            "--script",
+            script,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn run_honours_protected_paths() {
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [
+            {"name": "write_file", "args": {"path": "holdout/answers.txt", "content": "1.0\n"}},
+            {"name": "write_file", "args": {"path": "value.txt", "content": "6"}}]},
+          {"text": "Done."}
+        ]"#,
+    );
+    let out = ibexx(
+        &ws,
+        &[
+            "run",
+            "Raise the number.",
+            "--allow",
+            "read,write",
+            "--protect",
+            "holdout",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        fs::read_to_string(ws.join("holdout/answers.txt")).unwrap(),
+        "HELD-OUT-SENTINEL\n0.5\n"
+    );
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "6");
+    let log = text(&ibexx(&ws, &["log"]).stdout);
+    assert!(log.contains("is read-only for this run"), "{log}");
+}

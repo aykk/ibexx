@@ -1,0 +1,312 @@
+//! Save points: content-addressed snapshots of the workspace.
+//!
+//! Every tracked file is stored once under its SHA-256, and a snapshot is a
+//! manifest mapping paths to hashes. The snapshot's id is the hash of that
+//! manifest, so two identical trees always get the same id. That property is
+//! what later makes results cacheable.
+//!
+//! Files are copied with `std::fs::copy`, which reflinks (copy-on-write) on
+//! filesystems that support it, so forking a workspace is cheap there.
+//!
+//! Not tracked in this version: symlinks, empty directories, and anything
+//! matched by `.gitignore`.
+
+use anyhow::{bail, Context, Result};
+use ignore::WalkBuilder;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// Directory inside a workspace that holds the store and the sessions.
+pub const STORE_DIR: &str = ".ibexx";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub hash: String,
+    pub size: u64,
+    pub exec: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Manifest {
+    /// Workspace-relative path (forward slashes) to file entry.
+    pub files: BTreeMap<String, Entry>,
+}
+
+/// What differs between two trees, as paths.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Diff {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub changed: Vec<String>,
+}
+
+impl Diff {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.added.len() + self.removed.len() + self.changed.len()
+    }
+}
+
+pub struct Store {
+    root: PathBuf,
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+fn hash_file(path: &Path) -> Result<(String, u64)> {
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut size = 0u64;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        size += n as u64;
+    }
+    Ok((to_hex(&hasher.finalize()), size))
+}
+
+#[cfg(unix)]
+fn is_exec(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path)
+        .map(|m| m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_exec(_path: &Path) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn set_exec(path: &Path, exec: bool) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if exec { 0o755 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn set_exec(_path: &Path, _exec: bool) -> Result<()> {
+    Ok(())
+}
+
+/// Every tracked file under `workspace`, as (relative key, absolute path).
+fn walk(workspace: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let mut builder = WalkBuilder::new(workspace);
+    builder
+        .hidden(false)
+        .require_git(false)
+        .git_global(false)
+        .git_exclude(false)
+        .parents(false)
+        .follow_links(false)
+        .filter_entry(|entry| {
+            let name = entry.file_name();
+            name != ".git" && name != STORE_DIR
+        });
+    let mut out = Vec::new();
+    for dent in builder.build() {
+        let dent = dent?;
+        let is_file = dent.file_type().map(|t| t.is_file()).unwrap_or(false);
+        if !is_file {
+            continue;
+        }
+        let rel = dent
+            .path()
+            .strip_prefix(workspace)
+            .with_context(|| format!("{} is not under the workspace", dent.path().display()))?;
+        let key = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        out.push((key, dent.path().to_path_buf()));
+    }
+    out.sort();
+    Ok(out)
+}
+
+impl Store {
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
+        fs::create_dir_all(root.join("objects"))?;
+        fs::create_dir_all(root.join("snapshots"))?;
+        // Keep the store out of version control without touching the
+        // project's own ignore file.
+        let ignore = root.join(".gitignore");
+        if !ignore.exists() {
+            fs::write(&ignore, "*\n")?;
+        }
+        Ok(Store { root })
+    }
+
+    /// The store that lives inside a workspace, at `<workspace>/.ibexx`.
+    pub fn for_workspace(workspace: &Path) -> Result<Self> {
+        Self::open(workspace.join(STORE_DIR))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn object_path(&self, hash: &str) -> PathBuf {
+        self.root.join("objects").join(&hash[..2]).join(&hash[2..])
+    }
+
+    fn manifest_path(&self, id: &str) -> PathBuf {
+        self.root.join("snapshots").join(format!("{id}.json"))
+    }
+
+    /// Describe the workspace as it is now. With `store_objects`, also copy
+    /// any file contents the store does not have yet.
+    pub fn scan(&self, workspace: &Path, store_objects: bool) -> Result<Manifest> {
+        let mut manifest = Manifest::default();
+        for (key, path) in walk(workspace)? {
+            let (hash, size) = hash_file(&path)?;
+            if store_objects {
+                let object = self.object_path(&hash);
+                if !object.exists() {
+                    let dir = object.parent().expect("object path has a parent");
+                    fs::create_dir_all(dir)?;
+                    let tmp = dir.join(format!(".tmp-{}-{}", std::process::id(), &hash[2..10]));
+                    fs::copy(&path, &tmp).with_context(|| format!("storing {}", path.display()))?;
+                    fs::rename(&tmp, &object)?;
+                }
+            }
+            manifest.files.insert(
+                key,
+                Entry {
+                    hash,
+                    size,
+                    exec: is_exec(&path),
+                },
+            );
+        }
+        Ok(manifest)
+    }
+
+    /// Take a save point. Returns its id.
+    pub fn snapshot(&self, workspace: &Path) -> Result<String> {
+        let manifest = self.scan(workspace, true)?;
+        let json = serde_json::to_vec(&manifest)?;
+        let id = to_hex(&Sha256::digest(&json));
+        let path = self.manifest_path(&id);
+        if !path.exists() {
+            fs::write(&path, &json)?;
+        }
+        Ok(id)
+    }
+
+    /// Expand a unique id prefix to the full id.
+    pub fn resolve(&self, prefix: &str) -> Result<String> {
+        if prefix.is_empty() {
+            bail!("empty snapshot id");
+        }
+        let mut matches = Vec::new();
+        for dent in fs::read_dir(self.root.join("snapshots"))? {
+            let name = dent?.file_name().to_string_lossy().into_owned();
+            if let Some(id) = name.strip_suffix(".json") {
+                if id.starts_with(prefix) {
+                    matches.push(id.to_string());
+                }
+            }
+        }
+        match matches.len() {
+            0 => bail!("no snapshot matches `{prefix}`"),
+            1 => Ok(matches.remove(0)),
+            n => bail!("`{prefix}` matches {n} snapshots; give more characters"),
+        }
+    }
+
+    pub fn manifest(&self, id: &str) -> Result<Manifest> {
+        let path = self.manifest_path(id);
+        let bytes = fs::read(&path).with_context(|| format!("no snapshot `{id}`"))?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    fn write_entry(&self, entry: &Entry, dest: &Path) -> Result<()> {
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if dest.exists() {
+            fs::remove_file(dest)?;
+        }
+        fs::copy(self.object_path(&entry.hash), dest)
+            .with_context(|| format!("writing {}", dest.display()))?;
+        set_exec(dest, entry.exec)?;
+        Ok(())
+    }
+
+    /// Fork: write a snapshot out as a fresh workspace at `dest`, which must
+    /// be empty or absent. Returns the number of files written.
+    pub fn materialize(&self, id: &str, dest: &Path) -> Result<usize> {
+        if dest.exists() && fs::read_dir(dest)?.next().is_some() {
+            bail!("{} already exists and is not empty", dest.display());
+        }
+        fs::create_dir_all(dest)?;
+        let manifest = self.manifest(id)?;
+        for (key, entry) in &manifest.files {
+            self.write_entry(entry, &dest.join(key))?;
+        }
+        Ok(manifest.files.len())
+    }
+
+    /// Undo: make the workspace match a snapshot. Ignored files are left
+    /// alone. Returns what had to change to get there.
+    pub fn restore(&self, id: &str, workspace: &Path) -> Result<Diff> {
+        let target = self.manifest(id)?;
+        let current = self.scan(workspace, false)?;
+        let diff = Self::diff(&current, &target);
+        for key in diff.added.iter().chain(diff.changed.iter()) {
+            self.write_entry(&target.files[key], &workspace.join(key))?;
+        }
+        for key in &diff.removed {
+            let path = workspace.join(key);
+            fs::remove_file(&path)?;
+            let mut dir = path.parent();
+            while let Some(d) = dir {
+                if d == workspace || fs::remove_dir(d).is_err() {
+                    break;
+                }
+                dir = d.parent();
+            }
+        }
+        Ok(diff)
+    }
+
+    /// What it takes to get from `from` to `to`.
+    pub fn diff(from: &Manifest, to: &Manifest) -> Diff {
+        let mut diff = Diff::default();
+        for (key, entry) in &to.files {
+            match from.files.get(key) {
+                None => diff.added.push(key.clone()),
+                Some(old) if old != entry => diff.changed.push(key.clone()),
+                Some(_) => {}
+            }
+        }
+        for key in from.files.keys() {
+            if !to.files.contains_key(key) {
+                diff.removed.push(key.clone());
+            }
+        }
+        diff
+    }
+}

@@ -1,0 +1,930 @@
+use ibexx::agent::{Agent, Stop};
+use ibexx::budget::Budget;
+use ibexx::effects::{Decision, Effect, Policy};
+use ibexx::eventlog::{Event, EventLog};
+use ibexx::model::{Completion, Message, Model, OpenAiCompat, ScriptedModel, ToolSpec};
+use ibexx::snapshot::Store;
+use ibexx::tools::{resolve_path, Registry, Tool, ToolCall, ToolCtx};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread;
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+
+fn workspace() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap();
+    (dir, path)
+}
+
+fn write(root: &Path, rel: &str, content: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+fn script(steps: Value) -> Arc<dyn Model> {
+    Arc::new(ScriptedModel::from_json(&steps.to_string()).unwrap())
+}
+
+struct Rig {
+    agent: Agent,
+    log_path: PathBuf,
+    store: Arc<Store>,
+}
+
+fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget: Budget) -> Rig {
+    let store = Arc::new(Store::for_workspace(ws).unwrap());
+    let log_path = ws.join(".ibexx/sessions/test/events.jsonl");
+    let log = Arc::new(EventLog::open(&log_path).unwrap());
+    let inbox = ws.join(".ibexx/sessions/test/inbox");
+    let agent = Agent {
+        model,
+        tools,
+        policy,
+        log,
+        budget,
+        ctx: ToolCtx::new(ws.to_path_buf()),
+        store: Some(store.clone()),
+        inbox: Some(inbox),
+        max_turns: 20,
+    };
+    Rig {
+        agent,
+        log_path,
+        store,
+    }
+}
+
+fn events(path: &Path) -> Vec<Event> {
+    EventLog::read(path)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.event)
+        .collect()
+}
+
+// ---------------------------------------------------------------- effects
+
+#[test]
+fn gate_auto_allows_reads_and_denies_the_rest_without_an_approver() {
+    let policy = Policy::read_only();
+    let args = json!({});
+    assert_eq!(
+        policy.decide("read_file", &args, Effect::Read),
+        Decision::AutoAllowed
+    );
+    assert_eq!(
+        policy.decide("write_file", &args, Effect::Write),
+        Decision::Denied
+    );
+    assert_eq!(
+        policy.decide("shell", &args, Effect::Irreversible),
+        Decision::Denied
+    );
+}
+
+#[test]
+fn gate_asks_the_approver_only_for_effects_that_are_not_auto_allowed() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = asked.clone();
+    let policy = Policy::allowing([Effect::Read, Effect::Write]).with_approver(Arc::new(
+        move |tool, _args, effect| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            tool == "shell" && effect == Effect::Irreversible
+        },
+    ));
+    let args = json!({});
+    assert_eq!(
+        policy.decide("write_file", &args, Effect::Write),
+        Decision::AutoAllowed
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        policy.decide("shell", &args, Effect::Irreversible),
+        Decision::Approved
+    );
+    assert_eq!(
+        policy.decide("fetch", &args, Effect::Network),
+        Decision::Denied
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn effects_parse_from_text() {
+    assert_eq!("Write".parse::<Effect>().unwrap(), Effect::Write);
+    assert!("delete".parse::<Effect>().is_err());
+    assert!(Effect::Read < Effect::Irreversible);
+}
+
+// -------------------------------------------------------------- snapshots
+
+#[test]
+fn snapshot_ids_are_content_addressed() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    write(&ws, "dir/b.txt", "beta");
+    let store = Store::for_workspace(&ws).unwrap();
+
+    let first = store.snapshot(&ws).unwrap();
+    let again = store.snapshot(&ws).unwrap();
+    assert_eq!(first, again, "same tree must give the same id");
+
+    write(&ws, "a.txt", "changed");
+    let second = store.snapshot(&ws).unwrap();
+    assert_ne!(first, second);
+
+    write(&ws, "a.txt", "alpha");
+    assert_eq!(
+        store.snapshot(&ws).unwrap(),
+        first,
+        "id depends only on content"
+    );
+}
+
+#[test]
+fn identical_trees_in_different_places_share_an_id() {
+    let (_g1, one) = workspace();
+    let (_g2, two) = workspace();
+    for ws in [&one, &two] {
+        write(ws, "src/main.rs", "fn main() {}");
+        write(ws, "README.md", "hello");
+    }
+    let a = Store::for_workspace(&one).unwrap().snapshot(&one).unwrap();
+    let b = Store::for_workspace(&two).unwrap().snapshot(&two).unwrap();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn restore_undoes_edits_additions_and_deletions_but_leaves_ignored_files() {
+    let (_guard, ws) = workspace();
+    write(&ws, ".gitignore", "build/\n");
+    write(&ws, "a.txt", "alpha");
+    write(&ws, "dir/b.txt", "beta");
+    write(&ws, "build/out.bin", "artefact");
+    let store = Store::for_workspace(&ws).unwrap();
+    let before = store.snapshot(&ws).unwrap();
+    assert!(!store
+        .manifest(&before)
+        .unwrap()
+        .files
+        .contains_key("build/out.bin"));
+
+    write(&ws, "a.txt", "ALPHA EDITED");
+    write(&ws, "new/c.txt", "gamma");
+    fs::remove_file(ws.join("dir/b.txt")).unwrap();
+    write(&ws, "build/out.bin", "rebuilt");
+
+    let diff = store.restore(&before, &ws).unwrap();
+    assert_eq!(diff.changed, vec!["a.txt"]);
+    assert_eq!(diff.added, vec!["dir/b.txt"]);
+    assert_eq!(diff.removed, vec!["new/c.txt"]);
+
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "alpha");
+    assert_eq!(fs::read_to_string(ws.join("dir/b.txt")).unwrap(), "beta");
+    assert!(!ws.join("new").exists(), "emptied directories are pruned");
+    assert_eq!(
+        fs::read_to_string(ws.join("build/out.bin")).unwrap(),
+        "rebuilt"
+    );
+    assert_eq!(store.snapshot(&ws).unwrap(), before);
+}
+
+#[test]
+fn fork_writes_an_independent_copy_and_refuses_a_non_empty_destination() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    write(&ws, "dir/b.txt", "beta");
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+
+    let (_g2, elsewhere) = workspace();
+    let fork = elsewhere.join("fork");
+    assert_eq!(store.materialize(&id, &fork).unwrap(), 2);
+    assert_eq!(fs::read_to_string(fork.join("dir/b.txt")).unwrap(), "beta");
+
+    write(&fork, "a.txt", "diverged");
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "alpha");
+    assert!(store.materialize(&id, &fork).is_err());
+
+    let prefix = &id[..10];
+    assert_eq!(store.resolve(prefix).unwrap(), id);
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshots_keep_the_executable_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_guard, ws) = workspace();
+    write(&ws, "run.sh", "#!/bin/sh\necho hi\n");
+    fs::set_permissions(ws.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    let (_g2, elsewhere) = workspace();
+    let fork = elsewhere.join("fork");
+    store.materialize(&id, &fork).unwrap();
+    let mode = fs::metadata(fork.join("run.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_ne!(mode & 0o111, 0);
+}
+
+// ------------------------------------------------------------------ tools
+
+#[test]
+fn paths_outside_the_workspace_are_refused() {
+    let (_guard, ws) = workspace();
+    let ctx = ToolCtx::new(ws.clone());
+    assert!(resolve_path(&ctx, "../secrets").is_err());
+    assert!(resolve_path(&ctx, "a/../../secrets").is_err());
+    assert!(resolve_path(&ctx, "/etc/passwd").is_err());
+    assert_eq!(
+        resolve_path(&ctx, "a/./b/../c.txt").unwrap(),
+        ws.join("a/c.txt")
+    );
+
+    let read = Registry::builtin().get("read_file").unwrap();
+    assert!(read
+        .run(&ctx, &json!({"path": "../../etc/passwd"}))
+        .is_err());
+}
+
+#[test]
+fn builtin_tools_declare_the_expected_effects() {
+    let tools = Registry::builtin();
+    let effect = |name: &str| tools.get(name).unwrap().effect(&json!({}));
+    assert_eq!(effect("read_file"), Effect::Read);
+    assert_eq!(effect("list_dir"), Effect::Read);
+    assert_eq!(effect("search"), Effect::Read);
+    assert_eq!(effect("write_file"), Effect::Write);
+    assert_eq!(effect("edit_file"), Effect::Write);
+    assert_eq!(effect("shell"), Effect::Irreversible);
+}
+
+#[test]
+fn search_finds_matches_and_honours_gitignore() {
+    let (_guard, ws) = workspace();
+    write(&ws, ".gitignore", "vendor/\n");
+    write(&ws, "src/lib.rs", "fn alpha() {}\nfn beta() {}\n");
+    write(&ws, "vendor/dep.rs", "fn alpha() {}\n");
+    let ctx = ToolCtx::new(ws.clone());
+    let search = Registry::builtin().get("search").unwrap();
+    let out = search.run(&ctx, &json!({"pattern": "fn alpha"})).unwrap();
+    assert_eq!(out, "src/lib.rs:1: fn alpha() {}");
+    let none = search
+        .run(&ctx, &json!({"pattern": "nothing_here"}))
+        .unwrap();
+    assert_eq!(none, "No matches.");
+}
+
+#[test]
+fn search_reports_correct_line_numbers_once_per_line_in_a_stable_order() {
+    let (_guard, ws) = workspace();
+    write(
+        &ws,
+        "b.txt",
+        "cat here\nnothing\n\ncat and cat again\nno newline at the end: cat",
+    );
+    write(&ws, "a/deep.txt", "x\r\ny\r\n  cat indented\r\n");
+    write(&ws, "bin.dat", "cat\0binary");
+    let ctx = ToolCtx::new(ws.clone());
+    let search = Registry::builtin().get("search").unwrap();
+
+    let all = search.run(&ctx, &json!({"pattern": "cat"})).unwrap();
+    assert_eq!(
+        all,
+        "a/deep.txt:3: cat indented\n\
+         b.txt:1: cat here\n\
+         b.txt:4: cat and cat again\n\
+         b.txt:5: no newline at the end: cat"
+    );
+
+    let anchored = search.run(&ctx, &json!({"pattern": "^cat"})).unwrap();
+    assert_eq!(
+        anchored, "b.txt:1: cat here\nb.txt:4: cat and cat again",
+        "^ anchors at each line start"
+    );
+
+    let capped = search
+        .run(&ctx, &json!({"pattern": "cat", "max_results": 2}))
+        .unwrap();
+    assert_eq!(
+        capped,
+        "a/deep.txt:3: cat indented\nb.txt:1: cat here\n[showing the first 2 matches]"
+    );
+
+    let scoped = search
+        .run(&ctx, &json!({"pattern": "cat", "path": "a"}))
+        .unwrap();
+    assert_eq!(scoped, "a/deep.txt:3: cat indented");
+}
+
+#[test]
+fn edit_file_requires_exactly_one_match() {
+    let (_guard, ws) = workspace();
+    write(&ws, "f.txt", "one two one");
+    let ctx = ToolCtx::new(ws.clone());
+    let edit = Registry::builtin().get("edit_file").unwrap();
+    assert!(edit
+        .run(&ctx, &json!({"path": "f.txt", "old": "one", "new": "1"}))
+        .is_err());
+    assert!(edit
+        .run(&ctx, &json!({"path": "f.txt", "old": "zzz", "new": "1"}))
+        .is_err());
+    edit.run(&ctx, &json!({"path": "f.txt", "old": "two", "new": "2"}))
+        .unwrap();
+    assert_eq!(fs::read_to_string(ws.join("f.txt")).unwrap(), "one 2 one");
+}
+
+#[test]
+fn read_file_supports_offset_and_limit() {
+    let (_guard, ws) = workspace();
+    write(&ws, "f.txt", "l1\nl2\nl3\nl4\n");
+    let ctx = ToolCtx::new(ws.clone());
+    let read = Registry::builtin().get("read_file").unwrap();
+    let out = read
+        .run(&ctx, &json!({"path": "f.txt", "offset": 2, "limit": 2}))
+        .unwrap();
+    assert_eq!(out, "l2\nl3");
+}
+
+// ----------------------------------------------------------------- budget
+
+#[test]
+fn a_child_allowance_draws_from_its_parent() {
+    let parent = Budget::new(Some(100), Some(3));
+    let child = parent.child(None, None);
+    let other = parent.child(Some(10), None);
+
+    assert!(child.charge_tool_call().is_ok());
+    assert!(other.charge_tool_call().is_ok());
+    assert!(child.charge_tool_call().is_ok());
+    let refused = child.charge_tool_call().unwrap_err();
+    assert_eq!(refused.limit, 3, "parent limit of 3 is shared");
+    assert_eq!(
+        parent.tool_calls_used(),
+        3,
+        "a refused call is not recorded"
+    );
+    assert_eq!(
+        child.tool_calls_used(),
+        2,
+        "nor is it recorded on the child"
+    );
+
+    assert!(other.charge_tokens(10).is_ok());
+    let over = other.charge_tokens(1).unwrap_err();
+    assert_eq!(over.what, "token");
+    assert_eq!(over.limit, 10);
+    assert!(child.charge_tokens(80).is_ok());
+    assert!(
+        child.charge_tokens(20).is_err(),
+        "parent limit of 100 is shared"
+    );
+}
+
+// -------------------------------------------------------------- event log
+
+#[test]
+fn the_event_log_round_trips_and_continues_numbering_after_reopen() {
+    let (_guard, ws) = workspace();
+    let path = ws.join("log/events.jsonl");
+    let first = Event::SessionStart {
+        task: "do it".into(),
+        snapshot: Some("abc".into()),
+    };
+    let second = Event::GateDecision {
+        call_id: "c1".into(),
+        tool: "shell".into(),
+        effect: Effect::Irreversible,
+        decision: Decision::Denied,
+    };
+    {
+        let log = EventLog::open(&path).unwrap();
+        assert_eq!(log.append(first.clone()).unwrap(), 0);
+        assert_eq!(log.append(second.clone()).unwrap(), 1);
+    }
+    let log = EventLog::open(&path).unwrap();
+    assert_eq!(
+        log.append(Event::SessionEnd {
+            reason: "done".into()
+        })
+        .unwrap(),
+        2
+    );
+
+    let records = EventLog::read(&path).unwrap();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0].event, first);
+    assert_eq!(records[1].event, second);
+    assert_eq!(
+        records.iter().map(|r| r.seq).collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+
+    let raw = fs::read_to_string(&path).unwrap();
+    let line: Value = serde_json::from_str(raw.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(line["type"], "gate_decision");
+    assert_eq!(line["effect"], "irreversible");
+    assert_eq!(line["decision"], "denied");
+}
+
+// ------------------------------------------------------------- agent loop
+
+struct SlowRead {
+    running: AtomicUsize,
+    peak: AtomicUsize,
+}
+
+impl Tool for SlowRead {
+    fn name(&self) -> &str {
+        "slow_read"
+    }
+    fn description(&self) -> &str {
+        "A read that takes a while."
+    }
+    fn schema(&self) -> Value {
+        json!({"type": "object", "properties": {"tag": {"type": "string"}}})
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Read
+    }
+    fn run(&self, _ctx: &ToolCtx, args: &Value) -> anyhow::Result<String> {
+        let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(now, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(300));
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        Ok(format!("read {}", args["tag"].as_str().unwrap_or("?")))
+    }
+}
+
+#[test]
+fn consecutive_reads_run_in_parallel_and_keep_their_order() {
+    let (_guard, ws) = workspace();
+    let slow = Arc::new(SlowRead {
+        running: AtomicUsize::new(0),
+        peak: AtomicUsize::new(0),
+    });
+    let mut tools = Registry::builtin();
+    tools.register(slow.clone());
+    let model = script(json!([
+        {"tool_calls": [
+            {"name": "slow_read", "args": {"tag": "a"}},
+            {"name": "slow_read", "args": {"tag": "b"}},
+            {"name": "slow_read", "args": {"tag": "c"}}
+        ]},
+        {"text": "all read"}
+    ]));
+    let rig = rig(&ws, model, Policy::read_only(), tools, Budget::unlimited());
+
+    let started = Instant::now();
+    let outcome = rig.agent.run("read three things").unwrap();
+    let elapsed = started.elapsed();
+
+    assert_eq!(outcome.stop, Stop::Done);
+    assert_eq!(outcome.text.as_deref(), Some("all read"));
+    assert_eq!(
+        slow.peak.load(Ordering::SeqCst),
+        3,
+        "all three should overlap"
+    );
+    assert!(
+        elapsed < Duration::from_millis(750),
+        "took {elapsed:?}; sequential would be 900 ms"
+    );
+    assert!(outcome.save_points.is_empty(), "reads need no save point");
+
+    let outputs: Vec<(String, String)> = events(&rig.log_path)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::ToolResult {
+                call_id, output, ..
+            } => Some((call_id, output)),
+            _ => None,
+        })
+        .collect();
+    let mut sorted = outputs.clone();
+    sorted.sort();
+    assert_eq!(
+        sorted,
+        vec![
+            ("call_1".to_string(), "read a".to_string()),
+            ("call_2".to_string(), "read b".to_string()),
+            ("call_3".to_string(), "read c".to_string()),
+        ]
+    );
+}
+
+/// Remembers every conversation it was shown, then answers from a script.
+struct Recording {
+    inner: ScriptedModel,
+    seen: std::sync::Mutex<Vec<Vec<Message>>>,
+}
+
+impl Model for Recording {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        self.seen.lock().unwrap().push(messages.to_vec());
+        self.inner.complete(messages, tools)
+    }
+}
+
+#[test]
+fn a_write_is_declined_under_a_read_only_policy_and_the_model_is_told() {
+    let (_guard, ws) = workspace();
+    let model = Arc::new(Recording {
+        inner: ScriptedModel::from_json(
+            &json!([
+                {"tool_calls": [{"name": "write_file", "args": {"path": "out.txt", "content": "x"}}]},
+                {"text": "I needed write access."}
+            ])
+            .to_string(),
+        )
+        .unwrap(),
+        seen: Default::default(),
+    });
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let outcome = rig.agent.run("write a file").unwrap();
+
+    assert_eq!(outcome.stop, Stop::Done);
+    assert!(!ws.join("out.txt").exists());
+    assert!(
+        outcome.save_points.is_empty(),
+        "nothing changed, so nothing to save"
+    );
+
+    let log = events(&rig.log_path);
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::GateDecision { tool, effect: Effect::Write, decision: Decision::Denied, .. } if tool == "write_file"
+    )));
+
+    let seen = model.seen.lock().unwrap();
+    let last_turn = seen.last().unwrap();
+    let tool_message = last_turn.last().unwrap();
+    assert_eq!(tool_message.tool_call_id.as_deref(), Some("call_1"));
+    assert!(
+        tool_message.content.starts_with("Declined:"),
+        "{}",
+        tool_message.content
+    );
+}
+
+#[test]
+fn an_allowed_write_takes_a_save_point_first_so_it_can_be_undone() {
+    let (_guard, ws) = workspace();
+    write(&ws, "notes.txt", "original");
+    let model = script(json!([
+        {"tool_calls": [{"name": "read_file", "args": {"path": "notes.txt"}}]},
+        {"tool_calls": [
+            {"name": "edit_file", "args": {"path": "notes.txt", "old": "original", "new": "rewritten"}},
+            {"name": "write_file", "args": {"path": "extra/new.txt", "content": "added"}}
+        ]},
+        {"text": "Updated the notes."}
+    ]));
+    let policy = Policy::allowing([Effect::Read, Effect::Write]);
+    let rig = rig(&ws, model, policy, Registry::builtin(), Budget::unlimited());
+    let outcome = rig.agent.run("rewrite the notes").unwrap();
+
+    assert_eq!(outcome.stop, Stop::Done);
+    assert_eq!(
+        fs::read_to_string(ws.join("notes.txt")).unwrap(),
+        "rewritten"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("extra/new.txt")).unwrap(),
+        "added"
+    );
+    assert_eq!(
+        outcome.save_points.len(),
+        1,
+        "one save point per changing turn"
+    );
+    assert_eq!(outcome.start_point.as_ref(), Some(&outcome.save_points[0]));
+
+    let diff = rig.store.restore(&outcome.save_points[0], &ws).unwrap();
+    assert_eq!(diff.len(), 2);
+    assert_eq!(
+        fs::read_to_string(ws.join("notes.txt")).unwrap(),
+        "original"
+    );
+    assert!(!ws.join("extra").exists());
+}
+
+#[test]
+fn shell_needs_approval_even_when_writes_are_allowed() {
+    let (_guard, ws) = workspace();
+    let steps = json!([
+        {"tool_calls": [{"name": "shell", "args": {"command": "echo hi > made.txt && cat made.txt"}}]},
+        {"text": "ran it"}
+    ]);
+    let allow_writes = Policy::allowing([Effect::Read, Effect::Write]);
+
+    let denied = rig(
+        &ws,
+        script(steps.clone()),
+        allow_writes.clone(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    denied.agent.run("run a command").unwrap();
+    assert!(!ws.join("made.txt").exists());
+
+    let (_g2, ws2) = workspace();
+    let approved = rig(
+        &ws2,
+        script(steps),
+        allow_writes.with_approver(Arc::new(|_, _, effect| effect == Effect::Irreversible)),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    approved.agent.run("run a command").unwrap();
+    assert_eq!(fs::read_to_string(ws2.join("made.txt")).unwrap(), "hi\n");
+    let log = events(&approved.log_path);
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::GateDecision {
+            decision: Decision::Approved,
+            effect: Effect::Irreversible,
+            ..
+        }
+    )));
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::ToolResult { ok: true, output, .. } if output == "hi\n"
+    )));
+}
+
+#[test]
+fn the_tool_call_allowance_stops_a_runaway_turn() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "a");
+    let model = script(json!([
+        {"tool_calls": [
+            {"name": "read_file", "args": {"path": "a.txt"}},
+            {"name": "read_file", "args": {"path": "a.txt"}},
+            {"name": "read_file", "args": {"path": "a.txt"}},
+            {"name": "read_file", "args": {"path": "a.txt"}}
+        ]},
+        {"text": "should not get here"}
+    ]));
+    let budget = Budget::new(None, Some(2));
+    let rig = rig(&ws, model, Policy::read_only(), Registry::builtin(), budget);
+    let outcome = rig.agent.run("read a lot").unwrap();
+
+    assert!(
+        matches!(outcome.stop, Stop::Budget(_)),
+        "{:?}",
+        outcome.stop
+    );
+    assert_eq!(outcome.turns, 1);
+    let log = events(&rig.log_path);
+    let ran = log
+        .iter()
+        .filter(|e| matches!(e, Event::ToolResult { ok: true, .. }))
+        .count();
+    assert_eq!(ran, 2, "only the calls inside the allowance run");
+    assert!(log
+        .iter()
+        .any(|e| matches!(e, Event::BudgetExceeded { .. })));
+    assert!(
+        matches!(log.last(), Some(Event::SessionEnd { reason }) if reason.starts_with("budget"))
+    );
+}
+
+#[test]
+fn the_token_allowance_stops_the_session() {
+    let (_guard, ws) = workspace();
+    let model = script(json!([
+        {"tool_calls": [{"name": "list_dir", "args": {}}], "usage": {"input_tokens": 600, "output_tokens": 50}},
+        {"tool_calls": [{"name": "list_dir", "args": {}}], "usage": {"input_tokens": 700, "output_tokens": 50}},
+        {"text": "should not get here"}
+    ]));
+    let budget = Budget::new(Some(1000), None);
+    let rig = rig(
+        &ws,
+        model,
+        Policy::read_only(),
+        Registry::builtin(),
+        budget.clone(),
+    );
+    let outcome = rig.agent.run("look around").unwrap();
+    assert!(matches!(outcome.stop, Stop::Budget(_)));
+    assert_eq!(outcome.turns, 2);
+    assert_eq!(budget.tokens_used(), 1400);
+    assert_eq!(
+        budget.tool_calls_used(),
+        1,
+        "the second turn's call never ran"
+    );
+}
+
+#[test]
+fn an_unknown_tool_is_reported_to_the_model_instead_of_crashing() {
+    let (_guard, ws) = workspace();
+    let model = script(json!([
+        {"tool_calls": [{"name": "teleport", "args": {}}]},
+        {"text": "ok"}
+    ]));
+    let rig = rig(
+        &ws,
+        model,
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let outcome = rig.agent.run("try something odd").unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    assert!(events(&rig.log_path).iter().any(|e| matches!(
+        e,
+        Event::ToolResult { ok: false, output, .. } if output == "Unknown tool `teleport`."
+    )));
+}
+
+#[test]
+fn a_note_in_the_inbox_reaches_the_model_and_the_inbox_is_cleared() {
+    let (_guard, ws) = workspace();
+    let model = Arc::new(Recording {
+        inner: ScriptedModel::from_json(&json!([{"text": "noted"}]).to_string()).unwrap(),
+        seen: Default::default(),
+    });
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let inbox = ws.join(".ibexx/sessions/test/inbox");
+    fs::write(&inbox, "Only touch the docs folder.\n").unwrap();
+
+    rig.agent.run("tidy up").unwrap();
+
+    assert_eq!(fs::read_to_string(&inbox).unwrap(), "");
+    let seen = model.seen.lock().unwrap();
+    assert_eq!(
+        seen[0].last().unwrap().content,
+        "Only touch the docs folder."
+    );
+    assert!(events(&rig.log_path).iter().any(|e| matches!(
+        e,
+        Event::UserMessage { text } if text == "Only touch the docs folder."
+    )));
+}
+
+#[test]
+fn the_turn_limit_stops_a_model_that_never_finishes() {
+    let (_guard, ws) = workspace();
+    let steps: Vec<Value> = (0..10)
+        .map(|_| json!({"tool_calls": [{"name": "list_dir", "args": {}}]}))
+        .collect();
+    let mut rig = rig(
+        &ws,
+        script(Value::Array(steps)),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.max_turns = 3;
+    let outcome = rig.agent.run("loop forever").unwrap();
+    assert_eq!(outcome.stop, Stop::MaxTurns);
+    assert_eq!(outcome.turns, 3);
+}
+
+// ---------------------------------------------------------- model adapter
+
+fn stub_server(response_body: String) -> (String, mpsc::Receiver<(String, String)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut headers = String::new();
+        let mut content_length = 0usize;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" || line.is_empty() {
+                break;
+            }
+            let lower = line.to_ascii_lowercase();
+            if let Some(value) = lower.strip_prefix("content-length:") {
+                content_length = value.trim().parse().unwrap();
+            }
+            headers.push_str(&lower);
+        }
+        let mut body = vec![0u8; content_length];
+        reader.read_exact(&mut body).unwrap();
+        tx.send((headers, String::from_utf8(body).unwrap()))
+            .unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+            response_body.len(),
+            response_body
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+        stream.flush().unwrap();
+    });
+    (format!("http://{addr}/v1"), rx)
+}
+
+#[test]
+fn the_chat_completions_adapter_sends_and_parses_the_expected_shapes() {
+    let reply = json!({
+        "choices": [{"message": {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{
+                "id": "call_abc",
+                "type": "function",
+                "function": {"name": "read_file", "arguments": "{\"path\":\"src/lib.rs\"}"}
+            }]
+        }}],
+        "usage": {"prompt_tokens": 321, "completion_tokens": 12}
+    });
+    let (base_url, received) = stub_server(reply.to_string());
+    let model = OpenAiCompat::new(
+        format!("{base_url}/"),
+        "test-model",
+        Some("secret-key".into()),
+    );
+
+    let earlier_call = ToolCall {
+        id: "call_0".into(),
+        name: "list_dir".into(),
+        args: json!({"path": "."}),
+    };
+    let messages = vec![
+        Message::system("be brief"),
+        Message::user("look around"),
+        Message::assistant(None, vec![earlier_call]),
+        Message::tool("call_0", "src/"),
+    ];
+    let tools = vec![ToolSpec {
+        name: "read_file".into(),
+        description: "Read a file.".into(),
+        schema: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+    }];
+
+    let completion = model.complete(&messages, &tools).unwrap();
+    assert_eq!(completion.text, None);
+    assert_eq!(completion.tool_calls.len(), 1);
+    assert_eq!(completion.tool_calls[0].id, "call_abc");
+    assert_eq!(completion.tool_calls[0].name, "read_file");
+    assert_eq!(completion.tool_calls[0].args, json!({"path": "src/lib.rs"}));
+    assert_eq!(completion.usage.input_tokens, 321);
+    assert_eq!(completion.usage.output_tokens, 12);
+
+    let (headers, body) = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        headers.contains("authorization: bearer secret-key"),
+        "{headers}"
+    );
+    let sent: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(sent["model"], "test-model");
+    assert_eq!(
+        sent["messages"][0],
+        json!({"role": "system", "content": "be brief"})
+    );
+    assert_eq!(sent["messages"][2]["role"], "assistant");
+    assert_eq!(sent["messages"][2]["content"], Value::Null);
+    assert_eq!(sent["messages"][2]["tool_calls"][0]["type"], "function");
+    assert_eq!(
+        sent["messages"][2]["tool_calls"][0]["function"]["name"],
+        "list_dir"
+    );
+    assert_eq!(
+        sent["messages"][2]["tool_calls"][0]["function"]["arguments"], "{\"path\":\".\"}",
+        "arguments travel as a JSON string"
+    );
+    assert_eq!(
+        sent["messages"][3],
+        json!({"role": "tool", "tool_call_id": "call_0", "content": "src/"})
+    );
+    assert_eq!(sent["tools"][0]["type"], "function");
+    assert_eq!(sent["tools"][0]["function"]["name"], "read_file");
+    assert_eq!(sent["tools"][0]["function"]["parameters"]["type"], "object");
+}
+
+#[test]
+fn a_plain_text_reply_parses_without_tool_calls() {
+    let body = json!({"choices": [{"message": {"role": "assistant", "content": "All done."}}]});
+    let completion = OpenAiCompat::parse_response(&body).unwrap();
+    assert_eq!(completion.text.as_deref(), Some("All done."));
+    assert!(completion.tool_calls.is_empty());
+    assert_eq!(completion.usage.total(), 0);
+    assert!(OpenAiCompat::parse_response(&json!({"error": "nope"})).is_err());
+}

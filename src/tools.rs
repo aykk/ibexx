@@ -1,0 +1,715 @@
+//! Tools: the things an agent can do, each declaring its effect.
+
+use crate::effects::Effect;
+use crate::snapshot::STORE_DIR;
+use anyhow::{anyhow, bail, Context, Result};
+use ignore::{WalkBuilder, WalkState};
+use regex::bytes::RegexBuilder;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Tool output longer than this is cut, with a note saying how much was dropped.
+pub const MAX_OUTPUT_CHARS: usize = 16_000;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolOutput {
+    pub ok: bool,
+    pub content: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolCtx {
+    /// Absolute, normalised path of the workspace root.
+    pub workspace: PathBuf,
+    /// Paths the agent is kept away from during this run.
+    pub rules: PathRules,
+}
+
+impl ToolCtx {
+    pub fn new(workspace: impl Into<PathBuf>) -> Self {
+        ToolCtx {
+            workspace: workspace.into(),
+            rules: PathRules::default(),
+        }
+    }
+
+    pub fn with_rules(mut self, rules: PathRules) -> Self {
+        self.rules = rules;
+        self
+    }
+}
+
+/// Paths the agent is kept away from during a run.
+///
+/// A hidden path cannot be read, listed, searched or written by the file
+/// tools. A protected path can be read but not written. Both cover everything
+/// beneath a directory. The rules bind the file tools only: a shell command
+/// can read anything, so callers switch the shell off when something is
+/// hidden, and check afterwards that nothing guarded was changed.
+#[derive(Debug, Clone, Default)]
+pub struct PathRules {
+    hidden: Vec<PathBuf>,
+    protected: Vec<PathBuf>,
+    hidden_labels: Vec<String>,
+    protected_labels: Vec<String>,
+}
+
+impl PathRules {
+    /// Paths are relative to the workspace root and must exist, so that a
+    /// misspelt path fails loudly instead of guarding nothing.
+    pub fn new(workspace: &Path, hidden: &[String], protected: &[String]) -> Result<Self> {
+        let resolve = |list: &[String], kind: &str| -> Result<Vec<PathBuf>> {
+            let mut out = Vec::new();
+            for rel in list {
+                let path = lexical(workspace, rel)?;
+                if path == workspace {
+                    bail!("{kind} path `{rel}` is the whole workspace");
+                }
+                let real = fs::canonicalize(&path)
+                    .with_context(|| format!("{kind} path `{rel}` does not exist"))?;
+                if real != path {
+                    out.push(real);
+                }
+                out.push(path);
+            }
+            Ok(out)
+        };
+        Ok(PathRules {
+            hidden: resolve(hidden, "hidden")?,
+            protected: resolve(protected, "protected")?,
+            hidden_labels: hidden.to_vec(),
+            protected_labels: protected.to_vec(),
+        })
+    }
+
+    /// The hidden and protected paths as they were given.
+    pub fn labels(&self) -> (Vec<String>, Vec<String>) {
+        (self.hidden_labels.clone(), self.protected_labels.clone())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hidden.is_empty() && self.protected.is_empty()
+    }
+
+    pub fn has_hidden(&self) -> bool {
+        !self.hidden.is_empty()
+    }
+
+    pub fn is_hidden(&self, path: &Path) -> bool {
+        self.hidden.iter().any(|h| path.starts_with(h))
+    }
+
+    pub fn is_protected(&self, path: &Path) -> bool {
+        self.protected.iter().any(|p| path.starts_with(p))
+    }
+
+    /// Of some workspace-relative paths, the ones a rule covers.
+    pub fn guarded<'a>(
+        &self,
+        workspace: &Path,
+        paths: impl IntoIterator<Item = &'a String>,
+    ) -> Vec<String> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        paths
+            .into_iter()
+            .filter(|rel| {
+                let path = workspace.join(rel);
+                self.is_hidden(&path) || self.is_protected(&path)
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+pub trait Tool: Send + Sync {
+    fn name(&self) -> &str;
+    fn description(&self) -> &str;
+    /// JSON Schema for the arguments.
+    fn schema(&self) -> Value;
+    /// What this call can do. May depend on the arguments.
+    fn effect(&self, args: &Value) -> Effect;
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String>;
+}
+
+#[derive(Clone, Default)]
+pub struct Registry {
+    tools: BTreeMap<String, Arc<dyn Tool>>,
+}
+
+impl Registry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The built-in tools: read, list, search, write, edit and shell.
+    pub fn builtin() -> Self {
+        let mut registry = Self::new();
+        registry.register(Arc::new(ReadFile));
+        registry.register(Arc::new(ListDir));
+        registry.register(Arc::new(Search));
+        registry.register(Arc::new(WriteFile));
+        registry.register(Arc::new(EditFile));
+        registry.register(Arc::new(Shell));
+        registry
+    }
+
+    pub fn register(&mut self, tool: Arc<dyn Tool>) {
+        self.tools.insert(tool.name().to_string(), tool);
+    }
+
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.tools.remove(name).is_some()
+    }
+
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.tools.get(name).cloned()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
+        self.tools.values()
+    }
+}
+
+/// Turn a path into an absolute path inside the workspace. Purely lexical:
+/// `..` is collapsed and anything that lands outside is refused.
+fn lexical(workspace: &Path, rel: &str) -> Result<PathBuf> {
+    let candidate = Path::new(rel);
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        workspace.join(candidate)
+    };
+    let mut out = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::ParentDir => {
+                if !out.pop() {
+                    bail!("path `{rel}` is outside the workspace");
+                }
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if !out.starts_with(workspace) {
+        bail!("path `{rel}` is outside the workspace");
+    }
+    Ok(out)
+}
+
+/// Resolve a path the model gave us to an absolute path inside the workspace.
+/// Symlinks that point outside are not detected in this version. The
+/// harness's own store is refused: it holds logs the agent must not see or
+/// rewrite.
+pub fn resolve_path(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
+    let path = lexical(&ctx.workspace, rel)?;
+    if path.starts_with(ctx.workspace.join(STORE_DIR)) {
+        bail!("path `{rel}` is inside the harness's own store, which tools cannot touch");
+    }
+    Ok(path)
+}
+
+/// Resolve a path the agent wants to read. Refuses hidden paths, including
+/// ones reached through a symlink.
+pub fn resolve_read(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
+    let path = resolve_path(ctx, rel)?;
+    if ctx.rules.has_hidden() {
+        let real = fs::canonicalize(&path).ok();
+        if ctx.rules.is_hidden(&path) || real.as_deref().is_some_and(|r| ctx.rules.is_hidden(r)) {
+            bail!("path `{rel}` is hidden from the agent for this run");
+        }
+    }
+    Ok(path)
+}
+
+/// Resolve a path the agent wants to create or change. Refuses hidden and
+/// protected paths.
+pub fn resolve_write(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
+    let path = resolve_read(ctx, rel)?;
+    if !ctx.rules.protected.is_empty() {
+        let real = fs::canonicalize(&path).ok();
+        if ctx.rules.is_protected(&path)
+            || real.as_deref().is_some_and(|r| ctx.rules.is_protected(r))
+        {
+            bail!("path `{rel}` is read-only for this run");
+        }
+    }
+    Ok(path)
+}
+
+/// What a shell command did.
+#[derive(Debug, Clone, Default)]
+pub struct ShOutput {
+    /// Exit code. `None` if a signal ended the command or it timed out.
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub timed_out: bool,
+}
+
+impl ShOutput {
+    /// Standard output, then standard error under a `[stderr]` heading.
+    pub fn combined(&self) -> String {
+        let mut text = String::from_utf8_lossy(&self.stdout).into_owned();
+        if !self.stderr.is_empty() {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str("[stderr]\n");
+            text.push_str(&String::from_utf8_lossy(&self.stderr));
+        }
+        text
+    }
+}
+
+/// Run `sh -c <command>` in `dir`, killing it if it runs longer than `timeout`.
+pub fn run_sh(dir: &Path, command: &str, timeout: Duration) -> Result<ShOutput> {
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("starting shell")?;
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    let out_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let err_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            // The readers are left to finish on their own: a process the
+            // command started may still hold the pipes open.
+            return Ok(ShOutput {
+                timed_out: true,
+                ..ShOutput::default()
+            });
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    Ok(ShOutput {
+        code: status.code(),
+        stdout: out_reader.join().unwrap_or_default(),
+        stderr: err_reader.join().unwrap_or_default(),
+        timed_out: false,
+    })
+}
+
+/// Cut long output at a character boundary and say how much was dropped.
+pub fn truncate(text: String) -> String {
+    let total = text.chars().count();
+    if total <= MAX_OUTPUT_CHARS {
+        return text;
+    }
+    let cut = text
+        .char_indices()
+        .nth(MAX_OUTPUT_CHARS)
+        .map(|(i, _)| i)
+        .unwrap_or(text.len());
+    format!(
+        "{}\n[output truncated: {} more characters]",
+        &text[..cut],
+        total - MAX_OUTPUT_CHARS
+    )
+}
+
+fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("missing string argument `{key}`"))
+}
+
+fn u64_arg(args: &Value, key: &str) -> Option<u64> {
+    args.get(key).and_then(Value::as_u64)
+}
+
+fn rel_display(ctx: &ToolCtx, path: &Path) -> String {
+    path.strip_prefix(&ctx.workspace)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn walker(root: &Path, rules: &PathRules) -> WalkBuilder {
+    let hidden = rules.hidden.clone();
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .require_git(false)
+        .git_global(false)
+        .git_exclude(false)
+        .parents(false)
+        .filter_entry(move |entry| {
+            let name = entry.file_name();
+            name != ".git"
+                && name != STORE_DIR
+                && !hidden.iter().any(|h| entry.path().starts_with(h))
+        });
+    builder
+}
+
+/// Matches in one file as (line number, line text). Works on raw bytes and
+/// only computes line numbers for lines that match.
+fn search_bytes(re: &regex::bytes::Regex, bytes: &[u8], max: usize) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut line_no = 1usize;
+    let mut counted_to = 0usize;
+    let mut last_line_start = usize::MAX;
+    for found in re.find_iter(bytes) {
+        let start = found.start();
+        let line_start = bytes[..start]
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map(|p| p + 1)
+            .unwrap_or(0);
+        if line_start == last_line_start {
+            continue;
+        }
+        last_line_start = line_start;
+        line_no += bytes[counted_to..line_start]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count();
+        counted_to = line_start;
+        let line_end = bytes[start..]
+            .iter()
+            .position(|b| *b == b'\n')
+            .map(|p| start + p)
+            .unwrap_or(bytes.len());
+        let line = String::from_utf8_lossy(&bytes[line_start..line_end]);
+        out.push((line_no, line.trim().chars().take(200).collect()));
+        if out.len() >= max {
+            break;
+        }
+    }
+    out
+}
+
+pub struct ReadFile;
+
+impl Tool for ReadFile {
+    fn name(&self) -> &str {
+        "read_file"
+    }
+    fn description(&self) -> &str {
+        "Read a text file from the workspace. Optionally start at a 1-based line `offset` and return at most `limit` lines."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path relative to the workspace root."},
+                "offset": {"type": "integer", "minimum": 1},
+                "limit": {"type": "integer", "minimum": 1}
+            },
+            "required": ["path"]
+        })
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Read
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let rel = str_arg(args, "path")?;
+        let path = resolve_read(ctx, rel)?;
+        let bytes = fs::read(&path).with_context(|| format!("reading {rel}"))?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let offset = u64_arg(args, "offset").unwrap_or(1).max(1) as usize;
+        let limit = u64_arg(args, "limit").map(|n| n as usize);
+        if offset == 1 && limit.is_none() {
+            return Ok(text);
+        }
+        let lines = text.lines().skip(offset - 1);
+        let selected: Vec<&str> = match limit {
+            Some(n) => lines.take(n).collect(),
+            None => lines.collect(),
+        };
+        Ok(selected.join("\n"))
+    }
+}
+
+pub struct ListDir;
+
+impl Tool for ListDir {
+    fn name(&self) -> &str {
+        "list_dir"
+    }
+    fn description(&self) -> &str {
+        "List the entries of a directory in the workspace. Directories end with `/`."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Directory relative to the workspace root. Defaults to the root."}
+            }
+        })
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Read
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let rel = args.get("path").and_then(Value::as_str).unwrap_or(".");
+        let path = resolve_read(ctx, rel)?;
+        let mut names = Vec::new();
+        for dent in fs::read_dir(&path).with_context(|| format!("listing {rel}"))? {
+            let dent = dent?;
+            let name = dent.file_name().to_string_lossy().into_owned();
+            if name == ".git" || name == STORE_DIR || ctx.rules.is_hidden(&dent.path()) {
+                continue;
+            }
+            if dent.file_type()?.is_dir() {
+                names.push(format!("{name}/"));
+            } else {
+                names.push(name);
+            }
+        }
+        names.sort();
+        if names.is_empty() {
+            return Ok("(empty)".to_string());
+        }
+        Ok(names.join("\n"))
+    }
+}
+
+pub struct Search;
+
+impl Tool for Search {
+    fn name(&self) -> &str {
+        "search"
+    }
+    fn description(&self) -> &str {
+        "Search file contents with a regular expression. Honours .gitignore. Returns `path:line: text` matches."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "pattern": {"type": "string", "description": "Regular expression."},
+                "path": {"type": "string", "description": "File or directory to search. Defaults to the workspace root."},
+                "max_results": {"type": "integer", "minimum": 1}
+            },
+            "required": ["pattern"]
+        })
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Read
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let pattern = str_arg(args, "pattern")?;
+        let re = RegexBuilder::new(pattern)
+            .multi_line(true)
+            .build()
+            .with_context(|| format!("invalid pattern `{pattern}`"))?;
+        let rel = args.get("path").and_then(Value::as_str).unwrap_or(".");
+        let root = resolve_read(ctx, rel)?;
+        let max = (u64_arg(args, "max_results").unwrap_or(50) as usize).max(1);
+
+        // Files are searched on several threads, then the hits are sorted so
+        // the result does not depend on which thread finished first.
+        let found: Mutex<Vec<(String, usize, String)>> = Mutex::new(Vec::new());
+        let threads = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .min(8);
+        walker(&root, &ctx.rules)
+            .threads(threads)
+            .build_parallel()
+            .run(|| {
+                let re = re.clone();
+                let found = &found;
+                Box::new(move |dent| {
+                    let Ok(dent) = dent else {
+                        return WalkState::Continue;
+                    };
+                    if !dent.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                        return WalkState::Continue;
+                    }
+                    let Ok(bytes) = fs::read(dent.path()) else {
+                        return WalkState::Continue;
+                    };
+                    if bytes.len() > 2 * 1024 * 1024 || bytes.iter().take(8000).any(|b| *b == 0) {
+                        return WalkState::Continue;
+                    }
+                    let hits = search_bytes(&re, &bytes, max);
+                    if !hits.is_empty() {
+                        let path = rel_display(ctx, dent.path());
+                        let mut all = found.lock().expect("search lock poisoned");
+                        all.extend(hits.into_iter().map(|(n, line)| (path.clone(), n, line)));
+                    }
+                    WalkState::Continue
+                })
+            });
+
+        let mut hits = found.into_inner().expect("search lock poisoned");
+        if hits.is_empty() {
+            return Ok("No matches.".to_string());
+        }
+        hits.sort();
+        let total = hits.len();
+        let mut lines: Vec<String> = hits
+            .into_iter()
+            .take(max)
+            .map(|(path, n, line)| format!("{path}:{n}: {line}"))
+            .collect();
+        if total > max {
+            lines.push(format!("[showing the first {max} matches]"));
+        }
+        Ok(lines.join("\n"))
+    }
+}
+
+pub struct WriteFile;
+
+impl Tool for WriteFile {
+    fn name(&self) -> &str {
+        "write_file"
+    }
+    fn description(&self) -> &str {
+        "Create or overwrite a file in the workspace with the given content."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "content": {"type": "string"}
+            },
+            "required": ["path", "content"]
+        })
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Write
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let rel = str_arg(args, "path")?;
+        let content = str_arg(args, "content")?;
+        let path = resolve_write(ctx, rel)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, content).with_context(|| format!("writing {rel}"))?;
+        Ok(format!("Wrote {} bytes to {rel}.", content.len()))
+    }
+}
+
+pub struct EditFile;
+
+impl Tool for EditFile {
+    fn name(&self) -> &str {
+        "edit_file"
+    }
+    fn description(&self) -> &str {
+        "Replace one exact occurrence of `old` with `new` in a file. Fails if `old` is missing or appears more than once."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "old": {"type": "string", "description": "Exact text to replace. Must occur exactly once."},
+                "new": {"type": "string"}
+            },
+            "required": ["path", "old", "new"]
+        })
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Write
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let rel = str_arg(args, "path")?;
+        let old = str_arg(args, "old")?;
+        let new = str_arg(args, "new")?;
+        if old.is_empty() {
+            bail!("`old` must not be empty");
+        }
+        let path = resolve_write(ctx, rel)?;
+        let text = fs::read_to_string(&path).with_context(|| format!("reading {rel}"))?;
+        match text.matches(old).count() {
+            0 => bail!("`old` text not found in {rel}"),
+            1 => {}
+            n => {
+                bail!("`old` text appears {n} times in {rel}; include more context so it is unique")
+            }
+        }
+        fs::write(&path, text.replacen(old, new, 1)).with_context(|| format!("writing {rel}"))?;
+        Ok(format!("Edited {rel}."))
+    }
+}
+
+pub struct Shell;
+
+impl Tool for Shell {
+    fn name(&self) -> &str {
+        "shell"
+    }
+    fn description(&self) -> &str {
+        "Run a shell command in the workspace root and return its output. Needs approval: its effects cannot be predicted or undone."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "timeout_secs": {"type": "integer", "minimum": 1}
+            },
+            "required": ["command"]
+        })
+    }
+    /// A shell command can do anything, so until commands run inside an OS
+    /// sandbox that can prove otherwise, it is treated as irreversible.
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Irreversible
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let command = str_arg(args, "command")?;
+        let timeout = Duration::from_secs(u64_arg(args, "timeout_secs").unwrap_or(120));
+        let out = run_sh(&ctx.workspace, command, timeout)?;
+        if out.timed_out {
+            bail!("command timed out after {} seconds", timeout.as_secs());
+        }
+        let mut text = out.combined();
+        if out.code != Some(0) {
+            let code = out
+                .code
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "signal".to_string());
+            bail!("exit status {code}\n{text}");
+        }
+        if text.is_empty() {
+            text.push_str("(no output)");
+        }
+        Ok(text)
+    }
+}
