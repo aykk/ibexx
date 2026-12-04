@@ -1,0 +1,359 @@
+//! Conversations: follow-up messages, notes that arrive late, `run --continue`
+//! and `chat`. A scripted model stands in, so these tests need no network.
+
+use ibexx::agent::{take_note, Agent, Stop};
+use ibexx::budget::Budget;
+use ibexx::effects::Policy;
+use ibexx::eventlog::{Event, EventLog};
+use ibexx::model::{Completion, Message, Model, Role, ScriptedModel, ToolSpec};
+use ibexx::tools::{Registry, ToolCtx};
+use serde_json::json;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
+
+fn workspace() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().canonicalize().unwrap().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    (dir, ws)
+}
+
+/// A scripted model that keeps what it was sent each turn and can run a
+/// hook just before it answers, to stand in for the person typing meanwhile.
+struct Watched {
+    inner: ScriptedModel,
+    seen: Mutex<Vec<Vec<Message>>>,
+    before_answer: Box<dyn Fn(usize) + Send + Sync>,
+}
+
+impl Model for Watched {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        let turn = {
+            let mut seen = self.seen.lock().unwrap();
+            seen.push(messages.to_vec());
+            seen.len()
+        };
+        (self.before_answer)(turn);
+        self.inner.complete(messages, tools)
+    }
+}
+
+fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
+    let dir = ws.join(".ibexx/sessions/test");
+    let log_path = dir.join("events.jsonl");
+    let inbox = dir.join("inbox");
+    let agent = Agent {
+        model,
+        tools: Registry::builtin(),
+        policy: Policy::read_only(),
+        log: Arc::new(EventLog::open(&log_path).unwrap()),
+        budget: Budget::unlimited(),
+        ctx: ToolCtx::new(ws.to_path_buf()),
+        store: None,
+        inbox: Some(inbox.clone()),
+        max_turns: 20,
+    };
+    (agent, log_path, inbox)
+}
+
+fn watched(steps: serde_json::Value, hook: impl Fn(usize) + Send + Sync + 'static) -> Arc<Watched> {
+    Arc::new(Watched {
+        inner: ScriptedModel::from_json(&steps.to_string()).unwrap(),
+        seen: Mutex::default(),
+        before_answer: Box::new(hook),
+    })
+}
+
+fn user_texts(messages: &[Message]) -> Vec<&str> {
+    messages
+        .iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.content.as_str())
+        .collect()
+}
+
+#[test]
+fn a_follow_up_is_sent_with_everything_said_before_it() {
+    let (_guard, ws) = workspace();
+    let model = watched(
+        json!([{"text": "It is blue."}, {"text": "Now it is red."}]),
+        |_| {},
+    );
+    let (agent, _, _) = agent(&ws, model.clone());
+    let mut messages = Vec::new();
+
+    let first = agent.start(&mut messages, "What colour is it?").unwrap();
+    assert_eq!(first.text.as_deref(), Some("It is blue."));
+    let second = agent.follow_up(&mut messages, "Make it red.").unwrap();
+    assert_eq!(second.text.as_deref(), Some("Now it is red."));
+    assert_eq!(second.stop, Stop::Done);
+
+    let seen = model.seen.lock().unwrap();
+    let sent: Vec<(Role, &str)> = seen[1]
+        .iter()
+        .skip(1) // the system prompt
+        .map(|m| (m.role, m.content.as_str()))
+        .collect();
+    assert_eq!(
+        sent,
+        vec![
+            (Role::User, "What colour is it?"),
+            (Role::Assistant, "It is blue."),
+            (Role::User, "Make it red."),
+        ]
+    );
+    assert_eq!(messages.last().unwrap().content, "Now it is red.");
+}
+
+#[test]
+fn a_note_that_arrives_during_the_closing_reply_is_answered_not_lost() {
+    let (_guard, ws) = workspace();
+    let dir = ws.join(".ibexx/sessions/test");
+    fs::create_dir_all(&dir).unwrap();
+    let inbox = dir.join("inbox");
+    let late = inbox.clone();
+    // The note lands while the model is writing what would be its last reply.
+    let model = watched(
+        json!([{"text": "Done, in Python."}, {"text": "Redone in Rust."}]),
+        move |turn| {
+            if turn == 1 {
+                fs::write(&late, "Use Rust instead.\n").unwrap();
+            }
+        },
+    );
+    let (agent, log_path, _) = agent(&ws, model.clone());
+
+    let outcome = agent.run("Write the tool.").unwrap();
+
+    assert_eq!(outcome.text.as_deref(), Some("Redone in Rust."));
+    assert_eq!(outcome.turns, 2);
+    let seen = model.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "the model is asked again");
+    assert_eq!(
+        user_texts(&seen[1]),
+        vec!["Write the tool.", "Use Rust instead."]
+    );
+    assert_eq!(fs::read_to_string(&inbox).unwrap(), "");
+    let logged = EventLog::read(&log_path).unwrap();
+    assert!(logged
+        .iter()
+        .any(|r| matches!(&r.event, Event::UserMessage { text } if text == "Use Rust instead.")));
+}
+
+#[test]
+fn a_note_that_arrives_between_tool_steps_reaches_the_next_step() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("a.txt"), "alpha\n").unwrap();
+    let dir = ws.join(".ibexx/sessions/test");
+    fs::create_dir_all(&dir).unwrap();
+    let inbox = dir.join("inbox");
+    let late = inbox.clone();
+    let model = watched(
+        json!([
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]},
+            {"text": "Stopped as asked."}
+        ]),
+        move |turn| {
+            if turn == 1 {
+                fs::write(&late, "Stop after reading.\n").unwrap();
+            }
+        },
+    );
+    let (agent, _, _) = agent(&ws, model.clone());
+
+    agent.run("Read a.txt then rewrite it.").unwrap();
+
+    let seen = model.seen.lock().unwrap();
+    assert_eq!(seen[1].last().unwrap().content, "Stop after reading.");
+}
+
+#[test]
+fn taking_a_note_leaves_an_empty_file_and_keeps_a_note_written_right_after() {
+    let (_guard, ws) = workspace();
+    let note = ws.join("inbox");
+    assert_eq!(take_note(&note).unwrap(), None, "no file, no note");
+    fs::write(&note, "first\n").unwrap();
+    assert_eq!(take_note(&note).unwrap().as_deref(), Some("first"));
+    assert_eq!(fs::read_to_string(&note).unwrap(), "");
+    assert_eq!(take_note(&note).unwrap(), None);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&note)
+        .unwrap()
+        .write_all(b"second\n")
+        .unwrap();
+    assert_eq!(take_note(&note).unwrap().as_deref(), Some("second"));
+}
+
+// ------------------------------------------------------------ the binary
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn ibexx(ws: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(ws)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("ibexx should start")
+}
+
+fn script(ws: &Path, name: &str, steps: serde_json::Value) -> String {
+    let path = ws.parent().unwrap().join(name);
+    fs::write(&path, steps.to_string()).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// The messages saved by the only conversation in the workspace.
+fn saved(ws: &Path) -> Vec<Message> {
+    let sessions = ws.join(".ibexx/sessions");
+    let mut found: Vec<PathBuf> = fs::read_dir(sessions)
+        .unwrap()
+        .map(|d| d.unwrap().path().join("messages.json"))
+        .filter(|p| p.exists())
+        .collect();
+    assert_eq!(found.len(), 1, "one conversation, one session");
+    serde_json::from_slice(&fs::read(found.remove(0)).unwrap()).unwrap()
+}
+
+#[test]
+fn run_continue_carries_the_conversation_on_in_the_same_session() {
+    let (_guard, ws) = workspace();
+    let first = script(&ws, "one.json", json!([{"text": "It is blue."}]));
+    let second = script(&ws, "two.json", json!([{"text": "Now it is red."}]));
+
+    let out = ibexx(&ws, &["run", "What colour is it?", "--script", &first]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let out = ibexx(
+        &ws,
+        &["run", "Make it red.", "--continue", "--script", &second],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("Now it is red."));
+
+    let said: Vec<(Role, String)> = saved(&ws)
+        .into_iter()
+        .skip(1)
+        .map(|m| (m.role, m.content))
+        .collect();
+    assert_eq!(
+        said,
+        vec![
+            (Role::User, "What colour is it?".to_string()),
+            (Role::Assistant, "It is blue.".to_string()),
+            (Role::User, "Make it red.".to_string()),
+            (Role::Assistant, "Now it is red.".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn run_continue_without_a_conversation_says_so() {
+    let (_guard, ws) = workspace();
+    let only = script(&ws, "one.json", json!([{"text": "hello"}]));
+    let out = ibexx(&ws, &["run", "And then?", "--continue", "--script", &only]);
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("no conversation to continue"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn chat_answers_each_line_in_turn_and_keeps_the_conversation() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("a.txt"), "alpha\n").unwrap();
+    let steps = script(
+        &ws,
+        "chat.json",
+        json!([
+            {"text": "Reading it.", "tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]},
+            {"text": "It says alpha."},
+            {"text": "Glad to help."}
+        ]),
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["chat", "--script", &steps])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut until = |wanted: &str| -> Vec<String> {
+        let mut got = Vec::new();
+        for line in lines.by_ref() {
+            let line = line.unwrap();
+            let last = line.contains(wanted);
+            got.push(line);
+            if last {
+                return got;
+            }
+        }
+        panic!("the chat ended before printing `{wanted}`; it printed {got:?}");
+    };
+
+    // Each line is sent only after the answer to the one before it, so none
+    // of them is taken for a note to a turn still running.
+    writeln!(stdin, "What does a.txt say?").unwrap();
+    let first = until("It says alpha.");
+    assert!(
+        first.iter().any(|l| l.contains("read_file")),
+        "the screen shows the tool step: {first:?}"
+    );
+    writeln!(stdin, "Thanks.").unwrap();
+    until("Glad to help.");
+    writeln!(stdin, "/exit").unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+
+    let said: Vec<String> = saved(&ws)
+        .into_iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.content)
+        .collect();
+    assert_eq!(said, vec!["What does a.txt say?", "Thanks."]);
+}
+
+#[test]
+fn chat_continue_picks_the_conversation_up_again() {
+    let (_guard, ws) = workspace();
+    let first = script(&ws, "one.json", json!([{"text": "It is blue."}]));
+    let second = script(&ws, "two.json", json!([{"text": "Now it is red."}]));
+    let out = ibexx(&ws, &["run", "What colour is it?", "--script", &first]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["chat", "--continue", "--script", &second])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(stdin, "Make it red.").unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("Now it is red."));
+    let said: Vec<String> = saved(&ws)
+        .into_iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.content)
+        .collect();
+    assert_eq!(said, vec!["What colour is it?", "Make it red."]);
+}

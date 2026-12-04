@@ -16,6 +16,7 @@ pub mod budget;
 pub mod climb;
 pub mod effects;
 pub mod eventlog;
+pub mod mcp;
 pub mod model;
 pub mod sandbox;
 pub mod snapshot;

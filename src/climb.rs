@@ -405,6 +405,35 @@ pub fn read_log(path: &Path) -> Result<Vec<ClimbEvent>> {
         .collect()
 }
 
+/// Read the record of a climb that may have been cut off, to resume it.
+///
+/// A run killed while writing leaves a torn last line. That line stands for
+/// work that was never finished, so it is dropped, here and in the file, and
+/// the attempt it belonged to runs again. A missing file gives an empty record.
+pub fn read_unfinished(path: &Path) -> Result<Vec<ClimbEvent>> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let mut events = Vec::with_capacity(lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        match serde_json::from_str(line) {
+            Ok(event) => events.push(event),
+            Err(_) if i + 1 == lines.len() => {
+                let intact: String = lines[..i].iter().map(|l| format!("{l}\n")).collect();
+                fs::write(path, intact).with_context(|| format!("mending {}", path.display()))?;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("line {} of {} is not a climb record", i + 1, path.display())
+                })
+            }
+        }
+    }
+    Ok(events)
+}
+
 /// What running the agent for one attempt produced.
 #[derive(Debug, Clone)]
 pub struct AttemptRun {
@@ -466,6 +495,17 @@ pub struct Climb<'a> {
     pub deadline: Option<Instant>,
     /// Where to append the record, one JSON object per line.
     pub log: Option<PathBuf>,
+    /// The record of a climb that was cut off, to carry on from. Empty for a
+    /// new climb. See [`read_unfinished`].
+    pub resume: Vec<ClimbEvent>,
+}
+
+/// Where a cut-off climb stood, rebuilt from its record.
+struct Earlier {
+    start: String,
+    start_score: Measured,
+    start_holdout: Option<Measured>,
+    attempts: Vec<Attempt>,
 }
 
 impl Climb<'_> {
@@ -481,50 +521,43 @@ impl Climb<'_> {
             bail!("a climb needs at least one attempt");
         }
         let ws = self.workspace;
-        let start = self.store.snapshot(ws)?;
-        let start_score = self.score.measure(ws).map_err(|why| {
-            anyhow!("the scoring command gave no score for the starting version: {why}")
-        })?;
-        // Scoring may write files. Putting the save point back after every
-        // measurement keeps the workspace equal to a known version.
-        self.store.restore(&start, ws)?;
-        let start_holdout = match &self.holdout {
-            Some(holdout) => {
-                let mut measured = holdout.measure(ws).map_err(|why| {
-                    anyhow!("the held-out command gave no score for the starting version: {why}")
-                })?;
-                measured.tail.clear();
-                self.store.restore(&start, ws)?;
-                Some(measured)
+        let earlier = self.earlier()?;
+        let resumed = earlier.is_some();
+        let (start, start_score, start_holdout, mut history) = match earlier {
+            Some(e) => (e.start, e.start_score, e.start_holdout, e.attempts),
+            None => {
+                let (start, score, holdout) = self.measure_start(on_event)?;
+                (start, score, holdout, Vec::new())
             }
-            None => None,
         };
-        let (hidden, protected) = self.rules.labels();
-        self.emit(
-            ClimbEvent::Start {
-                task: self.task.clone(),
-                score_command: self.score.command.clone(),
-                holdout_command: self.holdout.as_ref().map(|h| h.command.clone()),
-                goal: self.goal,
-                attempts: self.attempts,
-                min_delta: self.min_delta,
-                hidden,
-                protected,
-                snapshot: start.clone(),
-                score: start_score.clone(),
-                holdout: start_holdout.clone(),
-            },
-            on_event,
-        )?;
 
+        // Replaying the record gives the same state the cut-off run had after
+        // its last recorded attempt. For a new climb there is nothing to replay.
         let mut best = start.clone();
-        let mut best_manifest = self.store.manifest(&start)?;
         let mut best_score = start_score.value;
         let mut best_tail = start_score.tail.clone();
         let mut best_attempt = None;
         let mut best_holdout = start_holdout.as_ref().map(|m| m.value);
-        let mut history: Vec<Attempt> = Vec::new();
         let mut misses = 0usize;
+        for a in &history {
+            match (a.verdict, &a.snapshot, &a.score) {
+                (Verdict::Kept, Some(snapshot), Some(score)) => {
+                    best = snapshot.clone();
+                    best_score = score.value;
+                    best_tail = score.tail.clone();
+                    best_attempt = Some(a.attempt);
+                    best_holdout = a.holdout.as_ref().map(|m| m.value);
+                    misses = 0;
+                }
+                _ => misses += 1,
+            }
+        }
+        if resumed {
+            // The attempt that was cut off may have left half a change behind.
+            self.store.restore(&best, ws)?;
+        }
+        let mut best_manifest = self.store.manifest(&best)?;
+        let first = history.last().map_or(1, |a| a.attempt + 1);
         let mut ended = Ended::AttemptsUsed;
 
         if self
@@ -532,8 +565,12 @@ impl Climb<'_> {
             .is_some_and(|t| self.goal.reached(best_score, t))
         {
             ended = Ended::TargetReached;
+        } else if self.patience.is_some_and(|p| misses >= p) {
+            // Only a resumed climb gets here: it was cut off between writing
+            // its last attempt and writing its end.
+            ended = Ended::OutOfPatience;
         } else {
-            for n in 1..=self.attempts {
+            for n in first..=self.attempts {
                 if self.deadline.is_some_and(|d| Instant::now() >= d) {
                     ended = Ended::OutOfTime;
                     break;
@@ -703,6 +740,106 @@ impl Climb<'_> {
             attempts: history,
             ended,
         })
+    }
+
+    /// Save and measure the starting version, and write the first record.
+    fn measure_start(
+        &self,
+        on_event: &mut dyn FnMut(&ClimbEvent),
+    ) -> Result<(String, Measured, Option<Measured>)> {
+        let ws = self.workspace;
+        let start = self.store.snapshot(ws)?;
+        let start_score = self.score.measure(ws).map_err(|why| {
+            anyhow!("the scoring command gave no score for the starting version: {why}")
+        })?;
+        // Scoring may write files. Putting the save point back after every
+        // measurement keeps the workspace equal to a known version.
+        self.store.restore(&start, ws)?;
+        let start_holdout = match &self.holdout {
+            Some(holdout) => {
+                let mut measured = holdout.measure(ws).map_err(|why| {
+                    anyhow!("the held-out command gave no score for the starting version: {why}")
+                })?;
+                measured.tail.clear();
+                self.store.restore(&start, ws)?;
+                Some(measured)
+            }
+            None => None,
+        };
+        let (hidden, protected) = self.rules.labels();
+        self.emit(
+            ClimbEvent::Start {
+                task: self.task.clone(),
+                score_command: self.score.command.clone(),
+                holdout_command: self.holdout.as_ref().map(|h| h.command.clone()),
+                goal: self.goal,
+                attempts: self.attempts,
+                min_delta: self.min_delta,
+                hidden,
+                protected,
+                snapshot: start.clone(),
+                score: start_score.clone(),
+                holdout: start_holdout.clone(),
+            },
+            on_event,
+        )?;
+        Ok((start, start_score, start_holdout))
+    }
+
+    /// Read `self.resume`. Refuses a record of a different climb: carrying on
+    /// with another task, score or set of guarded paths would mix two climbs
+    /// in one record.
+    fn earlier(&self) -> Result<Option<Earlier>> {
+        let mut events = self.resume.iter();
+        let Some(first) = events.next() else {
+            return Ok(None);
+        };
+        let ClimbEvent::Start {
+            task,
+            score_command,
+            holdout_command,
+            goal,
+            min_delta,
+            hidden,
+            protected,
+            snapshot,
+            score,
+            holdout,
+            ..
+        } = first
+        else {
+            bail!("the climb record does not begin with its start, so it cannot be resumed");
+        };
+        let (now_hidden, now_protected) = self.rules.labels();
+        let now_holdout = self.holdout.as_ref().map(|h| h.command.clone());
+        let differs = [
+            ("the task", task.trim() != self.task.trim()),
+            ("--score", *score_command != self.score.command),
+            ("--holdout", *holdout_command != now_holdout),
+            ("--goal", *goal != self.goal),
+            ("--min-delta", *min_delta != self.min_delta),
+            ("--hide", *hidden != now_hidden),
+            ("--protect", *protected != now_protected),
+        ];
+        if let Some((what, _)) = differs.iter().find(|(_, changed)| *changed) {
+            bail!("{what} is not what the cut-off climb was started with; give the same task and options, or start a new climb without --resume");
+        }
+        let mut attempts = Vec::new();
+        for event in events {
+            match event {
+                ClimbEvent::Attempt(a) => attempts.push(a.clone()),
+                ClimbEvent::End { .. } => {
+                    bail!("the latest climb already finished, so there is nothing to resume")
+                }
+                ClimbEvent::Start { .. } => bail!("the climb record holds two starts"),
+            }
+        }
+        Ok(Some(Earlier {
+            start: snapshot.clone(),
+            start_score: score.clone(),
+            start_holdout: holdout.clone(),
+            attempts,
+        }))
     }
 
     fn emit(&self, event: ClimbEvent, on_event: &mut dyn FnMut(&ClimbEvent)) -> Result<()> {
