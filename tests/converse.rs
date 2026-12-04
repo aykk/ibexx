@@ -357,3 +357,39 @@ fn chat_continue_picks_the_conversation_up_again() {
         .collect();
     assert_eq!(said, vec!["What colour is it?", "Make it red."]);
 }
+
+#[test]
+fn no_line_is_lost_when_lines_arrive_faster_than_the_agent_answers() {
+    let (_guard, ws) = workspace();
+    let steps = script(&ws, "many.json", json!([]));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["chat", "--script", &steps])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let sent: Vec<String> = (1..=40).map(|n| format!("line {n}")).collect();
+    {
+        // all at once: some arrive between turns and some during one, where
+        // they become notes. either way each must reach the model once.
+        let mut stdin = child.stdin.take().unwrap();
+        for line in &sent {
+            writeln!(stdin, "{line}").unwrap();
+        }
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let mut got: Vec<String> = saved(&ws)
+        .into_iter()
+        .filter(|m| m.role == Role::User)
+        .flat_map(|m| m.content.lines().map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    let mut want = sent.clone();
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+}
