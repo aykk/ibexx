@@ -141,6 +141,12 @@ enum Cmd {
         /// far is scored.
         #[arg(long)]
         climb_max_seconds: Option<u64>,
+        /// Carry on the latest climb in this workspace if it was cut off
+        /// before it finished. Give the same task and options again. It goes
+        /// on from the best version on record at the next attempt number; the
+        /// time and allowance limits count from now.
+        #[arg(long)]
+        resume: bool,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -330,6 +336,7 @@ fn real_main() -> Result<()> {
             climb_max_tokens,
             climb_max_tool_calls,
             climb_max_seconds,
+            resume,
             agent: args,
         } => {
             let deadline = climb_max_seconds.map(|s| Instant::now() + Duration::from_secs(s));
@@ -400,7 +407,24 @@ fn real_main() -> Result<()> {
             // A climb tracks ignored files too, so an attempt cannot leave a
             // poisoned grader or other state in a path a restore would skip.
             let store = Arc::new(Store::for_workspace(&workspace)?.tracking_ignored(true));
-            let climb_dir = stamped_dir(&climbs_dir(&workspace))?;
+            let (climb_dir, earlier) = if resume {
+                let dir = latest_dir(&climbs_dir(&workspace), "climbs")?;
+                let earlier = climb::read_unfinished(&dir.join("climb.jsonl"))?;
+                // Resuming puts the best version back. Whatever is in the
+                // workspace now is saved first, so nothing is lost by that.
+                let found = store.snapshot(&workspace)?;
+                let done = earlier
+                    .iter()
+                    .filter(|e| matches!(e, climb::ClimbEvent::Attempt(_)))
+                    .count();
+                println!(
+                    "Resuming the latest climb: {done} attempt(s) on record. The workspace as it was found is saved as {}.",
+                    &found[..12]
+                );
+                (dir, earlier)
+            } else {
+                (stamped_dir(&climbs_dir(&workspace))?, Vec::new())
+            };
             let record = climb_dir.join("climb.jsonl");
             let scorer = |command: String, sandbox: Option<Sandbox>| Scorer {
                 command,
@@ -422,6 +446,7 @@ fn real_main() -> Result<()> {
                 target,
                 deadline,
                 log: Some(record.clone()),
+                resume: earlier,
             };
 
             let total = Budget::new(climb_max_tokens, climb_max_tool_calls);
