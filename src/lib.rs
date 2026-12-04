@@ -1,0 +1,21 @@
+//! Ibexx: a transactional agent harness.
+//!
+//! The kernel is deliberately small. Everything an agent does is one of:
+//!
+//! * a tool call, labelled with an [`effects::Effect`] and passed through a gate;
+//! * a record appended to the [`eventlog::EventLog`];
+//! * a content-addressed snapshot of the workspace in the [`snapshot::Store`];
+//! * a charge against a [`budget::Budget`].
+//!
+//! The agent loop in [`agent`] is one policy built on those parts. It can be
+//! replaced without touching the kernel. [`climb`] is a second one: a
+//! hill-climbing loop that keeps an attempt only if a score improves.
+
+pub mod agent;
+pub mod budget;
+pub mod climb;
+pub mod effects;
+pub mod eventlog;
+pub mod model;
+pub mod snapshot;
+pub mod tools;

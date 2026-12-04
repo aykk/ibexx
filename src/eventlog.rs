@@ -1,0 +1,133 @@
+//! The event log: an append-only JSON Lines file that records everything a
+//! session did. It is the source of truth; every other view is derived from it.
+
+use crate::effects::{Decision, Effect};
+use crate::model::Usage;
+use crate::tools::ToolCall;
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    SessionStart {
+        task: String,
+        /// Snapshot of the workspace before the agent touched anything.
+        snapshot: Option<String>,
+    },
+    /// A message from the person, including ones steered in through the inbox.
+    UserMessage {
+        text: String,
+    },
+    ModelResponse {
+        text: Option<String>,
+        tool_calls: Vec<ToolCall>,
+        usage: Usage,
+    },
+    GateDecision {
+        call_id: String,
+        tool: String,
+        effect: Effect,
+        decision: Decision,
+    },
+    ToolResult {
+        call_id: String,
+        tool: String,
+        ok: bool,
+        output: String,
+        ms: u64,
+    },
+    Snapshot {
+        id: String,
+        label: String,
+    },
+    BudgetExceeded {
+        reason: String,
+    },
+    SessionEnd {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    pub seq: u64,
+    pub ts_ms: u64,
+    #[serde(flatten)]
+    pub event: Event,
+}
+
+struct State {
+    file: File,
+    next_seq: u64,
+}
+
+pub struct EventLog {
+    path: PathBuf,
+    state: Mutex<State>,
+}
+
+impl EventLog {
+    /// Open (or create) a log. Sequence numbers continue from what is on disk.
+    pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
+        let path = path.into();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+        }
+        let next_seq = if path.exists() {
+            Self::read(&path)?.last().map(|r| r.seq + 1).unwrap_or(0)
+        } else {
+            0
+        };
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        Ok(EventLog {
+            path,
+            state: Mutex::new(State { file, next_seq }),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Append one event and flush it. Returns its sequence number.
+    pub fn append(&self, event: Event) -> Result<u64> {
+        let mut state = self.state.lock().expect("event log lock poisoned");
+        let seq = state.next_seq;
+        let ts_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let mut line = serde_json::to_string(&Record { seq, ts_ms, event })?;
+        line.push('\n');
+        state.file.write_all(line.as_bytes())?;
+        state.file.flush()?;
+        state.next_seq += 1;
+        Ok(seq)
+    }
+
+    /// Read every record from a log file, in order.
+    pub fn read(path: &Path) -> Result<Vec<Record>> {
+        let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let mut out = Vec::new();
+        for (n, line) in BufReader::new(file).lines().enumerate() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let record: Record = serde_json::from_str(&line)
+                .with_context(|| format!("{}:{}: not a valid event", path.display(), n + 1))?;
+            out.push(record);
+        }
+        Ok(out)
+    }
+}

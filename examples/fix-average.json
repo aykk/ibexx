@@ -1,0 +1,28 @@
+[
+  {
+    "text": "Looking around.",
+    "tool_calls": [
+      {"name": "list_dir", "args": {}},
+      {"name": "read_file", "args": {"path": "src/math_utils.py"}},
+      {"name": "search", "args": {"pattern": "average"}}
+    ],
+    "usage": {"input_tokens": 410, "output_tokens": 60}
+  },
+  {
+    "tool_calls": [
+      {"name": "edit_file", "args": {"path": "src/math_utils.py", "old": "(len(values) - 1)", "new": "len(values)"}},
+      {"name": "write_file", "args": {"path": "CHANGELOG.md", "content": "- Fix off-by-one in average()\n"}}
+    ],
+    "usage": {"input_tokens": 620, "output_tokens": 80}
+  },
+  {
+    "tool_calls": [
+      {"name": "shell", "args": {"command": "python3 test_math.py"}}
+    ],
+    "usage": {"input_tokens": 700, "output_tokens": 20}
+  },
+  {
+    "text": "Fixed the off-by-one in average() and the test passes.",
+    "usage": {"input_tokens": 740, "output_tokens": 25}
+  }
+]

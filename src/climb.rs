@@ -1,0 +1,804 @@
+//! Hill-climbing: try a change, score it, keep it only if the score improves.
+//!
+//! A climb is a loop over attempts. Each attempt starts from the best version
+//! so far. When the agent finishes, the harness runs a scoring command. If the
+//! number it prints is better, the attempt becomes the new best version;
+//! otherwise the workspace is put back. Every attempt is recorded.
+//!
+//! A climbing loop fits whatever it is scored on, so a climb can also carry a
+//! held-out command. It is measured on the starting version and on every kept
+//! attempt, it never decides whether an attempt is kept, and neither its
+//! number nor its output is ever shown to the agent.
+
+use crate::agent::Stop;
+use crate::snapshot::Store;
+use crate::tools::{run_sh, PathRules};
+use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::time::{Duration, Instant};
+
+/// How many earlier attempts the agent is told about.
+const HISTORY_SHOWN: usize = 10;
+
+/// Which direction counts as better.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Goal {
+    Max,
+    Min,
+}
+
+impl Goal {
+    /// True if `new` beats `best` by more than `min_delta`.
+    pub fn improves(self, new: f64, best: f64, min_delta: f64) -> bool {
+        match self {
+            Goal::Max => new - best > min_delta,
+            Goal::Min => best - new > min_delta,
+        }
+    }
+
+    /// True if `value` is at least as good as `target`.
+    pub fn reached(self, value: f64, target: f64) -> bool {
+        match self {
+            Goal::Max => value >= target,
+            Goal::Min => value <= target,
+        }
+    }
+
+    fn better(self) -> &'static str {
+        match self {
+            Goal::Max => "higher",
+            Goal::Min => "lower",
+        }
+    }
+}
+
+impl FromStr for Goal {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "max" | "maximize" | "maximise" | "higher" => Ok(Goal::Max),
+            "min" | "minimize" | "minimise" | "lower" => Ok(Goal::Min),
+            other => Err(format!("unknown goal `{other}`: use max or min")),
+        }
+    }
+}
+
+/// The number a scoring command printed: the last non-empty line of its
+/// standard output, which must be a number and nothing else.
+pub fn parse_score(stdout: &str) -> Result<f64, String> {
+    let last = stdout
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .ok_or_else(|| "it printed nothing".to_string())?;
+    match last.parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(value),
+        _ => Err(format!(
+            "its last line of output was `{}`, which is not a number",
+            one_line(last, 80)
+        )),
+    }
+}
+
+/// Show a score without noise digits.
+pub fn fmt_num(value: f64) -> String {
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        return format!("{value:.0}");
+    }
+    let fixed = format!("{value:.6}");
+    let trimmed = fixed.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "0" || trimmed == "-0" {
+        format!("{value:.3e}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn one_line(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        flat
+    } else {
+        format!("{}...", flat.chars().take(max).collect::<String>())
+    }
+}
+
+fn last_lines(text: &str, max_lines: usize, max_chars: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let from = lines.len().saturating_sub(max_lines);
+    let joined = lines[from..].join("\n");
+    let count = joined.chars().count();
+    if count <= max_chars {
+        joined
+    } else {
+        joined.chars().skip(count - max_chars).collect()
+    }
+}
+
+fn median(values: &[f64]) -> f64 {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let n = sorted.len();
+    if n % 2 == 1 {
+        sorted[n / 2]
+    } else {
+        (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+    }
+}
+
+/// A command that prints a score.
+#[derive(Debug, Clone)]
+pub struct Scorer {
+    pub command: String,
+    pub timeout: Duration,
+    /// Run the command this many times and take the median.
+    pub repeat: usize,
+}
+
+/// One measurement of a version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Measured {
+    /// The median of `runs`.
+    pub value: f64,
+    pub runs: Vec<f64>,
+    pub ms: u64,
+    /// The last lines the command printed on its final run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tail: String,
+}
+
+impl Scorer {
+    pub fn new(command: impl Into<String>) -> Self {
+        Scorer {
+            command: command.into(),
+            timeout: Duration::from_secs(600),
+            repeat: 1,
+        }
+    }
+
+    /// Run the command in `workspace`. The error says why there is no score.
+    pub fn measure(&self, workspace: &Path) -> Result<Measured, String> {
+        let started = Instant::now();
+        let repeat = self.repeat.max(1);
+        let mut runs = Vec::with_capacity(repeat);
+        let mut tail = String::new();
+        for _ in 0..repeat {
+            let out =
+                run_sh(workspace, &self.command, self.timeout).map_err(|e| format!("{e:#}"))?;
+            if out.timed_out {
+                return Err(format!(
+                    "it ran longer than {} seconds",
+                    self.timeout.as_secs()
+                ));
+            }
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let value = parse_score(&stdout).map_err(|why| {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                match stderr.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
+                    Some(line) => {
+                        format!("{why}; its last error line was `{}`", one_line(line, 120))
+                    }
+                    None => why,
+                }
+            })?;
+            runs.push(value);
+            tail = last_lines(&out.combined(), 30, 2000);
+        }
+        Ok(Measured {
+            value: median(&runs),
+            runs,
+            ms: started.elapsed().as_millis() as u64,
+            tail,
+        })
+    }
+}
+
+/// What became of an attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// The score improved. This is the new best version.
+    Kept,
+    /// The score did not improve. The changes were thrown away.
+    Rejected,
+    /// The agent changed no files, so nothing was scored.
+    NoChange,
+    /// The scoring command gave no number. The changes were thrown away.
+    NoScore,
+    /// A hidden or protected path was changed. The changes were thrown away
+    /// without being scored.
+    Tampered,
+}
+
+impl Verdict {
+    pub fn word(self) -> &'static str {
+        match self {
+            Verdict::Kept => "kept",
+            Verdict::Rejected => "rejected",
+            Verdict::NoChange => "no change",
+            Verdict::NoScore => "no score",
+            Verdict::Tampered => "tampered",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attempt {
+    pub attempt: usize,
+    pub verdict: Verdict,
+    /// Why, when the verdict needs explaining.
+    pub reason: Option<String>,
+    pub score: Option<Measured>,
+    /// The held-out measurement. Only taken for kept attempts.
+    pub holdout: Option<Measured>,
+    /// Save point of the workspace as the agent left it.
+    pub snapshot: Option<String>,
+    pub files_changed: usize,
+    pub tokens: u64,
+    pub tool_calls: u64,
+    pub agent_ms: u64,
+    /// Why the agent stopped: done, max_turns or an allowance.
+    pub stop: String,
+    pub session: Option<String>,
+    /// The agent's own closing summary, shortened.
+    pub note: Option<String>,
+}
+
+/// Why a climb ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ended {
+    AttemptsUsed,
+    TargetReached,
+    OutOfPatience,
+    AllowanceUsedUp,
+}
+
+impl Ended {
+    pub fn words(self) -> &'static str {
+        match self {
+            Ended::AttemptsUsed => "all attempts used",
+            Ended::TargetReached => "target reached",
+            Ended::OutOfPatience => "too many attempts in a row without improvement",
+            Ended::AllowanceUsedUp => "the allowance for the climb is used up",
+        }
+    }
+}
+
+/// One line of the climb record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClimbEvent {
+    Start {
+        task: String,
+        score_command: String,
+        holdout_command: Option<String>,
+        goal: Goal,
+        attempts: usize,
+        min_delta: f64,
+        hidden: Vec<String>,
+        protected: Vec<String>,
+        snapshot: String,
+        score: Measured,
+        holdout: Option<Measured>,
+    },
+    Attempt(Attempt),
+    End {
+        ended: Ended,
+        best_snapshot: String,
+        best_attempt: Option<usize>,
+        best_score: f64,
+        best_holdout: Option<f64>,
+    },
+}
+
+fn show(measured: &Measured) -> String {
+    if measured.runs.len() > 1 {
+        let low = measured.runs.iter().copied().fold(f64::INFINITY, f64::min);
+        let high = measured
+            .runs
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        format!(
+            "{} (median of {}, {} to {})",
+            fmt_num(measured.value),
+            measured.runs.len(),
+            fmt_num(low),
+            fmt_num(high)
+        )
+    } else {
+        fmt_num(measured.value)
+    }
+}
+
+/// One line for a person reading the climb as it happens or afterwards.
+pub fn describe(event: &ClimbEvent) -> String {
+    match event {
+        ClimbEvent::Start {
+            snapshot,
+            score,
+            holdout,
+            goal,
+            ..
+        } => {
+            let mut line = format!(
+                "start  {}  score {} ({} is better)",
+                &snapshot[..12.min(snapshot.len())],
+                show(score),
+                goal.better()
+            );
+            if let Some(holdout) = holdout {
+                let _ = write!(line, "  held-out {}", show(holdout));
+            }
+            line
+        }
+        ClimbEvent::Attempt(a) => {
+            let mut line = format!("{:>5}  {:<9}", a.attempt, a.verdict.word());
+            if let Some(score) = &a.score {
+                let _ = write!(line, "  score {}", show(score));
+            }
+            if let Some(holdout) = &a.holdout {
+                let _ = write!(line, "  held-out {}", show(holdout));
+            }
+            let _ = write!(
+                line,
+                "  {} file(s), {} tokens, {} tool call(s)",
+                a.files_changed, a.tokens, a.tool_calls
+            );
+            if a.stop != "done" {
+                let _ = write!(line, ", agent stopped: {}", a.stop);
+            }
+            if let Some(reason) = &a.reason {
+                let _ = write!(line, "  [{reason}]");
+            }
+            line
+        }
+        ClimbEvent::End {
+            ended,
+            best_attempt,
+            best_score,
+            ..
+        } => match best_attempt {
+            Some(n) => format!(
+                "end    {}; best is attempt {n} with score {}",
+                ended.words(),
+                fmt_num(*best_score)
+            ),
+            None => format!(
+                "end    {}; nothing beat the starting score of {}",
+                ended.words(),
+                fmt_num(*best_score)
+            ),
+        },
+    }
+}
+
+/// Read a climb record written by [`Climb::run`].
+pub fn read_log(path: &Path) -> Result<Vec<ClimbEvent>> {
+    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).context("parsing a climb record"))
+        .collect()
+}
+
+/// What running the agent for one attempt produced.
+#[derive(Debug, Clone)]
+pub struct AttemptRun {
+    pub text: Option<String>,
+    pub stop: Stop,
+    pub tokens: u64,
+    pub tool_calls: u64,
+    pub session: Option<String>,
+    /// The allowance for the whole climb is gone, so no further attempt can run.
+    pub climb_allowance_used_up: bool,
+}
+
+/// The outcome of a climb.
+#[derive(Debug, Clone)]
+pub struct Report {
+    pub start_snapshot: String,
+    pub start_score: Measured,
+    pub start_holdout: Option<Measured>,
+    pub best_snapshot: String,
+    pub best_score: f64,
+    /// `None` if nothing beat the starting version.
+    pub best_attempt: Option<usize>,
+    pub best_holdout: Option<f64>,
+    pub attempts: Vec<Attempt>,
+    pub ended: Ended,
+}
+
+impl Report {
+    /// The score improved while the held-out check got worse: a sign that
+    /// the gain is fitted to the scoring command and will not carry over.
+    pub fn holdout_got_worse(&self, goal: Goal) -> bool {
+        match (&self.start_holdout, self.best_holdout, self.best_attempt) {
+            (Some(start), Some(best), Some(_)) => goal.improves(start.value, best, 0.0),
+            _ => false,
+        }
+    }
+}
+
+/// A hill-climbing run over one workspace.
+pub struct Climb<'a> {
+    pub workspace: &'a Path,
+    pub store: &'a Store,
+    /// Paths the agent may not read or change. Any attempt that changes one
+    /// is thrown away unscored.
+    pub rules: &'a PathRules,
+    pub task: String,
+    pub score: Scorer,
+    pub holdout: Option<Scorer>,
+    pub goal: Goal,
+    pub attempts: usize,
+    /// An attempt is kept only if it beats the best score by more than this.
+    pub min_delta: f64,
+    /// Stop after this many attempts in a row that were not kept.
+    pub patience: Option<usize>,
+    /// Stop once the score is at least this good.
+    pub target: Option<f64>,
+    /// Where to append the record, one JSON object per line.
+    pub log: Option<PathBuf>,
+}
+
+impl Climb<'_> {
+    /// Run the climb. `runner` runs the agent for one attempt, given the
+    /// attempt number and its prompt. `on_event` sees each record as it is
+    /// written. On return the workspace holds the best version.
+    pub fn run(
+        &self,
+        runner: &mut dyn FnMut(usize, &str) -> Result<AttemptRun>,
+        on_event: &mut dyn FnMut(&ClimbEvent),
+    ) -> Result<Report> {
+        if self.attempts == 0 {
+            bail!("a climb needs at least one attempt");
+        }
+        let ws = self.workspace;
+        let start = self.store.snapshot(ws)?;
+        let start_score = self.score.measure(ws).map_err(|why| {
+            anyhow!("the scoring command gave no score for the starting version: {why}")
+        })?;
+        // Scoring may write files. Putting the save point back after every
+        // measurement keeps the workspace equal to a known version.
+        self.store.restore(&start, ws)?;
+        let start_holdout = match &self.holdout {
+            Some(holdout) => {
+                let mut measured = holdout.measure(ws).map_err(|why| {
+                    anyhow!("the held-out command gave no score for the starting version: {why}")
+                })?;
+                measured.tail.clear();
+                self.store.restore(&start, ws)?;
+                Some(measured)
+            }
+            None => None,
+        };
+        let (hidden, protected) = self.rules.labels();
+        self.emit(
+            ClimbEvent::Start {
+                task: self.task.clone(),
+                score_command: self.score.command.clone(),
+                holdout_command: self.holdout.as_ref().map(|h| h.command.clone()),
+                goal: self.goal,
+                attempts: self.attempts,
+                min_delta: self.min_delta,
+                hidden,
+                protected,
+                snapshot: start.clone(),
+                score: start_score.clone(),
+                holdout: start_holdout.clone(),
+            },
+            on_event,
+        )?;
+
+        let mut best = start.clone();
+        let mut best_manifest = self.store.manifest(&start)?;
+        let mut best_score = start_score.value;
+        let mut best_tail = start_score.tail.clone();
+        let mut best_attempt = None;
+        let mut best_holdout = start_holdout.as_ref().map(|m| m.value);
+        let mut history: Vec<Attempt> = Vec::new();
+        let mut misses = 0usize;
+        let mut ended = Ended::AttemptsUsed;
+
+        if self
+            .target
+            .is_some_and(|t| self.goal.reached(best_score, t))
+        {
+            ended = Ended::TargetReached;
+        } else {
+            for n in 1..=self.attempts {
+                let prompt = self.prompt(n, start_score.value, best_score, &best_tail, &history);
+                let agent_started = Instant::now();
+                let run = match runner(n, &prompt) {
+                    Ok(run) => run,
+                    Err(error) => {
+                        self.store.restore(&best, ws)?;
+                        return Err(error.context(format!(
+                            "attempt {n} failed; the workspace was put back to the best version so far ({})",
+                            &best[..12.min(best.len())]
+                        )));
+                    }
+                };
+                let agent_ms = agent_started.elapsed().as_millis() as u64;
+
+                let after = self.store.snapshot(ws)?;
+                let after_manifest = self.store.manifest(&after)?;
+                let diff = Store::diff(&best_manifest, &after_manifest);
+                let touched = self.rules.guarded(
+                    ws,
+                    diff.added
+                        .iter()
+                        .chain(diff.removed.iter())
+                        .chain(diff.changed.iter()),
+                );
+                let mut attempt = Attempt {
+                    attempt: n,
+                    verdict: Verdict::Rejected,
+                    reason: None,
+                    score: None,
+                    holdout: None,
+                    snapshot: Some(after.clone()),
+                    files_changed: diff.len(),
+                    tokens: run.tokens,
+                    tool_calls: run.tool_calls,
+                    agent_ms,
+                    stop: match &run.stop {
+                        Stop::Done => "done".to_string(),
+                        Stop::MaxTurns => "max_turns".to_string(),
+                        Stop::Budget(reason) => reason.clone(),
+                    },
+                    session: run.session.clone(),
+                    note: run.text.as_deref().map(|text| one_line(text, 240)),
+                };
+
+                if !touched.is_empty() {
+                    attempt.verdict = Verdict::Tampered;
+                    let shown: Vec<&str> = touched.iter().take(3).map(String::as_str).collect();
+                    let more = touched.len().saturating_sub(shown.len());
+                    attempt.reason = Some(if more == 0 {
+                        format!("changed a guarded path: {}", shown.join(", "))
+                    } else {
+                        format!(
+                            "changed guarded paths: {} and {more} more",
+                            shown.join(", ")
+                        )
+                    });
+                    self.store.restore(&best, ws)?;
+                } else if diff.is_empty() {
+                    attempt.verdict = Verdict::NoChange;
+                    attempt.snapshot = None;
+                } else {
+                    match self.score.measure(ws) {
+                        Err(why) => {
+                            attempt.verdict = Verdict::NoScore;
+                            attempt.reason =
+                                Some(format!("the scoring command gave no score: {why}"));
+                            self.store.restore(&best, ws)?;
+                        }
+                        Ok(measured) => {
+                            if self
+                                .goal
+                                .improves(measured.value, best_score, self.min_delta)
+                            {
+                                attempt.verdict = Verdict::Kept;
+                                self.store.restore(&after, ws)?;
+                                if let Some(holdout) = &self.holdout {
+                                    match holdout.measure(ws) {
+                                        Ok(mut held) => {
+                                            held.tail.clear();
+                                            best_holdout = Some(held.value);
+                                            attempt.holdout = Some(held);
+                                        }
+                                        Err(why) => {
+                                            best_holdout = None;
+                                            attempt.reason = Some(format!(
+                                                "the held-out command gave no score: {why}"
+                                            ));
+                                        }
+                                    }
+                                    self.store.restore(&after, ws)?;
+                                }
+                                best = after;
+                                best_manifest = after_manifest;
+                                best_score = measured.value;
+                                best_tail = measured.tail.clone();
+                                best_attempt = Some(n);
+                            } else {
+                                attempt.reason = Some(if self.min_delta > 0.0 {
+                                    format!(
+                                        "{} does not beat {} by more than {}",
+                                        fmt_num(measured.value),
+                                        fmt_num(best_score),
+                                        fmt_num(self.min_delta)
+                                    )
+                                } else {
+                                    format!(
+                                        "{} is not better than {}",
+                                        fmt_num(measured.value),
+                                        fmt_num(best_score)
+                                    )
+                                });
+                                self.store.restore(&best, ws)?;
+                            }
+                            attempt.score = Some(measured);
+                        }
+                    }
+                }
+
+                misses = if attempt.verdict == Verdict::Kept {
+                    0
+                } else {
+                    misses + 1
+                };
+                self.emit(ClimbEvent::Attempt(attempt.clone()), on_event)?;
+                history.push(attempt);
+
+                if self
+                    .target
+                    .is_some_and(|t| self.goal.reached(best_score, t))
+                {
+                    ended = Ended::TargetReached;
+                    break;
+                }
+                if run.climb_allowance_used_up {
+                    ended = Ended::AllowanceUsedUp;
+                    break;
+                }
+                if self.patience.is_some_and(|p| misses >= p) {
+                    ended = Ended::OutOfPatience;
+                    break;
+                }
+            }
+        }
+
+        self.emit(
+            ClimbEvent::End {
+                ended,
+                best_snapshot: best.clone(),
+                best_attempt,
+                best_score,
+                best_holdout,
+            },
+            on_event,
+        )?;
+        Ok(Report {
+            start_snapshot: start,
+            start_score,
+            start_holdout,
+            best_snapshot: best,
+            best_score,
+            best_attempt,
+            best_holdout,
+            attempts: history,
+            ended,
+        })
+    }
+
+    fn emit(&self, event: ClimbEvent, on_event: &mut dyn FnMut(&ClimbEvent)) -> Result<()> {
+        if let Some(path) = &self.log {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .with_context(|| format!("opening {}", path.display()))?;
+            let mut line = serde_json::to_string(&event)?;
+            line.push('\n');
+            file.write_all(line.as_bytes())?;
+        }
+        on_event(&event);
+        Ok(())
+    }
+
+    /// What the agent is told at the start of an attempt. Built only from the
+    /// task, the scoring command's results and earlier attempts: nothing from
+    /// the held-out command goes in.
+    pub fn prompt(
+        &self,
+        attempt: usize,
+        start_score: f64,
+        best_score: f64,
+        best_tail: &str,
+        history: &[Attempt],
+    ) -> String {
+        let mut text = String::new();
+        text.push_str(self.task.trim());
+        text.push_str("\n\n");
+        let better = self.goal.better();
+        let _ = write!(
+            text,
+            "This is attempt {attempt} of {} in a hill-climbing run. When you finish, the harness \
+             runs a scoring command for you. Your changes are kept only if the score comes out \
+             {better}",
+            self.attempts
+        );
+        if self.min_delta > 0.0 {
+            let _ = write!(text, " by more than {}", fmt_num(self.min_delta));
+        }
+        text.push_str(
+            "; otherwise they are thrown away and the next attempt starts again from the best \
+             version so far.\n",
+        );
+        let _ = writeln!(
+            text,
+            "Score of the version in front of you: {}. Score at the start: {}.",
+            fmt_num(best_score),
+            fmt_num(start_score)
+        );
+
+        let (_, protected) = self.rules.labels();
+        if !protected.is_empty() {
+            // Saves the agent from finding out by being refused.
+            let _ = writeln!(
+                text,
+                "These paths are read-only in this run: {}.",
+                protected.join(", ")
+            );
+        }
+
+        if !history.is_empty() {
+            text.push_str("\nEarlier attempts:\n");
+            let from = history.len().saturating_sub(HISTORY_SHOWN);
+            for a in &history[from..] {
+                let what = match a.verdict {
+                    Verdict::Kept => format!(
+                        "kept, score {}",
+                        a.score
+                            .as_ref()
+                            .map(|m| fmt_num(m.value))
+                            .unwrap_or_default()
+                    ),
+                    Verdict::Rejected => format!(
+                        "thrown away, {}",
+                        a.reason.as_deref().unwrap_or("the score did not improve")
+                    ),
+                    Verdict::NoChange => "changed nothing".to_string(),
+                    Verdict::NoScore => format!(
+                        "thrown away, {}",
+                        a.reason
+                            .as_deref()
+                            .unwrap_or("the scoring command gave no score")
+                    ),
+                    Verdict::Tampered => format!(
+                        "thrown away unscored, it {}",
+                        a.reason.as_deref().unwrap_or("changed a guarded path")
+                    ),
+                };
+                let _ = write!(text, "- attempt {}: {what}", a.attempt);
+                if let Some(note) = a.note.as_deref().filter(|n| !n.is_empty()) {
+                    let _ = write!(text, ". It said: {note}");
+                }
+                text.push('\n');
+            }
+        }
+
+        if !best_tail.trim().is_empty() {
+            text.push_str(
+                "\nWhat the scoring command printed for the version in front of you (last lines):\n",
+            );
+            text.push_str(best_tail.trim_end());
+            text.push('\n');
+        }
+
+        text.push_str(
+            "\nMake one focused change that should improve the score. Do not repeat a change that \
+             was already thrown away. When you are done, reply with one or two sentences saying \
+             what you changed and why.",
+        );
+        text
+    }
+}
