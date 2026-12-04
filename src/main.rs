@@ -372,9 +372,12 @@ fn chat(
         thread::spawn(move || {
             for line in io::stdin().lock().lines() {
                 let Ok(line) = line else { break };
-                let now = *ear.lock().expect("ear lock poisoned");
+                // held until the line is delivered. the main loop takes this lock to
+                // say a turn has ended, so a note cannot land after its last look at
+                // the inbox and sit there unread while the chat waits for input.
+                let now = ear.lock().expect("ear lock poisoned");
                 let leaving = matches!(line.trim(), "/exit" | "/quit");
-                match now {
+                match *now {
                     Ear::Asking => {
                         let _ = answer_tx.send(line);
                     }
