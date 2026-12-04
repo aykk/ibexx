@@ -17,7 +17,7 @@ harness.
 
 ## Status
 
-What exists and is covered by tests (88 tests, all passing on Linux):
+What exists and is covered by tests (99 tests, all passing on Linux):
 
 | Part | What it does |
 |---|---|
@@ -35,6 +35,7 @@ What exists and is covered by tests (88 tests, all passing on Linux):
 | Logs | Append-only JSON Lines: one file per agent session, one per climb. |
 | Steering | Write a note into a session's `inbox` file and the agent reads it before its next turn. |
 | Tools | `read_file`, `list_dir`, `search`, `write_file`, `edit_file`, `shell`. |
+| Tool servers | `--mcp name=command` starts an outside tool server (MCP over stdio; both the 2026-07-28 protocol and the older one that opens a session). Its tools go through the effect gate as `network`. Refused together with `--hide`, because a server could read the hidden paths. |
 | Models | A scripted model for deterministic runs, and an adapter for chat-completions endpoints. Tool calls a model wrote as text instead are taken too, one or several, when each starts a line: bare, in a code fence or in `<tool_call>` tags. |
 
 What does not exist yet:
@@ -44,6 +45,9 @@ What does not exist yet:
 - Attempts run one at a time, in the workspace itself. Racing several attempts
   in separate forks is not built.
 - No streaming, no context compaction, no prompt-cache handling.
+- Tool servers: tools only, over stdio. No resources, no prompts, no HTTP, and
+  a tool that asks the person for input is reported as an error. Tried against
+  scripted servers only, not yet against a published one.
 - No result cache, no parallel agents with conflict checks.
 - No plugins, MCP, ACP or terminal interface.
 - The sandbox is Linux only and covers the scorer, the held-out command and an

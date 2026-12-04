@@ -5,6 +5,7 @@ use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::effects::{Approver, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
+use ibexx::mcp;
 use ibexx::model::{Model, OpenAiCompat, ScriptedModel};
 use ibexx::sandbox::Sandbox;
 use ibexx::snapshot::{Store, STORE_DIR};
@@ -89,6 +90,12 @@ struct AgentArgs {
     /// held-out command still sees it. Repeatable. Needs --sandbox.
     #[arg(long)]
     sandbox_hide: Vec<PathBuf>,
+    /// An outside tool server (MCP) to start, as `name=command`, such as
+    /// `files="npx -y @modelcontextprotocol/server-filesystem ."`. Its tools
+    /// are offered to the agent with the effect `network`, so each call needs
+    /// that effect allowed or approved. Repeatable. Not with --hide.
+    #[arg(long)]
+    mcp: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -221,6 +228,21 @@ fn setup(args: &AgentArgs, workspace: &Path, default_allow: &[Effect]) -> Result
         eprintln!(
             "ibexx: the shell tool is off for this run, because a shell command could read the hidden paths."
         );
+    }
+    for spec in &args.mcp {
+        let (name, command) = spec
+            .split_once('=')
+            .map(|(name, command)| (name.trim(), command.trim()))
+            .filter(|(name, command)| !name.is_empty() && !command.is_empty())
+            .ok_or_else(|| anyhow!("--mcp takes name=command, got `{spec}`"))?;
+        if rules.has_hidden() {
+            // Same reason the shell tool is switched off above.
+            bail!("--mcp cannot be used with --hide, because an outside tool server could read the hidden paths");
+        }
+        let server = mcp::Server::start(name, command, workspace)?;
+        for tool in mcp::tools_of(&server)? {
+            tools.register(tool);
+        }
     }
     Ok(Setup {
         model,
