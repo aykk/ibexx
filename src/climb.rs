@@ -785,7 +785,7 @@ impl Climb<'_> {
                         "thrown away, {}",
                         a.reason.as_deref().unwrap_or("the score did not improve")
                     ),
-                    Verdict::NoChange => "changed nothing".to_string(),
+                    Verdict::NoChange => "changed nothing, no file was edited".to_string(),
                     Verdict::NoScore => format!(
                         "thrown away, {}",
                         a.reason
@@ -798,7 +798,10 @@ impl Climb<'_> {
                     ),
                 };
                 let _ = write!(text, "- attempt {}: {what}", a.attempt);
-                if let Some(note) = a.note.as_deref().filter(|n| !n.is_empty()) {
+                // An attempt that edited nothing only described a change. Quoting that
+                // back makes a weak model describe it again instead of making it.
+                let said = a.note.as_deref().filter(|n| !n.is_empty());
+                if let Some(note) = said.filter(|_| a.verdict != Verdict::NoChange) {
                     let _ = write!(text, ". It said: {note}");
                 }
                 text.push('\n');
@@ -814,9 +817,10 @@ impl Climb<'_> {
         }
 
         text.push_str(
-            "\nMake one focused change that should improve the score. Do not repeat a change that \
-             was already thrown away. When you are done, reply with one or two sentences saying \
-             what you changed and why.",
+            "\nNow edit the files with your tools to raise the score as much as you can in this \
+             attempt. A change you only describe is not made: an attempt that edits no file \
+             counts as nothing. Do not repeat a change that was already thrown away. When you \
+             are done, reply with one or two sentences saying what you changed and why.",
         );
         text
     }
