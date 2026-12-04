@@ -272,6 +272,78 @@ pub fn resolve_write(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// everything a command started, so one that ran out of time can be stopped whole.
+#[cfg(windows)]
+mod tree {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    type Handle = *mut c_void;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> Handle;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn TerminateJobObject(job: Handle, exit_code: u32) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    /// a job object. on windows, killing a shell leaves the programs it
+    /// started running, and they keep our pipes open; a job holds them all.
+    pub struct Tree(Handle);
+
+    impl Tree {
+        pub fn of(child: &Child) -> Option<Tree> {
+            // a program the shell starts before this line is not in the job.
+            // none is that fast in practice, and std cannot start one suspended.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+                if job.is_null() {
+                    return None;
+                }
+                if AssignProcessToJobObject(job, child.as_raw_handle() as Handle) == 0 {
+                    CloseHandle(job);
+                    return None;
+                }
+                Some(Tree(job))
+            }
+        }
+
+        pub fn kill(&self) {
+            unsafe {
+                TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            // closing the job does not stop what is in it
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+/// elsewhere only the shell itself is stopped. what it started may run on,
+/// but does not hold the caller up.
+#[cfg(not(windows))]
+mod tree {
+    use std::process::Child;
+
+    pub struct Tree;
+
+    impl Tree {
+        pub fn of(_child: &Child) -> Option<Tree> {
+            None
+        }
+
+        pub fn kill(&self) {}
+    }
+}
+
 /// What a shell command did.
 #[derive(Debug, Clone, Default)]
 pub struct ShOutput {
@@ -341,6 +413,7 @@ pub fn run_sh_env(
         .stderr(Stdio::piped())
         .spawn()
         .context("starting shell")?;
+    let tree = tree::Tree::of(&child);
     let mut stdout = child.stdout.take().expect("stdout is piped");
     let mut stderr = child.stderr.take().expect("stderr is piped");
     let out_reader = thread::spawn(move || {
@@ -359,6 +432,9 @@ pub fn run_sh_env(
             break status;
         }
         if started.elapsed() > timeout {
+            if let Some(tree) = &tree {
+                tree.kill();
+            }
             let _ = child.kill();
             let _ = child.wait();
             // The readers are left to finish on their own: a process the
