@@ -18,6 +18,23 @@ fn ibexx(workspace: &Path, args: &[&str]) -> Output {
         .expect("ibexx should start")
 }
 
+fn skip_without_backend() -> bool {
+    if Sandbox::available() {
+        return false;
+    }
+    // where the sandbox is meant to work, a skipped test would look like a kept guarantee
+    assert!(
+        std::env::var_os("IBEXX_REQUIRE_SANDBOX").is_none(),
+        "IBEXX_REQUIRE_SANDBOX is set but the {} backend is not available",
+        Sandbox::backend()
+    );
+    eprintln!(
+        "skipping: the {} backend is not available",
+        Sandbox::backend()
+    );
+    true
+}
+
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -105,11 +122,7 @@ fn an_external_agent_next_to_a_held_out_check_is_refused_without_the_sandbox() {
 
 #[test]
 fn a_sandboxed_external_agent_cannot_read_hidden_paths_or_the_record_or_edit_the_grader() {
-    if !Sandbox::available() {
-        eprintln!(
-            "skipping: the {} backend is not available",
-            Sandbox::backend()
-        );
+    if skip_without_backend() {
         return;
     }
     let (_guard, ws) = project();
@@ -188,11 +201,7 @@ fn a_climb_time_limit_stops_a_slow_agent_and_still_scores_its_work() {
 
 #[test]
 fn a_sandboxed_agent_cannot_see_a_path_outside_the_workspace_that_was_hidden() {
-    if !Sandbox::available() {
-        eprintln!(
-            "skipping: the {} backend is not available",
-            Sandbox::backend()
-        );
+    if skip_without_backend() {
         return;
     }
     // not under /tmp: the sandbox gives commands a fresh /tmp of their own

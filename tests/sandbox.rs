@@ -12,6 +12,12 @@ fn skip_without_backend() -> bool {
     if Sandbox::available() {
         return false;
     }
+    // where the sandbox is meant to work, a skipped test would look like a kept guarantee
+    assert!(
+        std::env::var_os("IBEXX_REQUIRE_SANDBOX").is_none(),
+        "IBEXX_REQUIRE_SANDBOX is set but the {} backend is not available",
+        Sandbox::backend()
+    );
     eprintln!(
         "skipping: the {} backend is not available",
         Sandbox::backend()
