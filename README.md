@@ -17,7 +17,7 @@ harness.
 
 ## Status
 
-What exists and is covered by tests (107 tests, all passing on Linux):
+What exists and is covered by tests (108 tests; every change is built and tested on Linux, macOS and Windows):
 
 | Part | What it does |
 |---|---|
@@ -50,11 +50,15 @@ What does not exist yet:
   a tool that asks the person for input is reported as an error. Tried against
   scripted servers only, not yet against a published one.
 - No result cache, no parallel agents with conflict checks.
-- No plugins, MCP, ACP or terminal interface.
+- No ACP and no full-screen terminal interface. `chat` prints plain lines.
 - The sandbox is Linux only and covers the scorer, the held-out command and an
   outside agent. The built-in `shell` tool is not sandboxed yet, so it is still
   switched off when a path is hidden and still treated as `irreversible`.
-- Nothing has been built or run on Windows or macOS outside WSL.
+- On macOS and Windows it builds and its tests pass, but only on GitHub's test
+  machines; nobody has used it on a real Mac or Windows desktop. There is no
+  sandbox on either, so `--sandbox` is refused there. On Windows the commands
+  it runs need `sh` on the path (Git for Windows has one), and the resume and
+  tool-server tests do not run.
 
 ## Build
 
