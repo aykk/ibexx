@@ -289,7 +289,7 @@ mod tree {
         fn CloseHandle(handle: Handle) -> i32;
     }
 
-    /// a job object. on windows, killing a shell leaves the programs it
+    /// a job object. on Windows, killing a shell leaves the programs it
     /// started running, and they keep our pipes open; a job holds them all.
     pub struct Tree(Handle);
 
