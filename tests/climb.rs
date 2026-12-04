@@ -56,6 +56,7 @@ fn climb<'a>(ws: &'a Path, store: &'a Store, rules: &'a PathRules, score: &str) 
         min_delta: 0.0,
         patience: None,
         target: None,
+        deadline: None,
         log: None,
     }
 }

@@ -6,13 +6,14 @@ use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::effects::{Approver, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::model::{Model, OpenAiCompat, ScriptedModel};
+use ibexx::sandbox::Sandbox;
 use ibexx::snapshot::{Store, STORE_DIR};
-use ibexx::tools::{PathRules, Registry, ToolCtx};
+use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
 use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Parser)]
 #[command(
@@ -65,6 +66,29 @@ struct AgentArgs {
     /// A path the agent may read but not change. Repeatable.
     #[arg(long)]
     protect: Vec<String>,
+    /// Run the scoring and held-out commands, and an external agent, inside an
+    /// OS sandbox, so code they run cannot read a hidden path or write a
+    /// protected one. Linux and bubblewrap only.
+    #[arg(long)]
+    sandbox: bool,
+    /// Climb only: use another agent's command line for each attempt instead
+    /// of the built-in agent, such as `pi -p "$IBEXX_PROMPT"`. The attempt's
+    /// prompt is in `$IBEXX_PROMPT`. Ibexx still scores, runs the held-out
+    /// check and decides what is kept.
+    #[arg(long = "agent")]
+    agent_cmd: Option<String>,
+    /// Seconds an external agent may run per attempt before it is killed.
+    #[arg(long, default_value_t = 900)]
+    agent_timeout: u64,
+    /// A path outside the workspace that a sandboxed external agent may
+    /// write, such as its own state directory. Repeatable.
+    #[arg(long)]
+    agent_writable: Vec<PathBuf>,
+    /// A path outside the workspace that the sandboxed agent and scoring
+    /// command must not see, such as held-out data kept elsewhere. The
+    /// held-out command still sees it. Repeatable. Needs --sandbox.
+    #[arg(long)]
+    sandbox_hide: Vec<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -112,6 +136,11 @@ enum Cmd {
         /// Tool-call limit for the whole climb.
         #[arg(long)]
         climb_max_tool_calls: Option<u64>,
+        /// Seconds the whole climb may take. No attempt starts after that, and
+        /// an outside agent that is still running is stopped and its work so
+        /// far is scored.
+        #[arg(long)]
+        climb_max_seconds: Option<u64>,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -155,13 +184,17 @@ struct Setup {
 
 fn setup(args: &AgentArgs, workspace: &Path, default_allow: &[Effect]) -> Result<Setup> {
     let model: Arc<dyn Model> = match (&args.script, &args.base_url, &args.model) {
+        // an external agent brings its own model; this one is never called.
+        _ if args.agent_cmd.is_some() => Arc::new(ScriptedModel::new(Vec::new())),
         (Some(path), _, _) => Arc::new(ScriptedModel::from_file(path)?),
         (None, Some(url), Some(name)) => Arc::new(OpenAiCompat::new(
             url.clone(),
             name.clone(),
             std::env::var(&args.api_key_env).ok(),
         )),
-        _ => bail!("give either --script <file>, or both --base-url and --model"),
+        _ => bail!(
+            "give --script <file>, or both --base-url and --model, or (for climb) --agent <command>"
+        ),
     };
     let effects = match &args.allow {
         Some(names) => names
@@ -178,7 +211,7 @@ fn setup(args: &AgentArgs, workspace: &Path, default_allow: &[Effect]) -> Result
     }
     let rules = PathRules::new(workspace, &args.hide, &args.protect)?;
     let mut tools = Registry::builtin();
-    if rules.has_hidden() && tools.remove("shell") {
+    if rules.has_hidden() && tools.remove("shell") && args.agent_cmd.is_none() {
         eprintln!(
             "ibexx: the shell tool is off for this run, because a shell command could read the hidden paths."
         );
@@ -228,6 +261,9 @@ fn real_main() -> Result<()> {
 
     match cli.command {
         Cmd::Run { task, agent: args } => {
+            if args.agent_cmd.is_some() {
+                bail!("--agent works with climb only");
+            }
             let setup = setup(&args, &workspace, &[Effect::Read])?;
             let store = Arc::new(Store::for_workspace(&workspace)?);
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
@@ -293,54 +329,165 @@ fn real_main() -> Result<()> {
             score_timeout,
             climb_max_tokens,
             climb_max_tool_calls,
+            climb_max_seconds,
             agent: args,
         } => {
+            let deadline = climb_max_seconds.map(|s| Instant::now() + Duration::from_secs(s));
             let goal: Goal = goal.parse().map_err(|e: String| anyhow!(e))?;
             if min_delta < 0.0 {
                 bail!("--min-delta cannot be negative");
             }
             let setup = setup(&args, &workspace, &[Effect::Read, Effect::Write])?;
-            let store = Arc::new(Store::for_workspace(&workspace)?);
+            if args.agent_cmd.is_some() {
+                // An external agent has its own tools, so only the sandbox
+                // binds it. Without one it could read the hidden paths and the
+                // climb record, which holds the held-out numbers.
+                if !args.sandbox && (setup.rules.has_hidden() || holdout.is_some()) {
+                    bail!("--agent with --hide or --holdout needs --sandbox, because an external agent is not bound by Ibexx's own tools");
+                }
+                if args.max_tokens.is_some()
+                    || args.max_tool_calls.is_some()
+                    || climb_max_tokens.is_some()
+                    || climb_max_tool_calls.is_some()
+                {
+                    bail!("token and tool-call limits cannot be enforced on an external agent; use --agent-timeout and --attempts");
+                }
+            }
+            if !args.sandbox && !args.sandbox_hide.is_empty() {
+                bail!("--sandbox-hide needs --sandbox");
+            }
+            let store_dir = workspace.join(STORE_DIR);
+            let sandbox =
+                if args.sandbox {
+                    if !Sandbox::available() {
+                        bail!(
+                            "--sandbox needs {} on PATH; install it or drop --sandbox",
+                            Sandbox::backend()
+                        );
+                    }
+                    let mut sandbox = setup.rules.sandbox();
+                    // the climb record holds the held-out numbers.
+                    sandbox.hidden.push(store_dir.clone());
+                    for path in &args.sandbox_hide {
+                        sandbox.masked.push(path.canonicalize().with_context(|| {
+                            format!("--sandbox-hide {} not found", path.display())
+                        })?);
+                    }
+                    Some(sandbox)
+                } else {
+                    None
+                };
+            // The score command runs agent-influenced code, so it must not see
+            // the held-out set. The held-out command is the trusted evaluator;
+            // its whole job is to read that set, so only the grader is protected.
+            let holdout_sandbox = sandbox.as_ref().map(|s| Sandbox {
+                hidden: vec![store_dir.clone()],
+                protected: s.protected.clone(),
+                ..Sandbox::default()
+            });
+            let agent_sandbox = match &sandbox {
+                Some(s) => {
+                    let mut s = s.clone();
+                    for path in &args.agent_writable {
+                        s.writable.push(path.canonicalize().with_context(|| {
+                            format!("--agent-writable {} not found", path.display())
+                        })?);
+                    }
+                    Some(s)
+                }
+                None => None,
+            };
+            // A climb tracks ignored files too, so an attempt cannot leave a
+            // poisoned grader or other state in a path a restore would skip.
+            let store = Arc::new(Store::for_workspace(&workspace)?.tracking_ignored(true));
             let climb_dir = stamped_dir(&climbs_dir(&workspace))?;
             let record = climb_dir.join("climb.jsonl");
-            let scorer = |command: String| Scorer {
+            let scorer = |command: String, sandbox: Option<Sandbox>| Scorer {
                 command,
                 timeout: Duration::from_secs(score_timeout),
                 repeat: repeat.max(1),
+                sandbox,
             };
             let climb = Climb {
                 workspace: &workspace,
                 store: &store,
                 rules: &setup.rules,
                 task,
-                score: scorer(score),
-                holdout: holdout.map(scorer),
+                score: scorer(score, sandbox.clone()),
+                holdout: holdout.map(|h| scorer(h, holdout_sandbox)),
                 goal,
                 attempts,
                 min_delta,
                 patience,
                 target,
+                deadline,
                 log: Some(record.clone()),
             };
 
             let total = Budget::new(climb_max_tokens, climb_max_tool_calls);
-            let mut runner = |_attempt: usize, prompt: &str| -> Result<AttemptRun> {
-                let budget = total.child(args.max_tokens, args.max_tool_calls);
-                let (agent, session_dir) = start_session(&setup, &workspace, None, budget.clone())?;
-                let outcome = agent.run(prompt)?;
-                Ok(AttemptRun {
-                    text: outcome.text,
-                    stop: outcome.stop,
-                    tokens: budget.tokens_used(),
-                    tool_calls: budget.tool_calls_used(),
-                    session: session_dir
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned()),
-                    climb_allowance_used_up: total.used_up(),
-                })
+            type Runner<'a> = Box<dyn FnMut(usize, &str) -> Result<AttemptRun> + 'a>;
+            let mut runner: Runner<'_> = match &args.agent_cmd {
+                // Another agent does the attempt. Ibexx gives it the prompt,
+                // waits, and then judges whatever it left in the workspace.
+                Some(command) => Box::new(|attempt: usize, prompt: &str| {
+                    let session_dir = stamped_dir(&sessions_dir(&workspace))?;
+                    fs::write(session_dir.join("prompt.txt"), prompt)?;
+                    let number = attempt.to_string();
+                    // never run past the end of the climb's own time limit.
+                    let mut limit = Duration::from_secs(args.agent_timeout);
+                    if let Some(deadline) = deadline {
+                        let left = deadline.saturating_duration_since(Instant::now());
+                        limit = limit.min(left.max(Duration::from_secs(1)));
+                    }
+                    let out = run_sh_env(
+                        &workspace,
+                        command,
+                        limit,
+                        agent_sandbox.as_ref(),
+                        &[("IBEXX_PROMPT", prompt), ("IBEXX_ATTEMPT", &number)],
+                    )?;
+                    fs::write(session_dir.join("agent.log"), out.combined())?;
+                    // the agent's closing words are the end of what it printed.
+                    let said = String::from_utf8_lossy(&out.stdout);
+                    let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+                    let closing = lines[lines.len().saturating_sub(4)..].join(" ");
+                    Ok(AttemptRun {
+                        text: (!closing.is_empty()).then_some(closing),
+                        stop: if out.timed_out {
+                            Stop::Budget(format!(
+                                "the agent was stopped after {} seconds",
+                                limit.as_secs()
+                            ))
+                        } else {
+                            Stop::Done
+                        },
+                        tokens: 0,
+                        tool_calls: 0,
+                        session: session_dir
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned()),
+                        climb_allowance_used_up: false,
+                    })
+                }),
+                None => Box::new(|_attempt: usize, prompt: &str| {
+                    let budget = total.child(args.max_tokens, args.max_tool_calls);
+                    let (agent, session_dir) =
+                        start_session(&setup, &workspace, None, budget.clone())?;
+                    let outcome = agent.run(prompt)?;
+                    Ok(AttemptRun {
+                        text: outcome.text,
+                        stop: outcome.stop,
+                        tokens: budget.tokens_used(),
+                        tool_calls: budget.tool_calls_used(),
+                        session: session_dir
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned()),
+                        climb_allowance_used_up: total.used_up(),
+                    })
+                }),
             };
             let mut show = |event: &climb::ClimbEvent| println!("{}", climb::describe(event));
-            let report = climb.run(&mut runner, &mut show)?;
+            let report = climb.run(&mut *runner, &mut show)?;
 
             println!();
             match report.best_attempt {
@@ -380,7 +527,7 @@ fn real_main() -> Result<()> {
                 );
             }
             println!("Record: {}", record.display());
-            if report.ended == Ended::AllowanceUsedUp {
+            if matches!(report.ended, Ended::AllowanceUsedUp | Ended::OutOfTime) {
                 std::process::exit(2);
             }
         }

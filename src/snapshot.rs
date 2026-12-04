@@ -56,6 +56,8 @@ impl Diff {
 
 pub struct Store {
     root: PathBuf,
+    /// When true, snapshots also cover files matched by `.gitignore`.
+    track_ignored: bool,
 }
 
 fn to_hex(bytes: &[u8]) -> String {
@@ -108,8 +110,11 @@ fn set_exec(_path: &Path, _exec: bool) -> Result<()> {
     Ok(())
 }
 
-/// Every tracked file under `workspace`, as (relative key, absolute path).
-fn walk(workspace: &Path) -> Result<Vec<(String, PathBuf)>> {
+/// Every tracked file under `workspace`, as (relative key, absolute path). With
+/// `track_ignored`, files matched by `.gitignore` are included too; a climb
+/// needs this so an attempt cannot hide state (a poisoned grader, say) in an
+/// ignored file that a restore would then leave in place.
+fn walk(workspace: &Path, track_ignored: bool) -> Result<Vec<(String, PathBuf)>> {
     let mut builder = WalkBuilder::new(workspace);
     builder
         .hidden(false)
@@ -122,6 +127,9 @@ fn walk(workspace: &Path) -> Result<Vec<(String, PathBuf)>> {
             let name = entry.file_name();
             name != ".git" && name != STORE_DIR
         });
+    if track_ignored {
+        builder.git_ignore(false).ignore(false);
+    }
     let mut out = Vec::new();
     for dent in builder.build() {
         let dent = dent?;
@@ -155,12 +163,23 @@ impl Store {
         if !ignore.exists() {
             fs::write(&ignore, "*\n")?;
         }
-        Ok(Store { root })
+        Ok(Store {
+            root,
+            track_ignored: false,
+        })
     }
 
     /// The store that lives inside a workspace, at `<workspace>/.ibexx`.
     pub fn for_workspace(workspace: &Path) -> Result<Self> {
         Self::open(workspace.join(STORE_DIR))
+    }
+
+    /// Also track files matched by `.gitignore`, so a restore puts every file
+    /// back. A climb uses this; `run`/`undo` keep the default, which leaves
+    /// ignored build caches alone.
+    pub fn tracking_ignored(mut self, yes: bool) -> Self {
+        self.track_ignored = yes;
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -179,7 +198,7 @@ impl Store {
     /// any file contents the store does not have yet.
     pub fn scan(&self, workspace: &Path, store_objects: bool) -> Result<Manifest> {
         let mut manifest = Manifest::default();
-        for (key, path) in walk(workspace)? {
+        for (key, path) in walk(workspace, self.track_ignored)? {
             let (hash, size) = hash_file(&path)?;
             if store_objects {
                 let object = self.object_path(&hash);
