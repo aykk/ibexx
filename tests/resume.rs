@@ -76,8 +76,11 @@ fn finished(ws: &Path) -> Vec<ClimbEvent> {
     read_log(&dir.join("climb.jsonl")).unwrap()
 }
 
-/// (attempt number, verdict, score) per attempt, and the end of the record.
-fn outcome(events: &[ClimbEvent]) -> (Vec<(usize, Verdict, Option<f64>)>, Option<ClimbEvent>) {
+/// Attempt number, verdict and score of one attempt.
+type Tried = (usize, Verdict, Option<f64>);
+
+/// Every attempt on record, and the end of the record if it has one.
+fn outcome(events: &[ClimbEvent]) -> (Vec<Tried>, Option<ClimbEvent>) {
     let attempts = events
         .iter()
         .filter_map(|e| match e {
