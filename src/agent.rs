@@ -11,8 +11,8 @@ use crate::model::{Message, Model, ToolSpec};
 use crate::snapshot::Store;
 use crate::tools::{truncate, Registry, ToolCall, ToolCtx, ToolOutput};
 use anyhow::Result;
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
@@ -61,6 +61,24 @@ pub struct Outcome {
     pub save_points: Vec<String>,
 }
 
+/// Read and clear a note file. The file is moved aside before it is read, so
+/// a line written while this runs lands in a fresh file and is read next time
+/// instead of being wiped.
+pub fn take_note(path: &Path) -> Result<Option<String>> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.len() > 0 => {}
+        _ => return Ok(None),
+    }
+    let taken = path.with_extension("taken");
+    fs::rename(path, &taken)?;
+    let text = fs::read_to_string(&taken).unwrap_or_default();
+    let _ = fs::remove_file(&taken);
+    // Put an empty file back unless a writer already made a new one.
+    OpenOptions::new().create(true).append(true).open(path)?;
+    let text = text.trim();
+    Ok((!text.is_empty()).then(|| text.to_string()))
+}
+
 struct TurnSave<'a> {
     points: &'a mut Vec<String>,
     done: bool,
@@ -68,6 +86,12 @@ struct TurnSave<'a> {
 
 impl Agent {
     pub fn run(&self, task: &str) -> Result<Outcome> {
+        self.start(&mut Vec::new(), task)
+    }
+
+    /// Run a task and leave the whole exchange in `messages`, so that
+    /// [`Agent::follow_up`] can carry the conversation on.
+    pub fn start(&self, messages: &mut Vec<Message>, task: &str) -> Result<Outcome> {
         let start_point = match &self.store {
             Some(store) => {
                 let id = store.snapshot(&self.ctx.workspace)?;
@@ -83,7 +107,25 @@ impl Agent {
             task: task.to_string(),
             snapshot: start_point.clone(),
         })?;
+        messages.clear();
+        messages.push(Message::system(SYSTEM_PROMPT));
+        messages.push(Message::user(task));
+        self.work(messages, start_point)
+    }
 
+    /// Carry a conversation on with another message from the person.
+    /// `messages` is what [`Agent::start`] or an earlier follow-up left.
+    pub fn follow_up(&self, messages: &mut Vec<Message>, text: &str) -> Result<Outcome> {
+        self.log.append(Event::UserMessage {
+            text: text.to_string(),
+        })?;
+        messages.push(Message::user(text));
+        self.work(messages, None)
+    }
+
+    /// The loop: ask the model, run what it asks for, until it answers
+    /// without asking for tools.
+    fn work(&self, messages: &mut Vec<Message>, start_point: Option<String>) -> Result<Outcome> {
         let specs: Vec<ToolSpec> = self
             .tools
             .iter()
@@ -93,7 +135,6 @@ impl Agent {
                 schema: tool.schema(),
             })
             .collect();
-        let mut messages = vec![Message::system(SYSTEM_PROMPT), Message::user(task)];
         let mut save_points = Vec::new();
         let mut last_text = None;
         let mut turns = 0usize;
@@ -109,7 +150,7 @@ impl Agent {
                 messages.push(Message::user(text));
             }
 
-            let completion = self.model.complete(&messages, &specs)?;
+            let completion = self.model.complete(messages, &specs)?;
             self.log.append(Event::ModelResponse {
                 text: completion.text.clone(),
                 tool_calls: completion.tool_calls.clone(),
@@ -122,6 +163,16 @@ impl Agent {
                 break self.over_budget(exceeded)?;
             }
             if completion.tool_calls.is_empty() {
+                if completion.text.is_some() {
+                    messages.push(Message::assistant(completion.text.clone(), Vec::new()));
+                }
+                // A note that arrived while the model was writing its closing
+                // reply would otherwise be lost: the run would end unread.
+                if let Some(text) = self.take_inbox()? {
+                    self.log.append(Event::UserMessage { text: text.clone() })?;
+                    messages.push(Message::user(text));
+                    continue;
+                }
                 break Stop::Done;
             }
 
@@ -163,18 +214,11 @@ impl Agent {
     }
 
     /// Read and clear the inbox, if someone wrote to it.
-    fn take_inbox(&self) -> Result<Option<String>> {
+    pub fn take_inbox(&self) -> Result<Option<String>> {
         let Some(path) = &self.inbox else {
             return Ok(None);
         };
-        let Ok(text) = fs::read_to_string(path) else {
-            return Ok(None);
-        };
-        if text.trim().is_empty() {
-            return Ok(None);
-        }
-        fs::write(path, "")?;
-        Ok(Some(text.trim().to_string()))
+        take_note(path)
     }
 
     /// A call that can run without asking and without ordering constraints.

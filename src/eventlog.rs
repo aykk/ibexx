@@ -67,9 +67,12 @@ struct State {
     next_seq: u64,
 }
 
+type Observer = Box<dyn Fn(&Event) + Send + Sync>;
+
 pub struct EventLog {
     path: PathBuf,
     state: Mutex<State>,
+    observer: Mutex<Option<Observer>>,
 }
 
 impl EventLog {
@@ -92,11 +95,18 @@ impl EventLog {
         Ok(EventLog {
             path,
             state: Mutex::new(State { file, next_seq }),
+            observer: Mutex::new(None),
         })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Call `observer` with every event from now on, after it is written.
+    /// This is how a screen shows what a session is doing as it happens.
+    pub fn observe(&self, observer: impl Fn(&Event) + Send + Sync + 'static) {
+        *self.observer.lock().expect("observer lock poisoned") = Some(Box::new(observer));
     }
 
     /// Append one event and flush it. Returns its sequence number.
@@ -107,11 +117,17 @@ impl EventLog {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let mut line = serde_json::to_string(&Record { seq, ts_ms, event })?;
+        let record = Record { seq, ts_ms, event };
+        let mut line = serde_json::to_string(&record)?;
         line.push('\n');
         state.file.write_all(line.as_bytes())?;
         state.file.flush()?;
         state.next_seq += 1;
+        drop(state);
+        let observer = self.observer.lock().expect("observer lock poisoned");
+        if let Some(observer) = observer.as_ref() {
+            observer(&record.event);
+        }
         Ok(seq)
     }
 
