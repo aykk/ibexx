@@ -1,0 +1,4 @@
+# one line ending everywhere: shell scripts and test fixtures break with crlf
+* text=auto eol=lf
+*.png binary
+*.pdf binary
