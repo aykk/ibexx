@@ -58,6 +58,7 @@ fn climb<'a>(ws: &'a Path, store: &'a Store, rules: &'a PathRules, score: &str) 
         target: None,
         deadline: None,
         log: None,
+        resume: Vec::new(),
     }
 }
 

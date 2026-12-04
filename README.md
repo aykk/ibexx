@@ -17,7 +17,7 @@ harness.
 
 ## Status
 
-What exists and is covered by tests (76 tests, all passing on Linux):
+What exists and is covered by tests (83 tests, all passing on Linux):
 
 | Part | What it does |
 |---|---|
@@ -26,6 +26,7 @@ What exists and is covered by tests (76 tests, all passing on Linux):
 | Guarded paths | `--hide` makes a path unreadable to the agent; `--protect` makes it read-only. An attempt that changes a guarded path anyway is thrown away unscored. |
 | Sandbox | `--sandbox` runs the scoring command, the held-out command and an outside agent inside an OS sandbox (bubblewrap, Linux only). Hidden paths and the climb record are absent there and protected paths are read-only, so code the agent wrote cannot read the held-out set or edit the grader. |
 | Outside agents | `climb --agent '<command>'` lets another agent (Pi, Codex, Claude Code) do each attempt. Ibexx still scores, runs the held-out check and decides. |
+| Resume | `climb --resume` carries on a climb that was cut off. It puts the best version on record back and goes on at the next attempt number. In the tests a climb killed at nine different moments ends the same as one left alone. |
 | Effect gate | Each tool declares an effect: `read`, `write`, `network` or `irreversible`. A policy auto-allows some effects and asks about the rest. With nobody to ask, the action is declined and the model is told why. |
 | Parallel reads | Consecutive read-only calls in a turn run at the same time. |
 | Save points | Content-addressed snapshots of the workspace. Identical trees always get the same id. |
@@ -202,6 +203,7 @@ tried against the attacks in `tests/sandbox.rs` and `tests/agent_cmd.rs`.
 | Command | Effect |
 |---|---|
 | `ibexx climb <task> --score <cmd>` | Hill-climb. See above. `--allow` defaults to `read,write`. |
+| `ibexx climb <task> --score <cmd> --resume` | Carry on the latest climb if it was cut off. Give the same task and options again; a different task, score or guarded path is refused. The workspace as found is saved first. |
 | `ibexx run <task>` | Run the agent once. `--allow` lists effects that need no approval (default `read`). `--yes` approves the rest without asking. `--hide` and `--protect` work here too. |
 | `ibexx log` | Show the latest session's events. `--climb` shows the latest climb, one line per attempt. |
 | `ibexx undo` | Restore the workspace to how it was before the latest `run` session. `--last` reverts only the last turn that changed something. |

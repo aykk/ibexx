@@ -229,7 +229,11 @@ impl Store {
         let id = to_hex(&Sha256::digest(&json));
         let path = self.manifest_path(&id);
         if !path.exists() {
-            fs::write(&path, &json)?;
+            // Written under another name first: a run killed half-way must not
+            // leave a torn save point that is then taken for a finished one.
+            let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+            fs::write(&tmp, &json)?;
+            fs::rename(&tmp, &path)?;
         }
         Ok(id)
     }
