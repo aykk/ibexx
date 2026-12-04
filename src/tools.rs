@@ -1,6 +1,7 @@
 //! Tools: the things an agent can do, each declaring its effect.
 
 use crate::effects::Effect;
+use crate::sandbox::Sandbox;
 use crate::snapshot::STORE_DIR;
 use anyhow::{anyhow, bail, Context, Result};
 use ignore::{WalkBuilder, WalkState};
@@ -100,6 +101,23 @@ impl PathRules {
     /// The hidden and protected paths as they were given.
     pub fn labels(&self) -> (Vec<String>, Vec<String>) {
         (self.hidden_labels.clone(), self.protected_labels.clone())
+    }
+
+    /// A sandbox spec from these rules: the absolute hidden and protected paths.
+    /// `resolve` also stored each path's canonical form, so bind both; `dedup`
+    /// after sorting drops the duplicates when a path is already canonical.
+    pub fn sandbox(&self) -> Sandbox {
+        let unique = |v: &[PathBuf]| {
+            let mut out = v.to_vec();
+            out.sort();
+            out.dedup();
+            out
+        };
+        Sandbox {
+            hidden: unique(&self.hidden),
+            protected: unique(&self.protected),
+            ..Sandbox::default()
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -281,9 +299,42 @@ impl ShOutput {
 
 /// Run `sh -c <command>` in `dir`, killing it if it runs longer than `timeout`.
 pub fn run_sh(dir: &Path, command: &str, timeout: Duration) -> Result<ShOutput> {
-    let mut child = Command::new("sh")
-        .arg("-c")
-        .arg(command)
+    run_sh_in(dir, command, timeout, None)
+}
+
+/// As [`run_sh`], but run the command inside `sandbox` when one is given, so a
+/// hidden path cannot be read and a protected path cannot be written even by
+/// code the command itself runs.
+pub fn run_sh_in(
+    dir: &Path,
+    command: &str,
+    timeout: Duration,
+    sandbox: Option<&Sandbox>,
+) -> Result<ShOutput> {
+    run_sh_env(dir, command, timeout, sandbox, &[])
+}
+
+/// As [`run_sh_in`], with extra environment variables for the command. An
+/// external agent gets its prompt this way, so no quoting can mangle it.
+pub fn run_sh_env(
+    dir: &Path,
+    command: &str,
+    timeout: Duration,
+    sandbox: Option<&Sandbox>,
+    envs: &[(&str, &str)],
+) -> Result<ShOutput> {
+    let mut builder = match sandbox {
+        Some(sb) => sb.wrap(dir, command),
+        None => {
+            let mut c = Command::new("sh");
+            c.arg("-c").arg(command);
+            c
+        }
+    };
+    for (key, value) in envs {
+        builder.env(key, value);
+    }
+    let mut child = builder
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

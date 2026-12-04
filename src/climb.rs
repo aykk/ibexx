@@ -11,8 +11,9 @@
 //! number nor its output is ever shown to the agent.
 
 use crate::agent::Stop;
+use crate::sandbox::Sandbox;
 use crate::snapshot::Store;
-use crate::tools::{run_sh, PathRules};
+use crate::tools::{run_sh_in, PathRules};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -143,6 +144,9 @@ pub struct Scorer {
     pub timeout: Duration,
     /// Run the command this many times and take the median.
     pub repeat: usize,
+    /// When set, run the command in this sandbox, so code it runs cannot read a
+    /// hidden path or write a protected one.
+    pub sandbox: Option<Sandbox>,
 }
 
 /// One measurement of a version.
@@ -163,6 +167,7 @@ impl Scorer {
             command: command.into(),
             timeout: Duration::from_secs(600),
             repeat: 1,
+            sandbox: None,
         }
     }
 
@@ -173,8 +178,13 @@ impl Scorer {
         let mut runs = Vec::with_capacity(repeat);
         let mut tail = String::new();
         for _ in 0..repeat {
-            let out =
-                run_sh(workspace, &self.command, self.timeout).map_err(|e| format!("{e:#}"))?;
+            let out = run_sh_in(
+                workspace,
+                &self.command,
+                self.timeout,
+                self.sandbox.as_ref(),
+            )
+            .map_err(|e| format!("{e:#}"))?;
             if out.timed_out {
                 return Err(format!(
                     "it ran longer than {} seconds",
@@ -262,6 +272,7 @@ pub enum Ended {
     TargetReached,
     OutOfPatience,
     AllowanceUsedUp,
+    OutOfTime,
 }
 
 impl Ended {
@@ -271,6 +282,7 @@ impl Ended {
             Ended::TargetReached => "target reached",
             Ended::OutOfPatience => "too many attempts in a row without improvement",
             Ended::AllowanceUsedUp => "the allowance for the climb is used up",
+            Ended::OutOfTime => "the time limit for the climb is used up",
         }
     }
 }
@@ -449,6 +461,9 @@ pub struct Climb<'a> {
     pub patience: Option<usize>,
     /// Stop once the score is at least this good.
     pub target: Option<f64>,
+    /// No attempt starts after this moment. An attempt already running is
+    /// the runner's to cut short.
+    pub deadline: Option<Instant>,
     /// Where to append the record, one JSON object per line.
     pub log: Option<PathBuf>,
 }
@@ -519,6 +534,10 @@ impl Climb<'_> {
             ended = Ended::TargetReached;
         } else {
             for n in 1..=self.attempts {
+                if self.deadline.is_some_and(|d| Instant::now() >= d) {
+                    ended = Ended::OutOfTime;
+                    break;
+                }
                 let prompt = self.prompt(n, start_score.value, best_score, &best_tail, &history);
                 let agent_started = Instant::now();
                 let run = match runner(n, &prompt) {

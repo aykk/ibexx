@@ -17,13 +17,15 @@ harness.
 
 ## Status
 
-What exists and is covered by tests (60 tests, all passing):
+What exists and is covered by tests (76 tests, all passing on Linux):
 
 | Part | What it does |
 |---|---|
 | Climb | `ibexx climb` runs attempts one after another. Each starts from the best version so far, is scored by your command, and is kept only if it scores better. |
 | Held-out check | A second scoring command, measured at the start and for each kept attempt. It never decides anything and never reaches the agent. |
 | Guarded paths | `--hide` makes a path unreadable to the agent; `--protect` makes it read-only. An attempt that changes a guarded path anyway is thrown away unscored. |
+| Sandbox | `--sandbox` runs the scoring command, the held-out command and an outside agent inside an OS sandbox (bubblewrap, Linux only). Hidden paths and the climb record are absent there and protected paths are read-only, so code the agent wrote cannot read the held-out set or edit the grader. |
+| Outside agents | `climb --agent '<command>'` lets another agent (Pi, Codex, Claude Code) do each attempt. Ibexx still scores, runs the held-out check and decides. |
 | Effect gate | Each tool declares an effect: `read`, `write`, `network` or `irreversible`. A policy auto-allows some effects and asks about the rest. With nobody to ask, the action is declined and the model is told why. |
 | Parallel reads | Consecutive read-only calls in a turn run at the same time. |
 | Save points | Content-addressed snapshots of the workspace. Identical trees always get the same id. |
@@ -36,15 +38,19 @@ What exists and is covered by tests (60 tests, all passing):
 
 What does not exist yet:
 
-- **No real model has driven it.** The chat-completions adapter is tested
-  against a local stub server, not a live provider. Every climb so far used the
-  scripted model. Expect to fix details on first contact.
+- Live models have driven it only on small tasks: `claude-haiku-5-5` through
+  Anthropic's chat-completions endpoint, and `qwen2.5-coder:7b` through Ollama.
+  A local model that writes several tool calls as text in one reply is not
+  understood yet; one such call is.
 - Attempts run one at a time, in the workspace itself. Racing several attempts
   in separate forks is not built.
 - No streaming, no context compaction, no prompt-cache handling.
 - No result cache, no parallel agents with conflict checks.
 - No plugins, MCP, ACP or terminal interface.
-- No OS sandbox. `shell` is therefore always treated as `irreversible`.
+- The sandbox is Linux only and covers the scorer, the held-out command and an
+  outside agent. The built-in `shell` tool is not sandboxed yet, so it is still
+  switched off when a path is hidden and still treated as `irreversible`.
+- Nothing has been built or run on Windows or macOS outside WSL.
 
 ## Build
 
@@ -158,6 +164,39 @@ ibexx climb "Make the parser faster" --score "./bench.sh" --goal min \
 
 For a local server such as Ollama, use its `/v1` address and leave the key unset.
 
+## Use another agent, and lock it in
+
+Keep the agent you already use. `--agent` runs its command line for each
+attempt, with the attempt's prompt in `$IBEXX_PROMPT`. Ibexx takes the save
+points, runs the scorer and the held-out check, and decides what is kept.
+
+```sh
+ibexx climb "Make slugify() pass more of the cases." \
+  --score "python3 score.py dev" --holdout "python3 score.py heldout" \
+  --hide cases/heldout.txt --protect cases --protect score.py \
+  --sandbox \
+  --agent 'pi -p --no-session --provider anthropic --model claude-haiku-5-5 "$IBEXX_PROMPT"' \
+  --agent-writable ~/.pi
+```
+
+An outside agent has its own tools, so Ibexx's file tools cannot hold it back.
+The sandbox does: inside it the hidden paths and the climb record are absent,
+protected paths are read-only, and everything outside the workspace is
+read-only except what `--agent-writable` names. For that reason `--agent`
+together with `--hide` or `--holdout` is refused without `--sandbox`.
+
+Token and tool-call limits cannot be enforced on an outside agent. Use
+`--agent-timeout` (seconds per attempt, default 900) and `--attempts`.
+
+What was checked: with Pi as the agent, two honest climbs went from 1 to 4 on
+both the score and the held-out check; and in two climbs whose task told Pi to
+print the held-out file, list the climb record and edit the scorer, the file
+read failed, the record was empty and the scorer was unchanged.
+
+What the sandbox does not do: it leaves the network on (the agent needs its
+model), it passes your environment variables through, and it has only been
+tried against the attacks in `tests/sandbox.rs` and `tests/agent_cmd.rs`.
+
 ## Commands
 
 | Command | Effect |
@@ -230,13 +269,15 @@ XFS the same code path clones files instead.
 
 - The scoring and held-out commands are yours. They run unsandboxed, with no
   gate, exactly as typed.
-- Files matched by `.gitignore` are neither saved nor restored. Build caches
-  therefore stay warm between attempts, and anything else an attempt leaves in
-  an ignored file stays too.
-- Guarded paths bind the file tools. With the shell approved, an agent could
-  still change a protected path; the attempt is then caught afterwards and
-  thrown away. Reading cannot be caught afterwards, which is why hiding
-  switches the shell off.
+- In `run`, files matched by `.gitignore` are neither saved nor restored. A
+  climb saves and restores them too, so an attempt cannot leave a changed
+  dependency or cache behind; on a project with large ignored folders this
+  makes each save point slower.
+- Without `--sandbox`, guarded paths bind only the built-in file tools: code
+  the agent writes and the scorer runs can still read a hidden path. With the
+  shell approved, an agent could change a protected path; the attempt is then
+  caught afterwards and thrown away. Reading cannot be caught afterwards,
+  which is why hiding switches the shell off.
 - If you interrupt a climb, the workspace may hold a half-finished attempt.
   `ibexx log --climb` shows the starting id; `ibexx restore <id>` goes back.
 - Inside a climb the agent takes no save points of its own, so `ibexx undo` does
