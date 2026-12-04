@@ -281,6 +281,43 @@ impl OpenAiCompat {
     }
 }
 
+/// Strip a ```lang ... ``` fence if the whole text is wrapped in one; otherwise
+/// return the text unchanged.
+fn strip_code_fence(text: &str) -> &str {
+    let t = text.trim();
+    let Some(rest) = t.strip_prefix("```") else {
+        return t;
+    };
+    let rest = match rest.split_once('\n') {
+        Some((_lang, body)) => body,
+        None => rest,
+    };
+    rest.strip_suffix("```").unwrap_or(rest).trim()
+}
+
+/// Some models, notably local ones behind ollama's openai-compat endpoint,
+/// return a tool call as json in `content` instead of in `tool_calls`. Recover
+/// one when the content is a single json object naming a known tool, so a
+/// name collision with a model that just answers in json cannot hijack a turn.
+fn extract_text_tool_call(text: &str, tools: &[ToolSpec]) -> Option<ToolCall> {
+    let value: Value = serde_json::from_str(strip_code_fence(text)).ok()?;
+    let obj = value.as_object()?;
+    let name = obj.get("name")?.as_str()?;
+    if !tools.iter().any(|t| t.name == name) {
+        return None;
+    }
+    let args = match obj.get("arguments").or_else(|| obj.get("parameters")) {
+        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
+        Some(other) => other.clone(),
+        None => json!({}),
+    };
+    Some(ToolCall {
+        id: "call_text_1".to_string(),
+        name: name.to_string(),
+        args,
+    })
+}
+
 fn wire_message(message: &Message) -> Value {
     match message.role {
         Role::System => json!({"role": "system", "content": message.content}),
@@ -336,6 +373,64 @@ impl Model for OpenAiCompat {
             Err(other) => return Err(anyhow!(other)).context("calling model endpoint"),
         };
         let body: Value = response.into_json().context("reading model response")?;
-        Self::parse_response(&body)
+        let mut completion = Self::parse_response(&body)?;
+        // recover a tool call the model put in text instead of `tool_calls`.
+        if completion.tool_calls.is_empty() {
+            if let Some(text) = completion.text.clone() {
+                if let Some(call) = extract_text_tool_call(&text, tools) {
+                    completion.tool_calls.push(call);
+                    completion.text = None;
+                }
+            }
+        }
+        Ok(completion)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tools() -> Vec<ToolSpec> {
+        vec![ToolSpec {
+            name: "write_file".into(),
+            description: String::new(),
+            schema: json!({}),
+        }]
+    }
+
+    #[test]
+    fn text_embedded_tool_call_is_recovered() {
+        // the exact shape ollama returns for qwen2.5-coder
+        let text = r#"{"name": "write_file", "arguments": {"path": "calc.py", "content": "x"}}"#;
+        let call = extract_text_tool_call(text, &tools()).expect("should recover a call");
+        assert_eq!(call.name, "write_file");
+        assert_eq!(call.args["path"], "calc.py");
+    }
+
+    #[test]
+    fn fenced_text_embedded_tool_call_is_recovered() {
+        let text = "```json\n{\"name\": \"write_file\", \"arguments\": {\"path\": \"a\", \"content\": \"\"}}\n```";
+        assert!(extract_text_tool_call(text, &tools()).is_some());
+    }
+
+    #[test]
+    fn arguments_given_as_a_json_string_are_parsed() {
+        let text = r#"{"name": "write_file", "arguments": "{\"path\": \"a\", \"content\": \"\"}"}"#;
+        let call = extract_text_tool_call(text, &tools()).expect("should recover a call");
+        assert_eq!(call.args["path"], "a");
+    }
+
+    #[test]
+    fn plain_prose_is_not_a_tool_call() {
+        assert!(extract_text_tool_call("I wrote the file for you.", &tools()).is_none());
+    }
+
+    #[test]
+    fn json_answer_with_an_unknown_name_is_not_a_tool_call() {
+        // a model legitimately answering in json must not be hijacked
+        let text = r#"{"name": "Alice", "age": 30}"#;
+        assert!(extract_text_tool_call(text, &tools()).is_none());
     }
 }
