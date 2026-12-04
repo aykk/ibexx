@@ -17,7 +17,7 @@ harness.
 
 ## Status
 
-What exists and is covered by tests (83 tests, all passing on Linux):
+What exists and is covered by tests (88 tests, all passing on Linux):
 
 | Part | What it does |
 |---|---|
@@ -35,14 +35,12 @@ What exists and is covered by tests (83 tests, all passing on Linux):
 | Logs | Append-only JSON Lines: one file per agent session, one per climb. |
 | Steering | Write a note into a session's `inbox` file and the agent reads it before its next turn. |
 | Tools | `read_file`, `list_dir`, `search`, `write_file`, `edit_file`, `shell`. |
-| Models | A scripted model for deterministic runs, and an adapter for chat-completions endpoints. |
+| Models | A scripted model for deterministic runs, and an adapter for chat-completions endpoints. Tool calls a model wrote as text instead are taken too, one or several, when each starts a line: bare, in a code fence or in `<tool_call>` tags. |
 
 What does not exist yet:
 
 - Live models have driven it only on small tasks: `claude-haiku-5-5` through
   Anthropic's chat-completions endpoint, and `qwen2.5-coder:7b` through Ollama.
-  A local model that writes several tool calls as text in one reply is not
-  understood yet; one such call is.
 - Attempts run one at a time, in the workspace itself. Racing several attempts
   in separate forks is not built.
 - No streaming, no context compaction, no prompt-cache handling.

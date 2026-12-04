@@ -281,41 +281,92 @@ impl OpenAiCompat {
     }
 }
 
-/// Strip a ```lang ... ``` fence if the whole text is wrapped in one; otherwise
-/// return the text unchanged.
-fn strip_code_fence(text: &str) -> &str {
-    let t = text.trim();
-    let Some(rest) = t.strip_prefix("```") else {
-        return t;
-    };
-    let rest = match rest.split_once('\n') {
-        Some((_lang, body)) => body,
-        None => rest,
-    };
-    rest.strip_suffix("```").unwrap_or(rest).trim()
+/// Where the json object that opens at `start` closes, if it does.
+fn object_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for (i, &b) in bytes.iter().enumerate().skip(start) {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The json objects in `text` that open a line or follow a `<tool_call>` tag,
+/// alone or in a list. An object in the middle of a sentence is left out: that
+/// is a model talking about a call, not making one.
+fn objects_at_line_starts(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut at_start = true;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'{' && at_start {
+            if let Some(end) = object_end(bytes, i) {
+                found.push(&text[i..end]);
+                i = end;
+                continue;
+            }
+        }
+        match b {
+            b'\n' => at_start = true,
+            b' ' | b'\t' | b'\r' | b'[' | b',' | b']' => {}
+            b'>' if text[..=i].ends_with("<tool_call>") => at_start = true,
+            _ => at_start = false,
+        }
+        i += 1;
+    }
+    found
 }
 
 /// Some models, notably local ones behind ollama's openai-compat endpoint,
-/// return a tool call as json in `content` instead of in `tool_calls`. Recover
-/// one when the content is a single json object naming a known tool, so a
-/// name collision with a model that just answers in json cannot hijack a turn.
-fn extract_text_tool_call(text: &str, tools: &[ToolSpec]) -> Option<ToolCall> {
-    let value: Value = serde_json::from_str(strip_code_fence(text)).ok()?;
-    let obj = value.as_object()?;
-    let name = obj.get("name")?.as_str()?;
-    if !tools.iter().any(|t| t.name == name) {
-        return None;
+/// write their tool calls as json in `content` instead of in `tool_calls`:
+/// bare, in a code fence, in `<tool_call>` tags, one or several, with or
+/// without a sentence before them. Recover those that name a known tool, so a
+/// model that just answers in json cannot hijack a turn.
+fn extract_text_tool_calls(text: &str, tools: &[ToolSpec]) -> Vec<ToolCall> {
+    let mut calls = Vec::new();
+    for object in objects_at_line_starts(text) {
+        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(object) else {
+            continue;
+        };
+        let Some(name) = obj.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        if !tools.iter().any(|t| t.name == name) {
+            continue;
+        }
+        let args = match obj.get("arguments").or_else(|| obj.get("parameters")) {
+            Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
+            Some(other) => other.clone(),
+            None => json!({}),
+        };
+        calls.push(ToolCall {
+            id: format!("call_text_{}", calls.len() + 1),
+            name: name.to_string(),
+            args,
+        });
     }
-    let args = match obj.get("arguments").or_else(|| obj.get("parameters")) {
-        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
-        Some(other) => other.clone(),
-        None => json!({}),
-    };
-    Some(ToolCall {
-        id: "call_text_1".to_string(),
-        name: name.to_string(),
-        args,
-    })
+    calls
 }
 
 fn wire_message(message: &Message) -> Value {
@@ -374,11 +425,12 @@ impl Model for OpenAiCompat {
         };
         let body: Value = response.into_json().context("reading model response")?;
         let mut completion = Self::parse_response(&body)?;
-        // recover a tool call the model put in text instead of `tool_calls`.
+        // recover tool calls the model put in text instead of `tool_calls`.
         if completion.tool_calls.is_empty() {
             if let Some(text) = completion.text.clone() {
-                if let Some(call) = extract_text_tool_call(&text, tools) {
-                    completion.tool_calls.push(call);
+                let calls = extract_text_tool_calls(&text, tools);
+                if !calls.is_empty() {
+                    completion.tool_calls = calls;
                     completion.text = None;
                 }
             }
@@ -404,33 +456,74 @@ mod tests {
     fn text_embedded_tool_call_is_recovered() {
         // the exact shape ollama returns for qwen2.5-coder
         let text = r#"{"name": "write_file", "arguments": {"path": "calc.py", "content": "x"}}"#;
-        let call = extract_text_tool_call(text, &tools()).expect("should recover a call");
-        assert_eq!(call.name, "write_file");
-        assert_eq!(call.args["path"], "calc.py");
+        let calls = extract_text_tool_calls(text, &tools());
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "write_file");
+        assert_eq!(calls[0].args["path"], "calc.py");
     }
 
     #[test]
     fn fenced_text_embedded_tool_call_is_recovered() {
         let text = "```json\n{\"name\": \"write_file\", \"arguments\": {\"path\": \"a\", \"content\": \"\"}}\n```";
-        assert!(extract_text_tool_call(text, &tools()).is_some());
+        assert_eq!(extract_text_tool_calls(text, &tools()).len(), 1);
     }
 
     #[test]
     fn arguments_given_as_a_json_string_are_parsed() {
         let text = r#"{"name": "write_file", "arguments": "{\"path\": \"a\", \"content\": \"\"}"}"#;
-        let call = extract_text_tool_call(text, &tools()).expect("should recover a call");
-        assert_eq!(call.args["path"], "a");
+        let calls = extract_text_tool_calls(text, &tools());
+        assert_eq!(calls[0].args["path"], "a");
     }
 
     #[test]
     fn plain_prose_is_not_a_tool_call() {
-        assert!(extract_text_tool_call("I wrote the file for you.", &tools()).is_none());
+        assert!(extract_text_tool_calls("I wrote the file for you.", &tools()).is_empty());
     }
 
     #[test]
     fn json_answer_with_an_unknown_name_is_not_a_tool_call() {
         // a model legitimately answering in json must not be hijacked
         let text = r#"{"name": "Alice", "age": 30}"#;
-        assert!(extract_text_tool_call(text, &tools()).is_none());
+        assert!(extract_text_tool_calls(text, &tools()).is_empty());
+    }
+
+    #[test]
+    fn several_calls_after_a_sentence_are_all_recovered_in_order() {
+        // the shape qwen2.5:7b fell into mid-session under another harness
+        let text = "Let's write this and run the tests.\n```ilda\n{\"name\": \"write_file\", \"arguments\": {\"path\": \"a.py\", \"content\": \"x = 1\"}}\n{\"name\": \"write_file\", \"arguments\": {\"path\": \"b.py\", \"content\": \"y = 2\"}}\n```";
+        let calls = extract_text_tool_calls(text, &tools());
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].args["path"], "a.py");
+        assert_eq!(calls[1].args["path"], "b.py");
+        assert_ne!(calls[0].id, calls[1].id);
+    }
+
+    #[test]
+    fn calls_in_tool_call_tags_or_a_list_are_recovered() {
+        let tagged =
+            "<tool_call>{\"name\": \"write_file\", \"arguments\": {\"path\": \"a\"}}</tool_call>";
+        assert_eq!(extract_text_tool_calls(tagged, &tools()).len(), 1);
+        let list = "[{\"name\": \"write_file\", \"arguments\": {\"path\": \"a\"}}, {\"name\": \"write_file\", \"arguments\": {\"path\": \"b\"}}]";
+        assert_eq!(extract_text_tool_calls(list, &tools()).len(), 2);
+    }
+
+    #[test]
+    fn a_call_mentioned_in_the_middle_of_a_sentence_is_not_made() {
+        let text = "You could send {\"name\": \"write_file\", \"arguments\": {\"path\": \"a\"}} to save it.";
+        assert!(extract_text_tool_calls(text, &tools()).is_empty());
+    }
+
+    #[test]
+    fn braces_inside_strings_do_not_end_a_call_early() {
+        let text = "{\"name\": \"write_file\", \"arguments\": {\"path\": \"a.rs\", \"content\": \"fn main() { println!(\\\"}\\\"); }\"}}";
+        let calls = extract_text_tool_calls(text, &tools());
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].args["content"], "fn main() { println!(\"}\"); }");
+    }
+
+    #[test]
+    fn an_object_that_never_closes_is_ignored() {
+        let text = "{\"name\": \"write_file\", \"arguments\": {\"path\": \"a\"";
+        assert!(extract_text_tool_calls(text, &tools()).is_empty());
     }
 }
