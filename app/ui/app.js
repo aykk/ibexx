@@ -33,6 +33,8 @@ let busy = false;
 let turn = null; // the reply now being filled
 let asked = null; // the question now on screen
 let chosen = null; // the save point picked in the side panel
+// where the work stands, in the agent's own words: the goal, the steps, and how long each took
+const plan = { goal: "", steps: [], behind: 0, finished: false, from: new Map(), clocks: [] };
 // the whole conversation, for the side panel
 const all = { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] };
 
@@ -82,11 +84,64 @@ function mark(cls) {
 }
 
 // plain text, with `code` set apart. nothing from a model is ever put in as markup.
-function prose(node, text) {
-  text.split(/(`[^`\n]+`)/).forEach((part) => {
+// `code` and **bold** inside a line. everything else stays as written.
+function inline(node, text) {
+  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).forEach((part) => {
     if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) node.append(el("code", "", part.slice(1, -1)));
-    else node.append(document.createTextNode(part));
+    else if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) inline(node.appendChild(el("strong")), part.slice(2, -2));
+    else if (part) node.append(document.createTextNode(part));
   });
+}
+
+const ROW = /^\s*\|.*\|\s*$/;
+const RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const ITEM = /^\s*([-*]|\d+[.)])\s+/;
+const HEAD = /^#{1,4}\s+/;
+const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
+
+// the reply as the model wrote it, with what it marks up shown as such: paragraphs, lists, tables,
+// headings and fenced code. built node by node, so nothing in the text can become markup of its own.
+function prose(node, text) {
+  const lines = text.replace(/\r/g, "").split("\n");
+  const fence = (n) => lines[n].trim().startsWith("```");
+  const table = (n) => ROW.test(lines[n]) && n + 1 < lines.length && RULE.test(lines[n + 1]);
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i += 1;
+    } else if (fence(i)) {
+      const code = [];
+      for (i += 1; i < lines.length && !fence(i); i += 1) code.push(lines[i]);
+      i += 1;
+      node.append(el("pre", "", code.join("\n")));
+    } else if (table(i)) {
+      const grid = el("table");
+      const head = grid.appendChild(el("thead")).appendChild(el("tr"));
+      for (const cell of cells(line)) inline(head.appendChild(el("th")), cell);
+      const body = grid.appendChild(el("tbody"));
+      for (i += 2; i < lines.length && ROW.test(lines[i]); i += 1) {
+        const row = body.appendChild(el("tr"));
+        for (const cell of cells(lines[i])) inline(row.appendChild(el("td")), cell);
+      }
+      node.append(grid);
+    } else if (ITEM.test(line)) {
+      const list = el(/^\s*\d/.test(line) ? "ol" : "ul");
+      // a line set in under an item goes on with that item
+      for (; i < lines.length && (ITEM.test(lines[i]) || /^\s{2,}\S/.test(lines[i])); i += 1) {
+        if (ITEM.test(lines[i])) inline(list.appendChild(el("li")), lines[i].replace(ITEM, ""));
+        else inline(list.lastChild, " " + lines[i].trim());
+      }
+      node.append(list);
+    } else if (HEAD.test(line)) {
+      inline(node.appendChild(el("p", "head")), line.replace(HEAD, ""));
+      i += 1;
+    } else {
+      const para = [];
+      for (; i < lines.length && lines[i].trim() && !ITEM.test(lines[i]) && !HEAD.test(lines[i]) && !fence(i) && !table(i); i += 1) para.push(lines[i]);
+      inline(node.appendChild(el("p")), para.join("\n"));
+    }
+  }
 }
 
 function follow() {
@@ -123,8 +178,83 @@ function cost(model, usage) {
 
 // ------------------------------------------------------------ the side panel
 
+// the engine sends the plan already held against what happened
+function onStatus(status) {
+  plan.goal = status.goal || "";
+  plan.steps = status.steps || [];
+  plan.behind = status.calls_since || 0;
+  plan.finished = Boolean(status.finished);
+  // what is listed under a step is what was done since the reply that took it in hand
+  for (const step of plan.steps) {
+    if (step.state !== "doing") plan.from.delete(step.text);
+    else if (!plan.from.has(step.text)) plan.from.set(step.text, turn ? turn.replyStart : 0);
+  }
+  showPlan();
+}
+
+// how long a step has been in hand, counting on while its clock runs
+function stepTime(step) {
+  const ms = step.ms + (step.since && busy ? Math.max(0, Date.now() - step.since) : 0);
+  return step.state !== "todo" && ms >= 1000 ? span(Math.round(ms / 1000)) : "";
+}
+
+// once a second while the agent works: move the clocks, and nothing else
+function tick() {
+  if (!busy) return;
+  for (const [node, step] of plan.clocks) node.textContent = stepTime(step);
+  $("p-time").textContent = span(Math.round((all.ms + (turn ? Date.now() - turn.started : 0)) / 1000));
+}
+setInterval(tick, 1000);
+
+function showPlan() {
+  $("plan-goal").textContent = plan.goal || "No plan yet";
+  $("plan-goal").classList.toggle("none", !plan.goal);
+  // the plan is the agent's word, and its last word may be some steps old. said whenever something on
+  // the plan is still open: that is when an old plan misleads.
+  const unfinished = plan.steps.some((step) => step.state !== "done");
+  $("plan-age").hidden = !(unfinished && plan.behind >= 4);
+  $("plan-age").textContent = `Plan last updated ${plan.behind} steps ago`;
+  const tree = $("plan-steps");
+  tree.replaceChildren();
+  plan.clocks = [];
+  for (const step of plan.steps) {
+    // a tick is only drawn plain when the agent said done and nothing sent with that word failed
+    // an open step after the agent has finished is one it never reported on: not done, and not known to be left
+    const look = step.state === "todo" && plan.finished ? "unsaid" : step.state !== "done" ? step.state : step.unconfirmed ? "unconfirmed" : step.assumed ? "assumed" : "done";
+    const row = el("li", look + (look === "doing" && !busy ? " idle" : ""));
+    const glyph = { done: "i-check", assumed: "i-check", unconfirmed: "i-warn", doing: "i-working", todo: "i-todo", unsaid: "i-unsaid" }[look];
+    row.append(icon(glyph), el("span", "what", step.text));
+    if (look === "unconfirmed") row.title = "Ticked in the same reply that carried its work, and that work failed";
+    if (look === "assumed") row.title = "Taken as done: the agent finished without saying so";
+    if (look === "unsaid") row.title = "The agent finished without saying whether this was done";
+    const took = el("span", "took", stepTime(step));
+    if (step.since) plan.clocks.push([took, step]);
+    row.append(took);
+    const under = el("div", "under");
+    if (step.decided) {
+      const note = el("div", "decided");
+      note.title = "A choice the agent says it made on its own";
+      note.append(icon("i-decided", "small"), el("span", "", step.decided));
+      under.append(note);
+    }
+    // under the step in hand: what the record shows it doing, newest last
+    if (step.state === "doing" && turn) {
+      for (const fact of turn.facts.slice(plan.from.get(step.text) || 0).slice(-3)) {
+        const line = el("div", "fact");
+        const target = el("span", "", `${fact.verb} ${fact.target}`.trim());
+        target.title = target.textContent;
+        line.append(icon(fact.glyph, "small"), target);
+        under.append(line);
+      }
+    }
+    if (under.children.length) row.append(under);
+    tree.append(row);
+  }
+}
+
 function showPanel() {
-  $("p-time").textContent = span(Math.round(all.ms / 1000));
+  showPlan();
+  $("p-time").textContent = span(Math.round((all.ms + (busy && turn ? Date.now() - turn.started : 0)) / 1000));
   $("p-tokens").textContent = short(all.input + all.output);
   $("p-cache").textContent = all.input ? Math.round((100 * all.read) / all.input) + "%" : "0%";
   $("p-cost").textContent = all.priced ? money(all.dollars) : "Unknown";
@@ -167,6 +297,8 @@ function resetConversation() {
   transcript.replaceChildren(emptyState());
   Object.assign(all, { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, saves: [] });
   all.files.clear();
+  Object.assign(plan, { goal: "", steps: [], behind: 0, finished: false, clocks: [] });
+  plan.from.clear();
   chosen = null;
   $("context").textContent = "0%";
   $("context-bar").style.width = "0";
@@ -250,7 +382,8 @@ async function send() {
   const steps = el("ul", "steps");
   box.append(steps);
   const model = $("model").value;
-  turn = { box, steps, count, tools: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "" };
+  plan.from.clear();
+  turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "" };
   setBusy(true);
   showPanel();
   follow();
@@ -285,6 +418,7 @@ function onEvent(event) {
   }
   if (!turn) return;
   if (event.type === "model_response") {
+    turn.replyStart = turn.facts.length;
     const usage = event.usage;
     const read = usage.cache_read_tokens || 0;
     turn.input += usage.input_tokens;
@@ -315,6 +449,8 @@ function onEvent(event) {
     }
     for (const call of event.tool_calls) {
       const args = call.args || {};
+      // the plan is drawn in the side panel, not as a step of the work
+      if (call.name === "set_plan") continue;
       const [verb, glyph] = TOOLS[call.name] || [call.name, "i-tool"];
       // the colour the step will most likely get, so a command is red while it still waits for a yes.
       // the engine's own verdict replaces it when it comes.
@@ -328,6 +464,7 @@ function onEvent(event) {
       turn.steps.append(line);
       turn.lines.set(call.id, line);
       turn.tools += 1;
+      turn.facts.push({ verb, glyph, target: target.textContent });
     }
     if (turn.tools) turn.count.textContent = turn.tools === 1 ? "1 tool" : `${turn.tools} tools`;
     if (event.text && !event.tool_calls.length) {
@@ -417,14 +554,19 @@ function onText(piece) {
   if (!turn) return;
   if (!turn.live) {
     turn.live = el("div", "reply live");
+    turn.liveText = "";
     turn.box.append(turn.live);
   }
-  turn.live.append(document.createTextNode(piece));
+  // shown as it will be when whole, so a table does not sit there as bars and dashes
+  turn.liveText += piece;
+  turn.live.replaceChildren();
+  prose(turn.live, turn.liveText);
   follow();
 }
 
 listen("ibexx-event", (message) => onEvent(message.payload));
 listen("ibexx-text", (message) => onText(message.payload));
+listen("ibexx-status", (message) => onStatus(message.payload));
 listen("ibexx-text-restart", () => {
   turn?.live?.remove();
   if (turn) turn.live = null;

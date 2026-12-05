@@ -12,6 +12,7 @@ use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
 use ibexx::model::{Anthropic, Cache, Live, Message};
 use ibexx::snapshot::Store;
+use ibexx::status::Tracker;
 use ibexx::tools::{Registry, ToolCtx};
 use serde::Serialize;
 use serde_json::Value;
@@ -40,6 +41,8 @@ struct Shared {
     asking: Mutex<Option<Sender<bool>>>,
     /// what the person allowed for the rest of this conversation
     allowed: Mutex<Vec<Effect>>,
+    /// where the work stands: the agent's plan held against what happened
+    status: Mutex<Tracker>,
 }
 
 /// A step that needs the person's yes before it runs.
@@ -118,6 +121,7 @@ fn turn(
                 ..Conversation::default()
             };
             shared.allowed.lock().expect("allowed lock").clear();
+            *shared.status.lock().expect("status lock") = Tracker::new();
         }
         if conversation.session_dir.is_none() {
             conversation.session_dir = Some(stamped(&workspace.join(".ibexx").join("sessions"))?);
@@ -130,9 +134,17 @@ fn turn(
 
     let log = Arc::new(EventLog::open(session_dir.join("events.jsonl"))?);
     log.observe({
-        let app = app.clone();
+        let (app, shared) = (app.clone(), shared.clone());
         move |event| {
             let _ = app.emit("ibexx-event", event.clone());
+            let at = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let mut tracker = shared.status.lock().expect("status lock");
+            if tracker.take(event, at) {
+                let _ = app.emit("ibexx-status", tracker.status().clone());
+            }
         }
     });
     let inbox = session_dir.join("inbox");
@@ -293,6 +305,7 @@ fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
     }
     *state.conversation.lock().expect("conversation lock") = Conversation::default();
     state.allowed.lock().expect("allowed lock").clear();
+    *state.status.lock().expect("status lock") = Tracker::new();
     Ok(())
 }
 

@@ -499,3 +499,82 @@ fn a_climb_time_limit_stops_the_built_in_agent_between_turns() {
     assert!(stdout.contains("time limit"), "{stdout}");
     assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "1\n");
 }
+
+#[test]
+fn log_plan_shows_where_the_work_stands_and_does_not_tick_what_failed() {
+    let (_guard, ws, script) = project();
+    fs::write(
+        &script,
+        r#"[
+          {"tool_calls": [
+            {"name": "set_plan", "args": {"goal": "Fix the sign", "steps": [
+              {"text": "Read the code", "state": "doing"},
+              {"text": "Change the sign", "state": "todo"},
+              {"text": "Write the notes", "state": "todo"}]}},
+            {"name": "read_file", "args": {"path": "src/calc.txt"}}]},
+          {"tool_calls": [
+            {"name": "set_plan", "args": {"goal": "Fix the sign", "steps": [
+              {"text": "Read the code", "state": "done"},
+              {"text": "Change the sign", "state": "done", "decided": "plus, as the name says"},
+              {"text": "Write the notes", "state": "doing"}]}},
+            {"name": "edit_file", "args": {"path": "src/calc.txt", "old": "a minus b", "new": "a + b"}}]},
+          {"text": "Changed the sign."}
+        ]"#,
+    )
+    .unwrap();
+    let script = script.to_str().unwrap();
+
+    // before any session there is no plan to show, and the command says so
+    let none = ibexx(&ws, &["log", "--plan"]);
+    assert!(!none.status.success());
+
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "fix the sign",
+            "--script",
+            script,
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    // the edit did not match, so the file is as it was
+    assert_eq!(
+        fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
+        "total = a - b\n"
+    );
+
+    let plan = text(&ibexx(&ws, &["log", "--plan"]).stdout);
+    let lines: Vec<&str> = plan.lines().collect();
+    assert_eq!(lines[0], "Fix the sign");
+    // in hand before, and its read went through: the failed edit is not held against it
+    assert_eq!(lines[1], "[x] Read the code");
+    // called done beside the edit that failed: not a tick
+    assert_eq!(
+        lines[2],
+        "[!] Change the sign  (a call sent with it failed)"
+    );
+    assert_eq!(lines[3], "    chose: plus, as the name says");
+    assert!(lines[4].starts_with("[x] Write the notes"), "{plan}");
+    assert!(lines[4].ends_with("(assumed)"), "{plan}");
+    // the plan is not a step of the work: a session without one says so
+    let (_guard, ws, script) = project();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "fix the sign",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(run.status.success());
+    assert_eq!(
+        text(&ibexx(&ws, &["log", "--plan"]).stdout).trim(),
+        "The agent set no plan in this session."
+    );
+}

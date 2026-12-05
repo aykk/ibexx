@@ -20,4 +20,5 @@ pub mod mcp;
 pub mod model;
 pub mod sandbox;
 pub mod snapshot;
+pub mod status;
 pub mod tools;

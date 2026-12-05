@@ -185,6 +185,7 @@ impl Registry {
         registry.register(Arc::new(WriteFile));
         registry.register(Arc::new(EditFile));
         registry.register(Arc::new(Shell));
+        registry.register(Arc::new(SetPlan));
         registry
     }
 
@@ -904,6 +905,86 @@ fn landing(updated: &str, at: usize, old: &str, new: &str) -> String {
         "The change is at {place} of {total}:\n{}",
         excerpt.trim_end_matches('\n')
     )
+}
+
+/// The agent's own account of where the work stands: the goal, the steps
+/// and which of them are done.
+///
+/// It is for the person, not for the model. Nothing is sent back but a word
+/// of receipt, and the plan is not repeated into the conversation. A screen
+/// reads it from the log, where every call is kept. What it holds is what the
+/// agent says, as opposed to what the log shows it did.
+///
+/// It is not free: every call stays in the conversation and is read again
+/// with each later request. Measured on a session of 44 small jobs, an agent
+/// that planned each of them, two calls a job, cost 37 and 77 per 100 more
+/// than one with no plan, the dearer of the two because it took a turn of
+/// its own to tick the last step of every job. Hence the wording below: for
+/// longer work only and never alone, and hence the agent loop ends the turn
+/// on closing words that carry the final plan, so the last tick costs no
+/// request of its own.
+pub struct SetPlan;
+
+/// The states a step of a plan can be in.
+pub const STEP_STATES: [&str; 3] = ["done", "doing", "todo"];
+
+impl Tool for SetPlan {
+    fn name(&self) -> &str {
+        "set_plan"
+    }
+    fn description(&self) -> &str {
+        "Show the person where a longer piece of work stands. Use it only for work that will take more than about five tool calls; for a small job do not call it at all. Send the goal in one line and the steps in order, and send the whole plan again when a step is finished, added or dropped. Call a step done only once you have seen the results of the calls made for it; while its calls are being sent it is doing. Always send it together with your other tool calls, never alone, with one exception: when the work is finished, send the final plan, every step done, in the same reply as your closing words. That reply ends your turn. It goes to the person's screen and is not kept in front of you."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string", "description": "What this work is for, in one line."},
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "text": {"type": "string", "description": "The step in a few words."},
+                            "state": {"type": "string", "enum": STEP_STATES},
+                            "decided": {"type": "string", "description": "A choice you made on your own at this step, and why, in one line. Leave it out when there was none."}
+                        },
+                        "required": ["text", "state"]
+                    }
+                }
+            },
+            "required": ["goal", "steps"]
+        })
+    }
+    /// A note for the person. Nothing in the project changes.
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Read
+    }
+    fn run(&self, _ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let goal = str_arg(args, "goal")?;
+        let steps = args
+            .get("steps")
+            .and_then(Value::as_array)
+            .ok_or_else(|| anyhow!("missing list argument `steps`"))?;
+        if goal.trim().is_empty() {
+            bail!("say the goal in one line");
+        }
+        // a plan is read at a glance or not at all
+        if steps.len() > 30 {
+            bail!("at most 30 steps: put small steps together");
+        }
+        for step in steps {
+            let text = step.get("text").and_then(Value::as_str).unwrap_or("");
+            let state = step.get("state").and_then(Value::as_str).unwrap_or("");
+            if text.trim().is_empty() {
+                bail!("every step needs its `text`");
+            }
+            if !STEP_STATES.contains(&state) {
+                bail!("a step's `state` is one of done, doing, todo");
+            }
+        }
+        Ok("Shown.".to_string())
+    }
 }
 
 pub struct Shell;

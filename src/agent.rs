@@ -7,7 +7,7 @@
 use crate::budget::{Budget, Exceeded};
 use crate::effects::{Effect, Policy};
 use crate::eventlog::{Event, EventLog};
-use crate::model::{Live, Message, Model, ToolSpec};
+use crate::model::{Live, Message, Model, Role, ToolSpec};
 use crate::snapshot::Store;
 use crate::tools::{truncate, Registry, ToolCall, ToolCtx, ToolOutput};
 use anyhow::Result;
@@ -22,7 +22,11 @@ pub const SYSTEM_PROMPT: &str = "You are a coding agent working inside a project
 Use the tools to inspect and change files. Read before you edit. Reads are free and run in \
 parallel, so ask for several at once. Actions that change things may be declined; if one is \
 declined, say what you needed and stop. When the task is done, reply with a short summary and \
-no tool calls.";
+no tool calls. For work that will take more than about five tool calls, show the person where \
+it stands with set_plan: the goal and the steps as you start, and again as steps are finished or \
+the plan changes, always sent along with your other tool calls. When the work is finished, send \
+the final plan, every step done, together with your closing words. A small job needs no plan. \
+Note a choice you made on your own as `decided` on its step.";
 
 /// Label of the snapshot taken before the first change in a turn.
 pub const SAVE_POINT: &str = "savepoint";
@@ -74,6 +78,63 @@ pub struct Outcome {
     pub start_point: Option<String>,
     /// Save points taken before each turn that changed something.
     pub save_points: Vec<String>,
+}
+
+/// How many tool calls a plan may fall behind before the agent is told.
+/// At six, one run of three passed over the first reminder and was thirteen
+/// calls behind before it sent its plan again.
+pub const PLAN_NUDGE_AFTER: u32 = 5;
+/// How the reminder starts, so that one already given can be found again.
+const PLAN_NUDGE: &str = "[The plan on the person's screen is behind the work.";
+
+fn step_is_open(step: &serde_json::Value) -> bool {
+    step.get("state").and_then(serde_json::Value::as_str) != Some("done")
+}
+
+fn steps_of(call: &ToolCall) -> &[serde_json::Value] {
+    call.args
+        .get("steps")
+        .and_then(serde_json::Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// A reply that asks for nothing but to show a plan on which every step is
+/// done. With words, it is the agent's closing reply.
+fn closes_the_plan(calls: &[ToolCall]) -> bool {
+    !calls.is_empty()
+        && calls.iter().all(|call| call.name == "set_plan")
+        && calls.last().is_some_and(|plan| {
+            !steps_of(plan).is_empty() && !steps_of(plan).iter().any(step_is_open)
+        })
+}
+
+/// The tool calls made since the agent last sent its plan, or since it was
+/// last told the plan is behind, when that plan still has an open step.
+/// Read from the conversation itself, so it holds across messages and after
+/// a conversation is picked up again.
+fn plan_behind(messages: &[Message]) -> Option<u32> {
+    let mut calls = 0u32;
+    let mut counting = true;
+    for message in messages.iter().rev() {
+        if message.role == Role::Tool && message.content.contains(PLAN_NUDGE) {
+            counting = false;
+        }
+        if message.role != Role::Assistant || message.tool_calls.is_empty() {
+            continue;
+        }
+        if let Some(plan) = message
+            .tool_calls
+            .iter()
+            .rev()
+            .find(|c| c.name == "set_plan")
+        {
+            return steps_of(plan).iter().any(step_is_open).then_some(calls);
+        }
+        if counting {
+            calls += message.tool_calls.len() as u32;
+        }
+    }
+    None
 }
 
 /// Read and clear a note file. The file is moved aside before it is read, so
@@ -221,13 +282,34 @@ impl Agent {
                 break Stop::Done;
             }
 
+            // closing words that carry the final plan and ask for nothing
+            // else are the end of the turn: answering the plan with another
+            // request would buy a second closing reply and nothing more.
+            // measured, that turn cost about a third of a session of small jobs.
+            let closing = completion.text.is_some() && closes_the_plan(&completion.tool_calls);
             messages.push(Message::reply(&completion));
-            let (outputs, exceeded) = self.execute(&completion.tool_calls, &mut save_points)?;
+            let (mut outputs, exceeded) = self.execute(&completion.tool_calls, &mut save_points)?;
+            // a plan the agent last sent some steps ago is behind the work,
+            // and the person is looking at it. say so where the agent reads.
+            let behind = plan_behind(messages).filter(|steps| *steps >= PLAN_NUDGE_AFTER);
+            if let (Some(steps), Some(last)) = (behind, outputs.last_mut()) {
+                last.content.push_str(&format!(
+                    "\n\n{PLAN_NUDGE} It was last updated {steps} steps ago. Send set_plan together with your next calls, unless nothing on it has changed.]"
+                ));
+            }
             for (call, output) in completion.tool_calls.iter().zip(outputs) {
                 messages.push(Message::tool(call.id.clone(), output.content));
             }
             if let Some(exceeded) = exceeded {
                 break self.over_budget(exceeded)?;
+            }
+            if closing {
+                if let Some(text) = self.take_inbox()? {
+                    self.log.append(Event::UserMessage { text: text.clone() })?;
+                    messages.push(Message::user(text));
+                    continue;
+                }
+                break Stop::Done;
             }
         };
 
