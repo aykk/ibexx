@@ -361,6 +361,7 @@ fn session_in(
         max_turns: setup.max_turns,
         deadline: None,
         stop: None,
+        on_text: None,
     })
 }
 

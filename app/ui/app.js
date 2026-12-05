@@ -304,6 +304,9 @@ function onEvent(event) {
     $("context-bar").style.width = Math.max(full, full > 0 ? 4 : 0) + "%";
     $("tokens-in").textContent = short(all.input);
     $("tokens-out").textContent = short(all.output);
+    // the whole reply is here now, so what was shown while it was written goes
+    turn.live?.remove();
+    turn.live = null;
     if (event.text && event.tool_calls.length) {
       // a remark made on the way, before more steps
       const note = el("li", "note");
@@ -409,7 +412,23 @@ function onFinished(finished) {
   $("message").focus();
 }
 
+// the reply while it is being written, a piece at a time
+function onText(piece) {
+  if (!turn) return;
+  if (!turn.live) {
+    turn.live = el("div", "reply live");
+    turn.box.append(turn.live);
+  }
+  turn.live.append(document.createTextNode(piece));
+  follow();
+}
+
 listen("ibexx-event", (message) => onEvent(message.payload));
+listen("ibexx-text", (message) => onText(message.payload));
+listen("ibexx-text-restart", () => {
+  turn?.live?.remove();
+  if (turn) turn.live = null;
+});
 listen("ibexx-ask", (message) => onAsk(message.payload));
 listen("ibexx-finished", (message) => onFinished(message.payload));
 

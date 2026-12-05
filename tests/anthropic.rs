@@ -2,7 +2,7 @@
 //! back, and the rule its prompt cache and signed reasoning both rest on,
 //! that a request only ever adds to the end of the one before it.
 
-use ibexx::model::{Anthropic, Cache, Completion, Message, Model, ToolSpec};
+use ibexx::model::{Anthropic, Cache, Completion, Live, Message, Model, ToolSpec};
 use ibexx::tools::ToolCall;
 use serde_json::{json, Value};
 use std::fs;
@@ -10,6 +10,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -34,6 +35,87 @@ fn failure(status: u16, body: Value) -> Reply {
         headers: "retry-after: 0\r\n",
         body,
     }
+}
+
+/// A whole message as the stream of events the API sends it in: text in two
+/// pieces, a tool call's arguments as pieces of JSON text, reasoning as an
+/// empty piece followed by its signature.
+fn as_stream(message: &Value) -> String {
+    let mut out = String::new();
+    let mut event = |v: Value| {
+        out.push_str(&format!(
+            "event: {}\ndata: {v}\n\n",
+            v["type"].as_str().unwrap()
+        ))
+    };
+    let mut start = message.clone();
+    start["content"] = json!([]);
+    start["stop_reason"] = Value::Null;
+    if start.get("usage").is_some() {
+        // the count of output tokens only becomes final at the end
+        start["usage"]["output_tokens"] = json!(1);
+    }
+    event(json!({"type": "message_start", "message": start}));
+    event(json!({"type": "ping"}));
+    for (index, block) in message["content"].as_array().unwrap().iter().enumerate() {
+        let delta =
+            |delta: Value| json!({"type": "content_block_delta", "index": index, "delta": delta});
+        match block["type"].as_str().unwrap() {
+            "text" => {
+                let text = block["text"].as_str().unwrap();
+                let cut = text
+                    .char_indices()
+                    .nth(text.chars().count() / 2)
+                    .map_or(0, |(i, _)| i);
+                event(
+                    json!({"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}}),
+                );
+                event(delta(json!({"type": "text_delta", "text": &text[..cut]})));
+                event(delta(json!({"type": "text_delta", "text": &text[cut..]})));
+            }
+            "thinking" => {
+                event(
+                    json!({"type": "content_block_start", "index": index, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+                );
+                event(delta(
+                    json!({"type": "thinking_delta", "thinking": block["thinking"]}),
+                ));
+                event(delta(
+                    json!({"type": "signature_delta", "signature": block["signature"]}),
+                ));
+            }
+            "tool_use" => {
+                let input = block["input"].to_string();
+                let mut opened = block.clone();
+                opened["input"] = json!({});
+                event(
+                    json!({"type": "content_block_start", "index": index, "content_block": opened}),
+                );
+                event(delta(
+                    json!({"type": "input_json_delta", "partial_json": ""}),
+                ));
+                event(delta(
+                    json!({"type": "input_json_delta", "partial_json": &input[..input.len() / 2]}),
+                ));
+                event(delta(
+                    json!({"type": "input_json_delta", "partial_json": &input[input.len() / 2..]}),
+                ));
+            }
+            _ => event(
+                json!({"type": "content_block_start", "index": index, "content_block": block}),
+            ),
+        }
+        event(json!({"type": "content_block_stop", "index": index}));
+    }
+    let mut end = json!({"stop_reason": message["stop_reason"], "stop_sequence": null});
+    if let Some(details) = message.get("stop_details") {
+        end["stop_details"] = details.clone();
+    }
+    event(
+        json!({"type": "message_delta", "delta": end, "usage": {"output_tokens": message["usage"]["output_tokens"]}}),
+    );
+    event(json!({"type": "message_stop"}));
+    out
 }
 
 /// Answers one request per reply, in order, and hands back what it was sent:
@@ -64,9 +146,15 @@ fn stub(replies: Vec<Reply>) -> (String, mpsc::Receiver<(String, Value)>) {
             reader.read_exact(&mut body).unwrap();
             tx.send((head, serde_json::from_slice(&body).unwrap()))
                 .unwrap();
-            let text = reply.body.to_string();
+            // a reply that went well is a stream; a refusal of the request is plain JSON.
+            // a string stands for a stream written out by a test itself.
+            let (kind, text) = match (&reply.body, reply.status) {
+                (Value::String(stream), _) => ("text/event-stream", stream.clone()),
+                (message, 200) => ("text/event-stream", as_stream(message)),
+                (error, _) => ("application/json", error.to_string()),
+            };
             let response = format!(
-                "HTTP/1.1 {} Stub\r\ncontent-type: application/json\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{}",
+                "HTTP/1.1 {} Stub\r\ncontent-type: {kind}\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{}",
                 reply.status,
                 reply.headers,
                 text.len(),
@@ -558,4 +646,121 @@ fn the_anthropic_provider_needs_a_key_and_the_cache_flag_needs_the_provider() {
     ]);
     assert!(!wrong.status.success());
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("--provider anthropic"));
+}
+
+// ------------------------------------------------------------ the stream
+
+#[test]
+fn a_streamed_reply_is_put_together_exactly_and_its_text_arrives_in_pieces() {
+    let blocks = json!([
+        reasoning("sig-1"),
+        {"type": "text", "text": "Looking at the file now."},
+        read_call("toolu_1", "src/lib.rs")
+    ]);
+    let (base_url, _received) = stub(vec![ok(reply(blocks.clone(), "tool_use"))]);
+    let pieces = Mutex::new(Vec::new());
+    let completion = model(&base_url)
+        .complete_live(&[Message::user("look")], &tools(), &|piece| {
+            if let Live::Text(text) = piece {
+                pieces.lock().unwrap().push(text.to_string());
+            }
+        })
+        .unwrap();
+
+    let pieces = pieces.into_inner().unwrap();
+    assert!(pieces.len() >= 2, "{pieces:?}");
+    assert_eq!(pieces.concat(), "Looking at the file now.");
+    assert_eq!(completion.text.as_deref(), Some("Looking at the file now."));
+    assert_eq!(completion.tool_calls[0].args, json!({"path": "src/lib.rs"}));
+    // block for block what the API would have sent in one piece, so the
+    // signed reasoning can go back unchanged
+    assert_eq!(completion.raw, Some(blocks));
+    // the prompt's counts come at the start, the output count at the end
+    assert_eq!(completion.usage.input_tokens, 1320);
+    assert_eq!(completion.usage.output_tokens, 12);
+}
+
+#[test]
+fn a_stream_that_breaks_is_asked_for_again_and_the_half_reply_is_taken_back() {
+    let whole = reply(json!([{"type": "text", "text": "All of it."}]), "end_turn");
+    // the first answer stops in the middle of the text and never says it ended
+    let half = as_stream(&whole);
+    let half = half[..half.find("content_block_stop").unwrap()].to_string();
+    let half = half[..half.rfind("event:").unwrap()].to_string();
+    let (base_url, received) = stub(vec![ok(Value::String(half)), ok(whole)]);
+
+    let seen = Mutex::new(Vec::new());
+    let completion = model(&base_url)
+        .complete_live(&[Message::user("go")], &tools(), &|piece| {
+            seen.lock().unwrap().push(match piece {
+                Live::Text(text) => text.to_string(),
+                Live::Restart => "<restart>".to_string(),
+            });
+        })
+        .unwrap();
+    assert_eq!(completion.text.as_deref(), Some("All of it."));
+    assert_eq!(received.try_iter().count(), 2);
+    let seen = seen.into_inner().unwrap();
+    let restart = seen
+        .iter()
+        .position(|p| p == "<restart>")
+        .expect("the half reply was not taken back");
+    assert!(restart > 0, "{seen:?}");
+    assert_eq!(seen[restart + 1..].concat(), "All of it.");
+}
+
+#[test]
+fn an_error_inside_a_stream_is_retried_when_it_can_pass_and_reported_when_it_cannot() {
+    let done = || {
+        ok(reply(
+            json!([{"type": "text", "text": "Done."}]),
+            "end_turn",
+        ))
+    };
+    let error = |kind: &str| {
+        ok(Value::String(format!(
+            "event: error\ndata: {}\n\n",
+            json!({"type": "error", "error": {"type": kind, "message": "from the stream"}})
+        )))
+    };
+    let messages = vec![Message::user("hello")];
+
+    let (base_url, received) = stub(vec![error("overloaded_error"), done()]);
+    let completion = model(&base_url).complete(&messages, &tools()).unwrap();
+    assert_eq!(completion.text.as_deref(), Some("Done."));
+    assert_eq!(received.try_iter().count(), 2);
+
+    let (base_url, _received) = stub(vec![error("invalid_request_error"), done()]);
+    let problem = model(&base_url).complete(&messages, &tools()).unwrap_err();
+    assert!(problem.to_string().contains("from the stream"), "{problem}");
+}
+
+#[test]
+fn a_tool_call_cut_off_in_the_stream_is_never_run() {
+    let whole = reply(json!([read_call("toolu_1", "a.txt")]), "max_tokens");
+    let stream = as_stream(&whole);
+    // drop the second half of the arguments: what is left does not parse
+    let cut = stream.rfind("event: content_block_delta").unwrap();
+    let rest = stream[cut..].find("event: content_block_stop").unwrap() + cut;
+    let broken = format!("{}{}", &stream[..cut], &stream[rest..]);
+    let (base_url, _received) = stub(vec![ok(Value::String(broken))]);
+    let problem = model(&base_url)
+        .complete(&[Message::user("read")], &tools())
+        .unwrap_err();
+    assert!(problem.to_string().contains("cut off"), "{problem}");
+}
+
+#[test]
+fn a_reply_declined_in_the_stream_is_an_error() {
+    let mut declined = reply(json!([]), "refusal");
+    declined["stop_details"] = json!({"type": "refusal", "category": "cyber"});
+    let (base_url, _received) = stub(vec![ok(declined)]);
+    let problem = model(&base_url)
+        .complete(&[Message::user("hello")], &tools())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        problem.contains("declined") && problem.contains("cyber"),
+        "{problem}"
+    );
 }

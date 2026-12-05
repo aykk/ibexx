@@ -58,6 +58,7 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
         max_turns: 20,
         deadline: None,
         stop: None,
+        on_text: None,
     };
     (agent, log_path, inbox)
 }
