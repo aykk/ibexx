@@ -6,7 +6,7 @@
 //! it is written.
 
 use anyhow::{Context, Result, anyhow};
-use ibexx::agent::{Agent, Stop};
+use ibexx::agent::{Agent, Stop, take_note};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
@@ -17,6 +17,7 @@ use ibexx::tools::{Registry, ToolCtx};
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -61,6 +62,8 @@ struct Finished {
     stop: String,
     turns: usize,
     error: Option<String>,
+    /// a note that came in just as the work ended, which the app goes on with as the next message
+    next: Option<String>,
 }
 
 fn key_file() -> Option<PathBuf> {
@@ -246,7 +249,17 @@ fn turn(
         },
         turns: outcome.turns,
         error: None,
+        next: None,
     })
+}
+
+/// The file the agent reads notes from, once the conversation has one.
+fn inbox_of(shared: &Shared) -> Option<PathBuf> {
+    let conversation = shared.conversation.lock().expect("conversation lock");
+    conversation
+        .session_dir
+        .as_ref()
+        .map(|dir| dir.join("inbox"))
 }
 
 /// Send a message from the person. Answers at once; what happens arrives as events.
@@ -264,17 +277,49 @@ fn send(
     state.stop.store(false, Ordering::SeqCst);
     let shared = state.inner().clone();
     std::thread::spawn(move || {
-        let finished =
-            turn(&app, &shared, &workspace, &text, &model).unwrap_or_else(|error| Finished {
-                text: None,
-                stop: "error".to_string(),
-                turns: 0,
-                error: Some(format!("{error:#}")),
-            });
-        shared.busy.store(false, Ordering::SeqCst);
-        let _ = app.emit("ibexx-finished", finished);
+        let mut text = text;
+        loop {
+            let mut finished =
+                turn(&app, &shared, &workspace, &text, &model).unwrap_or_else(|error| Finished {
+                    text: None,
+                    stop: "error".to_string(),
+                    turns: 0,
+                    error: Some(format!("{error:#}")),
+                    next: None,
+                });
+            // a note that came in just as the work ended was read by nobody.
+            // it is not dropped: it is the next message.
+            let left = if finished.error.is_none() && finished.stop == "done" {
+                inbox_of(&shared).and_then(|inbox| take_note(&inbox).ok().flatten())
+            } else {
+                None
+            };
+            let Some(next) = left else {
+                shared.busy.store(false, Ordering::SeqCst);
+                let _ = app.emit("ibexx-finished", finished);
+                break;
+            };
+            finished.next = Some(next.clone());
+            let _ = app.emit("ibexx-finished", finished);
+            text = next;
+        }
     });
     Ok(())
+}
+
+/// A note for the agent while it works. It reads it at its next step.
+#[tauri::command]
+fn note(state: State<'_, Arc<Shared>>, text: String) -> Result<(), String> {
+    if !state.busy.load(Ordering::SeqCst) {
+        return Err("Nothing is running to take a note.".to_string());
+    }
+    let inbox = inbox_of(&state).ok_or("The conversation has not started yet.")?;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(inbox)
+        .map_err(|e| e.to_string())?;
+    writeln!(file, "{}", text.trim()).map_err(|e| e.to_string())
 }
 
 /// Stop after the step now under way.
@@ -374,6 +419,7 @@ pub fn run() {
         .manage(Arc::new(Shared::default()))
         .invoke_handler(tauri::generate_handler![
             send,
+            note,
             stop,
             answer,
             new_conversation,

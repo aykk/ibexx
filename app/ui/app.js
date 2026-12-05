@@ -33,6 +33,7 @@ let busy = false;
 let turn = null; // the reply now being filled
 let asked = null; // the question now on screen
 let chosen = null; // the save point picked in the side panel
+const queued = new Map(); // notes sent while the agent works, until it has read them
 // where the work stands, in the agent's own words: the goal, the steps, and how long each took
 const plan = { goal: "", steps: [], behind: 0, finished: false, from: new Map(), clocks: [] };
 // the whole conversation, for the side panel
@@ -160,6 +161,7 @@ function setBusy(now, state) {
   $("go-icon").setAttribute("href", now ? "#i-stop" : "#i-send");
   $("go").classList.toggle("stop", now);
   $("go").title = now ? "Stop after the step now under way" : "Send (Enter)";
+  $("message").placeholder = now ? "Add a note for its next step" : "What should be done";
   $("state").textContent = state || (now ? "Working" : "Ready");
   $("tab").classList.toggle("working", now);
   $("tab").classList.toggle("done", !now && any);
@@ -354,28 +356,32 @@ function tally() {
   t.box.append(line);
 }
 
-async function send() {
-  if (busy) {
-    setBusy(true, "Stopping after this step");
-    await invoke("stop");
-    return;
+// a line sent while the agent works. it reads it at its next step, and the line says when it has.
+async function steer(text) {
+  const line = el("li", "step noted");
+  const words = el("span", "target", text);
+  words.title = text;
+  line.append(icon("i-note"), el("span", "verb", "Note"), words, el("span", "took", "Queued"));
+  line.title = "Sent while it works. It reads this at its next step.";
+  turn.steps.append(line);
+  queued.set(text, line);
+  $("message").value = "";
+  follow();
+  try {
+    await invoke("note", { text });
+  } catch (problem) {
+    line.lastChild.textContent = String(problem);
+    line.classList.add("failed");
+    queued.delete(text);
   }
-  const text = $("message").value.trim();
-  if (!text) return;
-  if (!folder) {
-    await chooseFolder();
-    if (!folder) return;
-  }
-  if (!(await invoke("has_key"))) {
-    $("key").hidden = false;
-    $("key-input").focus();
-    return;
-  }
+}
+
+// the two blocks of a turn: what the person said, and the agent's answer to fill in
+function open(text) {
   const first = transcript.querySelector(".turn") === null;
   const you = block(true);
   you.box.append(el("div", "said", text));
   if (first) $("tab-title").textContent = text.split("\n")[0].slice(0, 60);
-  $("message").value = "";
   const { box, who } = block(false);
   const count = el("span", "count", "");
   who.append(count);
@@ -387,6 +393,33 @@ async function send() {
   setBusy(true);
   showPanel();
   follow();
+  return { box, model };
+}
+
+async function halt() {
+  setBusy(true, "Stopping after this step");
+  await invoke("stop");
+}
+
+async function send() {
+  const text = $("message").value.trim();
+  if (busy) {
+    // while it works, a line is a note for its next step. stopping is the button's job.
+    if (text && turn) await steer(text);
+    return;
+  }
+  if (!text) return;
+  if (!folder) {
+    await chooseFolder();
+    if (!folder) return;
+  }
+  if (!(await invoke("has_key"))) {
+    $("key").hidden = false;
+    $("key-input").focus();
+    return;
+  }
+  $("message").value = "";
+  const { box, model } = open(text);
   try {
     await invoke("send", { workspace: folder, text, model });
   } catch (problem) {
@@ -415,6 +448,15 @@ function onEvent(event) {
     if (all.saves.at(-1)?.id !== event.id) all.saves.push({ id: event.id, label: event.label, when: clock() });
     $("session").textContent = "Save point " + event.id.slice(0, 7);
     showPanel();
+  }
+  if (event.type === "user_message") {
+    // the agent has taken in what the person sent: every queued note inside it is read now
+    for (const [text, line] of queued) {
+      if (!event.text.includes(text)) continue;
+      line.lastChild.textContent = "Read";
+      line.classList.add("read");
+      queued.delete(text);
+    }
   }
   if (!turn) return;
   if (event.type === "model_response") {
@@ -543,6 +585,12 @@ function onFinished(finished) {
   tally();
   if (finished.error && /API key/.test(finished.error)) $("key").hidden = false;
   turn = null;
+  // a note that came in just as the work ended goes on as the next message, and the engine is already on it
+  if (finished.next) {
+    queued.delete(finished.next);
+    open(finished.next);
+    return;
+  }
   setBusy(false);
   showPanel();
   follow();
@@ -574,7 +622,7 @@ listen("ibexx-text-restart", () => {
 listen("ibexx-ask", (message) => onAsk(message.payload));
 listen("ibexx-finished", (message) => onFinished(message.payload));
 
-$("go").onclick = send;
+$("go").onclick = () => (busy ? halt() : send());
 $("folder").onclick = chooseFolder;
 $("fresh").onclick = async () => {
   if (busy) return;
