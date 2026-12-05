@@ -22,7 +22,10 @@ pub const SYSTEM_PROMPT: &str = "You are a coding agent working inside a project
 Use the tools to inspect and change files. Read before you edit. Reads are free and run in \
 parallel, so ask for several at once. Actions that change things may be declined; if one is \
 declined, say what you needed and stop. When the task is done, reply with a short summary and \
-no tool calls.";
+no tool calls. For work of more than a step or two, show the person where it stands with \
+set_plan: the goal and the steps before you start, and again as steps are finished or the plan \
+changes, sent along with your other tool calls. Note a choice you made on your own as `decided` \
+on its step.";
 
 /// Label of the snapshot taken before the first change in a turn.
 pub const SAVE_POINT: &str = "savepoint";

@@ -213,6 +213,10 @@ enum Cmd {
         /// Show the latest climb instead: one line per attempt.
         #[arg(long)]
         climb: bool,
+        /// Show where the work stands instead: the agent's goal and steps,
+        /// held against what the session shows happened.
+        #[arg(long, conflicts_with = "climb")]
+        plan: bool,
     },
 }
 
@@ -1108,7 +1112,11 @@ fn real_main() -> Result<()> {
             let diff = store.restore(&id, &workspace)?;
             report_restore(&id, &diff);
         }
-        Cmd::Log { session, climb } => {
+        Cmd::Log {
+            session,
+            climb,
+            plan,
+        } => {
             if climb {
                 let dir = latest_dir(&climbs_dir(&workspace), "climbs")?;
                 for event in climb::read_log(&dir.join("climb.jsonl"))? {
@@ -1120,7 +1128,18 @@ fn real_main() -> Result<()> {
                 Some(name) => sessions_dir(&workspace).join(name),
                 None => latest_dir(&sessions_dir(&workspace), "sessions")?,
             };
-            for record in EventLog::read(&dir.join("events.jsonl"))? {
+            let records = EventLog::read(&dir.join("events.jsonl"))?;
+            if plan {
+                let lines = ibexx::status::Tracker::of(&records).lines();
+                if lines.is_empty() {
+                    println!("The agent set no plan in this session.");
+                }
+                for line in lines {
+                    println!("{line}");
+                }
+                return Ok(());
+            }
+            for record in records {
                 println!("{:>4}  {}", record.seq, describe(&record.event));
             }
         }

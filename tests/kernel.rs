@@ -987,3 +987,72 @@ fn a_plain_text_reply_parses_without_tool_calls() {
     assert_eq!(completion.usage.total(), 0);
     assert!(OpenAiCompat::parse_response(&json!({"error": "nope"})).is_err());
 }
+
+// ---------------------------------------------------------------- the plan
+
+#[test]
+fn the_plan_tool_takes_a_whole_plan_and_sends_nothing_back_into_the_conversation() {
+    let (_guard, ws) = workspace();
+    let ctx = ToolCtx::new(ws.clone());
+    let set_plan = Registry::builtin().get("set_plan").unwrap();
+    // a note for the person: it needs no approval and runs beside other reads
+    assert_eq!(set_plan.effect(&json!({})), Effect::Read);
+
+    let plan = json!({
+        "goal": "Fix the login bug",
+        "steps": [
+            {"text": "Read the auth code", "state": "done"},
+            {"text": "Patch session expiry", "state": "doing", "decided": "patch, not rewrite: the bug is one comparison"},
+            {"text": "Add a test", "state": "todo"}
+        ]
+    });
+    // the answer is a word of receipt, so keeping the plan current costs little
+    assert_eq!(set_plan.run(&ctx, &plan).unwrap(), "Shown.");
+
+    let bad = |plan: Value| set_plan.run(&ctx, &plan).is_err();
+    assert!(bad(json!({"goal": "", "steps": []})));
+    assert!(bad(json!({"goal": "x"})));
+    assert!(bad(
+        json!({"goal": "x", "steps": [{"text": "", "state": "todo"}]})
+    ));
+    assert!(bad(
+        json!({"goal": "x", "steps": [{"text": "a", "state": "soon"}]})
+    ));
+    let long: Vec<Value> = (0..31)
+        .map(|n| json!({"text": format!("step {n}"), "state": "todo"}))
+        .collect();
+    assert!(bad(json!({"goal": "x", "steps": long})));
+}
+
+#[test]
+fn a_plan_sent_with_other_reads_does_not_cost_a_turn_of_its_own() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha\n");
+    let steps = json!([
+        {"tool_calls": [
+            {"name": "set_plan", "args": {"goal": "Report on a.txt", "steps": [{"text": "Read a.txt", "state": "doing"}]}},
+            {"name": "read_file", "args": {"path": "a.txt"}}
+        ]},
+        {"text": "It says alpha."}
+    ]);
+    let rig = rig(
+        &ws,
+        script(steps),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let outcome = rig.agent.run("What does a.txt say?").unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    assert_eq!(outcome.turns, 2);
+    // the plan is in the log for a screen to read, with every call that was made
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    assert!(logged.iter().any(|r| matches!(
+        &r.event,
+        Event::ModelResponse { tool_calls, .. }
+            if tool_calls.iter().any(|c| c.name == "set_plan" && c.args["goal"] == "Report on a.txt")
+    )));
+    assert!(logged.iter().any(
+        |r| matches!(&r.event, Event::ToolResult { tool, ok, output, .. } if tool == "set_plan" && *ok && output == "Shown.")
+    ));
+}

@@ -33,6 +33,8 @@ let busy = false;
 let turn = null; // the reply now being filled
 let asked = null; // the question now on screen
 let chosen = null; // the save point picked in the side panel
+// where the work stands, in the agent's own words: the goal, the steps, and how long each took
+const plan = { goal: "", steps: [], from: new Map(), clocks: [] };
 // the whole conversation, for the side panel
 const all = { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] };
 
@@ -123,8 +125,74 @@ function cost(model, usage) {
 
 // ------------------------------------------------------------ the side panel
 
+// the engine sends the plan already held against what happened
+function onStatus(status) {
+  plan.goal = status.goal || "";
+  plan.steps = status.steps || [];
+  // what is listed under a step is what was done since the reply that took it in hand
+  for (const step of plan.steps) {
+    if (step.state !== "doing") plan.from.delete(step.text);
+    else if (!plan.from.has(step.text)) plan.from.set(step.text, turn ? turn.replyStart : 0);
+  }
+  showPlan();
+}
+
+// how long a step has been in hand, counting on while its clock runs
+function stepTime(step) {
+  const ms = step.ms + (step.since && busy ? Math.max(0, Date.now() - step.since) : 0);
+  return step.state !== "todo" && ms >= 1000 ? span(Math.round(ms / 1000)) : "";
+}
+
+// once a second while the agent works: move the clocks, and nothing else
+function tick() {
+  if (!busy) return;
+  for (const [node, step] of plan.clocks) node.textContent = stepTime(step);
+  $("p-time").textContent = span(Math.round((all.ms + (turn ? Date.now() - turn.started : 0)) / 1000));
+}
+setInterval(tick, 1000);
+
+function showPlan() {
+  $("plan-goal").textContent = plan.goal || "No plan yet";
+  $("plan-goal").classList.toggle("none", !plan.goal);
+  const tree = $("plan-steps");
+  tree.replaceChildren();
+  plan.clocks = [];
+  for (const step of plan.steps) {
+    // a tick is only drawn plain when the agent said done and nothing sent with that word failed
+    const look = step.state !== "done" ? step.state : step.unconfirmed ? "unconfirmed" : step.assumed ? "assumed" : "done";
+    const row = el("li", look + (look === "doing" && !busy ? " idle" : ""));
+    const glyph = { done: "i-check", assumed: "i-check", unconfirmed: "i-warn", doing: "i-working", todo: "i-todo" }[look];
+    row.append(icon(glyph), el("span", "what", step.text));
+    if (look === "unconfirmed") row.title = "Called done in the same reply as a step that then failed";
+    if (look === "assumed") row.title = "Taken as done: the agent finished without saying so";
+    const took = el("span", "took", stepTime(step));
+    if (step.since) plan.clocks.push([took, step]);
+    row.append(took);
+    const under = el("div", "under");
+    if (step.decided) {
+      const note = el("div", "decided");
+      note.title = "A choice the agent says it made on its own";
+      note.append(icon("i-decided", "small"), el("span", "", step.decided));
+      under.append(note);
+    }
+    // under the step in hand: what the record shows it doing, newest last
+    if (step.state === "doing" && turn) {
+      for (const fact of turn.facts.slice(plan.from.get(step.text) || 0).slice(-3)) {
+        const line = el("div", "fact");
+        const target = el("span", "", `${fact.verb} ${fact.target}`.trim());
+        target.title = target.textContent;
+        line.append(icon(fact.glyph, "small"), target);
+        under.append(line);
+      }
+    }
+    if (under.children.length) row.append(under);
+    tree.append(row);
+  }
+}
+
 function showPanel() {
-  $("p-time").textContent = span(Math.round(all.ms / 1000));
+  showPlan();
+  $("p-time").textContent = span(Math.round((all.ms + (busy && turn ? Date.now() - turn.started : 0)) / 1000));
   $("p-tokens").textContent = short(all.input + all.output);
   $("p-cache").textContent = all.input ? Math.round((100 * all.read) / all.input) + "%" : "0%";
   $("p-cost").textContent = all.priced ? money(all.dollars) : "Unknown";
@@ -167,6 +235,8 @@ function resetConversation() {
   transcript.replaceChildren(emptyState());
   Object.assign(all, { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, saves: [] });
   all.files.clear();
+  Object.assign(plan, { goal: "", steps: [], clocks: [] });
+  plan.from.clear();
   chosen = null;
   $("context").textContent = "0%";
   $("context-bar").style.width = "0";
@@ -250,7 +320,8 @@ async function send() {
   const steps = el("ul", "steps");
   box.append(steps);
   const model = $("model").value;
-  turn = { box, steps, count, tools: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "" };
+  plan.from.clear();
+  turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "" };
   setBusy(true);
   showPanel();
   follow();
@@ -285,6 +356,7 @@ function onEvent(event) {
   }
   if (!turn) return;
   if (event.type === "model_response") {
+    turn.replyStart = turn.facts.length;
     const usage = event.usage;
     const read = usage.cache_read_tokens || 0;
     turn.input += usage.input_tokens;
@@ -315,6 +387,8 @@ function onEvent(event) {
     }
     for (const call of event.tool_calls) {
       const args = call.args || {};
+      // the plan is drawn in the side panel, not as a step of the work
+      if (call.name === "set_plan") continue;
       const [verb, glyph] = TOOLS[call.name] || [call.name, "i-tool"];
       // the colour the step will most likely get, so a command is red while it still waits for a yes.
       // the engine's own verdict replaces it when it comes.
@@ -328,6 +402,7 @@ function onEvent(event) {
       turn.steps.append(line);
       turn.lines.set(call.id, line);
       turn.tools += 1;
+      turn.facts.push({ verb, glyph, target: target.textContent });
     }
     if (turn.tools) turn.count.textContent = turn.tools === 1 ? "1 tool" : `${turn.tools} tools`;
     if (event.text && !event.tool_calls.length) {
@@ -425,6 +500,7 @@ function onText(piece) {
 
 listen("ibexx-event", (message) => onEvent(message.payload));
 listen("ibexx-text", (message) => onText(message.payload));
+listen("ibexx-status", (message) => onStatus(message.payload));
 listen("ibexx-text-restart", () => {
   turn?.live?.remove();
   if (turn) turn.live = null;
