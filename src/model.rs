@@ -145,8 +145,31 @@ pub enum Live<'a> {
     Restart,
 }
 
+/// What a provider handed back to stand for the older part of a conversation.
+#[derive(Debug, Clone)]
+pub struct Compaction {
+    /// Goes first in the conversation, after the system prompt, in place of
+    /// the turns it summarises.
+    pub message: Message,
+    /// What writing it used.
+    pub usage: Usage,
+}
+
 pub trait Model: Send + Sync {
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion>;
+
+    /// Write a summary to stand for `older`, the first part of a conversation
+    /// with its system prompt, so the turns after it can go on without the
+    /// rest. `Ok(None)` when no summary came of it: the conversation then
+    /// stays as long as it is, which is never wrong, only dearer.
+    fn compact(
+        &self,
+        _older: &[Message],
+        _tools: &[ToolSpec],
+        _instructions: &str,
+    ) -> Result<Option<Compaction>> {
+        Ok(None)
+    }
 
     /// As [`Model::complete`], handing the visible reply to `on` piece by
     /// piece while it is written. An adapter that cannot do that hands it
@@ -474,6 +497,29 @@ fn wire_message(message: &Message) -> Value {
 }
 
 impl Model for OpenAiCompat {
+    /// These endpoints have no summary of their own, so the model is asked
+    /// for one like for anything else and its answer goes in as a message.
+    fn compact(
+        &self,
+        older: &[Message],
+        _tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<Option<Compaction>> {
+        let mut ask = older.to_vec();
+        ask.push(Message::user(instructions));
+        let done = self.complete(&ask, &[])?;
+        Ok(done
+            .text
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| Compaction {
+                message: Message::user(format!(
+                    "[The conversation up to here grew long and was put into this summary.]\n\n{}",
+                    text.trim()
+                )),
+                usage: done.usage,
+            }))
+    }
+
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
         let url = format!("{}/chat/completions", self.base_url);
         // a server that never answers must not hold a run forever
@@ -548,6 +594,12 @@ const PASSING: [&str; 4] = [
 /// Rate limit, server fault, timeout, overload. 502 and 503 are not
 /// Anthropic's own, but a gateway in between answers with them.
 const RETRYABLE: [u16; 6] = [429, 500, 502, 503, 504, 529];
+/// Asks the API to refuse a history that changed under earlier reasoning.
+const STRICT_BETA: &str = "thinking-binding-controls-2026-08-01";
+/// Summaries written by the API, and conversations that carry one.
+const COMPACT_BETA: &str = "compact-2026-09-04";
+/// Room for a summary, and for the thinking a model does before writing it.
+const SUMMARY_TOKENS: u64 = 8_192;
 const MAX_TRIES: u32 = 4;
 
 /// Anthropic's Messages API: `POST {base_url}/v1/messages`.
@@ -590,6 +642,20 @@ impl Anthropic {
             strict_history: false,
             drop_reasoning: AtomicBool::new(false),
         }
+    }
+
+    /// The beta features a request has to name: the strict check when it is
+    /// on, and the summary feature when a summary is asked for or one is
+    /// carried in the conversation.
+    fn betas(&self, messages: &[Message], summarising: bool) -> Option<String> {
+        let mut betas = Vec::new();
+        if self.strict_history {
+            betas.push(STRICT_BETA);
+        }
+        if summarising || messages.iter().any(holds_summary) {
+            betas.push(COMPACT_BETA);
+        }
+        (!betas.is_empty()).then(|| betas.join(","))
     }
 
     /// The request body for one turn.
@@ -846,6 +912,40 @@ enum Broken {
     Cut(String),
 }
 
+/// A message that is a summary the API wrote in place of earlier turns.
+fn holds_summary(message: &Message) -> bool {
+    match &message.raw {
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .any(|b| b.get("type").and_then(Value::as_str) == Some("compaction")),
+        _ => false,
+    }
+}
+
+/// What a summary used. The API reports it under `iterations`, with the
+/// usual fields at zero because no reply was written.
+fn summary_usage(usage: &Value) -> Usage {
+    let sum = |key: &str| -> u64 {
+        match usage.get("iterations").and_then(Value::as_array) {
+            Some(parts) => parts
+                .iter()
+                .map(|p| p.get(key).and_then(Value::as_u64).unwrap_or(0))
+                .sum(),
+            None => usage.get(key).and_then(Value::as_u64).unwrap_or(0),
+        }
+    };
+    let (read, written) = (
+        sum("cache_read_input_tokens"),
+        sum("cache_creation_input_tokens"),
+    );
+    Usage {
+        input_tokens: sum("input_tokens") + read + written,
+        output_tokens: sum("output_tokens"),
+        cache_read_tokens: read,
+        cache_write_tokens: written,
+    }
+}
+
 fn is_reasoning(block: &Value) -> bool {
     matches!(
         block.get("type").and_then(Value::as_str),
@@ -902,6 +1002,9 @@ fn assistant_blocks(message: &Message, drop_reasoning: bool) -> Vec<Value> {
 /// so neighbours of the same role are joined.
 fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
     let mut turns: Vec<Value> = Vec::new();
+    // a summary stays a message of its own, the way the API hands it over:
+    // the reply kept after it follows as a second assistant message
+    let mut after_summary = false;
     for message in messages {
         let (role, blocks) = match message.role {
             Role::Assistant => ("assistant", assistant_blocks(message, drop_reasoning)),
@@ -932,12 +1035,13 @@ fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
             continue;
         }
         match turns.last_mut() {
-            Some(last) if last["role"] == role => last["content"]
+            Some(last) if last["role"] == role && !after_summary => last["content"]
                 .as_array_mut()
                 .expect("a turn's content is a list")
                 .extend(blocks),
             _ => turns.push(json!({"role": role, "content": blocks})),
         }
+        after_summary = holds_summary(message);
     }
     turns
 }
@@ -945,6 +1049,93 @@ fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
 impl Model for Anthropic {
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
         self.complete_live(messages, tools, &|_| {})
+    }
+
+    /// The API writes the summary itself and signs it. That is what lets the
+    /// reasoning in the turns kept after it stay valid: a summary of our own
+    /// in that place would count as a changed history. The request is the
+    /// one a turn would make, with the same system prompt and tools, plus
+    /// the word to summarise.
+    fn compact(
+        &self,
+        older: &[Message],
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<Option<Compaction>> {
+        let url = format!("{}/v1/messages", self.base_url);
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(30))
+            .timeout_read(Duration::from_secs(300))
+            .timeout_write(Duration::from_secs(120))
+            .build();
+        let mut body = self.body(older, tools, self.drop_reasoning.load(Ordering::Relaxed));
+        body["max_tokens"] = json!(SUMMARY_TOKENS);
+        body["compaction"] = json!({"type": "summarize", "instructions": instructions});
+        let betas = self.betas(older, true).unwrap_or_default();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let mut request = agent
+                .post(&url)
+                .set("content-type", "application/json")
+                .set("anthropic-version", ANTHROPIC_VERSION)
+                .set("anthropic-beta", &betas);
+            if let Some(key) = &self.api_key {
+                request = request.set("x-api-key", key);
+            }
+            match request.send_json(body.clone()) {
+                Ok(response) => {
+                    let message = match Self::read_stream(response.into_reader(), &|_| {}) {
+                        Ok(message) => message,
+                        Err(_) if tries < MAX_TRIES => {
+                            std::thread::sleep(Duration::from_secs(1 << tries));
+                            continue;
+                        }
+                        Err(Broken::Api(kind, why)) => {
+                            bail!("Anthropic's summary broke off: {kind}: {why}")
+                        }
+                        Err(Broken::Cut(why)) => bail!("Anthropic's summary broke off: {why}"),
+                    };
+                    // the answer is 200 even when no summary was written:
+                    // cut off, declined, or a tool called in its place
+                    if message.get("stop_reason").and_then(Value::as_str) != Some("compaction") {
+                        return Ok(None);
+                    }
+                    let Some(block) = message
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .and_then(|blocks| blocks.iter().find(|b| b["type"] == "compaction"))
+                    else {
+                        return Ok(None);
+                    };
+                    let text = block.get("content").and_then(Value::as_str).unwrap_or("");
+                    return Ok(Some(Compaction {
+                        message: Message {
+                            // sent back exactly as it came: it is signed
+                            raw: Some(json!([block])),
+                            ..Message::assistant(Some(text.to_string()), Vec::new())
+                        },
+                        usage: summary_usage(message.get("usage").unwrap_or(&Value::Null)),
+                    }));
+                }
+                Err(ureq::Error::Status(code, response)) => {
+                    let wait = response
+                        .header("retry-after")
+                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    let detail = response.into_string().unwrap_or_default();
+                    if RETRYABLE.contains(&code) && tries < MAX_TRIES {
+                        std::thread::sleep(Duration::from_secs(wait.unwrap_or(1 << tries).min(60)));
+                        continue;
+                    }
+                    bail!("Anthropic returned HTTP {code} to the request for a summary: {detail}");
+                }
+                Err(_) if tries < 2 => {
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+                Err(other) => return Err(anyhow!(other)).context("asking Anthropic for a summary"),
+            }
+        }
     }
 
     fn complete_live(
@@ -975,8 +1166,8 @@ impl Model for Anthropic {
             if let Some(key) = &self.api_key {
                 request = request.set("x-api-key", key);
             }
-            if self.strict_history {
-                request = request.set("anthropic-beta", "thinking-binding-controls-2026-08-01");
+            if let Some(betas) = self.betas(messages, false) {
+                request = request.set("anthropic-beta", &betas);
             }
             let (code, wait, detail) = match request.send_json(self.body(
                 messages,

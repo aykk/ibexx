@@ -59,6 +59,7 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
         deadline: None,
         stop: None,
         on_text: None,
+        shorten_at: None,
     };
     (agent, log_path, inbox)
 }

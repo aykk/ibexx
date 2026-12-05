@@ -54,6 +54,11 @@ pub struct Agent {
     /// Given the visible reply piece by piece while the model writes it, so
     /// a screen can show it at once. The log still gets the whole reply.
     pub on_text: Option<LiveSink>,
+    /// Once a request's prompt has passed this many tokens, the older turns
+    /// are put into a summary and the latest stay word for word. Every
+    /// request carries the whole conversation, so without this a long
+    /// session costs more with each message. None never shortens.
+    pub shorten_at: Option<u64>,
 }
 
 /// Where the pieces of a reply go while it is being written.
@@ -78,6 +83,69 @@ pub struct Outcome {
     pub start_point: Option<String>,
     /// Save points taken before each turn that changed something.
     pub save_points: Vec<String>,
+}
+
+/// How an attempt to shorten the conversation went.
+enum Shortened {
+    Done,
+    /// Too few turns yet for a summary to be worth it. Looking again costs nothing.
+    Wait,
+    /// The provider gave no summary.
+    Not,
+    /// Done, and writing the summary used up the allowance.
+    Over(Exceeded),
+}
+
+/// How many of the latest replies stay word for word when the conversation
+/// is shortened, each with what its tools returned.
+pub const KEEP_REPLIES: usize = 6;
+
+/// What a summary has to carry. The person's rules come first: a long
+/// session is where an agent starts following a rule that was replaced.
+///
+/// What was learned comes next. The first wording said to leave out what
+/// files held and what tools returned, and in the first live run the agent
+/// then no longer knew what it had read: it read twelve notes again and
+/// again until it ran out of turns. Bulk can go, because it can be read
+/// again. The facts the open work rests on cannot.
+const SUMMARY_INSTRUCTIONS: &str =
+    "Summarise this conversation for the agent that will carry it on \
+without seeing the turns you summarise. Put first, and word for word where they are short: every \
+standing rule the person set that is still in force, in its latest version, and for a rule that \
+was changed or withdrawn say plainly that the earlier version no longer holds. Then: every request \
+that is still open, what has been done and what is left, the decisions made and why, which files \
+were changed, what was checked and what failed. Then what was learned from files and from tools \
+that the open work still rests on, as short facts with the file each came from, so that nothing \
+has to be read a second time only because this summary left it out. Leave out long file contents \
+and tool output that can be read again, and plans that were dropped. Do not call a tool. Answer \
+with the summary and nothing else.";
+
+/// Where to cut a conversation so that everything before the cut can be
+/// summarised and everything from it on is kept: just before an assistant
+/// reply, with `keep` replies from there to the end and something worth
+/// summarising before it.
+///
+/// Cutting before a reply leaves every tool call on the same side as its
+/// result. It also makes the first kept message another role than the last
+/// summarised one, which the API needs for the reasoning in the kept turns
+/// to stay valid.
+pub fn cut_point(messages: &[Message], keep: usize) -> Option<usize> {
+    let lead = messages
+        .iter()
+        .take_while(|m| m.role == Role::System)
+        .count();
+    let replies: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.role == Role::Assistant)
+        .map(|(n, _)| n)
+        .collect();
+    let cut = *replies.get(replies.len().checked_sub(keep.max(1))?)?;
+    // a reply that follows another assistant message follows an earlier
+    // summary: nothing lies between them to summarise
+    let follows_a_reply = messages.get(cut.checked_sub(1)?)?.role == Role::Assistant;
+    // and a summary of a turn or two saves nothing
+    (!follows_a_reply && cut >= lead + 4).then_some(cut)
 }
 
 /// How many tool calls a plan may fall behind before the agent is told.
@@ -223,6 +291,10 @@ impl Agent {
         let mut save_points = Vec::new();
         let mut last_text = None;
         let mut turns = 0usize;
+        // how large the next request will be, going by the last one
+        let mut size = 0u64;
+        let mut shorten_at = self.shorten_at;
+        let mut just_shortened = false;
 
         let stop = loop {
             if turns >= self.max_turns {
@@ -251,6 +323,17 @@ impl Agent {
                 messages.push(Message::user(text));
             }
 
+            if shorten_at.is_some_and(|at| size >= at) {
+                match self.shorten(messages, &specs)? {
+                    Shortened::Done => just_shortened = true,
+                    Shortened::Wait => {}
+                    // no summary came of it. asking again at every turn would
+                    // pay for the attempt each time, so wait for a fifth more.
+                    Shortened::Not => shorten_at = Some(size + size / 5),
+                    Shortened::Over(exceeded) => break self.over_budget(exceeded)?,
+                }
+            }
+
             let completion = match &self.on_text {
                 Some(sink) => self
                     .model
@@ -264,6 +347,16 @@ impl Agent {
             })?;
             if completion.text.is_some() {
                 last_text = completion.text.clone();
+            }
+            // the next request carries this prompt and this reply
+            size = completion.usage.total();
+            if std::mem::take(&mut just_shortened) {
+                // what is left after a summary can still be over the limit,
+                // when the turns kept are large. summarising again at once
+                // would pay for a summary of almost nothing, every turn: in
+                // the first live run that happened 22 times in 50 turns. so
+                // the next one waits until there is half as much again.
+                shorten_at = self.shorten_at.map(|at| at.max(size + size / 2));
             }
             if let Err(exceeded) = self.budget.charge_tokens(completion.usage.total()) {
                 break self.over_budget(exceeded)?;
@@ -328,6 +421,41 @@ impl Agent {
             start_point,
             save_points,
         })
+    }
+
+    /// Put a summary in place of the older turns.
+    fn shorten(&self, messages: &mut Vec<Message>, specs: &[ToolSpec]) -> Result<Shortened> {
+        let Some(cut) = cut_point(messages, KEEP_REPLIES) else {
+            return Ok(Shortened::Wait);
+        };
+        let done = match self
+            .model
+            .compact(&messages[..cut], specs, SUMMARY_INSTRUCTIONS)
+        {
+            Ok(Some(done)) => done,
+            Ok(None) => return Ok(Shortened::Not),
+            Err(error) => {
+                // the conversation is still whole and still right
+                eprintln!(
+                    "ibexx: the conversation could not be shortened and goes on whole: {error:#}"
+                );
+                return Ok(Shortened::Not);
+            }
+        };
+        let lead = messages
+            .iter()
+            .take_while(|m| m.role == Role::System)
+            .count();
+        self.log.append(Event::Compacted {
+            summarized: cut - lead,
+            kept: messages.len() - cut,
+            tokens: done.usage.total(),
+        })?;
+        messages.splice(lead..cut, [done.message]);
+        match self.budget.charge_tokens(done.usage.total()) {
+            Ok(()) => Ok(Shortened::Done),
+            Err(exceeded) => Ok(Shortened::Over(exceeded)),
+        }
     }
 
     fn over_budget(&self, exceeded: Exceeded) -> Result<Stop> {
