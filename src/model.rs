@@ -1,11 +1,14 @@
 //! Model adapters: the kernel only knows the [`Model`] trait.
 //!
-//! Two adapters ship in this version:
+//! Three adapters ship in this version:
 //!
 //! * [`ScriptedModel`] replays a fixed list of responses. It makes the loop
 //!   testable and deterministic without a network.
 //! * [`OpenAiCompat`] speaks the chat-completions wire format that most
 //!   providers and local servers accept.
+//! * [`Anthropic`] speaks Anthropic's own Messages API, which is the only way
+//!   to its prompt cache: a long conversation is then mostly read from the
+//!   cache instead of being paid for in full on every turn.
 
 use crate::tools::ToolCall;
 use anyhow::{anyhow, bail, Context, Result};
@@ -13,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,6 +37,12 @@ pub struct Message {
     pub tool_calls: Vec<ToolCall>,
     #[serde(default)]
     pub tool_call_id: Option<String>,
+    /// An assistant turn as its provider sent it, kept when the provider
+    /// wants it back unchanged. Anthropic signs a model's reasoning and can
+    /// refuse a conversation whose signed blocks were rebuilt or dropped
+    /// from the middle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw: Option<Value>,
 }
 
 impl Message {
@@ -49,6 +60,15 @@ impl Message {
             content: text.unwrap_or_default(),
             tool_calls,
             tool_call_id: None,
+            raw: None,
+        }
+    }
+
+    /// The assistant turn a model just produced.
+    pub fn reply(completion: &Completion) -> Self {
+        Message {
+            raw: completion.raw.clone(),
+            ..Self::assistant(completion.text.clone(), completion.tool_calls.clone())
         }
     }
 
@@ -58,6 +78,7 @@ impl Message {
             content: content.into(),
             tool_calls: Vec::new(),
             tool_call_id: Some(call_id.into()),
+            raw: None,
         }
     }
 
@@ -67,16 +88,28 @@ impl Message {
             content: text.into(),
             tool_calls: Vec::new(),
             tool_call_id: None,
+            raw: None,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// Every token of the prompt, whether or not it came from a cache.
     #[serde(default)]
     pub input_tokens: u64,
     #[serde(default)]
     pub output_tokens: u64,
+    /// The part of `input_tokens` the provider read from its prompt cache.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_read_tokens: u64,
+    /// The part of `input_tokens` the provider wrote to its prompt cache.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_write_tokens: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Usage {
@@ -90,6 +123,8 @@ pub struct Completion {
     pub text: Option<String>,
     pub tool_calls: Vec<ToolCall>,
     pub usage: Usage,
+    /// See [`Message::raw`].
+    pub raw: Option<Value>,
 }
 
 /// A tool as the model sees it.
@@ -158,6 +193,7 @@ impl ScriptedModel {
                     })
                     .collect(),
                 usage: step.usage,
+                raw: None,
             })
             .collect();
         Ok(Self::new(steps))
@@ -177,6 +213,7 @@ impl Model for ScriptedModel {
             text: Some("(script finished)".to_string()),
             tool_calls: Vec::new(),
             usage: Usage::default(),
+            raw: None,
         }))
     }
 }
@@ -272,11 +309,13 @@ impl OpenAiCompat {
                 .pointer("/usage/completion_tokens")
                 .and_then(Value::as_u64)
                 .unwrap_or(0),
+            ..Usage::default()
         };
         Ok(Completion {
             text,
             tool_calls,
             usage,
+            raw: None,
         })
     }
 }
@@ -439,6 +478,403 @@ impl Model for OpenAiCompat {
             }
         }
         Ok(completion)
+    }
+}
+
+/// How long Anthropic keeps a cached prompt after its last use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cache {
+    Off,
+    /// Right when the next request follows within minutes, as in a run that
+    /// works on its own.
+    FiveMinutes,
+    /// Costs more to write, but outlives a person's pause between messages.
+    OneHour,
+}
+
+impl std::str::FromStr for Cache {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "off" => Ok(Cache::Off),
+            "5m" => Ok(Cache::FiveMinutes),
+            "1h" => Ok(Cache::OneHour),
+            other => Err(format!(
+                "unknown cache setting `{other}`: use 5m, 1h or off"
+            )),
+        }
+    }
+}
+
+/// The version of the Messages API these requests are written for.
+const ANTHROPIC_VERSION: &str = "2026-10-21";
+/// The most one reply may hold. A reply is read whole, not streamed, so a
+/// longer one could outlast the request timeout.
+const MAX_REPLY_TOKENS: u64 = 16_000;
+/// Rate limit, server fault, timeout, overload. 502 and 503 are not
+/// Anthropic's own, but a gateway in between answers with them.
+const RETRYABLE: [u16; 6] = [429, 500, 502, 503, 504, 529];
+const MAX_TRIES: u32 = 4;
+
+/// Anthropic's Messages API: `POST {base_url}/v1/messages`.
+///
+/// Every request repeats the one before it and adds to its end, never
+/// changing what was already sent. Two things rest on that: the prompt cache
+/// only matches an unchanged beginning, and the API signs a model's reasoning
+/// against everything that came before it.
+pub struct Anthropic {
+    pub base_url: String,
+    pub model: String,
+    pub api_key: Option<String>,
+    pub cache: Cache,
+    /// Have the API refuse a request whose earlier turns changed after the
+    /// model reasoned about them, where it might otherwise let it pass. For
+    /// checking that conversations here are only ever added to.
+    pub strict_history: bool,
+    /// Set once the API took a conversation only without its reasoning. From
+    /// then on the reasoning is left out, so the requests stay consistent.
+    drop_reasoning: AtomicBool,
+}
+
+impl Anthropic {
+    pub const DEFAULT_URL: &'static str = "https://api.anthropic.com";
+
+    pub fn new(
+        base_url: impl Into<String>,
+        model: impl Into<String>,
+        api_key: Option<String>,
+        cache: Cache,
+    ) -> Self {
+        let base_url = base_url.into();
+        let base_url = base_url.trim_end_matches('/');
+        Anthropic {
+            // accept the address with or without the version segment
+            base_url: base_url.strip_suffix("/v1").unwrap_or(base_url).to_string(),
+            model: model.into(),
+            api_key,
+            cache,
+            strict_history: false,
+            drop_reasoning: AtomicBool::new(false),
+        }
+    }
+
+    /// The request body for one turn.
+    pub fn request_body(&self, messages: &[Message], tools: &[ToolSpec]) -> Value {
+        self.body(messages, tools, self.drop_reasoning.load(Ordering::Relaxed))
+    }
+
+    fn body(&self, messages: &[Message], tools: &[ToolSpec], drop_reasoning: bool) -> Value {
+        let marker = match self.cache {
+            Cache::Off => None,
+            Cache::FiveMinutes => Some(json!({"type": "ephemeral"})),
+            Cache::OneHour => Some(json!({"type": "ephemeral", "ttl": "1h"})),
+        };
+        let lead = messages
+            .iter()
+            .take_while(|m| m.role == Role::System)
+            .count();
+        let system = messages[..lead]
+            .iter()
+            .map(|m| m.content.as_str())
+            .filter(|text| !text.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let mut body = json!({
+            "model": self.model,
+            "max_tokens": MAX_REPLY_TOKENS,
+            "messages": anthropic_turns(&messages[lead..], drop_reasoning),
+        });
+        if !tools.is_empty() {
+            body["tools"] = tools
+                .iter()
+                .map(|t| {
+                    json!({
+                        "name": t.name,
+                        "description": t.description,
+                        "input_schema": t.schema,
+                    })
+                })
+                .collect();
+        }
+        if !system.is_empty() {
+            let mut block = json!({"type": "text", "text": system});
+            if let Some(marker) = &marker {
+                // the tools and the system prompt are the same in every
+                // conversation, so they get a cache entry of their own that a
+                // new conversation can read
+                block["cache_control"] = marker.clone();
+            }
+            body["system"] = json!([block]);
+        }
+        if let Some(marker) = marker {
+            // the API puts this one on the last block and moves it along as
+            // the conversation grows
+            body["cache_control"] = marker;
+        }
+        if self.strict_history {
+            body["thinking"] = json!({
+                "type": "adaptive",
+                "block_binding": {"prefix_mismatch_behavior": "error"},
+            });
+        }
+        body
+    }
+
+    /// Turn a response body into a [`Completion`].
+    pub fn parse_response(body: &Value) -> Result<Completion> {
+        let blocks = body
+            .get("content")
+            .and_then(Value::as_array)
+            .ok_or_else(|| anyhow!("response has no content"))?;
+        let stop = body.get("stop_reason").and_then(Value::as_str);
+        if stop == Some("refusal") {
+            let category = body
+                .pointer("/stop_details/category")
+                .and_then(Value::as_str)
+                .unwrap_or("no category given");
+            bail!("the model declined this request ({category})");
+        }
+        let mut text = Vec::new();
+        let mut tool_calls = Vec::new();
+        for (n, block) in blocks.iter().enumerate() {
+            match block.get("type").and_then(Value::as_str) {
+                Some("text") => {
+                    if let Some(t) = block.get("text").and_then(Value::as_str) {
+                        if !t.trim().is_empty() {
+                            text.push(t);
+                        }
+                    }
+                }
+                Some("tool_use") => {
+                    let name = block
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| anyhow!("tool call {n} has no name"))?;
+                    tool_calls.push(ToolCall {
+                        id: block
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| format!("call_{n}")),
+                        name: name.to_string(),
+                        args: block.get("input").cloned().unwrap_or_else(|| json!({})),
+                    });
+                }
+                // reasoning has nothing to show or run. it stays in `raw`.
+                _ => {}
+            }
+        }
+        if stop == Some("max_tokens") && (!tool_calls.is_empty() || text.is_empty()) {
+            // a tool call that was cut off may be missing half its arguments,
+            // and running it could write half a file
+            bail!(
+                "the model's reply was cut off at {MAX_REPLY_TOKENS} tokens before it was usable"
+            );
+        }
+        let count = |name: &str| {
+            body.pointer(&format!("/usage/{name}"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+        };
+        // the API reports the uncached rest, the cache reads and the cache
+        // writes apart. together they are the prompt.
+        let (read, written) = (
+            count("cache_read_input_tokens"),
+            count("cache_creation_input_tokens"),
+        );
+        Ok(Completion {
+            text: (!text.is_empty()).then(|| text.join("\n")),
+            tool_calls,
+            usage: Usage {
+                input_tokens: count("input_tokens") + read + written,
+                output_tokens: count("output_tokens"),
+                cache_read_tokens: read,
+                cache_write_tokens: written,
+            },
+            raw: Some(Value::Array(blocks.clone())),
+        })
+    }
+}
+
+fn is_reasoning(block: &Value) -> bool {
+    matches!(
+        block.get("type").and_then(Value::as_str),
+        Some("thinking" | "redacted_thinking")
+    )
+}
+
+fn is_blank_text(block: &Value) -> bool {
+    block.get("type").and_then(Value::as_str) == Some("text")
+        && block
+            .get("text")
+            .and_then(Value::as_str)
+            .is_none_or(|t| t.trim().is_empty())
+}
+
+/// The blocks of an assistant turn: the ones the API sent, if they were kept,
+/// and otherwise the same turn built from its text and tool calls.
+fn assistant_blocks(message: &Message, drop_reasoning: bool) -> Vec<Value> {
+    if let Some(Value::Array(blocks)) = &message.raw {
+        if blocks
+            .iter()
+            .all(|b| b.get("type").is_some_and(Value::is_string))
+        {
+            return blocks
+                .iter()
+                // the API refuses an empty text block, even one of its own
+                .filter(|b| !(is_blank_text(b) || drop_reasoning && is_reasoning(b)))
+                .cloned()
+                .collect();
+        }
+    }
+    let mut blocks = Vec::new();
+    if !message.content.trim().is_empty() {
+        blocks.push(json!({"type": "text", "text": message.content}));
+    }
+    for call in &message.tool_calls {
+        let input = match &call.args {
+            Value::Object(_) => call.args.clone(),
+            // a call from another provider whose arguments never parsed
+            other => json!({"arguments": other}),
+        };
+        blocks.push(json!({
+            "type": "tool_use",
+            "id": call.id,
+            "name": call.name,
+            "input": input,
+        }));
+    }
+    blocks
+}
+
+/// The conversation in the Messages API's form. What a tool returned travels
+/// as a user turn there, and all results of one turn must share one message,
+/// so neighbours of the same role are joined.
+fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
+    let mut turns: Vec<Value> = Vec::new();
+    for message in messages {
+        let (role, blocks) = match message.role {
+            Role::Assistant => ("assistant", assistant_blocks(message, drop_reasoning)),
+            Role::Tool => (
+                "user",
+                vec![json!({
+                    "type": "tool_result",
+                    "tool_use_id": message.tool_call_id.clone().unwrap_or_default(),
+                    "content": if message.content.trim().is_empty() {
+                        "(no output)"
+                    } else {
+                        message.content.as_str()
+                    },
+                })],
+            ),
+            // a system message after the start is rare, and not every model
+            // takes one there. as a user turn it works everywhere.
+            Role::User | Role::System => (
+                "user",
+                if message.content.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    vec![json!({"type": "text", "text": message.content})]
+                },
+            ),
+        };
+        if blocks.is_empty() {
+            continue;
+        }
+        match turns.last_mut() {
+            Some(last) if last["role"] == role => last["content"]
+                .as_array_mut()
+                .expect("a turn's content is a list")
+                .extend(blocks),
+            _ => turns.push(json!({"role": role, "content": blocks})),
+        }
+    }
+    turns
+}
+
+impl Model for Anthropic {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
+        let url = format!("{}/v1/messages", self.base_url);
+        let mut drop_reasoning = self.drop_reasoning.load(Ordering::Relaxed);
+        // the first refusal, kept while the same request is tried without
+        // its reasoning
+        let mut refused: Option<String> = None;
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let mut request = ureq::post(&url)
+                .timeout(Duration::from_secs(600))
+                .set("content-type", "application/json")
+                .set("anthropic-version", ANTHROPIC_VERSION);
+            if let Some(key) = &self.api_key {
+                request = request.set("x-api-key", key);
+            }
+            if self.strict_history {
+                request = request.set("anthropic-beta", "thinking-binding-controls-2026-08-01");
+            }
+            let (code, wait, detail) = match request.send_json(self.body(
+                messages,
+                tools,
+                drop_reasoning,
+            )) {
+                Ok(response) => {
+                    let body: Value = response.into_json().context("reading model response")?;
+                    if refused.is_some() {
+                        self.drop_reasoning.store(true, Ordering::Relaxed);
+                        eprintln!(
+                                "ibexx: Anthropic refused this conversation with its earlier reasoning and took it without. Going on without it."
+                            );
+                    }
+                    return Self::parse_response(&body);
+                }
+                Err(ureq::Error::Status(code, response)) => {
+                    let wait = response
+                        .header("retry-after")
+                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    (code, wait, response.into_string().unwrap_or_default())
+                }
+                Err(_) if tries < 2 => {
+                    // a dropped connection is worth one more try
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+                Err(other) => return Err(anyhow!(other)).context("calling Anthropic"),
+            };
+            if code == 400 {
+                if let Some(first) = refused.take() {
+                    // leaving the reasoning out did not help, so it was not the cause
+                    bail!("Anthropic returned HTTP 400: {first}");
+                }
+                let carries_reasoning = messages.iter().any(|m| match &m.raw {
+                    Some(Value::Array(blocks)) => blocks.iter().any(is_reasoning),
+                    _ => false,
+                });
+                if !drop_reasoning && !self.strict_history && carries_reasoning {
+                    // a 400 has many causes and no code that names this one:
+                    // the API no longer accepts the signed reasoning, as when
+                    // a saved conversation is carried on under another
+                    // account. the same request without its reasoning tells
+                    // the two apart.
+                    refused = Some(detail);
+                    drop_reasoning = true;
+                    continue;
+                }
+            }
+            // a spending cap answers 429 as well, and waiting does not lift it
+            let capped = serde_json::from_str::<Value>(&detail).is_ok_and(|error| {
+                error
+                    .pointer("/error/details/error_code")
+                    .and_then(Value::as_str)
+                    == Some("enforced_spend_limit_reached")
+            });
+            if RETRYABLE.contains(&code) && !capped && tries < MAX_TRIES {
+                let seconds = wait.unwrap_or(1 << tries).min(60);
+                std::thread::sleep(Duration::from_secs(seconds));
+                continue;
+            }
+            bail!("Anthropic returned HTTP {code}: {detail}");
+        }
     }
 }
 
