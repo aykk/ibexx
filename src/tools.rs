@@ -920,8 +920,9 @@ fn landing(updated: &str, at: usize, old: &str, new: &str) -> String {
 /// that planned each of them, two calls a job, cost 37 and 77 per 100 more
 /// than one with no plan, the dearer of the two because it took a turn of
 /// its own to tick the last step of every job. Hence the wording below: for
-/// longer work only, never alone, and the last step is ticked by the
-/// harness.
+/// longer work only and never alone, and hence the agent loop ends the turn
+/// on closing words that carry the final plan, so the last tick costs no
+/// request of its own.
 pub struct SetPlan;
 
 /// The states a step of a plan can be in.
@@ -932,7 +933,7 @@ impl Tool for SetPlan {
         "set_plan"
     }
     fn description(&self) -> &str {
-        "Show the person where a longer piece of work stands. Use it only for work that will take more than about five tool calls; for a small job do not call it at all. Send the goal in one line and the steps in order, and send the whole plan again when a step is finished, added or dropped. Call a step done only once you have seen the results of the calls made for it; while its calls are being sent it is doing. Always send it together with your other tool calls, never on a turn of its own: do not call it just to tick the last step, which is ticked for you when you finish. It goes to the person's screen and is not kept in front of you."
+        "Show the person where a longer piece of work stands. Use it only for work that will take more than about five tool calls; for a small job do not call it at all. Send the goal in one line and the steps in order, and send the whole plan again when a step is finished, added or dropped. Call a step done only once you have seen the results of the calls made for it; while its calls are being sent it is doing. Always send it together with your other tool calls, never alone, with one exception: when the work is finished, send the final plan, every step done, in the same reply as your closing words. That reply ends your turn. It goes to the person's screen and is not kept in front of you."
     }
     fn schema(&self) -> Value {
         json!({

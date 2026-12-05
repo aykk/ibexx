@@ -1056,3 +1056,156 @@ fn a_plan_sent_with_other_reads_does_not_cost_a_turn_of_its_own() {
         |r| matches!(&r.event, Event::ToolResult { tool, ok, output, .. } if tool == "set_plan" && *ok && output == "Shown.")
     ));
 }
+
+#[test]
+fn closing_words_that_carry_the_final_plan_end_the_turn_without_another_request() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let all_done =
+        json!({"goal": "Report on a.txt", "steps": [{"text": "Read a.txt", "state": "done"}]});
+    let steps = json!([
+        {"tool_calls": [
+            {"name": "set_plan", "args": {"goal": "Report on a.txt", "steps": [{"text": "Read a.txt", "state": "doing"}]}},
+            {"name": "read_file", "args": {"path": "a.txt"}}
+        ]},
+        {"text": "It says alpha.", "tool_calls": [{"name": "set_plan", "args": all_done}]},
+        // asked for only by the next message from the person
+        {"text": "Still alpha."}
+    ]);
+    let rig = rig(
+        &ws,
+        script(steps),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .start(&mut messages, "What does a.txt say?")
+        .unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    assert_eq!(
+        outcome.turns, 2,
+        "the plan was not answered with a third request"
+    );
+    assert_eq!(outcome.text.as_deref(), Some("It says alpha."));
+    // the plan was taken, so a screen has the final state
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    let shown = logged
+        .iter()
+        .filter(
+            |r| matches!(&r.event, Event::ToolResult { tool, ok: true, .. } if tool == "set_plan"),
+        )
+        .count();
+    assert_eq!(shown, 2);
+
+    // and the conversation goes on from there as from any other reply
+    let next = rig.agent.follow_up(&mut messages, "Sure?").unwrap();
+    assert_eq!(next.text.as_deref(), Some("Still alpha."));
+    assert_eq!(next.turns, 1);
+}
+
+#[test]
+fn a_plan_with_a_step_still_open_does_not_end_the_turn() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let open = json!({"goal": "Report on a.txt", "steps": [
+        {"text": "Read a.txt", "state": "done"},
+        {"text": "Say what it holds", "state": "doing"}
+    ]});
+    let steps = json!([
+        // words and a plan alone, but work is left: the agent means to go on
+        {"text": "Starting.", "tool_calls": [{"name": "set_plan", "args": open}]},
+        {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]},
+        {"text": "It says alpha."}
+    ]);
+    let going_on = rig(
+        &ws,
+        script(steps),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let outcome = going_on.agent.run("What does a.txt say?").unwrap();
+    assert_eq!(outcome.turns, 3);
+    assert_eq!(outcome.text.as_deref(), Some("It says alpha."));
+
+    // a plan with every step done but no words is not a closing reply either
+    let (_guard, ws) = workspace();
+    let done = json!({"goal": "Nothing", "steps": [{"text": "Wait", "state": "done"}]});
+    let steps = json!([
+        {"tool_calls": [{"name": "set_plan", "args": done}]},
+        {"text": "Done."}
+    ]);
+    let wordless = rig(
+        &ws,
+        script(steps),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let outcome = wordless.agent.run("Wait.").unwrap();
+    assert_eq!(outcome.turns, 2);
+    assert_eq!(outcome.text.as_deref(), Some("Done."));
+}
+
+#[test]
+fn the_agent_is_told_when_its_plan_has_fallen_behind_the_work() {
+    let reads = |n: usize| -> Vec<Value> {
+        (0..n)
+            .map(|_| json!({"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]}))
+            .collect()
+    };
+    let told = |messages: &[Message]| -> Vec<usize> {
+        messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.tool_call_id.is_some() && m.content.contains("behind the work"))
+            .map(|(n, _)| n)
+            .collect()
+    };
+    let run = |first: Value, n: usize| -> Vec<Message> {
+        let (_guard, ws) = workspace();
+        write(&ws, "a.txt", "alpha");
+        let mut steps = vec![first];
+        steps.extend(reads(n));
+        steps.push(json!({"text": "Done."}));
+        let rig = rig(
+            &ws,
+            script(Value::Array(steps)),
+            Policy::read_only(),
+            Registry::builtin(),
+            Budget::unlimited(),
+        );
+        let mut messages = Vec::new();
+        rig.agent.start(&mut messages, "Go.").unwrap();
+        messages
+    };
+    let plan = |state: &str| {
+        json!({"tool_calls": [
+            {"name": "set_plan", "args": {"goal": "Read it many times", "steps": [{"text": "Read", "state": state}]}},
+            {"name": "read_file", "args": {"path": "a.txt"}}
+        ]})
+    };
+
+    // a plan with a step open, then thirteen calls with no word on it: told
+    // after the sixth, and again six later, not every time
+    let messages = run(plan("doing"), 13);
+    let at = told(&messages);
+    assert_eq!(at.len(), 2, "{at:?}");
+    assert!(messages[at[0]].content.contains("6 steps ago"));
+    // the reminder rides on the tool's answer, which is still there in full
+    assert!(messages[at[0]].content.starts_with("alpha"));
+
+    // five calls are not yet behind
+    assert!(told(&run(plan("doing"), 5)).is_empty());
+    // a plan with nothing open cannot be behind
+    assert!(told(&run(plan("done"), 13)).is_empty());
+    // and with no plan there is nothing to keep up
+    assert!(told(&run(
+        json!({"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]}),
+        13
+    ))
+    .is_empty());
+}

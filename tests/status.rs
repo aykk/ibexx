@@ -400,7 +400,7 @@ fn a_terminal_gets_the_same_status_as_lines_of_text() {
             "[x] Write stats.py",
             "    chose: raise on empty input",
             "[x] Edit the README  2m 5s  (assumed)",
-            "[ ] Run the tests",
+            "[?] Run the tests  (not reported)",
         ]
     );
 }
@@ -630,4 +630,125 @@ fn the_file_a_failed_call_names_decides_which_tick_it_speaks_against() {
     );
     tracker.take(&result("e1", false), 2_100);
     assert!(tracker.status().steps.iter().all(|s| !s.unconfirmed));
+}
+
+#[test]
+fn the_status_counts_the_steps_taken_since_the_plan_was_last_sent() {
+    let mut tracker = Tracker::new();
+    // before there is a plan there is nothing to be behind
+    tracker.take(&calls(None, &[("r0", "read_file", "a.py")]), 500);
+    assert_eq!(tracker.status().calls_since, 0);
+
+    tracker.take(
+        &calls(
+            Some(plan(&[("Attempt 1", "doing"), ("Attempt 2", "todo")])),
+            &[("r1", "read_file", "a.py")],
+        ),
+        1_000,
+    );
+    assert_eq!(
+        tracker.status().calls_since,
+        0,
+        "the calls sent with a plan are the ones it speaks of"
+    );
+    // the agent works on without a word about its plan
+    assert!(
+        tracker.take(
+            &calls(
+                None,
+                &[("e1", "edit_file", "a.py"), ("s1", "shell", "a.py")]
+            ),
+            2_000
+        ),
+        "a screen is told"
+    );
+    tracker.take(&calls(None, &[("e2", "edit_file", "a.py")]), 3_000);
+    assert_eq!(tracker.status().calls_since, 3);
+    assert_eq!(
+        step(tracker.status(), "Attempt 1").state,
+        State::Doing,
+        "the plan itself still says what it said"
+    );
+
+    tracker.take(
+        &calls(
+            Some(plan(&[("Attempt 1", "done"), ("Attempt 2", "doing")])),
+            &[("e3", "edit_file", "a.py")],
+        ),
+        4_000,
+    );
+    assert_eq!(tracker.status().calls_since, 0);
+}
+
+#[test]
+fn a_step_the_agent_never_spoke_of_again_is_not_reported_once_it_has_finished() {
+    // the live run this comes from: one plan at the start, all the work done,
+    // and the screen ended up saying most of it was still to do
+    let mut tracker = Tracker::new();
+    tracker.take(
+        &calls(
+            Some(plan(&[
+                ("Attempt 1", "doing"),
+                ("Attempts 2 to 8", "todo"),
+                ("Report", "todo"),
+            ])),
+            &[("r1", "read_file", "train.py")],
+        ),
+        1_000,
+    );
+    assert!(!tracker.status().finished);
+    assert_eq!(
+        tracker.status().lines()[2],
+        "[ ] Attempts 2 to 8",
+        "while it works, an open step is open"
+    );
+    tracker.take(
+        &Event::SessionEnd {
+            reason: "done".into(),
+        },
+        9_000,
+    );
+    let status = tracker.status();
+    assert!(status.finished);
+    assert_eq!(
+        step(status, "Attempts 2 to 8").state,
+        State::Todo,
+        "nobody said it was done"
+    );
+    assert_eq!(
+        status.lines(),
+        [
+            "Add a stats module",
+            "[x] Attempt 1  8s  (assumed)",
+            "[?] Attempts 2 to 8  (not reported)",
+            "[?] Report  (not reported)",
+        ]
+    );
+
+    // stopped by the person, the same steps are simply still to do
+    let mut tracker = Tracker::new();
+    tracker.take(
+        &calls(
+            Some(plan(&[("Attempt 1", "doing"), ("Report", "todo")])),
+            &[],
+        ),
+        1_000,
+    );
+    tracker.take(
+        &Event::SessionEnd {
+            reason: "stopped".into(),
+        },
+        9_000,
+    );
+    assert!(!tracker.status().finished);
+    assert_eq!(tracker.status().lines()[2], "[ ] Report");
+
+    // and when the work goes on, so does the plan
+    tracker.take(
+        &Event::UserMessage {
+            text: "go on".into(),
+        },
+        20_000,
+    );
+    assert!(!tracker.status().finished);
 }

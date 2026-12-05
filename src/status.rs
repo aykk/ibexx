@@ -12,10 +12,18 @@
 //!   command run), or when the agent calls the step done again in a later
 //!   reply, having seen the failure;
 //! * a step still in hand when the agent ends its turn normally is taken as
-//!   done, and marked as taken so, not as said so;
+//!   done, and marked as taken so, not as said so. A step it never took in
+//!   hand and never spoke of again is neither: once the agent has finished it
+//!   is shown as not reported. In a live run the agent set its plan once,
+//!   did all eight attempts and the report, and the screen ended up saying
+//!   seven attempts were still to do;
 //! * the time on a step runs while the agent has it in hand;
 //! * a plan with nothing left on it is put away when the person's next
-//!   message comes, so finished work is never shown as the work in hand.
+//!   message comes, so finished work is never shown as the work in hand;
+//! * the plan is as old as the agent's last word on it. An agent keeps it up
+//!   to date when it sees fit, and in a live run the screen still said
+//!   "attempt 1" while the work was on attempt 4. So the status counts the
+//!   steps taken since the plan was last sent, and a screen can say so.
 //!
 //! Whose work a failed call was is not in the log, so it is worked out. The
 //! agent is told to tick a step only after seeing its results, and to keep a
@@ -80,6 +88,12 @@ pub struct Step {
 pub struct Status {
     pub goal: String,
     pub steps: Vec<Step>,
+    /// Tool calls made since the agent last sent its plan. The plan can be
+    /// that many steps behind the work.
+    pub calls_since: u32,
+    /// The agent has ended its turn in the normal way. A step still open
+    /// then is one it did not report on, which is not the same as left.
+    pub finished: bool,
 }
 
 impl Status {
@@ -98,6 +112,7 @@ impl Status {
                 State::Done if step.assumed => ("[x]", "assumed"),
                 State::Done => ("[x]", ""),
                 State::Doing => ("[>]", ""),
+                State::Todo if self.finished => ("[?]", "not reported"),
                 State::Todo => ("[ ]", ""),
             };
             let mut line = format!("{mark} {}", step.text);
@@ -219,6 +234,14 @@ impl Tracker {
                     sent = self.plan(&call.args, at);
                 }
                 let ticked = !(sent.skipped.is_empty() && sent.earlier.is_empty());
+                let planned = tool_calls.iter().any(|c| c.name == "set_plan");
+                let others = tool_calls.iter().filter(|c| c.name != "set_plan").count() as u32;
+                if planned {
+                    // the calls sent with a plan are the ones it speaks of
+                    self.status.calls_since = 0;
+                } else if !self.status.steps.is_empty() {
+                    self.status.calls_since += others;
+                }
                 for call in tool_calls.iter().filter(|c| c.name != "set_plan") {
                     self.about.insert(call.id.clone(), about(call));
                     if ticked {
@@ -244,6 +267,7 @@ impl Tracker {
             }
             Event::SessionEnd { reason } => {
                 let finished = reason == "done";
+                self.status.finished = finished && !self.status.steps.is_empty();
                 for step in &mut self.status.steps {
                     if step.state == State::Doing {
                         if let Some(since) = self.since.remove(&step.text) {
@@ -268,6 +292,7 @@ impl Tracker {
                     self.riding.clear();
                     self.handled.clear();
                 }
+                self.status.finished = false;
                 // work goes on: a step left in hand is in hand again
                 for step in &self.status.steps {
                     if step.state == State::Doing {

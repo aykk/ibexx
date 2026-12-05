@@ -60,7 +60,10 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 .frame.bottom { gap: 8px; min-height: 28px; padding: 0 14px; border-top: 1px solid var(--line); font: 12px var(--mono); color: var(--label); }
 
 .mark { width: 20px; height: 20px; fill: var(--peach); flex: none; }
-.name { margin: 0 8px 0 9px; font: 600 16px var(--mono); color: var(--bright); }
+/* the name beside the mark is set in Monaspace Xenon, shipped as its makers released it
+   (SIL Open Font License: fonts/Monaspace-LICENSE.txt) */
+@font-face { font-family: "Monaspace Xenon"; font-weight: 600; font-display: block; src: url("fonts/MonaspaceXenon-SemiBold.woff2") format("woff2"); }
+.name { margin: 0 8px 0 9px; font: 600 16px "Monaspace Xenon", var(--mono); color: var(--bright); }
 
 .icon-button {
   display: inline-flex;
@@ -220,6 +223,7 @@ body.no-panel #panel { display: none; }
 /* the plan: the agent's own words in the reading face, what it did beneath in the small fixed face */
 #plan-goal { margin: 0 0 10px; font-size: 14.5px; line-height: 20px; color: var(--bright); }
 #plan-goal.none { margin: 0; font-size: 13px; color: var(--label); }
+#plan-age { margin: -4px 0 10px; font-size: 12.5px; color: var(--yellow); }
 .tree { position: relative; margin: 0; padding: 0; list-style: none; }
 .tree::before { content: ""; position: absolute; left: 7.5px; top: 12px; bottom: 12px; width: 1px; background: var(--line-strong); }
 .tree li { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 2px 10px; align-items: start; padding: 4px 0; }
@@ -232,6 +236,8 @@ body.no-panel #panel { display: none; }
 .tree li.doing > .icon { color: var(--blue); animation: turn 1.1s linear infinite; }
 .tree li.doing .what { color: var(--bright); }
 .tree li.todo .what { color: var(--label); }
+.tree li.unsaid > .icon { color: var(--yellow); }
+.tree li.unsaid .what { color: var(--label); }
 .tree li.idle > .icon { animation: none; }
 .tree .under { grid-column: 2 / 4; display: flex; flex-direction: column; gap: 2px; }
 .tree .decided { display: flex; gap: 6px; font-size: 13px; line-height: 18px; color: var(--label); }

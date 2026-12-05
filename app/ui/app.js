@@ -34,7 +34,7 @@ let turn = null; // the reply now being filled
 let asked = null; // the question now on screen
 let chosen = null; // the save point picked in the side panel
 // where the work stands, in the agent's own words: the goal, the steps, and how long each took
-const plan = { goal: "", steps: [], from: new Map(), clocks: [] };
+const plan = { goal: "", steps: [], behind: 0, finished: false, from: new Map(), clocks: [] };
 // the whole conversation, for the side panel
 const all = { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] };
 
@@ -182,6 +182,8 @@ function cost(model, usage) {
 function onStatus(status) {
   plan.goal = status.goal || "";
   plan.steps = status.steps || [];
+  plan.behind = status.calls_since || 0;
+  plan.finished = Boolean(status.finished);
   // what is listed under a step is what was done since the reply that took it in hand
   for (const step of plan.steps) {
     if (step.state !== "doing") plan.from.delete(step.text);
@@ -207,17 +209,24 @@ setInterval(tick, 1000);
 function showPlan() {
   $("plan-goal").textContent = plan.goal || "No plan yet";
   $("plan-goal").classList.toggle("none", !plan.goal);
+  // the plan is the agent's word, and its last word may be some steps old. said whenever something on
+  // the plan is still open: that is when an old plan misleads.
+  const unfinished = plan.steps.some((step) => step.state !== "done");
+  $("plan-age").hidden = !(unfinished && plan.behind >= 4);
+  $("plan-age").textContent = `Plan last updated ${plan.behind} steps ago`;
   const tree = $("plan-steps");
   tree.replaceChildren();
   plan.clocks = [];
   for (const step of plan.steps) {
     // a tick is only drawn plain when the agent said done and nothing sent with that word failed
-    const look = step.state !== "done" ? step.state : step.unconfirmed ? "unconfirmed" : step.assumed ? "assumed" : "done";
+    // an open step after the agent has finished is one it never reported on: not done, and not known to be left
+    const look = step.state === "todo" && plan.finished ? "unsaid" : step.state !== "done" ? step.state : step.unconfirmed ? "unconfirmed" : step.assumed ? "assumed" : "done";
     const row = el("li", look + (look === "doing" && !busy ? " idle" : ""));
-    const glyph = { done: "i-check", assumed: "i-check", unconfirmed: "i-warn", doing: "i-working", todo: "i-todo" }[look];
+    const glyph = { done: "i-check", assumed: "i-check", unconfirmed: "i-warn", doing: "i-working", todo: "i-todo", unsaid: "i-unsaid" }[look];
     row.append(icon(glyph), el("span", "what", step.text));
     if (look === "unconfirmed") row.title = "Ticked in the same reply that carried its work, and that work failed";
     if (look === "assumed") row.title = "Taken as done: the agent finished without saying so";
+    if (look === "unsaid") row.title = "The agent finished without saying whether this was done";
     const took = el("span", "took", stepTime(step));
     if (step.since) plan.clocks.push([took, step]);
     row.append(took);
@@ -288,7 +297,7 @@ function resetConversation() {
   transcript.replaceChildren(emptyState());
   Object.assign(all, { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, saves: [] });
   all.files.clear();
-  Object.assign(plan, { goal: "", steps: [], clocks: [] });
+  Object.assign(plan, { goal: "", steps: [], behind: 0, finished: false, clocks: [] });
   plan.from.clear();
   chosen = null;
   $("context").textContent = "0%";
