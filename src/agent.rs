@@ -7,7 +7,7 @@
 use crate::budget::{Budget, Exceeded};
 use crate::effects::{Effect, Policy};
 use crate::eventlog::{Event, EventLog};
-use crate::model::{Message, Model, ToolSpec};
+use crate::model::{Live, Message, Model, ToolSpec};
 use crate::snapshot::Store;
 use crate::tools::{truncate, Registry, ToolCall, ToolCtx, ToolOutput};
 use anyhow::Result;
@@ -47,7 +47,13 @@ pub struct Agent {
     /// set from outside to stop the agent: no turn starts once it is true.
     /// like the deadline, it lets a model call or a tool already running finish.
     pub stop: Option<Arc<AtomicBool>>,
+    /// Given the visible reply piece by piece while the model writes it, so
+    /// a screen can show it at once. The log still gets the whole reply.
+    pub on_text: Option<LiveSink>,
 }
+
+/// Where the pieces of a reply go while it is being written.
+pub type LiveSink = Arc<dyn for<'a> Fn(Live<'a>) + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
@@ -184,7 +190,12 @@ impl Agent {
                 messages.push(Message::user(text));
             }
 
-            let completion = self.model.complete(messages, &specs)?;
+            let completion = match &self.on_text {
+                Some(sink) => self
+                    .model
+                    .complete_live(messages, &specs, &|piece| sink(piece))?,
+                None => self.model.complete(messages, &specs)?,
+            };
             self.log.append(Event::ModelResponse {
                 text: completion.text.clone(),
                 tool_calls: completion.tool_calls.clone(),

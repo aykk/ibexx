@@ -10,7 +10,7 @@ use ibexx::agent::{Agent, Stop};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
-use ibexx::model::{Anthropic, Cache, Message};
+use ibexx::model::{Anthropic, Cache, Live, Message};
 use ibexx::snapshot::Store;
 use ibexx::tools::{Registry, ToolCtx};
 use serde::Serialize;
@@ -198,6 +198,16 @@ fn turn(
         max_turns: 200,
         deadline: None,
         stop: Some(shared.stop.clone()),
+        // the reply shows on screen while it is written
+        on_text: Some(Arc::new({
+            let app = app.clone();
+            move |piece: Live<'_>| {
+                let _ = match piece {
+                    Live::Text(text) => app.emit("ibexx-text", text.to_string()),
+                    Live::Restart => app.emit("ibexx-text-restart", ()),
+                };
+            }
+        })),
     };
     let outcome = if messages.is_empty() {
         agent.start(&mut messages, text)

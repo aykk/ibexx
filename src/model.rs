@@ -14,7 +14,9 @@ use crate::tools::ToolCall;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -135,8 +137,32 @@ pub struct ToolSpec {
     pub schema: Value,
 }
 
+/// What a model hands over while it is still writing its reply.
+pub enum Live<'a> {
+    /// The next piece of the visible reply.
+    Text(&'a str),
+    /// What was handed over so far is void: the request is being made again.
+    Restart,
+}
+
 pub trait Model: Send + Sync {
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion>;
+
+    /// As [`Model::complete`], handing the visible reply to `on` piece by
+    /// piece while it is written. An adapter that cannot do that hands it
+    /// over whole when it is done.
+    fn complete_live(
+        &self,
+        messages: &[Message],
+        tools: &[ToolSpec],
+        on: &dyn Fn(Live<'_>),
+    ) -> Result<Completion> {
+        let completion = self.complete(messages, tools)?;
+        if let Some(text) = &completion.text {
+            on(Live::Text(text));
+        }
+        Ok(completion)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -509,9 +535,16 @@ impl std::str::FromStr for Cache {
 
 /// The version of the Messages API these requests are written for.
 const ANTHROPIC_VERSION: &str = "2026-10-21";
-/// The most one reply may hold. A reply is read whole, not streamed, so a
-/// longer one could outlast the request timeout.
-const MAX_REPLY_TOKENS: u64 = 16_000;
+/// The most one reply may hold. A reply is read as a stream, so a long one
+/// does not run into a timeout; this only stops a reply that never ends.
+const MAX_REPLY_TOKENS: u64 = 64_000;
+/// Errors the API can send inside a stream after which asking again helps.
+const PASSING: [&str; 4] = [
+    "overloaded_error",
+    "api_error",
+    "rate_limit_error",
+    "timeout_error",
+];
 /// Rate limit, server fault, timeout, overload. 502 and 503 are not
 /// Anthropic's own, but a gateway in between answers with them.
 const RETRYABLE: [u16; 6] = [429, 500, 502, 503, 504, 529];
@@ -583,6 +616,7 @@ impl Anthropic {
         let mut body = json!({
             "model": self.model,
             "max_tokens": MAX_REPLY_TOKENS,
+            "stream": true,
             "messages": anthropic_turns(&messages[lead..], drop_reasoning),
         });
         if !tools.is_empty() {
@@ -619,6 +653,111 @@ impl Anthropic {
             });
         }
         body
+    }
+
+    /// Read a streamed reply to its end and put it together as the one
+    /// message the API would have sent unstreamed, block for block, so signed
+    /// reasoning goes back exactly as it came. Visible text is handed to `on`
+    /// as it arrives.
+    fn read_stream(stream: impl Read, on: &dyn Fn(Live<'_>)) -> std::result::Result<Value, Broken> {
+        let mut message = json!({});
+        let mut blocks: Vec<Value> = Vec::new();
+        // a tool call's arguments arrive as pieces of JSON text
+        let mut arguments: Vec<String> = Vec::new();
+        let mut ended = false;
+        for line in BufReader::new(stream).lines() {
+            let line = line.map_err(|e| Broken::Cut(e.to_string()))?;
+            // server-sent events: the `event:` line repeats the type the data holds
+            let Some(data) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let Ok(event) = serde_json::from_str::<Value>(data.trim_start()) else {
+                continue;
+            };
+            let index = event.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+            match event.get("type").and_then(Value::as_str) {
+                Some("message_start") => {
+                    message = event.get("message").cloned().unwrap_or_else(|| json!({}));
+                }
+                Some("content_block_start") => {
+                    while blocks.len() <= index {
+                        blocks.push(Value::Null);
+                        arguments.push(String::new());
+                    }
+                    blocks[index] = event.get("content_block").cloned().unwrap_or(Value::Null);
+                }
+                Some("content_block_delta") => {
+                    let (Some(block), Some(delta)) = (blocks.get_mut(index), event.get("delta"))
+                    else {
+                        continue;
+                    };
+                    let piece = |key: &str| delta.get(key).and_then(Value::as_str).unwrap_or("");
+                    let mut add = |field: &str, more: &str| {
+                        let so_far = block.get(field).and_then(Value::as_str).unwrap_or("");
+                        block[field] = Value::String(format!("{so_far}{more}"));
+                    };
+                    match delta.get("type").and_then(Value::as_str) {
+                        Some("text_delta") => {
+                            add("text", piece("text"));
+                            on(Live::Text(piece("text")));
+                        }
+                        Some("thinking_delta") => add("thinking", piece("thinking")),
+                        Some("signature_delta") => add("signature", piece("signature")),
+                        Some("input_json_delta") => {
+                            arguments[index].push_str(piece("partial_json"))
+                        }
+                        // a kind of piece added later is not ours to guess at
+                        _ => {}
+                    }
+                }
+                Some("content_block_stop") => {
+                    if let (Some(block), Some(text)) = (blocks.get_mut(index), arguments.get(index))
+                    {
+                        if !text.trim().is_empty() {
+                            // arguments cut off mid-way do not parse. the call
+                            // is marked, and never run.
+                            match serde_json::from_str::<Value>(text) {
+                                Ok(input) => block["input"] = input,
+                                Err(_) => message["cut_off_tool_call"] = Value::Bool(true),
+                            }
+                        }
+                    }
+                }
+                Some("message_delta") => {
+                    // top-level changes: why it stopped, and the running counts
+                    if let Some(Value::Object(delta)) = event.get("delta") {
+                        for (key, value) in delta {
+                            message[key] = value.clone();
+                        }
+                    }
+                    if let Some(Value::Object(usage)) = event.get("usage") {
+                        for (key, value) in usage {
+                            message["usage"][key] = value.clone();
+                        }
+                    }
+                }
+                Some("message_stop") => ended = true,
+                Some("error") => {
+                    let field = |key: &str| {
+                        event
+                            .pointer(&format!("/error/{key}"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string()
+                    };
+                    return Err(Broken::Api(field("type"), field("message")));
+                }
+                // pings, and kinds of event added later
+                _ => {}
+            }
+        }
+        if !ended {
+            return Err(Broken::Cut(
+                "the stream ended before the reply did".to_string(),
+            ));
+        }
+        message["content"] = Value::Array(blocks);
+        Ok(message)
     }
 
     /// Turn a response body into a [`Completion`].
@@ -665,7 +804,9 @@ impl Anthropic {
                 _ => {}
             }
         }
-        if stop == Some("max_tokens") && (!tool_calls.is_empty() || text.is_empty()) {
+        let half_a_call = body.get("cut_off_tool_call").is_some();
+        if half_a_call || stop == Some("max_tokens") && (!tool_calls.is_empty() || text.is_empty())
+        {
             // a tool call that was cut off may be missing half its arguments,
             // and running it could write half a file
             bail!(
@@ -695,6 +836,14 @@ impl Anthropic {
             raw: Some(Value::Array(blocks.clone())),
         })
     }
+}
+
+/// How a streamed reply went wrong.
+enum Broken {
+    /// The API said so inside the stream: its error type and its message.
+    Api(String, String),
+    /// The stream ended early or could not be read.
+    Cut(String),
 }
 
 fn is_reasoning(block: &Value) -> bool {
@@ -795,7 +944,23 @@ fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
 
 impl Model for Anthropic {
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
+        self.complete_live(messages, tools, &|_| {})
+    }
+
+    fn complete_live(
+        &self,
+        messages: &[Message],
+        tools: &[ToolSpec],
+        on: &dyn Fn(Live<'_>),
+    ) -> Result<Completion> {
         let url = format!("{}/v1/messages", self.base_url);
+        // no limit on the whole reply, which may take long. only on silence:
+        // the API sends a ping now and then while a model is still thinking.
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(30))
+            .timeout_read(Duration::from_secs(300))
+            .timeout_write(Duration::from_secs(120))
+            .build();
         let mut drop_reasoning = self.drop_reasoning.load(Ordering::Relaxed);
         // the first refusal, kept while the same request is tried without
         // its reasoning
@@ -803,8 +968,8 @@ impl Model for Anthropic {
         let mut tries = 0;
         loop {
             tries += 1;
-            let mut request = ureq::post(&url)
-                .timeout(Duration::from_secs(600))
+            let mut request = agent
+                .post(&url)
                 .set("content-type", "application/json")
                 .set("anthropic-version", ANTHROPIC_VERSION);
             if let Some(key) = &self.api_key {
@@ -819,14 +984,40 @@ impl Model for Anthropic {
                 drop_reasoning,
             )) {
                 Ok(response) => {
-                    let body: Value = response.into_json().context("reading model response")?;
-                    if refused.is_some() {
-                        self.drop_reasoning.store(true, Ordering::Relaxed);
-                        eprintln!(
-                                "ibexx: Anthropic refused this conversation with its earlier reasoning and took it without. Going on without it."
-                            );
+                    let shown = Cell::new(false);
+                    let tap = |piece: Live<'_>| {
+                        shown.set(true);
+                        on(piece);
+                    };
+                    match Self::read_stream(response.into_reader(), &tap) {
+                        Ok(message) => {
+                            if refused.is_some() {
+                                self.drop_reasoning.store(true, Ordering::Relaxed);
+                                eprintln!(
+                                    "ibexx: Anthropic refused this conversation with its earlier reasoning and took it without. Going on without it."
+                                );
+                            }
+                            return Self::parse_response(&message);
+                        }
+                        Err(broken) => {
+                            let (passing, why) = match broken {
+                                Broken::Api(kind, message) => (
+                                    PASSING.contains(&kind.as_str()),
+                                    format!("{kind}: {message}"),
+                                ),
+                                Broken::Cut(why) => (true, why),
+                            };
+                            if passing && tries < MAX_TRIES {
+                                if shown.get() {
+                                    // half a reply is on someone's screen: take it back
+                                    on(Live::Restart);
+                                }
+                                std::thread::sleep(Duration::from_secs(1 << tries));
+                                continue;
+                            }
+                            bail!("Anthropic's reply broke off: {why}");
+                        }
                     }
-                    return Self::parse_response(&body);
                 }
                 Err(ureq::Error::Status(code, response)) => {
                     let wait = response
