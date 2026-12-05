@@ -599,7 +599,7 @@ const STRICT_BETA: &str = "thinking-binding-controls-2026-08-01";
 /// Summaries written by the API, and conversations that carry one.
 const COMPACT_BETA: &str = "compact-2026-09-04";
 /// Room for a summary, and for the thinking a model does before writing it.
-const SUMMARY_TOKENS: u64 = 8_192;
+const SUMMARY_TOKENS: u64 = 16_384;
 const MAX_TRIES: u32 = 4;
 
 /// Anthropic's Messages API: `POST {base_url}/v1/messages`.

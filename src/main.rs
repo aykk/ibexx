@@ -75,9 +75,11 @@ struct AgentArgs {
     #[arg(long, default_value_t = 50)]
     max_turns: usize,
     /// Put the older turns of a long conversation into a summary once a
-    /// request's prompt has passed this many tokens. The latest turns stay
-    /// word for word. 0 never shortens.
-    #[arg(long, default_value_t = 100_000)]
+    /// request's prompt has passed this many tokens, such as 100000. The
+    /// latest turns stay word for word. It makes a long session much
+    /// cheaper, and in one test run of two the agent kept the person's rules
+    /// worse after it, so it is off unless asked for: 0 never shortens.
+    #[arg(long, default_value_t = 0)]
     shorten_at: u64,
     /// A path the agent may not read or change. Repeatable. Switches the
     /// shell tool off, because a shell command could read it anyway.
@@ -1304,9 +1306,10 @@ fn describe(event: &Event) -> String {
         Event::Compacted {
             summarized,
             kept,
-            tokens,
+            usage,
         } => format!(
-            "shorten   {summarized} message(s) put into a summary, {kept} kept, {tokens} tokens"
+            "shorten   {summarized} message(s) put into a summary, {kept} kept, {} tokens",
+            usage.total()
         ),
         Event::SessionEnd { reason } => format!("end       {reason}"),
     }

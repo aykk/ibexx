@@ -1299,8 +1299,8 @@ fn a_long_conversation_is_shortened_and_the_latest_turns_stay_word_for_word() {
             Event::Compacted {
                 summarized,
                 kept,
-                tokens,
-            } => Some((*summarized, *kept, *tokens)),
+                usage,
+            } => Some((*summarized, *kept, usage.total())),
             _ => None,
         })
         .collect();

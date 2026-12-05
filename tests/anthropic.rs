@@ -833,7 +833,7 @@ fn a_summary_is_asked_for_with_the_older_turns_and_goes_back_exactly_as_it_came(
         body["compaction"],
         json!({"type": "summarize", "instructions": "Keep the rules."})
     );
-    assert_eq!(body["max_tokens"], 8192);
+    assert_eq!(body["max_tokens"], 16384);
     // the same system prompt and tools as any turn, and the older turns only
     assert_eq!(body["system"][0]["text"], "Be brief.");
     assert_eq!(body["tools"][0]["name"], "read_file");

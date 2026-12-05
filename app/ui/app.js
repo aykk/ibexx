@@ -465,6 +465,22 @@ function onEvent(event) {
     line.append(icon("i-fold"), el("span", "verb", "Shortened"), words, el("span", "took", ""));
     line.title = "The conversation had grown long. The latest turns are kept word for word, and the full record stays on disk.";
     turn.steps.append(line);
+    // writing the summary is a request like any other, and is counted like one
+    const used = event.usage || {};
+    const read = used.cache_read_tokens || 0;
+    turn.input += used.input_tokens || 0;
+    turn.output += used.output_tokens || 0;
+    turn.read += read;
+    all.input += used.input_tokens || 0;
+    all.output += used.output_tokens || 0;
+    all.read += read;
+    const dollars = used.input_tokens ? cost(turn.model, used) : 0;
+    if (dollars === null) all.priced = false;
+    else {
+      turn.dollars += dollars;
+      all.dollars += dollars;
+    }
+    showPanel();
     follow();
   }
   if (!turn) return;

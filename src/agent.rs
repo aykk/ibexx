@@ -100,8 +100,15 @@ enum Shortened {
 /// is shortened, each with what its tools returned.
 pub const KEEP_REPLIES: usize = 6;
 
-/// What a summary has to carry. The person's rules come first: a long
-/// session is where an agent starts following a rule that was replaced.
+/// What a summary has to carry.
+///
+/// The person's rules come first, and in the person's own words. In a
+/// session of 155 messages a summary that restated the rules under the
+/// heading "latest versions" was followed for the rest of the run, also
+/// against two rules the person changed after it: 42 breaks of that kind in
+/// one run of two, where the same session sent whole had 1 and 0. So the
+/// messages that set or changed a rule are quoted as they were sent, in
+/// order, and the summary says that it is overridden by what comes after it.
 ///
 /// What was learned comes next. The first wording said to leave out what
 /// files held and what tools returned, and in the first live run the agent
@@ -110,15 +117,19 @@ pub const KEEP_REPLIES: usize = 6;
 /// again. The facts the open work rests on cannot.
 const SUMMARY_INSTRUCTIONS: &str =
     "Summarise this conversation for the agent that will carry it on \
-without seeing the turns you summarise. Put first, and word for word where they are short: every \
-standing rule the person set that is still in force, in its latest version, and for a rule that \
-was changed or withdrawn say plainly that the earlier version no longer holds. Then: every request \
-that is still open, what has been done and what is left, the decisions made and why, which files \
-were changed, what was checked and what failed. Then what was learned from files and from tools \
-that the open work still rests on, as short facts with the file each came from, so that nothing \
-has to be read a second time only because this summary left it out. Leave out long file contents \
-and tool output that can be read again, and plans that were dropped. Do not call a tool. Answer \
-with the summary and nothing else.";
+without seeing the turns you summarise. Begin with the person's standing instructions in the \
+person's own words: quote, word for word and in the order they were sent, every message in which \
+the person set a rule, changed one or withdrew one, each on its own line and numbered. If an \
+earlier summary already quotes such messages, carry those quotes over unchanged and add the new \
+ones after them. Do not restate the rules in words of your own and do not merge them: a later \
+quote overrides an earlier one, and anything the person says after this summary overrides the \
+summary. Say so in one line. Then: every request that is still open, what has been done and what \
+is left, the decisions made and why, which files were changed, what was checked and what failed. \
+Then what was learned from files and from tools that the open work still rests on, as short facts \
+with the file each came from, so that nothing has to be read a second time only because this \
+summary left it out. Leave out the single jobs that are finished, long file contents and tool \
+output that can be read again, and plans that were dropped. Do not call a tool. Answer with the \
+summary and nothing else.";
 
 /// Where to cut a conversation so that everything before the cut can be
 /// summarised and everything from it on is kept: just before an assistant
@@ -449,7 +460,7 @@ impl Agent {
         self.log.append(Event::Compacted {
             summarized: cut - lead,
             kept: messages.len() - cut,
-            tokens: done.usage.total(),
+            usage: done.usage,
         })?;
         messages.splice(lead..cut, [done.message]);
         match self.budget.charge_tokens(done.usage.total()) {

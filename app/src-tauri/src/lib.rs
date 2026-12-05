@@ -211,8 +211,9 @@ fn turn(
         store: Some(Arc::new(Store::for_workspace(&workspace)?)),
         inbox: Some(inbox),
         max_turns: 200,
-        // a day-long conversation should not cost more with every message
-        shorten_at: Some(100_000),
+        // off for now: shortening makes a long session much cheaper, and in
+        // one test run of two the agent kept the person's rules worse after it
+        shorten_at: None,
         deadline: None,
         stop: Some(shared.stop.clone()),
         // the reply shows on screen while it is written
