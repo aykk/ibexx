@@ -360,6 +360,7 @@ fn session_in(
         inbox: Some(inbox),
         max_turns: setup.max_turns,
         deadline: None,
+        stop: None,
     })
 }
 
@@ -684,6 +685,7 @@ fn chat(
                 Stop::Done => {}
                 Stop::MaxTurns => println!("(stopped at the turn limit)"),
                 Stop::Budget(reason) => println!("(stopped: {reason})"),
+                Stop::Stopped => println!("(stopped)"),
             },
             Err(error) => eprintln!("ibexx: {error:#}"),
         }
@@ -757,6 +759,7 @@ fn real_main() -> Result<()> {
                 Stop::Done => "done".to_string(),
                 Stop::MaxTurns => "stopped at the turn limit".to_string(),
                 Stop::Budget(reason) => format!("stopped: {reason}"),
+                Stop::Stopped => "stopped".to_string(),
             };
             eprintln!(
                 "ibexx: {why} after {} turn(s), {} tokens{}, {} tool call(s). Session: {}",

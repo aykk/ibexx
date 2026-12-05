@@ -681,6 +681,7 @@ impl Climb<'_> {
                         Stop::Done => "done".to_string(),
                         Stop::MaxTurns => "max_turns".to_string(),
                         Stop::Budget(reason) => reason.clone(),
+                        Stop::Stopped => "stopped".to_string(),
                     },
                     session: run.session.clone(),
                     note: run.text.as_deref().map(|text| one_line(text, 240)),

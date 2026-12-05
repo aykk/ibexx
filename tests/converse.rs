@@ -57,6 +57,7 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
         inbox: Some(inbox.clone()),
         max_turns: 20,
         deadline: None,
+        stop: None,
     };
     (agent, log_path, inbox)
 }
@@ -468,4 +469,28 @@ fn no_line_is_lost_when_lines_arrive_faster_than_the_agent_answers() {
     got.sort();
     want.sort();
     assert_eq!(got, want);
+}
+
+#[test]
+fn no_turn_starts_once_the_agent_is_told_to_stop() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("a.txt"), "alpha\n").unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pressed = stop.clone();
+    let model = watched(
+        json!([
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]},
+            {"text": "never reached"}
+        ]),
+        // the person presses Stop while the first reply is being written
+        move |_| pressed.store(true, std::sync::atomic::Ordering::Relaxed),
+    );
+    let (mut agent, _, _) = agent(&ws, model.clone());
+    agent.stop = Some(stop);
+
+    let outcome = agent.run("Read a.txt and report.").unwrap();
+
+    // the turn under way is left to finish, its tool call included; the next never starts
+    assert_eq!(outcome.stop, Stop::Stopped);
+    assert_eq!(model.seen.lock().unwrap().len(), 1);
 }
