@@ -13,7 +13,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -386,6 +386,52 @@ pub fn run_sh_in(
     run_sh_env(dir, command, timeout, sandbox, &[])
 }
 
+/// The program that runs a command line: `sh`.
+///
+/// On Windows `sh` is rarely on the path, even with Git for Windows
+/// installed: its installer puts `git` on the path and leaves `sh` in a
+/// folder beside it. A machine set up for tests has it on the path, which is
+/// how every test passed there while a normal Windows PC could run no command
+/// at all. So on Windows it is looked for where Git keeps it.
+pub fn shell() -> &'static Path {
+    static SHELL: OnceLock<PathBuf> = OnceLock::new();
+    SHELL.get_or_init(find_shell)
+}
+
+fn find_shell() -> PathBuf {
+    if cfg!(windows) {
+        let on_path = |name: &str| {
+            std::env::var_os("PATH").and_then(|paths| {
+                std::env::split_paths(&paths)
+                    .map(|dir| dir.join(name))
+                    .find(|file| file.is_file())
+            })
+        };
+        if let Some(sh) = on_path("sh.exe") {
+            return sh;
+        }
+        // <Git>\cmd\git.exe is on the path, and <Git>\bin\sh.exe sits beside it
+        let beside_git =
+            on_path("git.exe").and_then(|git| Some(git.parent()?.parent()?.to_path_buf()));
+        let usual = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .flat_map(|base| {
+                let base = PathBuf::from(base);
+                [base.join("Git"), base.join("Programs").join("Git")]
+            });
+        for root in beside_git.into_iter().chain(usual) {
+            for sh in ["bin/sh.exe", "usr/bin/sh.exe"] {
+                let sh = root.join(sh);
+                if sh.is_file() {
+                    return sh;
+                }
+            }
+        }
+    }
+    PathBuf::from("sh")
+}
+
 /// As [`run_sh_in`], with extra environment variables for the command. An
 /// external agent gets its prompt this way, so no quoting can mangle it.
 pub fn run_sh_env(
@@ -398,7 +444,7 @@ pub fn run_sh_env(
     let mut builder = match sandbox {
         Some(sb) => sb.wrap(dir, command),
         None => {
-            let mut c = Command::new("sh");
+            let mut c = Command::new(shell());
             c.arg("-c").arg(command);
             c
         }
@@ -412,7 +458,11 @@ pub fn run_sh_env(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("starting shell")?;
+        .context(if cfg!(windows) {
+            "starting a shell: on Windows this needs Git for Windows, which brings `sh`"
+        } else {
+            "starting shell"
+        })?;
     let tree = tree::Tree::of(&child);
     let mut stdout = child.stdout.take().expect("stdout is piped");
     let mut stderr = child.stderr.take().expect("stderr is piped");
