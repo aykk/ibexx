@@ -1,0 +1,344 @@
+//! The Ibexx desktop app: the same engine as the command line, in a window.
+//!
+//! The engine is linked in, not started as a second program, so a task run
+//! here uses the same requests and the same tokens as `ibexx run`. The window
+//! only shows what the engine records: every event of its log is passed on as
+//! it is written.
+
+use anyhow::{Context, Result, anyhow};
+use ibexx::agent::{Agent, Stop};
+use ibexx::budget::Budget;
+use ibexx::effects::{Effect, Policy};
+use ibexx::eventlog::EventLog;
+use ibexx::model::{Anthropic, Cache, Message};
+use ibexx::snapshot::Store;
+use ibexx::tools::{Registry, ToolCtx};
+use serde::Serialize;
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, State};
+
+/// One conversation in one project folder.
+#[derive(Default)]
+struct Conversation {
+    workspace: Option<PathBuf>,
+    session_dir: Option<PathBuf>,
+    messages: Vec<Message>,
+}
+
+#[derive(Default)]
+struct Shared {
+    conversation: Mutex<Conversation>,
+    busy: AtomicBool,
+    stop: Arc<AtomicBool>,
+    /// where the answer to the question now on screen goes
+    asking: Mutex<Option<Sender<bool>>>,
+    /// what the person allowed for the rest of this conversation
+    allowed: Mutex<Vec<Effect>>,
+}
+
+/// A step that needs the person's yes before it runs.
+#[derive(Clone, Serialize)]
+struct Ask {
+    tool: String,
+    effect: String,
+    detail: String,
+}
+
+/// How a message from the person ended.
+#[derive(Clone, Serialize)]
+struct Finished {
+    text: Option<String>,
+    /// done, stopped, turn limit, or the reason an allowance ran out
+    stop: String,
+    turns: usize,
+    error: Option<String>,
+}
+
+fn key_file() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(PathBuf::from(home).join(".ibexx").join("anthropic.key"))
+}
+
+/// The Anthropic key: from the environment, or the one saved from the window.
+fn api_key() -> Option<String> {
+    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY")
+        && !key.trim().is_empty()
+    {
+        return Some(key.trim().to_string());
+    }
+    let key = fs::read_to_string(key_file()?).ok()?;
+    (!key.trim().is_empty()).then(|| key.trim().to_string())
+}
+
+/// What a step is about, in one short line: the command, or the path.
+fn detail_of(args: &Value) -> String {
+    for key in ["command", "path", "pattern"] {
+        if let Some(text) = args.get(key).and_then(Value::as_str) {
+            return text.chars().take(300).collect();
+        }
+    }
+    String::new()
+}
+
+fn stamped(dir: &Path) -> Result<PathBuf> {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("{millis}-{}", std::process::id()));
+    fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
+    Ok(path)
+}
+
+/// Run one message from the person to its end.
+fn turn(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    workspace: &str,
+    text: &str,
+    model: &str,
+) -> Result<Finished> {
+    let workspace = PathBuf::from(workspace)
+        .canonicalize()
+        .with_context(|| format!("the folder {workspace} was not found"))?;
+    let key = api_key().ok_or_else(|| anyhow!("no Anthropic API key yet"))?;
+
+    // another folder is another conversation
+    let (session_dir, mut messages) = {
+        let mut conversation = shared.conversation.lock().expect("conversation lock");
+        if conversation.workspace.as_deref() != Some(workspace.as_path()) {
+            *conversation = Conversation {
+                workspace: Some(workspace.clone()),
+                ..Conversation::default()
+            };
+            shared.allowed.lock().expect("allowed lock").clear();
+        }
+        if conversation.session_dir.is_none() {
+            conversation.session_dir = Some(stamped(&workspace.join(".ibexx").join("sessions"))?);
+        }
+        (
+            conversation.session_dir.clone().expect("set above"),
+            std::mem::take(&mut conversation.messages),
+        )
+    };
+
+    let log = Arc::new(EventLog::open(session_dir.join("events.jsonl"))?);
+    log.observe({
+        let app = app.clone();
+        move |event| {
+            let _ = app.emit("ibexx-event", event.clone());
+        }
+    });
+    let inbox = session_dir.join("inbox");
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&inbox)?;
+
+    // reads and file changes run on their own: a save point is taken before
+    // the first change of every turn. a command or the network asks first.
+    let policy = Policy::allowing([Effect::Read, Effect::Write]).with_approver(Arc::new({
+        let (app, shared) = (app.clone(), shared.clone());
+        move |tool: &str, args: &Value, effect: Effect| {
+            if shared
+                .allowed
+                .lock()
+                .expect("allowed lock")
+                .contains(&effect)
+            {
+                return true;
+            }
+            let (answer, waiting) = mpsc::channel();
+            *shared.asking.lock().expect("asking lock") = Some(answer);
+            let _ = app.emit(
+                "ibexx-ask",
+                Ask {
+                    tool: tool.to_string(),
+                    effect: effect.to_string(),
+                    detail: detail_of(args),
+                },
+            );
+            // wait for the person, but not past a press of Stop
+            let allowed = loop {
+                match waiting.recv_timeout(Duration::from_millis(200)) {
+                    Ok(allowed) => break allowed,
+                    Err(RecvTimeoutError::Timeout) if shared.stop.load(Ordering::Relaxed) => {
+                        break false;
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break false,
+                }
+            };
+            *shared.asking.lock().expect("asking lock") = None;
+            allowed
+        }
+    }));
+
+    let agent = Agent {
+        // a person pauses between messages, so the cache is kept for an hour
+        model: Arc::new(Anthropic::new(
+            Anthropic::DEFAULT_URL,
+            model,
+            Some(key),
+            Cache::OneHour,
+        )),
+        tools: Registry::builtin(),
+        policy,
+        log,
+        budget: Budget::unlimited(),
+        ctx: ToolCtx::new(&workspace),
+        store: Some(Arc::new(Store::for_workspace(&workspace)?)),
+        inbox: Some(inbox),
+        max_turns: 200,
+        deadline: None,
+        stop: Some(shared.stop.clone()),
+    };
+    let outcome = if messages.is_empty() {
+        agent.start(&mut messages, text)
+    } else {
+        agent.follow_up(&mut messages, text)
+    };
+    // what was said stays, even when the turn ended in an error
+    let saved = serde_json::to_vec(&messages)?;
+    shared
+        .conversation
+        .lock()
+        .expect("conversation lock")
+        .messages = messages;
+    // the same file the command line keeps, so `ibexx run --continue` can carry this on
+    fs::write(session_dir.join("messages.json"), saved)?;
+    let outcome = outcome?;
+    Ok(Finished {
+        text: outcome.text,
+        stop: match outcome.stop {
+            Stop::Done => "done".to_string(),
+            Stop::Stopped => "stopped".to_string(),
+            Stop::MaxTurns => "turn limit".to_string(),
+            Stop::Budget(reason) => reason,
+        },
+        turns: outcome.turns,
+        error: None,
+    })
+}
+
+/// Send a message from the person. Answers at once; what happens arrives as events.
+#[tauri::command]
+fn send(
+    app: AppHandle,
+    state: State<'_, Arc<Shared>>,
+    workspace: String,
+    text: String,
+    model: String,
+) -> Result<(), String> {
+    if state.busy.swap(true, Ordering::SeqCst) {
+        return Err("Still working on the last message.".to_string());
+    }
+    state.stop.store(false, Ordering::SeqCst);
+    let shared = state.inner().clone();
+    std::thread::spawn(move || {
+        let finished =
+            turn(&app, &shared, &workspace, &text, &model).unwrap_or_else(|error| Finished {
+                text: None,
+                stop: "error".to_string(),
+                turns: 0,
+                error: Some(format!("{error:#}")),
+            });
+        shared.busy.store(false, Ordering::SeqCst);
+        let _ = app.emit("ibexx-finished", finished);
+    });
+    Ok(())
+}
+
+/// Stop after the step now under way.
+#[tauri::command]
+fn stop(state: State<'_, Arc<Shared>>) {
+    state.stop.store(true, Ordering::SeqCst);
+}
+
+/// The person's answer to a step that asked. `always` covers the rest of the conversation.
+#[tauri::command]
+fn answer(state: State<'_, Arc<Shared>>, allow: bool, always: bool, effect: String) {
+    if allow
+        && always
+        && let Ok(effect) = effect.parse::<Effect>()
+    {
+        state.allowed.lock().expect("allowed lock").push(effect);
+    }
+    if let Some(waiting) = state.asking.lock().expect("asking lock").as_ref() {
+        let _ = waiting.send(allow);
+    }
+}
+
+/// Forget the conversation and start a fresh one with the next message.
+#[tauri::command]
+fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
+    if state.busy.load(Ordering::SeqCst) {
+        return Err("Still working on the last message.".to_string());
+    }
+    *state.conversation.lock().expect("conversation lock") = Conversation::default();
+    state.allowed.lock().expect("allowed lock").clear();
+    Ok(())
+}
+
+#[tauri::command]
+fn has_key() -> bool {
+    api_key().is_some()
+}
+
+/// Keep an API key typed into the window, in a file only its owner can read.
+#[tauri::command]
+fn save_key(key: String) -> Result<(), String> {
+    let file = key_file().ok_or("no home folder to keep the key in")?;
+    let write = || -> Result<()> {
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        use std::io::Write;
+        options.open(&file)?.write_all(key.trim().as_bytes())?;
+        Ok(())
+    };
+    write().map_err(|e| format!("the key could not be saved: {e:#}"))
+}
+
+/// A folder, a task and a model to start with, taken from the environment.
+/// For trying the app from a script: `IBEXX_APP_FOLDER`, `IBEXX_APP_TASK`
+/// and optionally `IBEXX_APP_MODEL`.
+#[tauri::command]
+fn opening() -> Option<(String, String, Option<String>)> {
+    Some((
+        std::env::var("IBEXX_APP_FOLDER").ok()?,
+        std::env::var("IBEXX_APP_TASK").ok()?,
+        std::env::var("IBEXX_APP_MODEL").ok(),
+    ))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Arc::new(Shared::default()))
+        .invoke_handler(tauri::generate_handler![
+            send,
+            stop,
+            answer,
+            new_conversation,
+            has_key,
+            save_key,
+            opening
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running the Ibexx app");
+}
