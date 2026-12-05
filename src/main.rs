@@ -364,6 +364,10 @@ fn chat(
     ask_approval: bool,
     budget: Budget,
 ) -> Result<()> {
+    // asked before the reader thread starts. on Windows a question about the
+    // input waits behind a read already blocked on it, so asking later could
+    // hang forever when the input is a pipe.
+    let at_terminal = io::stdin().is_terminal();
     let store = Arc::new(Store::for_workspace(workspace)?);
     let (session_dir, mut messages) = if carry_on {
         latest_conversation(workspace)?
@@ -461,7 +465,6 @@ fn chat(
         });
     }
 
-    let at_terminal = io::stdin().is_terminal();
     if at_terminal {
         println!("Type a message and press enter. A line typed while it works reaches it at its next step. /exit ends the chat.");
     }

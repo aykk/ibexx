@@ -319,30 +319,77 @@ fn chat_answers_each_line_in_turn_and_keeps_the_conversation() {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut until = |wanted: &str| -> Vec<String> {
-        let mut got = Vec::new();
-        for line in lines.by_ref() {
-            let line = line.unwrap();
-            let last = line.contains(wanted);
-            got.push(line);
-            if last {
-                return got;
+    // output is read on other threads, so a chat that stalls fails this test
+    // with what it printed instead of hanging it
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
             }
         }
-        panic!("the chat ended before printing `{wanted}`; it printed {got:?}");
+    });
+    let errors = Arc::new(Mutex::new(Vec::<String>::new()));
+    {
+        let errors = errors.clone();
+        let stderr = child.stderr.take().unwrap();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                errors.lock().unwrap().push(line);
+            }
+        });
+    }
+    let stalled = |wanted: &str, got: &[String], child: &mut std::process::Child| -> ! {
+        let _ = child.kill();
+        let _ = child.wait();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut session = String::new();
+        if let Ok(dirs) = fs::read_dir(ws.join(".ibexx/sessions")) {
+            for dir in dirs.flatten() {
+                for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+                    let name = file.file_name().to_string_lossy().into_owned();
+                    if name.starts_with("inbox") || name == "events.jsonl" {
+                        let body =
+                            fs::read_to_string(file.path()).unwrap_or_else(|e| format!("<{e}>"));
+                        session.push_str(&format!("\n--- {name}\n{body}"));
+                    }
+                }
+            }
+        }
+        panic!(
+            "the chat did not print `{wanted}` within 20 seconds.\nprinted: {got:?}\nerrors: {:?}\nsession files:{session}",
+            errors.lock().unwrap()
+        );
+    };
+    let until = |wanted: &str, child: &mut std::process::Child| -> Vec<String> {
+        let mut got = Vec::new();
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+                Ok(line) => {
+                    let last = line.contains(wanted);
+                    got.push(line);
+                    if last {
+                        return got;
+                    }
+                }
+                Err(_) => stalled(wanted, &got, child),
+            }
+        }
     };
 
     // Each line is sent only after the answer to the one before it, so none
     // of them is taken for a note to a turn still running.
     writeln!(stdin, "What does a.txt say?").unwrap();
-    let first = until("It says alpha.");
+    let first = until("It says alpha.", &mut child);
     assert!(
         first.iter().any(|l| l.contains("read_file")),
         "the screen shows the tool step: {first:?}"
     );
     writeln!(stdin, "Thanks.").unwrap();
-    until("Glad to help.");
+    until("Glad to help.", &mut child);
     writeln!(stdin, "/exit").unwrap();
     drop(stdin);
     assert!(child.wait().unwrap().success());
