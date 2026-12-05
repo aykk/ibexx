@@ -54,6 +54,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         inbox: Some(inbox),
         max_turns: 20,
         deadline: None,
+        stop: None,
     };
     Rig {
         agent,

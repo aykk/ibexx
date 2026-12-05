@@ -13,6 +13,7 @@ use crate::tools::{truncate, Registry, ToolCall, ToolCtx, ToolOutput};
 use anyhow::Result;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
@@ -43,6 +44,9 @@ pub struct Agent {
     /// no turn starts after this moment. a model call or a tool already
     /// running is left to finish, so a run can pass it by one turn.
     pub deadline: Option<Instant>,
+    /// set from outside to stop the agent: no turn starts once it is true.
+    /// like the deadline, it lets a model call or a tool already running finish.
+    pub stop: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +55,8 @@ pub enum Stop {
     Done,
     MaxTurns,
     Budget(String),
+    /// Whoever started the agent told it to stop.
+    Stopped,
 }
 
 #[derive(Debug, Clone)]
@@ -155,6 +161,13 @@ impl Agent {
             if turns >= self.max_turns {
                 break Stop::MaxTurns;
             }
+            if self
+                .stop
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+            {
+                break Stop::Stopped;
+            }
             if self.deadline.is_some_and(|d| Instant::now() >= d) {
                 // without this a climb's time limit only held between attempts:
                 // one attempt of a slow model ran 33 minutes past a 10-minute limit
@@ -212,6 +225,7 @@ impl Agent {
                 Stop::Done => "done".to_string(),
                 Stop::MaxTurns => "max_turns".to_string(),
                 Stop::Budget(reason) => format!("budget: {reason}"),
+                Stop::Stopped => "stopped".to_string(),
             },
         })?;
         Ok(Outcome {
