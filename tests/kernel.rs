@@ -345,6 +345,62 @@ fn edit_file_requires_exactly_one_match() {
 }
 
 #[test]
+fn edit_file_says_where_the_change_landed() {
+    let (_guard, ws) = workspace();
+    write(&ws, "log.txt", "- one\n- two\n- three\n- four\n- five\n");
+    let ctx = ToolCtx::new(ws.clone());
+    let edit = Registry::builtin().get("edit_file").unwrap();
+    let run = |old: &str, new: &str| {
+        edit.run(&ctx, &json!({"path": "log.txt", "old": old, "new": new}))
+            .unwrap()
+    };
+
+    // the mistake this is for: quoting a line believed to be the last and
+    // adding after it. the answer shows three more lines follow.
+    assert_eq!(
+        run("- two\n", "- two\n- new\n"),
+        "Edited log.txt. The change is at line 3 of 6:\n    1  - one\n    2  - two\n    3> - new\n    4  - three\n    5  - four"
+    );
+    // really at the end
+    let said = run("- five\n", "- five\n- last\n");
+    assert!(
+        said.starts_with("Edited log.txt. The change is at line 7 of 7:"),
+        "{said}"
+    );
+    assert!(said.ends_with("    7> - last"), "{said}");
+    // really at the start
+    let said = run("- one", "- first\n- one");
+    assert!(
+        said.starts_with(
+            "Edited log.txt. The change is at line 1 of 8:\n    1> - first\n    2  - one"
+        ),
+        "{said}"
+    );
+    // inside a line, over several lines, and text only taken out
+    let said = run("- three", "- 3");
+    assert!(
+        said.contains("at line 5 of 8:") && said.contains("    5> - 3"),
+        "{said}"
+    );
+    let said = run("- 3\n- four\n", "- c\n- d\n- e\n");
+    assert!(said.contains("at lines 5 to 7 of 9:"), "{said}");
+    let said = run("- c\n", "");
+    assert!(
+        said.contains("at line 5 of 8:") && said.contains("    5> - d"),
+        "{said}"
+    );
+    // a long change is shown by its ends, not in full
+    let long: String = (1..=40).map(|n| format!("row {n}\n")).collect();
+    let said = run("- d\n", &long);
+    assert!(said.contains("at lines 5 to 44 of 47:"), "{said}");
+    assert!(
+        said.contains("row 1") && said.contains("row 40") && !said.contains("row 20"),
+        "{said}"
+    );
+    assert!(said.lines().count() < 20, "{said}");
+}
+
+#[test]
 fn read_file_supports_offset_and_limit() {
     let (_guard, ws) = workspace();
     write(&ws, "f.txt", "l1\nl2\nl3\nl4\n");

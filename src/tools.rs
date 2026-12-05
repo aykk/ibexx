@@ -790,9 +790,70 @@ impl Tool for EditFile {
                 bail!("`old` text appears {n} times in {rel}; include more context so it is unique")
             }
         }
-        fs::write(&path, text.replacen(old, new, 1)).with_context(|| format!("writing {rel}"))?;
-        Ok(format!("Edited {rel}."))
+        let at = text.find(old).expect("counted once above");
+        let updated = text.replacen(old, new, 1);
+        fs::write(&path, &updated).with_context(|| format!("writing {rel}"))?;
+        Ok(format!("Edited {rel}. {}", landing(&updated, at, old, new)))
     }
+}
+
+/// Where an edit landed: the line numbers it touched, out of how many, with
+/// the lines around it.
+///
+/// A model edits from what it remembers of a file. In a long session that
+/// memory goes stale, and "Edited" alone never told it: one agent kept adding
+/// a line "at the end" of a file dozens of times, each one a few lines above
+/// the end, because it anchored on a line that was no longer the last.
+fn landing(updated: &str, at: usize, old: &str, new: &str) -> String {
+    // the lines of `new` that differ from `old`: an edit that quotes a line
+    // to add another after it changed only the added one
+    let (old_lines, new_lines): (Vec<&str>, Vec<&str>) =
+        (old.split('\n').collect(), new.split('\n').collect());
+    let same_start = old_lines
+        .iter()
+        .zip(&new_lines)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let same_end = old_lines[same_start..]
+        .iter()
+        .rev()
+        .zip(new_lines[same_start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let changed = new_lines.len() - same_start - same_end;
+    let lines: Vec<&str> = updated.lines().collect();
+    let total = lines.len().max(1);
+    let first = (updated[..at].matches('\n').count() + 1 + same_start).min(total);
+    // text that was only taken out leaves no line of its own: point at where it was
+    let last = (first + changed.max(1) - 1).min(total);
+
+    let (show_from, show_to) = (first.saturating_sub(2).max(1), (last + 2).min(total));
+    let mut excerpt = String::new();
+    for n in show_from..=show_to {
+        // a long change is shown by its first and last lines
+        if n > first + 4 && n + 4 < last {
+            if n == first + 5 {
+                excerpt.push_str("        ...\n");
+            }
+            continue;
+        }
+        let text: String = lines.get(n - 1).unwrap_or(&"").chars().take(160).collect();
+        let mark = if (first..=last).contains(&n) {
+            '>'
+        } else {
+            ' '
+        };
+        excerpt.push_str(&format!("{n:>5}{mark} {text}\n"));
+    }
+    let place = if first == last {
+        format!("line {first}")
+    } else {
+        format!("lines {first} to {last}")
+    };
+    format!(
+        "The change is at {place} of {total}:\n{}",
+        excerpt.trim_end_matches('\n')
+    )
 }
 
 pub struct Shell;
