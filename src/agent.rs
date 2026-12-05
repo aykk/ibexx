@@ -73,11 +73,20 @@ pub fn take_note(path: &Path) -> Result<Option<String>> {
         _ => return Ok(None),
     }
     let taken = path.with_extension("taken");
-    fs::rename(path, &taken)?;
-    let text = fs::read_to_string(&taken).unwrap_or_default();
+    // on Windows another program, such as a virus scanner looking at the file
+    // that was just written, can hold it for a moment, and the move or the read
+    // fails. that is not an error: the note stays where it is and is read on
+    // the next look. failing here ended a turn and left the chat waiting.
+    if fs::rename(path, &taken).is_err() {
+        return Ok(None);
+    }
+    let Ok(text) = fs::read_to_string(&taken) else {
+        let _ = fs::rename(&taken, path);
+        return Ok(None);
+    };
     let _ = fs::remove_file(&taken);
-    // Put an empty file back unless a writer already made a new one.
-    OpenOptions::new().create(true).append(true).open(path)?;
+    // put an empty file back unless a writer already made a new one
+    let _ = OpenOptions::new().create(true).append(true).open(path);
     let text = text.trim();
     Ok((!text.is_empty()).then(|| text.to_string()))
 }
