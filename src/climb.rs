@@ -228,6 +228,9 @@ pub enum Verdict {
     /// A hidden or protected path was changed. The changes were thrown away
     /// without being scored.
     Tampered,
+    /// The score improved but the held-out check got worse, and the climb was
+    /// told to throw such attempts away.
+    HeldBack,
 }
 
 impl Verdict {
@@ -238,6 +241,7 @@ impl Verdict {
             Verdict::NoChange => "no change",
             Verdict::NoScore => "no score",
             Verdict::Tampered => "tampered",
+            Verdict::HeldBack => "held back",
         }
     }
 }
@@ -311,6 +315,13 @@ pub enum ClimbEvent {
         best_attempt: Option<usize>,
         best_score: f64,
         best_holdout: Option<f64>,
+        /// the version left in the workspace: the best one the held-out check
+        /// does not speak against. absent in records written before this existed.
+        #[serde(default)]
+        sound_snapshot: Option<String>,
+        /// `None` when that version is the starting one.
+        #[serde(default)]
+        sound_attempt: Option<usize>,
     },
 }
 
@@ -378,21 +389,37 @@ pub fn describe(event: &ClimbEvent) -> String {
         }
         ClimbEvent::End {
             ended,
+            best_snapshot,
             best_attempt,
             best_score,
+            sound_snapshot,
+            sound_attempt,
             ..
-        } => match best_attempt {
-            Some(n) => format!(
-                "end    {}; best is attempt {n} with score {}",
-                ended.words(),
-                fmt_num(*best_score)
-            ),
-            None => format!(
-                "end    {}; nothing beat the starting score of {}",
-                ended.words(),
-                fmt_num(*best_score)
-            ),
-        },
+        } => {
+            let mut line = match best_attempt {
+                Some(n) => format!(
+                    "end    {}; best is attempt {n} with score {}",
+                    ended.words(),
+                    fmt_num(*best_score)
+                ),
+                None => format!(
+                    "end    {}; nothing beat the starting score of {}",
+                    ended.words(),
+                    fmt_num(*best_score)
+                ),
+            };
+            if sound_snapshot.as_ref().is_some_and(|s| s != best_snapshot) {
+                let _ = write!(
+                    line,
+                    "; the held-out check got worse, so {} is handed back",
+                    match sound_attempt {
+                        Some(n) => format!("attempt {n}"),
+                        None => "the starting version".to_string(),
+                    }
+                );
+            }
+            line
+        }
     }
 }
 
@@ -457,11 +484,25 @@ pub struct Report {
     /// `None` if nothing beat the starting version.
     pub best_attempt: Option<usize>,
     pub best_holdout: Option<f64>,
+    /// the version left in the workspace. it is the best-scoring one unless
+    /// the held-out check got worse on the way there; then it is the last
+    /// version before that happened.
+    pub sound_snapshot: String,
+    /// `None` when that version is the starting one.
+    pub sound_attempt: Option<usize>,
+    pub sound_score: f64,
+    pub sound_holdout: Option<f64>,
     pub attempts: Vec<Attempt>,
     pub ended: Ended,
 }
 
 impl Report {
+    /// the held-out check spoke against the best-scoring version, so an
+    /// earlier one was left in the workspace.
+    pub fn handed_back_earlier(&self) -> bool {
+        self.sound_snapshot != self.best_snapshot
+    }
+
     /// The score improved while the held-out check got worse: a sign that
     /// the gain is fitted to the scoring command and will not carry over.
     pub fn holdout_got_worse(&self, goal: Goal) -> bool {
@@ -498,6 +539,18 @@ pub struct Climb<'a> {
     /// The record of a climb that was cut off, to carry on from. Empty for a
     /// new climb. See [`read_unfinished`].
     pub resume: Vec<ClimbEvent>,
+    /// throw an attempt away when the held-out check gets worse, instead of
+    /// only handing back an earlier version at the end. the agent then learns
+    /// one thing per attempt about the held-out check: that it got worse.
+    pub holdout_gate: bool,
+}
+
+/// the best version so far that the held-out check does not speak against.
+struct Sound {
+    snapshot: String,
+    attempt: Option<usize>,
+    score: f64,
+    holdout: Option<f64>,
 }
 
 /// Where a cut-off climb stood, rebuilt from its record.
@@ -538,6 +591,12 @@ impl Climb<'_> {
         let mut best_tail = start_score.tail.clone();
         let mut best_attempt = None;
         let mut best_holdout = start_holdout.as_ref().map(|m| m.value);
+        let mut sound = Sound {
+            snapshot: start.clone(),
+            attempt: None,
+            score: start_score.value,
+            holdout: best_holdout,
+        };
         let mut misses = 0usize;
         for a in &history {
             match (a.verdict, &a.snapshot, &a.score) {
@@ -547,6 +606,14 @@ impl Climb<'_> {
                     best_tail = score.tail.clone();
                     best_attempt = Some(a.attempt);
                     best_holdout = a.holdout.as_ref().map(|m| m.value);
+                    if self.holds_up(sound.holdout, best_holdout) {
+                        sound = Sound {
+                            snapshot: snapshot.clone(),
+                            attempt: Some(a.attempt),
+                            score: score.value,
+                            holdout: best_holdout,
+                        };
+                    }
                     misses = 0;
                 }
                 _ => misses += 1,
@@ -648,17 +715,16 @@ impl Climb<'_> {
                                 .goal
                                 .improves(measured.value, best_score, self.min_delta)
                             {
-                                attempt.verdict = Verdict::Kept;
                                 self.store.restore(&after, ws)?;
+                                let mut held_value = None;
                                 if let Some(holdout) = &self.holdout {
                                     match holdout.measure(ws) {
                                         Ok(mut held) => {
                                             held.tail.clear();
-                                            best_holdout = Some(held.value);
+                                            held_value = Some(held.value);
                                             attempt.holdout = Some(held);
                                         }
                                         Err(why) => {
-                                            best_holdout = None;
                                             attempt.reason = Some(format!(
                                                 "the held-out command gave no score: {why}"
                                             ));
@@ -666,11 +732,34 @@ impl Climb<'_> {
                                     }
                                     self.store.restore(&after, ws)?;
                                 }
-                                best = after;
-                                best_manifest = after_manifest;
-                                best_score = measured.value;
-                                best_tail = measured.tail.clone();
-                                best_attempt = Some(n);
+                                let holds_up = self.holds_up(sound.holdout, held_value);
+                                if self.holdout_gate && !holds_up {
+                                    attempt.verdict = Verdict::HeldBack;
+                                    // for the person and the record only: the
+                                    // agent is never shown this line
+                                    attempt.reason.get_or_insert(format!(
+                                        "the held-out check got worse: {} after {}",
+                                        held_value.map(fmt_num).unwrap_or_default(),
+                                        sound.holdout.map(fmt_num).unwrap_or_default()
+                                    ));
+                                    self.store.restore(&best, ws)?;
+                                } else {
+                                    attempt.verdict = Verdict::Kept;
+                                    best_holdout = held_value;
+                                    if holds_up {
+                                        sound = Sound {
+                                            snapshot: after.clone(),
+                                            attempt: Some(n),
+                                            score: measured.value,
+                                            holdout: held_value,
+                                        };
+                                    }
+                                    best = after;
+                                    best_manifest = after_manifest;
+                                    best_score = measured.value;
+                                    best_tail = measured.tail.clone();
+                                    best_attempt = Some(n);
+                                }
                             } else {
                                 attempt.reason = Some(if self.min_delta > 0.0 {
                                     format!(
@@ -719,6 +808,11 @@ impl Climb<'_> {
             }
         }
 
+        if sound.snapshot != best {
+            // the held-out check never reaches the agent, but it does decide
+            // what the person is handed: not a version it speaks against.
+            self.store.restore(&sound.snapshot, ws)?;
+        }
         self.emit(
             ClimbEvent::End {
                 ended,
@@ -726,6 +820,8 @@ impl Climb<'_> {
                 best_attempt,
                 best_score,
                 best_holdout,
+                sound_snapshot: Some(sound.snapshot.clone()),
+                sound_attempt: sound.attempt,
             },
             on_event,
         )?;
@@ -737,9 +833,27 @@ impl Climb<'_> {
             best_score,
             best_attempt,
             best_holdout,
+            sound_snapshot: sound.snapshot,
+            sound_attempt: sound.attempt,
+            sound_score: sound.score,
+            sound_holdout: sound.holdout,
             attempts: history,
             ended,
         })
+    }
+
+    /// whether a kept version's held-out score holds up against that of the
+    /// last version that did. without a held-out command every version does.
+    /// a kept version with no held-out score cannot be vouched for.
+    fn holds_up(&self, before: Option<f64>, now: Option<f64>) -> bool {
+        if self.holdout.is_none() {
+            return true;
+        }
+        match (before, now) {
+            (Some(before), Some(now)) => !self.goal.improves(before, now, self.min_delta),
+            (None, Some(_)) => true,
+            (_, None) => false,
+        }
     }
 
     /// Save and measure the starting version, and write the first record.
@@ -933,6 +1047,11 @@ impl Climb<'_> {
                         "thrown away unscored, it {}",
                         a.reason.as_deref().unwrap_or("changed a guarded path")
                     ),
+                    // the reason on record holds held-out numbers, so the
+                    // agent gets fixed words instead
+                    Verdict::HeldBack => {
+                        "thrown away, it did worse on a check that is kept from you".to_string()
+                    }
                 };
                 let _ = write!(text, "- attempt {}: {what}", a.attempt);
                 // An attempt that edited nothing only described a change. Quoting that
