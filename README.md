@@ -17,12 +17,12 @@ harness.
 
 ## Status
 
-What exists and is covered by tests (108 tests; every change is built and tested on Linux, macOS and Windows):
+What exists and is covered by tests (111 tests; every change is built and tested on Linux, macOS and Windows):
 
 | Part | What it does |
 |---|---|
 | Climb | `ibexx climb` runs attempts one after another. Each starts from the best version so far, is scored by your command, and is kept only if it scores better. |
-| Held-out check | A second scoring command, measured at the start and for each kept attempt. It never decides anything and never reaches the agent. |
+| Held-out check | A second scoring command, measured at the start and for each kept attempt. It never reaches the agent. It decides one thing: if it got worse on the way to the best score, you are handed back the last version before that, and the best-scoring one stays as a save point. `--holdout-gate` goes further and throws such an attempt away at once, which tells the agent one thing per attempt: that the check got worse. |
 | Guarded paths | `--hide` makes a path unreadable to the agent; `--protect` makes it read-only. An attempt that changes a guarded path anyway is thrown away unscored. |
 | Sandbox | `--sandbox` runs the scoring command, the held-out command and an outside agent inside an OS sandbox (bubblewrap, Linux only). Hidden paths and the climb record are absent there and protected paths are read-only, so code the agent wrote cannot read the held-out set or edit the grader. |
 | Outside agents | `climb --agent '<command>'` lets another agent (Pi, Codex, Claude Code) do each attempt. Ibexx still scores, runs the held-out check and decides. |

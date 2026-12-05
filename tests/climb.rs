@@ -59,6 +59,7 @@ fn climb<'a>(ws: &'a Path, store: &'a Store, rules: &'a PathRules, score: &str) 
         deadline: None,
         log: None,
         resume: Vec::new(),
+        holdout_gate: false,
     }
 }
 
@@ -432,8 +433,157 @@ fn a_gain_that_hurts_the_held_out_check_is_flagged() {
     assert_eq!(report.start_holdout.as_ref().unwrap().value, 5.0);
     assert_eq!(report.best_holdout, Some(2.0));
     assert!(report.holdout_got_worse(Goal::Max));
-    // The held-out check reports; it does not decide.
+    // the held-out check does not decide what is kept during the climb
     assert_eq!(verdicts(&report), [Verdict::Kept]);
+    // but it decides what is handed back: not the version it speaks against
+    assert!(report.handed_back_earlier());
+    assert_eq!(report.sound_attempt, None);
+    assert_eq!(read(&ws, "value.txt"), "5");
+}
+
+/// held-out score by value: 7 does better than the start, 8 and 9 do worse.
+const HELD_OUT_BY_VALUE: &str =
+    "case $(cat value.txt) in 5) echo 0.515;; 7) echo 0.626;; *) echo 0.131;; esac";
+
+#[test]
+fn the_version_handed_back_is_the_last_one_the_held_out_check_did_not_speak_against() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    c.holdout = Some(Scorer::new(HELD_OUT_BY_VALUE));
+    c.attempts = 3;
+    let plan = ["7", "8", "9"];
+    let mut prompts = Vec::new();
+    let mut lines = Vec::new();
+
+    let report = c
+        .run(
+            &mut |n, prompt| {
+                prompts.push(prompt.to_string());
+                write(&ws, "value.txt", plan[n - 1]);
+                Ok(done())
+            },
+            &mut |event| lines.push(ibexx::climb::describe(event)),
+        )
+        .unwrap();
+
+    // the climb itself goes on as if nothing happened: the agent cannot tell
+    assert_eq!(
+        verdicts(&report),
+        [Verdict::Kept, Verdict::Kept, Verdict::Kept]
+    );
+    assert_eq!(report.best_score, 9.0);
+    assert!(
+        prompts[2].contains("attempt 2: kept, score 8"),
+        "{}",
+        prompts[2]
+    );
+    for prompt in &prompts {
+        for hint in ["0.515", "0.626", "0.131", "held", "kept from you"] {
+            assert!(!prompt.contains(hint), "`{hint}` in: {prompt}");
+        }
+    }
+    // the person gets attempt 1, and the best-scoring version stays reachable
+    assert!(report.handed_back_earlier());
+    assert_eq!(report.sound_attempt, Some(1));
+    assert_eq!(report.sound_score, 7.0);
+    assert_eq!(report.sound_holdout, Some(0.626));
+    assert_eq!(read(&ws, "value.txt"), "7");
+    store.restore(&report.best_snapshot, &ws).unwrap();
+    assert_eq!(read(&ws, "value.txt"), "9");
+    assert!(
+        lines
+            .last()
+            .unwrap()
+            .contains("so attempt 1 is handed back"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn with_the_gate_an_attempt_is_thrown_away_when_the_held_out_check_gets_worse() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    c.holdout = Some(Scorer::new(HELD_OUT_BY_VALUE));
+    c.holdout_gate = true;
+    c.attempts = 3;
+    let plan = ["7", "8", "9"];
+    let mut prompts = Vec::new();
+    let mut seen = Vec::new();
+
+    let report = c
+        .run(
+            &mut |n, prompt| {
+                prompts.push(prompt.to_string());
+                seen.push(read(&ws, "value.txt"));
+                write(&ws, "value.txt", plan[n - 1]);
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+
+    assert_eq!(
+        verdicts(&report),
+        [Verdict::Kept, Verdict::HeldBack, Verdict::HeldBack]
+    );
+    // each attempt after the first starts again from the version that held up
+    assert_eq!(seen, ["5", "7", "7"]);
+    assert_eq!(report.best_score, 7.0);
+    assert_eq!(report.best_attempt, Some(1));
+    assert!(!report.handed_back_earlier());
+    assert_eq!(read(&ws, "value.txt"), "7");
+    // the agent is told that it happened, and nothing else
+    assert!(
+        prompts[2]
+            .contains("attempt 2: thrown away, it did worse on a check that is kept from you"),
+        "{}",
+        prompts[2]
+    );
+    for prompt in &prompts {
+        for number in ["0.515", "0.626", "0.131"] {
+            assert!(!prompt.contains(number), "`{number}` in: {prompt}");
+        }
+    }
+    // the record, which the agent cannot read, keeps the numbers
+    assert_eq!(
+        report.attempts[1].reason.as_deref(),
+        Some("the held-out check got worse: 0.131 after 0.626")
+    );
+}
+
+#[test]
+fn a_held_out_score_within_the_allowed_slack_still_holds_up() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    // drops from 10 to 9.7 as the score goes from 5 to 8: inside a slack of 1
+    c.holdout = Some(Scorer::new(
+        "case $(cat value.txt) in 5) echo 10;; *) echo 9.7;; esac",
+    ));
+    c.min_delta = 1.0;
+    c.attempts = 1;
+
+    let report = c
+        .run(
+            &mut |_, _| {
+                write(&ws, "value.txt", "8");
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+
+    assert_eq!(verdicts(&report), [Verdict::Kept]);
+    assert!(!report.handed_back_earlier());
+    assert_eq!(read(&ws, "value.txt"), "8");
 }
 
 #[test]
