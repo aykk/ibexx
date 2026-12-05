@@ -1190,16 +1190,16 @@ fn the_agent_is_told_when_its_plan_has_fallen_behind_the_work() {
     };
 
     // a plan with a step open, then thirteen calls with no word on it: told
-    // after the sixth, and again six later, not every time
+    // after the fifth, and again five later, not every time
     let messages = run(plan("doing"), 13);
     let at = told(&messages);
     assert_eq!(at.len(), 2, "{at:?}");
-    assert!(messages[at[0]].content.contains("6 steps ago"));
+    assert!(messages[at[0]].content.contains("5 steps ago"));
     // the reminder rides on the tool's answer, which is still there in full
     assert!(messages[at[0]].content.starts_with("alpha"));
 
-    // five calls are not yet behind
-    assert!(told(&run(plan("doing"), 5)).is_empty());
+    // four calls are not yet behind
+    assert!(told(&run(plan("doing"), 4)).is_empty());
     // a plan with nothing open cannot be behind
     assert!(told(&run(plan("done"), 13)).is_empty());
     // and with no plan there is nothing to keep up

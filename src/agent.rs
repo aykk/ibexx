@@ -81,7 +81,9 @@ pub struct Outcome {
 }
 
 /// How many tool calls a plan may fall behind before the agent is told.
-pub const PLAN_NUDGE_AFTER: u32 = 6;
+/// At six, one run of three passed over the first reminder and was thirteen
+/// calls behind before it sent its plan again.
+pub const PLAN_NUDGE_AFTER: u32 = 5;
 /// How the reminder starts, so that one already given can be found again.
 const PLAN_NUDGE: &str = "[The plan on the person's screen is behind the work.";
 
@@ -292,7 +294,7 @@ impl Agent {
             let behind = plan_behind(messages).filter(|steps| *steps >= PLAN_NUDGE_AFTER);
             if let (Some(steps), Some(last)) = (behind, outputs.last_mut()) {
                 last.content.push_str(&format!(
-                    "\n\n{PLAN_NUDGE} It was last updated {steps} steps ago. If the work has moved on, send set_plan together with your next calls.]"
+                    "\n\n{PLAN_NUDGE} It was last updated {steps} steps ago. Send set_plan together with your next calls, unless nothing on it has changed.]"
                 ));
             }
             for (call, output) in completion.tool_calls.iter().zip(outputs) {
