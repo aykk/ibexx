@@ -53,6 +53,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         store: Some(store.clone()),
         inbox: Some(inbox),
         max_turns: 20,
+        deadline: None,
     };
     Rig {
         agent,

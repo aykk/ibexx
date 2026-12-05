@@ -56,6 +56,7 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
         store: None,
         inbox: Some(inbox.clone()),
         max_turns: 20,
+        deadline: None,
     };
     (agent, log_path, inbox)
 }
@@ -169,6 +170,34 @@ fn a_note_that_arrives_between_tool_steps_reaches_the_next_step() {
 
     let seen = model.seen.lock().unwrap();
     assert_eq!(seen[1].last().unwrap().content, "Stop after reading.");
+}
+
+#[test]
+fn no_turn_starts_after_the_deadline() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("a.txt"), "alpha\n").unwrap();
+    let model = watched(
+        json!([
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]},
+            {"text": "never reached"}
+        ]),
+        |_| std::thread::sleep(std::time::Duration::from_millis(60)),
+    );
+    let (mut agent, log_path, _) = agent(&ws, model.clone());
+    agent.deadline = Some(std::time::Instant::now() + std::time::Duration::from_millis(30));
+
+    let outcome = agent.run("Read a.txt and report.").unwrap();
+
+    // the first turn was already under way and is left to finish; the second never starts
+    assert_eq!(
+        outcome.stop,
+        Stop::Budget("the time limit was reached".to_string())
+    );
+    assert_eq!(model.seen.lock().unwrap().len(), 1);
+    let logged = EventLog::read(&log_path).unwrap();
+    assert!(logged.iter().any(
+        |r| matches!(&r.event, Event::BudgetExceeded { reason } if reason == "the time limit was reached")
+    ));
 }
 
 #[test]
