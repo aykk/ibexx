@@ -6,13 +6,14 @@ use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::effects::{Approver, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::mcp;
-use ibexx::model::{Message, Model, OpenAiCompat, ScriptedModel};
+use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel};
 use ibexx::sandbox::Sandbox;
 use ibexx::snapshot::{Store, STORE_DIR};
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -37,15 +38,27 @@ struct AgentArgs {
     /// Replay model responses from a JSON script instead of calling a model.
     #[arg(long)]
     script: Option<PathBuf>,
+    /// Whose API to speak. `anthropic` is Anthropic's own, with prompt
+    /// caching, and needs only --model. Without this, --base-url names a
+    /// chat-completions endpoint.
+    #[arg(long)]
+    provider: Option<String>,
     /// Base URL of a chat-completions endpoint, such as http://localhost:11434/v1.
     #[arg(long)]
     base_url: Option<String>,
     /// Model name to request from the endpoint.
     #[arg(long)]
     model: Option<String>,
-    /// Environment variable holding the API key, if the endpoint needs one.
-    #[arg(long, default_value = "IBEXX_API_KEY")]
-    api_key_env: String,
+    /// Environment variable holding the API key. Defaults to
+    /// ANTHROPIC_API_KEY for `--provider anthropic` and to IBEXX_API_KEY
+    /// otherwise.
+    #[arg(long)]
+    api_key_env: Option<String>,
+    /// With `--provider anthropic`, how long the prompt cache is kept: 5m,
+    /// 1h or off. Defaults to 1h for chat, where a person pauses between
+    /// messages, and to 5m otherwise.
+    #[arg(long)]
+    cache: Option<Cache>,
     /// Effects that run without asking: read, write, network, irreversible.
     /// Defaults to `read` for run and `read,write` for climb.
     #[arg(long, value_delimiter = ',')]
@@ -216,18 +229,48 @@ struct Setup {
     max_turns: usize,
 }
 
-fn setup(args: &AgentArgs, workspace: &Path, default_allow: &[Effect]) -> Result<Setup> {
-    let model: Arc<dyn Model> = match (&args.script, &args.base_url, &args.model) {
+fn setup(
+    args: &AgentArgs,
+    workspace: &Path,
+    default_allow: &[Effect],
+    default_cache: Cache,
+) -> Result<Setup> {
+    let provider = args.provider.as_deref();
+    if !matches!(provider, None | Some("anthropic" | "openai-compat")) {
+        bail!("--provider takes anthropic or openai-compat");
+    }
+    if args.cache.is_some() && provider != Some("anthropic") {
+        bail!("--cache works with --provider anthropic only");
+    }
+    let key = |default: &str| std::env::var(args.api_key_env.as_deref().unwrap_or(default)).ok();
+    let model: Arc<dyn Model> = match (&args.script, provider, &args.base_url, &args.model) {
         // an external agent brings its own model; this one is never called.
         _ if args.agent_cmd.is_some() => Arc::new(ScriptedModel::new(Vec::new())),
-        (Some(path), _, _) => Arc::new(ScriptedModel::from_file(path)?),
-        (None, Some(url), Some(name)) => Arc::new(OpenAiCompat::new(
+        (Some(path), ..) => Arc::new(ScriptedModel::from_file(path)?),
+        (None, Some("anthropic"), url, Some(name)) => {
+            let Some(key) = key("ANTHROPIC_API_KEY") else {
+                bail!(
+                    "no API key: set {}",
+                    args.api_key_env.as_deref().unwrap_or("ANTHROPIC_API_KEY")
+                );
+            };
+            let mut model = Anthropic::new(
+                url.as_deref().unwrap_or(Anthropic::DEFAULT_URL),
+                name.clone(),
+                Some(key),
+                args.cache.unwrap_or(default_cache),
+            );
+            // for checking the harness itself, see `Anthropic::strict_history`
+            model.strict_history = std::env::var_os("IBEXX_STRICT_HISTORY").is_some();
+            Arc::new(model)
+        }
+        (None, _, Some(url), Some(name)) => Arc::new(OpenAiCompat::new(
             url.clone(),
             name.clone(),
-            std::env::var(&args.api_key_env).ok(),
+            key("IBEXX_API_KEY"),
         )),
         _ => bail!(
-            "give --script <file>, or both --base-url and --model, or (for climb) --agent <command>"
+            "give --script <file>, or --provider anthropic and --model, or both --base-url and --model, or (for climb) --agent <command>"
         ),
     };
     let effects = match &args.allow {
@@ -529,7 +572,7 @@ fn real_main() -> Result<()> {
             if args.agent_cmd.is_some() {
                 bail!("--agent works with climb only");
             }
-            let setup = setup(&args, &workspace, &[Effect::Read])?;
+            let setup = setup(&args, &workspace, &[Effect::Read], Cache::OneHour)?;
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
             chat(setup, &workspace, carry_on, !args.yes, budget)?;
         }
@@ -541,7 +584,7 @@ fn real_main() -> Result<()> {
             if args.agent_cmd.is_some() {
                 bail!("--agent works with climb only");
             }
-            let setup = setup(&args, &workspace, &[Effect::Read])?;
+            let setup = setup(&args, &workspace, &[Effect::Read], Cache::FiveMinutes)?;
             let store = Arc::new(Store::for_workspace(&workspace)?);
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
             let (agent, session_dir, mut messages) = if carry_on {
@@ -552,6 +595,15 @@ fn real_main() -> Result<()> {
                 let (agent, dir) = start_session(&setup, &workspace, Some(&store), budget.clone())?;
                 (agent, dir, Vec::new())
             };
+            let from_cache = Arc::new(AtomicU64::new(0));
+            agent.log.observe({
+                let from_cache = from_cache.clone();
+                move |event| {
+                    if let Event::ModelResponse { usage, .. } = event {
+                        from_cache.fetch_add(usage.cache_read_tokens, Ordering::Relaxed);
+                    }
+                }
+            });
             let outcome = if carry_on {
                 agent.follow_up(&mut messages, &task)?
             } else {
@@ -567,9 +619,13 @@ fn real_main() -> Result<()> {
                 Stop::Budget(reason) => format!("stopped: {reason}"),
             };
             eprintln!(
-                "ibexx: {why} after {} turn(s), {} tokens, {} tool call(s). Session: {}",
+                "ibexx: {why} after {} turn(s), {} tokens{}, {} tool call(s). Session: {}",
                 outcome.turns,
                 budget.tokens_used(),
+                match from_cache.load(Ordering::Relaxed) {
+                    0 => String::new(),
+                    read => format!(" ({read} from cache)"),
+                },
                 budget.tool_calls_used(),
                 session_dir.display()
             );
@@ -630,7 +686,12 @@ fn real_main() -> Result<()> {
             if min_delta < 0.0 {
                 bail!("--min-delta cannot be negative");
             }
-            let setup = setup(&args, &workspace, &[Effect::Read, Effect::Write])?;
+            let setup = setup(
+                &args,
+                &workspace,
+                &[Effect::Read, Effect::Write],
+                Cache::FiveMinutes,
+            )?;
             if args.agent_cmd.is_some() {
                 // An external agent has its own tools, so only the sandbox
                 // binds it. Without one it could read the hidden paths and the
@@ -1001,9 +1062,13 @@ fn describe(event: &Event) -> String {
             tool_calls,
             usage,
         } => format!(
-            "model     {} call(s), {} tokens{}",
+            "model     {} call(s), {} tokens{}{}",
             tool_calls.len(),
             usage.total(),
+            match usage.cache_read_tokens {
+                0 => String::new(),
+                read => format!(" ({read} from cache)"),
+            },
             text.as_deref()
                 .map(|t| format!(": {}", short(t, 70)))
                 .unwrap_or_default()

@@ -185,7 +185,7 @@ impl Agent {
             }
             if completion.tool_calls.is_empty() {
                 if completion.text.is_some() {
-                    messages.push(Message::assistant(completion.text.clone(), Vec::new()));
+                    messages.push(Message::reply(&completion));
                 }
                 // A note that arrived while the model was writing its closing
                 // reply would otherwise be lost: the run would end unread.
@@ -197,10 +197,7 @@ impl Agent {
                 break Stop::Done;
             }
 
-            messages.push(Message::assistant(
-                completion.text.clone(),
-                completion.tool_calls.clone(),
-            ));
+            messages.push(Message::reply(&completion));
             let (outputs, exceeded) = self.execute(&completion.tool_calls, &mut save_points)?;
             for (call, output) in completion.tool_calls.iter().zip(outputs) {
                 messages.push(Message::tool(call.id.clone(), output.content));

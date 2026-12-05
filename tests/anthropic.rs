@@ -1,0 +1,561 @@
+//! The adapter for Anthropic's Messages API: what it sends, what it reads
+//! back, and the rule its prompt cache and signed reasoning both rest on,
+//! that a request only ever adds to the end of the one before it.
+
+use ibexx::model::{Anthropic, Cache, Completion, Message, Model, ToolSpec};
+use ibexx::tools::ToolCall;
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+struct Reply {
+    status: u16,
+    headers: &'static str,
+    body: Value,
+}
+
+fn ok(body: Value) -> Reply {
+    Reply {
+        status: 200,
+        headers: "",
+        body,
+    }
+}
+
+fn failure(status: u16, body: Value) -> Reply {
+    Reply {
+        status,
+        // a test must not sit out a real back-off
+        headers: "retry-after: 0\r\n",
+        body,
+    }
+}
+
+/// Answers one request per reply, in order, and hands back what it was sent:
+/// the request line and headers in lower case, and the body.
+fn stub(replies: Vec<Reply>) -> (String, mpsc::Receiver<(String, Value)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut head = String::new();
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                let lower = line.to_ascii_lowercase();
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                head.push_str(&lower);
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            tx.send((head, serde_json::from_slice(&body).unwrap()))
+                .unwrap();
+            let text = reply.body.to_string();
+            let response = format!(
+                "HTTP/1.1 {} Stub\r\ncontent-type: application/json\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{}",
+                reply.status,
+                reply.headers,
+                text.len(),
+                text
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        }
+    });
+    (format!("http://{addr}"), rx)
+}
+
+fn next(received: &mpsc::Receiver<(String, Value)>) -> (String, Value) {
+    received.recv_timeout(Duration::from_secs(5)).unwrap()
+}
+
+fn tools() -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: "read_file".into(),
+        description: "Read a file.".into(),
+        schema: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+    }]
+}
+
+fn model(base_url: &str) -> Anthropic {
+    Anthropic::new(
+        base_url,
+        "test-model",
+        Some("secret-key".into()),
+        Cache::FiveMinutes,
+    )
+}
+
+/// The signed reasoning block the API sends with its text hidden.
+fn reasoning(signature: &str) -> Value {
+    json!({"type": "thinking", "thinking": "", "signature": signature})
+}
+
+fn reply(blocks: Value, stop: &str) -> Value {
+    json!({
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "test-model",
+        "content": blocks,
+        "stop_reason": stop,
+        "usage": {
+            "input_tokens": 20,
+            "cache_creation_input_tokens": 300,
+            "cache_read_input_tokens": 1000,
+            "output_tokens": 12
+        }
+    })
+}
+
+fn read_call(id: &str, path: &str) -> Value {
+    json!({"type": "tool_use", "id": id, "name": "read_file", "input": {"path": path}})
+}
+
+fn parsed(blocks: Value, stop: &str) -> Completion {
+    Anthropic::parse_response(&reply(blocks, stop)).unwrap()
+}
+
+#[test]
+fn the_messages_adapter_sends_and_parses_the_expected_shapes() {
+    let (base_url, received) = stub(vec![ok(reply(
+        json!([reasoning("sig-1"), {"type": "text", "text": "Looking."}, read_call("toolu_1", "src/lib.rs")]),
+        "tool_use",
+    ))]);
+    // the address is taken with or without the version segment
+    let model = model(&format!("{base_url}/v1/"));
+
+    let earlier = |id: &str, path: &str| ToolCall {
+        id: id.into(),
+        name: "read_file".into(),
+        args: json!({"path": path}),
+    };
+    let messages = vec![
+        Message::system("be brief"),
+        Message::user("look around"),
+        Message::assistant(
+            None,
+            vec![earlier("call_0", "a.txt"), earlier("call_1", "b.txt")],
+        ),
+        Message::tool("call_0", "first"),
+        Message::tool("call_1", ""),
+        Message::user("Only touch the docs folder."),
+    ];
+
+    let completion = model.complete(&messages, &tools()).unwrap();
+    assert_eq!(completion.text.as_deref(), Some("Looking."));
+    assert_eq!(completion.tool_calls.len(), 1);
+    assert_eq!(completion.tool_calls[0].id, "toolu_1");
+    assert_eq!(completion.tool_calls[0].name, "read_file");
+    assert_eq!(completion.tool_calls[0].args, json!({"path": "src/lib.rs"}));
+    // the three counts the API reports apart add up to the prompt
+    assert_eq!(completion.usage.input_tokens, 1320);
+    assert_eq!(completion.usage.cache_read_tokens, 1000);
+    assert_eq!(completion.usage.cache_write_tokens, 300);
+    assert_eq!(completion.usage.output_tokens, 12);
+    assert_eq!(
+        completion.raw.as_ref().unwrap().as_array().unwrap().len(),
+        3
+    );
+
+    let (head, sent) = next(&received);
+    assert!(head.starts_with("post /v1/messages "), "{head}");
+    assert!(head.contains("x-api-key: secret-key"), "{head}");
+    assert!(head.contains("anthropic-version: 2026-10-21"), "{head}");
+    assert!(!head.contains("authorization:"), "{head}");
+    assert_eq!(sent["model"], "test-model");
+    assert!(sent["max_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(
+        sent["system"],
+        json!([{"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}])
+    );
+    assert_eq!(sent["cache_control"], json!({"type": "ephemeral"}));
+    assert_eq!(
+        sent["tools"],
+        json!([{
+            "name": "read_file",
+            "description": "Read a file.",
+            "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}}
+        }])
+    );
+    assert_eq!(
+        sent["messages"],
+        json!([
+            {"role": "user", "content": [{"type": "text", "text": "look around"}]},
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "call_0", "name": "read_file", "input": {"path": "a.txt"}},
+                {"type": "tool_use", "id": "call_1", "name": "read_file", "input": {"path": "b.txt"}}
+            ]},
+            // every result of one turn, and a note that came after them, in one message
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "call_0", "content": "first"},
+                {"type": "tool_result", "tool_use_id": "call_1", "content": "(no output)"},
+                {"type": "text", "text": "Only touch the docs folder."}
+            ]}
+        ])
+    );
+}
+
+#[test]
+fn signed_reasoning_goes_back_exactly_as_it_came() {
+    let blocks = json!([
+        reasoning("sig-1"),
+        {"type": "text", "text": "Looking."},
+        read_call("toolu_1", "a.txt")
+    ]);
+    let messages = vec![
+        Message::user("look"),
+        Message::reply(&parsed(blocks.clone(), "tool_use")),
+        Message::tool("toolu_1", "contents"),
+    ];
+    let body = model("http://unused").request_body(&messages, &tools());
+    // a block with no visible text still carries the signature and must stay
+    assert_eq!(body["messages"][1]["content"], blocks);
+}
+
+/// The turns of a request as one list of blocks, without the cache markers,
+/// which are allowed to move.
+fn blocks_of(body: &Value) -> Vec<(String, Value)> {
+    let mut flat = Vec::new();
+    for turn in body["messages"].as_array().unwrap() {
+        for block in turn["content"].as_array().unwrap() {
+            let mut block = block.clone();
+            block.as_object_mut().unwrap().remove("cache_control");
+            flat.push((turn["role"].as_str().unwrap().to_string(), block));
+        }
+    }
+    flat
+}
+
+#[test]
+fn every_request_repeats_the_one_before_it_and_only_adds_to_its_end() {
+    let model = model("http://unused");
+    let tools = tools();
+    let mut messages = vec![Message::system("be brief"), Message::user("fix the bug")];
+    let mut bodies = vec![model.request_body(&messages, &tools)];
+
+    // reasoning, a remark and two calls at once
+    messages.push(Message::reply(&parsed(
+        json!([reasoning("sig-1"), {"type": "text", "text": "Reading."}, read_call("toolu_1", "a.txt"), read_call("toolu_2", "b.txt")]),
+        "tool_use",
+    )));
+    messages.push(Message::tool("toolu_1", "a"));
+    messages.push(Message::tool("toolu_2", "b"));
+    // a note steered in while the tools ran
+    messages.push(Message::user("Leave b.txt alone."));
+    bodies.push(model.request_body(&messages, &tools));
+
+    messages.push(Message::reply(&parsed(
+        json!([reasoning("sig-2"), read_call("toolu_3", "c.txt")]),
+        "tool_use",
+    )));
+    messages.push(Message::tool("toolu_3", "c"));
+    bodies.push(model.request_body(&messages, &tools));
+
+    messages.push(Message::reply(&parsed(
+        json!([{"type": "text", "text": "Fixed."}]),
+        "end_turn",
+    )));
+    // the conversation is saved and carried on by a new process
+    let saved = serde_json::to_vec(&messages).unwrap();
+    let mut messages: Vec<Message> = serde_json::from_slice(&saved).unwrap();
+    messages.push(Message::user("now the tests"));
+    bodies.push(model.request_body(&messages, &tools));
+
+    messages.push(Message::reply(&parsed(
+        json!([reasoning("sig-3"), {"type": "text", "text": "Done."}]),
+        "end_turn",
+    )));
+    messages.push(Message::user("thanks"));
+    bodies.push(model.request_body(&messages, &tools));
+
+    for pair in bodies.windows(2) {
+        let (before, after) = (&pair[0], &pair[1]);
+        assert_eq!(before["system"], after["system"]);
+        assert_eq!(before["tools"], after["tools"]);
+        let (before, after) = (blocks_of(before), blocks_of(after));
+        assert!(after.len() > before.len());
+        assert_eq!(before[..], after[..before.len()], "an earlier turn changed");
+    }
+    let last = serde_json::to_string(bodies.last().unwrap()).unwrap();
+    for signature in ["sig-1", "sig-2", "sig-3"] {
+        assert!(last.contains(signature), "{signature} was dropped");
+    }
+}
+
+#[test]
+fn the_cache_setting_decides_the_markers() {
+    let messages = vec![Message::system("be brief"), Message::user("hello")];
+    let with = |cache| {
+        Anthropic::new("http://unused", "test-model", None, cache).request_body(&messages, &tools())
+    };
+
+    let off = with(Cache::Off);
+    assert!(!off.to_string().contains("cache_control"), "{off}");
+
+    let hour = with(Cache::OneHour);
+    let marker = json!({"type": "ephemeral", "ttl": "1h"});
+    // the two must agree: the API refuses a longer-lived entry after a shorter one
+    assert_eq!(hour["cache_control"], marker);
+    assert_eq!(hour["system"][0]["cache_control"], marker);
+
+    assert_eq!("5m".parse::<Cache>(), Ok(Cache::FiveMinutes));
+    assert_eq!("1h".parse::<Cache>(), Ok(Cache::OneHour));
+    assert_eq!("off".parse::<Cache>(), Ok(Cache::Off));
+    assert!("2h".parse::<Cache>().is_err());
+}
+
+#[test]
+fn a_reply_that_was_cut_off_or_declined_is_an_error_not_a_turn() {
+    let cut_off = |blocks: Value| Anthropic::parse_response(&reply(blocks, "max_tokens"));
+    // a tool call cut off halfway must never run
+    assert!(cut_off(json!([read_call("toolu_1", "a.txt")])).is_err());
+    assert!(cut_off(json!([reasoning("sig-1")])).is_err());
+    // text that was cut off is still worth showing
+    let text = cut_off(json!([{"type": "text", "text": "The first half"}])).unwrap();
+    assert_eq!(text.text.as_deref(), Some("The first half"));
+
+    let declined = json!({
+        "content": [],
+        "stop_reason": "refusal",
+        "stop_details": {"type": "refusal", "category": "cyber"}
+    });
+    let error = Anthropic::parse_response(&declined)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("declined") && error.contains("cyber"),
+        "{error}"
+    );
+
+    assert!(Anthropic::parse_response(&json!({"error": "nope"})).is_err());
+}
+
+#[test]
+fn an_overloaded_api_is_asked_again_and_a_bad_request_is_not() {
+    let done = || {
+        ok(reply(
+            json!([{"type": "text", "text": "Done."}]),
+            "end_turn",
+        ))
+    };
+    let messages = vec![Message::user("hello")];
+
+    let overloaded =
+        json!({"type": "error", "error": {"type": "overloaded_error", "message": "busy"}});
+    let (base_url, received) = stub(vec![failure(529, overloaded), done()]);
+    let completion = model(&base_url).complete(&messages, &tools()).unwrap();
+    assert_eq!(completion.text.as_deref(), Some("Done."));
+    assert_eq!(received.try_iter().count(), 2);
+
+    let bad = json!({"type": "error", "error": {"type": "invalid_request_error", "message": "no such field"}});
+    let (base_url, _received) = stub(vec![failure(400, bad), done()]);
+    let error = model(&base_url).complete(&messages, &tools()).unwrap_err();
+    assert!(error.to_string().contains("no such field"), "{error}");
+
+    // a spending cap answers like a rate limit, but waiting does not lift it
+    let capped = json!({"type": "error", "error": {
+        "type": "rate_limit_error",
+        "message": "spend limit reached",
+        "details": {"error_code": "enforced_spend_limit_reached"}
+    }});
+    let (base_url, _received) = stub(vec![failure(429, capped), done()]);
+    let error = model(&base_url).complete(&messages, &tools()).unwrap_err();
+    assert!(error.to_string().contains("spend limit reached"), "{error}");
+}
+
+fn with_reasoning() -> Vec<Message> {
+    vec![
+        Message::user("look"),
+        Message::reply(&parsed(
+            json!([reasoning("sig-1"), {"type": "text", "text": "Looked."}]),
+            "end_turn",
+        )),
+        Message::user("and now?"),
+    ]
+}
+
+#[test]
+fn a_conversation_whose_reasoning_is_refused_goes_on_without_it() {
+    let refused = json!({"type": "error", "error": {"type": "invalid_request_error", "message": "first refusal"}});
+    let (base_url, received) = stub(vec![
+        failure(400, refused.clone()),
+        ok(reply(
+            json!([{"type": "text", "text": "Still here."}]),
+            "end_turn",
+        )),
+    ]);
+    let model = model(&base_url);
+    let completion = model.complete(&with_reasoning(), &tools()).unwrap();
+    assert_eq!(completion.text.as_deref(), Some("Still here."));
+
+    let (_, first) = next(&received);
+    let (_, second) = next(&received);
+    assert!(first.to_string().contains("sig-1"));
+    assert!(!second.to_string().contains("sig-1"));
+    assert_eq!(
+        second["messages"][1]["content"],
+        json!([{"type": "text", "text": "Looked."}])
+    );
+    // and it stays out, so later requests still start the way this one did
+    let later = model.request_body(&with_reasoning(), &tools());
+    assert!(!later.to_string().contains("sig-1"));
+
+    // when leaving it out changes nothing, the first answer is the one reported
+    let other = json!({"type": "error", "error": {"type": "invalid_request_error", "message": "second refusal"}});
+    let (base_url, _received) = stub(vec![failure(400, refused), failure(400, other)]);
+    let error = self::model(&base_url)
+        .complete(&with_reasoning(), &tools())
+        .unwrap_err();
+    assert!(error.to_string().contains("first refusal"), "{error}");
+}
+
+#[test]
+fn the_strict_check_asks_the_api_to_refuse_a_changed_history() {
+    let refused = json!({"type": "error", "error": {"type": "invalid_request_error", "message": "bound to a different conversation"}});
+    let (base_url, received) = stub(vec![
+        failure(400, refused),
+        ok(reply(
+            json!([{"type": "text", "text": "Hidden."}]),
+            "end_turn",
+        )),
+    ]);
+    let mut model = model(&base_url);
+    model.strict_history = true;
+    // no quiet second try here: the refusal is what the check is for
+    assert!(model.complete(&with_reasoning(), &tools()).is_err());
+    let (head, sent) = next(&received);
+    assert!(
+        head.contains("anthropic-beta: thinking-binding-controls-2026-08-01"),
+        "{head}"
+    );
+    assert_eq!(
+        sent["thinking"],
+        json!({"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "error"}})
+    );
+}
+
+#[test]
+fn a_conversation_saved_before_this_adapter_still_loads() {
+    let old = r#"[{"role":"assistant","content":"hi","tool_calls":[],"tool_call_id":null}]"#;
+    let messages: Vec<Message> = serde_json::from_str(old).unwrap();
+    assert_eq!(messages[0].raw, None);
+    // and one that holds nothing from a provider is saved the way it always was
+    assert_eq!(serde_json::to_string(&messages).unwrap(), old);
+}
+
+#[test]
+fn a_run_and_its_follow_up_keep_the_reasoning_across_processes() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().canonicalize().unwrap();
+    fs::write(ws.join("notes.txt"), "the answer is 42\n").unwrap();
+
+    let (base_url, received) = stub(vec![
+        ok(reply(
+            json!([reasoning("sig-1"), read_call("toolu_1", "notes.txt")]),
+            "tool_use",
+        )),
+        ok(reply(
+            json!([{"type": "text", "text": "It says 42."}]),
+            "end_turn",
+        )),
+        ok(reply(
+            json!([reasoning("sig-2"), {"type": "text", "text": "Still 42."}]),
+            "end_turn",
+        )),
+    ]);
+    let ibexx = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .arg("--workspace")
+            .arg(&ws)
+            .args(args)
+            .args(["--provider", "anthropic", "--base-url", &base_url])
+            .args(["--model", "test-model", "--api-key-env", "IBEXX_TEST_KEY"])
+            .env("IBEXX_TEST_KEY", "secret-key")
+            .stdin(Stdio::null())
+            .output()
+            .expect("ibexx should start")
+    };
+
+    let first = ibexx(&["run", "What does notes.txt say?"]);
+    let stderr = String::from_utf8_lossy(&first.stderr);
+    assert!(first.status.success(), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&first.stdout).trim(), "It says 42.");
+    // two replies, 1000 tokens read from the cache each
+    assert!(stderr.contains("(2000 from cache)"), "{stderr}");
+
+    let second = ibexx(&["run", "--continue", "Are you sure?"]);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&second.stdout).trim(), "Still 42.");
+
+    let bodies: Vec<Value> = received.try_iter().map(|(_, body)| body).collect();
+    assert_eq!(bodies.len(), 3);
+    assert_eq!(
+        bodies[1]["messages"][2]["content"][0]["content"],
+        "the answer is 42\n"
+    );
+    for pair in bodies.windows(2) {
+        assert_eq!(pair[0]["system"], pair[1]["system"]);
+        assert_eq!(pair[0]["tools"], pair[1]["tools"]);
+        let (before, after) = (blocks_of(&pair[0]), blocks_of(&pair[1]));
+        assert_eq!(before[..], after[..before.len()], "an earlier turn changed");
+    }
+    // the second process read the first one's reasoning back from disk
+    assert_eq!(bodies[2]["messages"][1]["content"][0], reasoning("sig-1"));
+}
+
+#[test]
+fn the_anthropic_provider_needs_a_key_and_the_cache_flag_needs_the_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let ibexx = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .arg("--workspace")
+            .arg(dir.path())
+            .args(args)
+            .env_remove("ANTHROPIC_API_KEY")
+            .stdin(Stdio::null())
+            .output()
+            .expect("ibexx should start")
+    };
+    let no_key = ibexx(&[
+        "run",
+        "hi",
+        "--provider",
+        "anthropic",
+        "--model",
+        "test-model",
+    ]);
+    assert!(!no_key.status.success());
+    assert!(String::from_utf8_lossy(&no_key.stderr).contains("ANTHROPIC_API_KEY"));
+
+    let wrong = ibexx(&[
+        "run",
+        "hi",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "--model",
+        "m",
+        "--cache",
+        "1h",
+    ]);
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("--provider anthropic"));
+}
