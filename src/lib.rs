@@ -12,6 +12,7 @@
 //! hill-climbing loop that keeps an attempt only if a score improves.
 
 pub mod agent;
+pub mod auth;
 pub mod budget;
 pub mod climb;
 pub mod effects;
