@@ -1238,8 +1238,8 @@ impl Model for Summarising {
         instructions: &str,
     ) -> anyhow::Result<Option<Compaction>> {
         assert!(
-            instructions.contains("standing rule"),
-            "the summary is told to carry the person's rules"
+            instructions.contains("word for word") && instructions.contains("overrides"),
+            "the summary is told to quote the person's rules and to yield to what comes later"
         );
         self.asked.lock().unwrap().push(older.len());
         Ok(self.summary.map(|text| Compaction {
