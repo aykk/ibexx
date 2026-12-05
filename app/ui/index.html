@@ -7,58 +7,156 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="bar">
-  <svg class="mark" viewBox="0 0 24 24" role="img" aria-label="Ibexx">
-    <path d="M9 11.6C8.4 7.6 6.4 4.6 3 2.8C8 3.8 11.2 7 11.6 11.6Z"/>
-    <path d="M15 11.6C15.6 7.6 17.6 4.6 21 2.8C16 3.8 12.8 7 12.4 11.6Z"/>
-    <path d="M9 11.5H15L13.6 18.2L12 21.5L10.4 18.2Z"/>
-    <path d="M8.7 12.5L5.4 12.3L7.9 14.7Z"/>
-    <path d="M15.3 12.5L18.6 12.3L16.1 14.7Z"/>
-  </svg>
+
+<header class="frame top">
+  <svg class="mark" viewBox="0 0 24 24" role="img" aria-label="Ibexx"><use href="#mark"/></svg>
   <span class="name">ibexx</span>
   <span class="rule"></span>
-  <button id="folder" class="plain" title="Choose the project folder">
-    <svg viewBox="0 0 24 24" class="icon"><path d="M3 6.5h6l2 2.5h10v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  <button id="folder" class="text-button" title="Choose the project folder">
+    <svg class="icon"><use href="#i-folder"/></svg>
     <span id="folder-name">Choose a folder</span>
+    <svg class="icon small"><use href="#i-down"/></svg>
   </button>
-  <button id="fresh" class="plain" title="Start a new conversation">New</button>
   <span class="spacer"></span>
-  <span class="figure"><span class="label">Context</span><span id="context">0</span></span>
-  <span class="figure"><span class="label">In</span><span id="tokens-in">0</span></span>
-  <span class="figure"><span class="label">Out</span><span id="tokens-out">0</span></span>
+  <button id="panel-toggle" class="icon-button" title="Hide the side panel" aria-pressed="true">
+    <svg class="icon"><use href="#i-panel"/></svg>
+  </button>
 </header>
 
-<main id="transcript">
-  <div id="empty">
-    <p>Choose a project folder, then say what you want done.</p>
+<div class="frame tabs">
+  <div id="tab" class="tab">
+    <svg class="icon" id="tab-icon"><use href="#i-dot"/></svg>
+    <span id="tab-title">New conversation</span>
   </div>
-</main>
-
-<section id="key" hidden>
-  <label for="key-input">Anthropic API key</label>
-  <input id="key-input" type="password" autocomplete="off" spellcheck="false">
-  <button id="key-save">Save</button>
-</section>
-
-<footer class="composer">
-  <textarea id="message" rows="2" placeholder="What should be done"></textarea>
-  <div class="row">
-    <select id="model" title="Model">
-      <option value="claude-opus-5-5">Opus 5.5</option>
-      <option value="claude-sonnet-5-5">Sonnet 5.5</option>
-      <option value="claude-haiku-5-5">Haiku 5.5</option>
-      <option value="claude-fable-5-2">Fable 5.2</option>
-    </select>
-    <span class="spacer"></span>
-    <button id="go" class="primary">Send</button>
-  </div>
-</footer>
-
-<div class="bar bottom">
-  <span id="state">Ready</span>
+  <button id="fresh" class="icon-button" title="New conversation">
+    <svg class="icon"><use href="#i-plus"/></svg>
+  </button>
   <span class="spacer"></span>
-  <span id="session"></span>
+  <span class="figure" title="How full the model's memory of this conversation is">
+    <span class="label">Context</span>
+    <span class="meter"><span id="context-bar"></span></span>
+    <span id="context">0%</span>
+  </span>
+  <span class="figure" title="Tokens sent to the model in this conversation">
+    <svg class="icon small dim"><use href="#i-up"/></svg><span id="tokens-in">0</span>
+  </span>
+  <span class="figure" title="Tokens the model wrote in this conversation">
+    <svg class="icon small dim"><use href="#i-downarrow"/></svg><span id="tokens-out">0</span>
+  </span>
 </div>
+
+<div class="body">
+  <main>
+    <div id="transcript">
+      <div id="empty">
+        <svg class="mark big" viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg>
+        <p>Choose a folder and say what you want done</p>
+      </div>
+    </div>
+
+    <section id="key" hidden>
+      <svg class="icon dim"><use href="#i-key"/></svg>
+      <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="Anthropic API key" aria-label="Anthropic API key">
+      <button id="key-save" class="text-button">Save</button>
+    </section>
+
+    <footer class="composer">
+      <textarea id="message" rows="2" placeholder="What should be done" aria-label="Message"></textarea>
+      <div class="row">
+        <label class="select" title="Model">
+          <svg class="icon dim"><use href="#i-model"/></svg>
+          <select id="model" aria-label="Model">
+            <option value="claude-opus-5-5">Opus 5.5</option>
+            <option value="claude-sonnet-5-5">Sonnet 5.5</option>
+            <option value="claude-haiku-5-5">Haiku 5.5</option>
+            <option value="claude-fable-5-2">Fable 5.2</option>
+          </select>
+        </label>
+        <span class="spacer"></span>
+        <button id="go" class="send" title="Send (Enter)">
+          <svg class="icon"><use id="go-icon" href="#i-send"/></svg><span id="go-text">Send</span>
+        </button>
+      </div>
+    </footer>
+  </main>
+
+  <aside id="panel">
+    <section>
+      <h2>This conversation</h2>
+      <dl>
+        <dt>Time</dt><dd id="p-time">0s</dd>
+        <dt>Tokens</dt><dd id="p-tokens">0</dd>
+        <dt>From cache</dt><dd id="p-cache">0%</dd>
+        <dt>Cost</dt><dd id="p-cost" title="Tokens at list price, not a bill">$0.00</dd>
+      </dl>
+    </section>
+    <section>
+      <h2>Changed files</h2>
+      <ul id="p-files" class="list"><li class="none">None yet</li></ul>
+    </section>
+    <section>
+      <h2>Gate</h2>
+      <dl class="gate">
+        <dt class="read">Read</dt><dd>Auto</dd>
+        <dt class="write">Write</dt><dd>Auto</dd>
+        <dt class="network">Network</dt><dd id="g-network">Ask</dd>
+        <dt class="irreversible">Shell</dt><dd id="g-irreversible">Ask</dd>
+      </dl>
+    </section>
+    <section>
+      <h2>Save points</h2>
+      <ul id="p-saves" class="list saves"><li class="none">None yet</li></ul>
+      <button id="restore" class="text-button boxed" disabled title="Put the folder back as it was at the chosen save point">
+        <svg class="icon"><use href="#i-restore"/></svg>Restore
+      </button>
+      <p id="restore-note" class="none"></p>
+    </section>
+  </aside>
+</div>
+
+<div class="frame bottom">
+  <svg class="icon small dim"><use href="#i-branch"/></svg>
+  <span id="session">No save point yet</span>
+  <span class="spacer"></span>
+  <span id="state">Ready</span>
+</div>
+
+<!-- every icon is drawn once here. 16 pixels, one stroke weight, round ends. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="mark" viewBox="0 0 24 24">
+      <path d="M9 11.6C8.4 7.6 6.4 4.6 3 2.8C8 3.8 11.2 7 11.6 11.6Z"/>
+      <path d="M15 11.6C15.6 7.6 17.6 4.6 21 2.8C16 3.8 12.8 7 12.4 11.6Z"/>
+      <path d="M9 11.5H15L13.6 18.2L12 21.5L10.4 18.2Z"/>
+      <path d="M8.7 12.5L5.4 12.3L7.9 14.7Z"/>
+      <path d="M15.3 12.5L18.6 12.3L16.1 14.7Z"/>
+    </symbol>
+    <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 5.2c0-.7.5-1.2 1.2-1.2h2.9l1.4 1.5h5.3c.7 0 1.2.5 1.2 1.2v4.6c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2z"/></symbol>
+    <symbol id="i-down" viewBox="0 0 16 16"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+    <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 12.5v-9M4.5 7L8 3.5 11.5 7"/></symbol>
+    <symbol id="i-downarrow" viewBox="0 0 16 16"><path d="M8 3.5v9M4.5 9L8 12.5 11.5 9"/></symbol>
+    <symbol id="i-dot" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/></symbol>
+    <symbol id="i-working" viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 0 5.5 5.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+    <symbol id="i-cross" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+    <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3"/></symbol>
+    <symbol id="i-list" viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h10M3 11.5h7"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 16 16"><path d="M3 13l.6-2.8 7.2-7.2 2.2 2.2-7.2 7.2z"/></symbol>
+    <symbol id="i-shell" viewBox="0 0 16 16"><path d="M3 4.5l3.5 3.5L3 11.5M8.5 12h4.5"/></symbol>
+    <symbol id="i-tool" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.5v5M5.5 8h5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3 10.5V4a1.5 1.5 0 0 1 1.5-1.5H10"/></symbol>
+    <symbol id="i-send" viewBox="0 0 16 16"><path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 16 16"><path d="M5 6.5h5a3 3 0 0 1 0 6H6.5M5 6.5L7.5 4M5 6.5L7.5 9"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="8" r="1.5"/><path d="M4.5 5v6M4.5 8H10"/></symbol>
+    <symbol id="i-model" viewBox="0 0 16 16"><path d="M8 2.5l4.8 2.75v5.5L8 13.5l-4.8-2.75v-5.5z"/></symbol>
+    <symbol id="i-key" viewBox="0 0 16 16"><circle cx="5.5" cy="10.5" r="2.5"/><path d="M7.3 8.7L13 3M11 5l1.5 1.5"/></symbol>
+  </defs>
+</svg>
 <script src="app.js"></script>
 </body>
 </html>

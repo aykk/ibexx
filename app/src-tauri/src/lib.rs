@@ -286,6 +286,25 @@ fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
     Ok(())
 }
 
+/// Put the folder back as it was at a save point. Says what that changed.
+#[tauri::command]
+fn restore(state: State<'_, Arc<Shared>>, workspace: String, id: String) -> Result<String, String> {
+    if state.busy.load(Ordering::SeqCst) {
+        return Err("Wait for the work under way to end.".to_string());
+    }
+    let put_back = || -> Result<String> {
+        let workspace = PathBuf::from(&workspace).canonicalize()?;
+        let diff = Store::for_workspace(&workspace)?.restore(&id, &workspace)?;
+        let changed = diff.changed.len() + diff.added.len() + diff.removed.len();
+        Ok(match changed {
+            0 => "Nothing had changed since".to_string(),
+            1 => "1 file put back".to_string(),
+            n => format!("{n} files put back"),
+        })
+    };
+    put_back().map_err(|e| format!("{e:#}"))
+}
+
 #[tauri::command]
 fn has_key() -> bool {
     api_key().is_some()
@@ -337,6 +356,7 @@ pub fn run() {
             new_conversation,
             has_key,
             save_key,
+            restore,
             opening
         ])
         .run(tauri::generate_context!())

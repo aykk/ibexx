@@ -5,9 +5,10 @@ const pick = window.__TAURI__.dialog.open;
 
 const $ = (id) => document.getElementById(id);
 const transcript = $("transcript");
+const SVG = "http://www.w3.org/2000/svg";
 
 // list prices per million tokens: prompt, output, the share a cache read costs, and for one model the
-// prompt size above which everything costs five times as much. shown as "about", never as a bill.
+// prompt size above which everything costs five times as much. shown as list price, never as a bill.
 const PRICES = {
   "claude-haiku-5-5": { prompt: 0.1, output: 0.5, read: 0.1, long: 100000 },
   "claude-sonnet-5-5": { prompt: 2, output: 10, read: 0.05 },
@@ -15,14 +16,25 @@ const PRICES = {
   "claude-fable-5-2": { prompt: 8, output: 40, read: 0.025 },
 };
 const WRITE_FOR_AN_HOUR = 2; // what writing to the one-hour cache costs, times the prompt price
+const WINDOW = 1000000; // tokens the current models hold at once
 
-const VERBS = { read_file: "Read", list_dir: "Listed", search: "Searched", write_file: "Wrote", edit_file: "Edited", shell: "Shell" };
+// what each tool is called on screen, and its icon
+const TOOLS = {
+  read_file: ["Read", "i-file"],
+  list_dir: ["Listed", "i-list"],
+  search: ["Searched", "i-search"],
+  write_file: ["Wrote", "i-pencil"],
+  edit_file: ["Edited", "i-pencil"],
+  shell: ["Shell", "i-shell"],
+};
 
 let folder = localStorage.getItem("folder") || "";
 let busy = false;
-let turn = null; // the Ibexx block now being filled
+let turn = null; // the reply now being filled
 let asked = null; // the question now on screen
-const totals = { input: 0, output: 0 };
+let chosen = null; // the save point picked in the side panel
+// the whole conversation, for the side panel
+const all = { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] };
 
 function short(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
@@ -30,8 +42,16 @@ function short(n) {
   return String(n);
 }
 
+function span(seconds) {
+  return seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
+}
+
+function money(dollars) {
+  return "$" + dollars.toFixed(dollars < 0.01 ? 4 : 2);
+}
+
 function clock() {
-  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 function el(tag, cls, text) {
@@ -41,22 +61,32 @@ function el(tag, cls, text) {
   return node;
 }
 
+function drawn(id, cls, box) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", cls);
+  if (box) svg.setAttribute("viewBox", box);
+  const use = document.createElementNS(SVG, "use");
+  use.setAttribute("href", "#" + id);
+  svg.append(use);
+  return svg;
+}
+
+const icon = (id, cls) => drawn(id, "icon" + (cls ? " " + cls : ""));
+
+// the mark stands for Ibexx wherever it speaks. no word beside it.
+function mark(cls) {
+  const svg = drawn("mark", cls, "0 0 24 24");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Ibexx");
+  return svg;
+}
+
 // plain text, with `code` set apart. nothing from a model is ever put in as markup.
 function prose(node, text) {
   text.split(/(`[^`\n]+`)/).forEach((part) => {
     if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) node.append(el("code", "", part.slice(1, -1)));
     else node.append(document.createTextNode(part));
   });
-}
-
-function block(speaker) {
-  $("empty")?.remove();
-  const box = el("div", "turn");
-  const who = el("div", "who");
-  who.append(el("span", "speaker", speaker), el("span", "time", clock()));
-  box.append(who);
-  transcript.append(box);
-  return box;
 }
 
 function follow() {
@@ -70,9 +100,15 @@ function showFolder() {
 
 function setBusy(now, state) {
   busy = now;
-  $("go").textContent = now ? "Stop" : "Send";
+  const any = transcript.querySelector(".turn") !== null;
+  $("go-text").textContent = now ? "Stop" : "Send";
+  $("go-icon").setAttribute("href", now ? "#i-stop" : "#i-send");
   $("go").classList.toggle("stop", now);
+  $("go").title = now ? "Stop after the step now under way" : "Send (Enter)";
   $("state").textContent = state || (now ? "Working" : "Ready");
+  $("tab").classList.toggle("working", now);
+  $("tab").classList.toggle("done", !now && any);
+  $("tab-icon").firstElementChild.setAttribute("href", now ? "#i-working" : any ? "#i-check" : "#i-dot");
 }
 
 function cost(model, usage) {
@@ -85,19 +121,104 @@ function cost(model, usage) {
   return (times * (rest * price.prompt + read * price.prompt * price.read + written * price.prompt * WRITE_FOR_AN_HOUR + usage.output_tokens * price.output)) / 1e6;
 }
 
+// ------------------------------------------------------------ the side panel
+
+function showPanel() {
+  $("p-time").textContent = span(Math.round(all.ms / 1000));
+  $("p-tokens").textContent = short(all.input + all.output);
+  $("p-cache").textContent = all.input ? Math.round((100 * all.read) / all.input) + "%" : "0%";
+  $("p-cost").textContent = all.priced ? money(all.dollars) : "Unknown";
+
+  const files = $("p-files");
+  files.replaceChildren();
+  if (!all.files.size) files.append(el("li", "none", "None yet"));
+  for (const path of all.files) {
+    const row = el("li");
+    const name = el("span", "path", path);
+    name.title = path;
+    row.append(icon("i-file", "small dim"), name);
+    files.append(row);
+  }
+
+  const saves = $("p-saves");
+  saves.replaceChildren();
+  if (!all.saves.length) saves.append(el("li", "none", "None yet"));
+  for (const save of all.saves) {
+    const row = el("li", save.id === chosen ? "chosen" : "");
+    row.title = save.label === "start" ? "Before the first message was worked on" : "Before a step that changed files";
+    row.append(el("span", "", save.id.slice(0, 7)), el("span", "when", save.when));
+    row.onclick = () => {
+      chosen = chosen === save.id ? null : save.id;
+      showPanel();
+    };
+    saves.append(row);
+  }
+  $("restore").disabled = !chosen || busy;
+}
+
+function emptyState() {
+  const empty = el("div");
+  empty.id = "empty";
+  empty.append(mark("mark big"), el("p", "", folder ? "Say what you want done" : "Choose a folder and say what you want done"));
+  return empty;
+}
+
+function resetConversation() {
+  transcript.replaceChildren(emptyState());
+  Object.assign(all, { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, saves: [] });
+  all.files.clear();
+  chosen = null;
+  $("context").textContent = "0%";
+  $("context-bar").style.width = "0";
+  $("tokens-in").textContent = "0";
+  $("tokens-out").textContent = "0";
+  $("session").textContent = "No save point yet";
+  $("tab-title").textContent = "New conversation";
+  $("g-network").textContent = "Ask";
+  $("g-irreversible").textContent = "Ask";
+  $("restore-note").textContent = "";
+  setBusy(false);
+  showPanel();
+}
+
+// ------------------------------------------------------------ a message and its reply
+
+function block(isYou) {
+  $("empty")?.remove();
+  const box = el("div", "turn");
+  const who = el("div", "who");
+  if (isYou) who.append(el("span", "avatar"), el("span", "speaker", "You"));
+  else who.append(mark("mark"));
+  who.append(el("span", "time", clock()));
+  box.append(who);
+  transcript.append(box);
+  return { box, who };
+}
+
 function tally() {
   const t = turn;
-  const seconds = Math.round((Date.now() - t.started) / 1000);
   const line = el("div", "tally");
-  const figure = (value, word) => {
+  const first = el("span", "first");
+  first.append(icon("i-clock", "small"), el("b", "", span(Math.round((Date.now() - t.started) / 1000))));
+  line.append(first);
+  const figure = (value, word, title) => {
     const part = el("span");
-    part.append(el("b", "", value), document.createTextNode(" " + word));
-    return part;
+    part.append(el("b", "", value), document.createTextNode(word ? " " + word : ""));
+    part.title = title;
+    line.append(part);
   };
-  line.append(figure(seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`, ""));
-  line.append(figure(short(t.input + t.output), "tokens"));
-  if (t.input) line.append(figure(Math.round((100 * t.read) / t.input) + "%", "from cache"));
-  if (t.dollars !== null) line.append(figure("$" + t.dollars.toFixed(t.dollars < 0.01 ? 4 : 2), "at list price"));
+  figure(short(t.input + t.output), "tok", "Tokens sent and received for this reply");
+  if (t.input) figure(Math.round((100 * t.read) / t.input) + "%", "cached", "Share of the tokens sent that came from the cache, at a tenth of the price or less");
+  if (t.dollars !== null) figure(money(t.dollars), "", "Tokens at list price, not a bill");
+  if (t.replyText) {
+    line.append(el("span", "spacer"));
+    const copy = el("button", "icon-button");
+    copy.title = "Copy the reply";
+    copy.append(icon("i-copy"));
+    const text = t.replyText;
+    copy.onclick = () => navigator.clipboard.writeText(text);
+    line.append(copy);
+  }
   t.box.append(line);
 }
 
@@ -118,46 +239,71 @@ async function send() {
     $("key-input").focus();
     return;
   }
-  const you = block("You");
-  you.append(el("div", "said", text));
+  const first = transcript.querySelector(".turn") === null;
+  const you = block(true);
+  you.box.append(el("div", "said", text));
+  if (first) $("tab-title").textContent = text.split("\n")[0].slice(0, 60);
   $("message").value = "";
-  const box = block("Ibexx");
+  const { box, who } = block(false);
+  const count = el("span", "count", "");
+  who.append(count);
   const steps = el("ul", "steps");
   box.append(steps);
-  turn = { box, steps, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[$("model").value] ? 0 : null, model: $("model").value };
+  const model = $("model").value;
+  turn = { box, steps, count, tools: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "" };
   setBusy(true);
+  showPanel();
   follow();
   try {
-    await invoke("send", { workspace: folder, text, model: turn.model });
+    await invoke("send", { workspace: folder, text, model });
   } catch (problem) {
     box.append(el("div", "problem", String(problem)));
+    turn = null;
     setBusy(false);
   }
 }
 
 async function chooseFolder() {
-  const chosen = await pick({ directory: true, multiple: false, title: "Project folder" });
-  if (typeof chosen === "string" && chosen) {
-    if (chosen !== folder) $("session").textContent = "";
-    folder = chosen;
+  if (busy) return;
+  const picked = await pick({ directory: true, multiple: false, title: "Project folder" });
+  if (typeof picked === "string" && picked && picked !== folder) {
+    folder = picked;
     localStorage.setItem("folder", folder);
     showFolder();
+    // another folder is another conversation
+    await invoke("new_conversation");
+    resetConversation();
   }
 }
 
 function onEvent(event) {
+  if (event.type === "snapshot") {
+    // a save point is named by what the folder held, so two in a row with nothing changed between are one
+    if (all.saves.at(-1)?.id !== event.id) all.saves.push({ id: event.id, label: event.label, when: clock() });
+    $("session").textContent = "Save point " + event.id.slice(0, 7);
+    showPanel();
+  }
   if (!turn) return;
   if (event.type === "model_response") {
     const usage = event.usage;
+    const read = usage.cache_read_tokens || 0;
     turn.input += usage.input_tokens;
     turn.output += usage.output_tokens;
-    turn.read += usage.cache_read_tokens || 0;
-    if (turn.dollars !== null) turn.dollars += cost(turn.model, usage);
-    totals.input += usage.input_tokens;
-    totals.output += usage.output_tokens;
-    $("context").textContent = short(usage.input_tokens);
-    $("tokens-in").textContent = short(totals.input);
-    $("tokens-out").textContent = short(totals.output);
+    turn.read += read;
+    all.input += usage.input_tokens;
+    all.output += usage.output_tokens;
+    all.read += read;
+    const dollars = cost(turn.model, usage);
+    if (dollars === null) all.priced = false;
+    else {
+      turn.dollars += dollars;
+      all.dollars += dollars;
+    }
+    const full = Math.min(100, (100 * usage.input_tokens) / WINDOW);
+    $("context").textContent = (full > 0 && full < 1 ? "<1" : Math.round(full)) + "%";
+    $("context-bar").style.width = Math.max(full, full > 0 ? 4 : 0) + "%";
+    $("tokens-in").textContent = short(all.input);
+    $("tokens-out").textContent = short(all.output);
     if (event.text && event.tool_calls.length) {
       // a remark made on the way, before more steps
       const note = el("li", "note");
@@ -165,23 +311,30 @@ function onEvent(event) {
       turn.steps.append(note);
     }
     for (const call of event.tool_calls) {
+      const args = call.args || {};
+      const [verb, glyph] = TOOLS[call.name] || [call.name, "i-tool"];
       // the colour the step will most likely get, so a command is red while it still waits for a yes.
       // the engine's own verdict replaces it when it comes.
       const guess = call.name === "shell" ? "irreversible" : call.name === "write_file" || call.name === "edit_file" ? "write" : "";
       const line = el("li", "step " + guess);
-      const args = call.args || {};
       const target = el("span", "target", String(args.command ?? args.path ?? args.pattern ?? ""));
       target.title = target.textContent;
-      line.append(el("span", "dot"), el("span", "verb", VERBS[call.name] || call.name), target, el("span", "took", ""));
+      line.append(icon(glyph), el("span", "verb", verb), target, el("span", "took", ""));
+      line.dataset.tool = call.name;
+      line.dataset.path = args.path ?? "";
       turn.steps.append(line);
       turn.lines.set(call.id, line);
+      turn.tools += 1;
     }
+    if (turn.tools) turn.count.textContent = turn.tools === 1 ? "1 tool" : `${turn.tools} tools`;
     if (event.text && !event.tool_calls.length) {
       turn.reply?.remove();
       turn.reply = el("div", "reply");
       prose(turn.reply, event.text);
+      turn.replyText = event.text;
       turn.box.append(turn.reply);
     }
+    showPanel();
   } else if (event.type === "gate_decision") {
     const line = turn.lines.get(event.call_id);
     if (line) {
@@ -201,9 +354,11 @@ function onEvent(event) {
       const took = event.ms >= 1000 ? (event.ms / 1000).toFixed(1) + " s" : event.ms > 0 ? event.ms + " ms" : "";
       line.querySelector(".took").textContent = event.ok ? took : "Failed";
       if (!event.ok) line.classList.add("failed");
+      if (event.ok && line.dataset.path && (line.dataset.tool === "write_file" || line.dataset.tool === "edit_file")) {
+        all.files.add(line.dataset.path);
+        showPanel();
+      }
     }
-  } else if (event.type === "snapshot" && event.label === "start") {
-    $("session").textContent = "save point " + event.id.slice(0, 7);
   }
   follow();
 }
@@ -216,18 +371,22 @@ function closeAsk() {
 function onAsk(ask) {
   if (!turn) return;
   closeAsk();
-  const kind = ask.effect === "network" ? "network use" : "commands";
+  const kind = ask.effect === "network" ? "the network" : "commands";
   const box = el("div", "ask");
-  const choice = (label, key, allow, always) => {
+  const choice = (n, label, key, allow, always) => {
     const button = el("button");
-    button.append(el("span", "", label), el("kbd", "", key));
-    button.onclick = () => invoke("answer", { allow, always, effect: ask.effect });
+    button.append(el("span", "n", String(n)), el("span", "label", label));
+    if (key) button.append(el("kbd", "", key));
+    button.onclick = () => {
+      if (allow && always) $(ask.effect === "network" ? "g-network" : "g-irreversible").textContent = "Allowed";
+      invoke("answer", { allow, always, effect: ask.effect });
+    };
     box.append(button);
     return button;
   };
-  const first = choice("Allow", "enter", true, false);
-  choice(`Allow ${kind} for this conversation`, "", true, true);
-  choice("Deny", "esc", false, false);
+  const first = choice(1, "Allow", "enter", true, false);
+  choice(2, `Allow ${kind} for this conversation`, "", true, true);
+  choice(3, "Deny", "esc", false, false);
   turn.steps.append(box);
   asked = { box, effect: ask.effect };
   $("state").textContent = "Waiting for you";
@@ -239,11 +398,13 @@ function onFinished(finished) {
   if (!turn) return;
   closeAsk();
   if (finished.error) turn.box.append(el("div", "problem", finished.error));
-  else if (finished.stop !== "done") turn.box.append(el("div", "note", finished.stop === "stopped" ? "Stopped." : `Stopped: ${finished.stop}.`));
+  else if (finished.stop !== "done") turn.box.append(el("div", "problem", finished.stop === "stopped" ? "Stopped" : `Stopped: ${finished.stop}`));
+  all.ms += Date.now() - turn.started;
   tally();
-  setBusy(false);
   if (finished.error && /API key/.test(finished.error)) $("key").hidden = false;
   turn = null;
+  setBusy(false);
+  showPanel();
   follow();
   $("message").focus();
 }
@@ -257,10 +418,21 @@ $("folder").onclick = chooseFolder;
 $("fresh").onclick = async () => {
   if (busy) return;
   await invoke("new_conversation");
-  transcript.replaceChildren();
-  totals.input = totals.output = 0;
-  for (const id of ["context", "tokens-in", "tokens-out"]) $(id).textContent = "0";
-  $("session").textContent = "";
+  resetConversation();
+};
+$("panel-toggle").onclick = () => {
+  const hidden = document.body.classList.toggle("no-panel");
+  localStorage.setItem("panel", hidden ? "hidden" : "shown");
+  $("panel-toggle").setAttribute("aria-pressed", String(!hidden));
+  $("panel-toggle").title = hidden ? "Show the side panel" : "Hide the side panel";
+};
+$("restore").onclick = async () => {
+  if (!chosen || busy) return;
+  try {
+    $("restore-note").textContent = await invoke("restore", { workspace: folder, id: chosen });
+  } catch (problem) {
+    $("restore-note").textContent = String(problem);
+  }
 };
 $("message").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
@@ -269,7 +441,9 @@ $("message").addEventListener("keydown", (event) => {
   }
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && asked) invoke("answer", { allow: false, always: false, effect: asked.effect });
+  if (!asked) return;
+  if (event.key === "Escape") invoke("answer", { allow: false, always: false, effect: asked.effect });
+  if (event.key === "1" || event.key === "2" || event.key === "3") asked.box.children[Number(event.key) - 1]?.click();
 });
 $("key-save").onclick = async () => {
   const key = $("key-input").value.trim();
@@ -282,7 +456,11 @@ $("key-save").onclick = async () => {
 $("model").value = localStorage.getItem("model") || $("model").value;
 $("model").onchange = () => localStorage.setItem("model", $("model").value);
 
+// the side panel is out unless it was put away
+if (localStorage.getItem("panel") === "hidden") $("panel-toggle").click();
 showFolder();
+showPanel();
+if (folder) $("empty").lastElementChild.textContent = "Say what you want done";
 $("message").focus();
 
 // started from a script with a folder and a task: begin at once
