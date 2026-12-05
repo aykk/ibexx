@@ -163,6 +163,9 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .step .target { font: 13px var(--mono); color: var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .step .took { font: 12.5px var(--mono); color: var(--label); }
 .step.failed .took, .step.declined .took { color: var(--red); }
+/* a note the person sent while the agent works: in their words, so in the reading face */
+.step.noted .target { font: 14px var(--sans); color: var(--bright); }
+.step.noted.read .took { color: var(--peach); }
 .note { margin: 4px 0; font-size: 14px; color: var(--body); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .ask { margin: 4px 0 8px; padding: 6px; max-width: 520px; border: 1px solid var(--red); border-radius: 9px; background: var(--block); display: flex; flex-direction: column; gap: 2px; }
