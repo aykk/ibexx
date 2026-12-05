@@ -9,13 +9,17 @@
 //! * [`Anthropic`] speaks Anthropic's own Messages API, which is the only way
 //!   to its prompt cache: a long conversation is then mostly read from the
 //!   cache instead of being paid for in full on every turn.
+//! * [`ChatGpt`] speaks OpenAI's Responses API with the token of a person who
+//!   signed in with ChatGPT, so requests run on their plan instead of a key.
 
+use crate::auth;
 use crate::tools::ToolCall;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::path::Path;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -874,6 +878,331 @@ impl Model for Anthropic {
                 continue;
             }
             bail!("Anthropic returned HTTP {code}: {detail}");
+        }
+    }
+}
+
+/// The key under which an assistant turn from the Responses API is kept in
+/// [`Message::raw`], so another adapter does not take it for its own.
+const RESPONSES_RAW: &str = "openai_responses";
+/// The one group all tools are offered in. On a ChatGPT plan the API takes
+/// function tools only inside a group.
+const TOOL_GROUP: &str = "ibexx";
+
+/// OpenAI's Responses API on the ChatGPT plan of a person who signed in:
+/// `POST {api}/responses`, streamed, with nothing stored on OpenAI's side.
+///
+/// As with [`Anthropic`], every request repeats the one before it and adds
+/// to its end: the model's reasoning comes back sealed, and the API drops it
+/// when what came before it has changed.
+pub struct ChatGpt {
+    pub endpoints: auth::Endpoints,
+    /// Where the sign-in is kept. Read on every request, so a token renewed
+    /// by another process is picked up.
+    pub auth_file: PathBuf,
+    pub model: String,
+}
+
+impl ChatGpt {
+    pub fn new(model: impl Into<String>, auth_file: PathBuf) -> Self {
+        ChatGpt {
+            endpoints: auth::Endpoints::chatgpt(),
+            auth_file,
+            model: model.into(),
+        }
+    }
+
+    /// The request body for one turn.
+    pub fn request_body(&self, messages: &[Message], tools: &[ToolSpec]) -> Value {
+        let lead = messages
+            .iter()
+            .take_while(|m| m.role == Role::System)
+            .count();
+        let instructions = messages[..lead]
+            .iter()
+            .map(|m| m.content.as_str())
+            .filter(|text| !text.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let mut input: Vec<Value> = Vec::new();
+        for message in &messages[lead..] {
+            match message.role {
+                Role::User if !message.content.trim().is_empty() => {
+                    input.push(json!({"role": "user", "content": message.content}));
+                }
+                // an explicit system message is refused on this route
+                Role::System if !message.content.trim().is_empty() => {
+                    input.push(json!({"role": "developer", "content": message.content}));
+                }
+                Role::User | Role::System => {}
+                Role::Tool => input.push(json!({
+                    "type": "function_call_output",
+                    "call_id": message.tool_call_id.clone().unwrap_or_default(),
+                    "output": message.content,
+                })),
+                Role::Assistant => {
+                    match message.raw.as_ref().and_then(|raw| raw.get(RESPONSES_RAW)) {
+                        // the items as the API sent them, sealed reasoning included
+                        Some(Value::Array(items)) => input.extend(items.iter().cloned()),
+                        _ => {
+                            if !message.content.trim().is_empty() {
+                                input
+                                    .push(json!({"role": "assistant", "content": message.content}));
+                            }
+                            for call in &message.tool_calls {
+                                input.push(json!({
+                                    "type": "function_call",
+                                    "call_id": call.id,
+                                    "name": call.name,
+                                    "namespace": TOOL_GROUP,
+                                    "arguments": call.args.to_string(),
+                                }));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut body = json!({
+            "model": self.model,
+            "input": input,
+            // both are required on this route: nothing is kept on OpenAI's
+            // side, and the answer arrives as a stream
+            "store": false,
+            "stream": true,
+        });
+        if !instructions.is_empty() {
+            body["instructions"] = Value::String(instructions);
+        }
+        if !tools.is_empty() {
+            let functions: Vec<Value> = tools
+                .iter()
+                .map(|t| {
+                    json!({
+                        "type": "function",
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.schema,
+                    })
+                })
+                .collect();
+            body["tools"] = json!([{
+                "type": "namespace",
+                "name": TOOL_GROUP,
+                "description": "Tools for reading and changing the files of the project and running commands in it.",
+                "tools": functions,
+            }]);
+        }
+        body
+    }
+
+    /// Read a streamed answer to its end and turn it into a [`Completion`].
+    /// Only the event that says the response completed counts as success.
+    pub fn parse_stream(stream: impl Read) -> Result<Completion> {
+        let mut items: Vec<Value> = Vec::new();
+        let mut usage = Usage::default();
+        let mut completed = false;
+        let mut cut_off: Option<String> = None;
+        let mut data = String::new();
+        let mut handle = |data: &str| -> Result<()> {
+            let Ok(event) = serde_json::from_str::<Value>(data) else {
+                return Ok(());
+            };
+            match event.get("type").and_then(Value::as_str) {
+                // the finished form of a message, a tool call or sealed
+                // reasoning. the pieces that came before it are not needed.
+                Some("response.output_item.done") => {
+                    if let Some(item) = event.get("item") {
+                        items.push(item.clone());
+                    }
+                }
+                Some("response.completed") => {
+                    completed = true;
+                    let count =
+                        |pointer: &str| event.pointer(pointer).and_then(Value::as_u64).unwrap_or(0);
+                    usage = Usage {
+                        input_tokens: count("/response/usage/input_tokens"),
+                        output_tokens: count("/response/usage/output_tokens"),
+                        cache_read_tokens: count(
+                            "/response/usage/input_tokens_details/cached_tokens",
+                        ),
+                        cache_write_tokens: 0,
+                    };
+                }
+                Some("response.incomplete") => {
+                    cut_off = Some(
+                        event
+                            .pointer("/response/incomplete_details/reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or("no reason given")
+                            .to_string(),
+                    );
+                }
+                Some("response.failed") => {
+                    let error = event.pointer("/response/error").unwrap_or(&Value::Null);
+                    bail!("{}", plan_error(error));
+                }
+                Some("error") => bail!("{}", plan_error(&event)),
+                _ => {}
+            }
+            Ok(())
+        };
+        // server-sent events: `data:` lines, one event per blank line
+        for line in BufReader::new(stream).lines() {
+            let line = line.context("reading the answer")?;
+            if let Some(rest) = line.strip_prefix("data:") {
+                if !data.is_empty() {
+                    data.push('\n');
+                }
+                data.push_str(rest.trim_start());
+            } else if line.is_empty() && !data.is_empty() {
+                handle(&data)?;
+                data.clear();
+            }
+        }
+        if !data.is_empty() {
+            handle(&data)?;
+        }
+
+        let mut text = Vec::new();
+        let mut tool_calls = Vec::new();
+        for item in &items {
+            match item.get("type").and_then(Value::as_str) {
+                Some("message") => {
+                    for part in item
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if part.get("type").and_then(Value::as_str) == Some("output_text") {
+                            if let Some(t) = part.get("text").and_then(Value::as_str) {
+                                if !t.trim().is_empty() {
+                                    text.push(t.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                Some("function_call") => {
+                    let name = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| anyhow!("a tool call has no name"))?;
+                    let raw = item
+                        .get("arguments")
+                        .and_then(Value::as_str)
+                        .unwrap_or("{}");
+                    tool_calls.push(ToolCall {
+                        id: item
+                            .get("call_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        name: name.to_string(),
+                        args: serde_json::from_str(raw)
+                            .unwrap_or_else(|_| Value::String(raw.to_string())),
+                    });
+                }
+                _ => {}
+            }
+        }
+        if let Some(reason) = cut_off {
+            if !tool_calls.is_empty() || text.is_empty() {
+                bail!("the model's reply was cut off before it was usable ({reason})");
+            }
+        } else if !completed {
+            bail!("the answer stopped before it was complete");
+        }
+        Ok(Completion {
+            text: (!text.is_empty()).then(|| text.join("\n")),
+            tool_calls,
+            usage,
+            raw: Some(json!({ RESPONSES_RAW: items })),
+        })
+    }
+}
+
+/// What to tell a person about an error on the plan route. The codes are
+/// OpenAI's; an unknown one is shown as it came.
+fn plan_error(error: &Value) -> String {
+    let code = error.get("code").and_then(Value::as_str).unwrap_or("");
+    let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+    match code {
+        "subscription_sharing_usage_limit_exceeded" => {
+            "the usage limit of the ChatGPT plan is reached. See https://chatgpt.com/settings/usage"
+                .to_string()
+        }
+        "subscription_sharing_user_not_eligible" => {
+            "this ChatGPT account cannot be used for requests from other apps".to_string()
+        }
+        "subscription_sharing_invalid_user" => {
+            "OpenAI no longer accepts this sign-in: run `ibexx login chatgpt` again".to_string()
+        }
+        "" if message.is_empty() => format!("OpenAI reported an error: {error}"),
+        "" => format!("OpenAI reported an error: {message}"),
+        _ if message.is_empty() => format!("OpenAI reported an error: {code}"),
+        _ => format!("OpenAI reported an error: {code}: {message}"),
+    }
+}
+
+impl Model for ChatGpt {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
+        let url = format!("{}/responses", self.endpoints.api);
+        let body = self.request_body(messages, tools);
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let token = auth::access_token(&self.endpoints, &self.auth_file)?;
+            let sent = ureq::post(&url)
+                .timeout(Duration::from_secs(600))
+                .set("content-type", "application/json")
+                .set("accept", "text/event-stream")
+                .set("authorization", &format!("Bearer {token}"))
+                .send_json(&body);
+            let (code, wait, detail) = match sent {
+                Ok(response) => match Self::parse_stream(response.into_reader()) {
+                    Ok(completion) => return Ok(completion),
+                    // a stream that broke off is worth one more try. an
+                    // error the API named is not.
+                    Err(e) if tries < 2 && e.to_string().contains("stopped before") => continue,
+                    Err(e) => return Err(e),
+                },
+                Err(ureq::Error::Status(code, response)) => {
+                    let wait = response
+                        .header("retry-after")
+                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    (code, wait, response.into_string().unwrap_or_default())
+                }
+                Err(_) if tries < 2 => {
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+                Err(other) => return Err(anyhow!(other)).context("calling OpenAI"),
+            };
+            // before the stream opens an error is `{"error": {...}}` or `{"detail": "..."}`
+            let parsed: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
+            let error = parsed.get("error").cloned().unwrap_or(Value::Null);
+            let named = error.get("code").and_then(Value::as_str).unwrap_or("");
+            // a plan at its limit answers 429 too, and waiting does not lift it
+            let limit = named == "subscription_sharing_usage_limit_exceeded";
+            if RETRYABLE.contains(&code) && !limit && tries < MAX_TRIES {
+                let seconds = wait.unwrap_or(1 << tries).min(60);
+                std::thread::sleep(Duration::from_secs(seconds));
+                continue;
+            }
+            if !named.is_empty() {
+                bail!("{} (HTTP {code})", plan_error(&error));
+            }
+            let shown = parsed
+                .get("detail")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or(detail);
+            if code == 401 {
+                bail!("OpenAI did not accept the sign-in (HTTP 401): {shown}. If this keeps happening, run `ibexx login chatgpt` again");
+            }
+            bail!("OpenAI returned HTTP {code}: {shown}");
         }
     }
 }

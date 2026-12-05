@@ -1,12 +1,13 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use ibexx::agent::{take_note, Agent, Stop, SAVE_POINT, START_POINT};
+use ibexx::auth;
 use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::effects::{Approver, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::mcp;
-use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel, Usage};
+use ibexx::model::{Anthropic, Cache, ChatGpt, Message, Model, OpenAiCompat, ScriptedModel, Usage};
 use ibexx::sandbox::Sandbox;
 use ibexx::snapshot::{Store, STORE_DIR};
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
@@ -39,8 +40,9 @@ struct AgentArgs {
     #[arg(long)]
     script: Option<PathBuf>,
     /// Whose API to speak. `anthropic` is Anthropic's own, with prompt
-    /// caching, and needs only --model. Without this, --base-url names a
-    /// chat-completions endpoint.
+    /// caching, and needs only --model. `chatgpt` runs on the ChatGPT plan
+    /// signed in with `ibexx login chatgpt`, and needs only --model. Without
+    /// this, --base-url names a chat-completions endpoint.
     #[arg(long)]
     provider: Option<String>,
     /// Base URL of a chat-completions endpoint, such as http://localhost:11434/v1.
@@ -198,6 +200,12 @@ enum Cmd {
     Snapshot,
     /// Make the workspace match a save point.
     Restore { id: String },
+    /// Sign in with an account instead of an API key. `ibexx login chatgpt`
+    /// opens ChatGPT's sign-in page in the browser, so requests can run on
+    /// that ChatGPT plan.
+    Login { provider: String },
+    /// Forget a sign-in on this machine and tell the provider it is over.
+    Logout { provider: String },
     /// Write a save point out as a new, separate workspace.
     Fork { id: String, dest: PathBuf },
     /// Put the workspace back to how it was before the latest session started.
@@ -239,8 +247,11 @@ fn setup(
     default_cache: Cache,
 ) -> Result<Setup> {
     let provider = args.provider.as_deref();
-    if !matches!(provider, None | Some("anthropic" | "openai-compat")) {
-        bail!("--provider takes anthropic or openai-compat");
+    if !matches!(
+        provider,
+        None | Some("anthropic" | "chatgpt" | "openai-compat")
+    ) {
+        bail!("--provider takes anthropic, chatgpt or openai-compat");
     }
     if args.cache.is_some() && provider != Some("anthropic") {
         bail!("--cache works with --provider anthropic only");
@@ -267,13 +278,23 @@ fn setup(
             model.strict_history = std::env::var_os("IBEXX_STRICT_HISTORY").is_some();
             Arc::new(model)
         }
+        (None, Some("chatgpt"), None, Some(name)) => {
+            let file = auth::auth_file()?;
+            if !auth::load(&file)?.is_some_and(|account| account.signed_in()) {
+                bail!("not signed in: run `ibexx login chatgpt`");
+            }
+            Arc::new(ChatGpt::new(name.clone(), file))
+        }
+        (None, Some("chatgpt"), Some(_), _) => {
+            bail!("--provider chatgpt has one address and takes no --base-url")
+        }
         (None, _, Some(url), Some(name)) => Arc::new(OpenAiCompat::new(
             url.clone(),
             name.clone(),
             key("IBEXX_API_KEY"),
         )),
         _ => bail!(
-            "give --script <file>, or --provider anthropic and --model, or both --base-url and --model, or (for climb) --agent <command>"
+            "give --script <file>, or --provider anthropic or chatgpt and --model, or both --base-url and --model, or --agent <command>"
         ),
     };
     let effects = match &args.allow {
@@ -1082,6 +1103,54 @@ fn real_main() -> Result<()> {
                 dest.display()
             );
         }
+        Cmd::Login { provider } => {
+            if provider != "chatgpt" {
+                bail!("`login` takes chatgpt; other providers take an API key");
+            }
+            let file = auth::auth_file()?;
+            let endpoints = auth::Endpoints::chatgpt();
+            let account = auth::sign_in(&auth::SignIn {
+                endpoints: &endpoints,
+                file: &file,
+                port: auth::USUAL_PORT,
+                show: &|url| {
+                    eprintln!("Open this page to sign in with ChatGPT:\n\n{url}\n");
+                    open_browser(url);
+                },
+                wait: Duration::from_secs(600),
+            })?;
+            println!(
+                "Signed in{}.",
+                account
+                    .email
+                    .as_deref()
+                    .map(|email| format!(" as {email}"))
+                    .unwrap_or_default()
+            );
+            match auth::models(&endpoints, account.access_token.as_deref().unwrap_or("")) {
+                Ok(models) if !models.is_empty() => {
+                    println!("Models on this plan:");
+                    for (slug, name) in models {
+                        println!("  {slug}  ({name})");
+                    }
+                }
+                Ok(_) => println!("This plan lists no models."),
+                Err(error) => eprintln!("ibexx: the list of models could not be read: {error:#}"),
+            }
+        }
+        Cmd::Logout { provider } => {
+            if provider != "chatgpt" {
+                bail!("`logout` takes chatgpt");
+            }
+            let file = auth::auth_file()?;
+            if !auth::load(&file)?.is_some_and(|account| account.signed_in()) {
+                println!("Not signed in.");
+            } else if auth::sign_out(&auth::Endpoints::chatgpt(), &file)? {
+                println!("Signed out.");
+            } else {
+                println!("Signed out on this machine. OpenAI could not be reached to end the sign-in there; it ends on its own within 30 days, or sooner from the ChatGPT settings.");
+            }
+        }
         Cmd::Undo { last } => {
             let store = Store::for_workspace(&workspace)?;
             let session = latest_dir(&sessions_dir(&workspace), "sessions")?;
@@ -1122,6 +1191,31 @@ fn real_main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Open a page in the person's browser if this machine has a way to. The
+/// address is printed either way, so nothing depends on this working.
+fn open_browser(url: &str) {
+    if std::env::var_os("IBEXX_NO_BROWSER").is_some() {
+        return;
+    }
+    // inside WSL the browser is the Windows one, reached the Windows way
+    let wsl = Path::new("/proc/sys/fs/binfmt_misc/WSLInterop").exists();
+    let mut command = if cfg!(target_os = "windows") || wsl {
+        let mut c = std::process::Command::new(if wsl { "rundll32.exe" } else { "rundll32" });
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    let _ = command
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 fn report_restore(id: &str, diff: &ibexx::snapshot::Diff) {
