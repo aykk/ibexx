@@ -13,6 +13,7 @@
 
 pub mod agent;
 pub mod allowed;
+pub mod auth;
 pub mod budget;
 pub mod climb;
 pub mod commands;

@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+getrandom = "0.2"
 grep-regex = "0.1.15"
 grep-searcher = "0.1.18"
 ignore = "0.4"

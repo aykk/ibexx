@@ -119,6 +119,9 @@ ibexx chat --provider anthropic --model claude-haiku-5-5`}</pre>
             Any server that speaks chat completions works too, a local one included. Its key is read from <code>IBEXX_API_KEY</code>.
           </p>
           <pre>{`ibexx chat --base-url http://localhost:11434/v1 --model <name>`}</pre>
+          <p>Or run on your ChatGPT plan. Signing in lists the models the plan offers.</p>
+          <pre>{`ibexx login chatgpt
+ibexx chat --provider chatgpt --model <one it lists>`}</pre>
 
           <h2 id="commands">Commands</h2>
           <Table head={["Command", "What it does"]} rows={commands.map(([name, what]) => [`ibexx ${name}`, what])} />
