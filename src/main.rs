@@ -169,6 +169,12 @@ enum Cmd {
         /// time and allowance limits count from now.
         #[arg(long)]
         resume: bool,
+        /// Throw an attempt away when the held-out check gets worse. Without
+        /// this the attempt is kept and an earlier version is handed back at
+        /// the end. With it the agent learns one thing per attempt about the
+        /// held-out check: that it got worse. Needs --holdout.
+        #[arg(long)]
+        holdout_gate: bool,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -609,8 +615,12 @@ fn real_main() -> Result<()> {
             climb_max_tool_calls,
             climb_max_seconds,
             resume,
+            holdout_gate,
             agent: args,
         } => {
+            if holdout_gate && holdout.is_none() {
+                bail!("--holdout-gate needs --holdout");
+            }
             let deadline = climb_max_seconds.map(|s| Instant::now() + Duration::from_secs(s));
             let goal: Goal = goal.parse().map_err(|e: String| anyhow!(e))?;
             if min_delta < 0.0 {
@@ -719,6 +729,7 @@ fn real_main() -> Result<()> {
                 deadline,
                 log: Some(record.clone()),
                 resume: earlier,
+                holdout_gate,
             };
 
             let total = Budget::new(climb_max_tokens, climb_max_tool_calls);
@@ -812,14 +823,31 @@ fn real_main() -> Result<()> {
                     (None, _) => println!("Held-out check: {}.", climb::fmt_num(start.value)),
                 }
             }
-            if report.holdout_got_worse(goal) {
+            if report.handed_back_earlier() {
+                // a version the held-out check speaks against is not handed over
+                let which = match report.sound_attempt {
+                    Some(n) => {
+                        format!("attempt {n} (score {})", climb::fmt_num(report.sound_score))
+                    }
+                    None => "the starting version".to_string(),
+                };
+                println!(
+                    "The score improved but the held-out check got worse, so the gain may be fitted to the scoring command. The workspace holds {which}, the best version the held-out check does not speak against. The best-scoring version is kept as a save point: ibexx restore {}",
+                    &report.best_snapshot[..12]
+                );
+            } else if report.holdout_got_worse(goal) {
                 println!(
                     "Warning: the score improved but the held-out check got worse. The gain may be fitted to the scoring command and may not carry over."
                 );
             }
-            if report.best_attempt.is_some() {
+            if report.sound_attempt.is_some() {
+                let what = if report.handed_back_earlier() {
+                    "that version"
+                } else {
+                    "the best version"
+                };
                 println!(
-                    "The workspace holds the best version. To go back to the start: ibexx restore {}",
+                    "The workspace holds {what}. To go back to the start: ibexx restore {}",
                     &report.start_snapshot[..12]
                 );
             }
