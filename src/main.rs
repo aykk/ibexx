@@ -313,6 +313,7 @@ fn session_in(
         store: store.cloned(),
         inbox: Some(inbox),
         max_turns: setup.max_turns,
+        deadline: None,
     })
 }
 
@@ -779,8 +780,9 @@ fn real_main() -> Result<()> {
                 }),
                 None => Box::new(|_attempt: usize, prompt: &str| {
                     let budget = total.child(args.max_tokens, args.max_tool_calls);
-                    let (agent, session_dir) =
+                    let (mut agent, session_dir) =
                         start_session(&setup, &workspace, None, budget.clone())?;
+                    agent.deadline = deadline;
                     let outcome = agent.run(prompt)?;
                     Ok(AttemptRun {
                         text: outcome.text,

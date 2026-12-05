@@ -452,3 +452,50 @@ fn run_honours_protected_paths() {
     let log = text(&ibexx(&ws, &["log"]).stdout);
     assert!(log.contains("is read-only for this run"), "{log}");
 }
+
+#[test]
+fn a_climb_time_limit_stops_the_built_in_agent_between_turns() {
+    let (_guard, ws, _) = project();
+    fs::write(ws.join("value.txt"), "1\n").unwrap();
+    // one attempt that would take three turns: the first runs a slow command
+    let script = ws.parent().unwrap().join("slow.json");
+    fs::write(
+        &script,
+        r#"[
+          {"tool_calls": [{"name": "shell", "args": {"command": "sleep 3"}}]},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "9\n"}}]},
+          {"text": "Raised it."}
+        ]"#,
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "raise the value",
+            "--score",
+            "cat value.txt",
+            "--attempts",
+            "5",
+            "--climb-max-seconds",
+            "1",
+            "--yes",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert!(
+        started.elapsed().as_secs() < 20,
+        "the time limit did not stop the climb"
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    // the slow turn was left to finish, the next one never started, so nothing was written
+    assert!(
+        stdout.contains("agent stopped: the time limit was reached"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("time limit"), "{stdout}");
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "1\n");
+}

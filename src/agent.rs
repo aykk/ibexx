@@ -40,6 +40,9 @@ pub struct Agent {
     /// A file the person can write to mid-run to steer the agent.
     pub inbox: Option<PathBuf>,
     pub max_turns: usize,
+    /// no turn starts after this moment. a model call or a tool already
+    /// running is left to finish, so a run can pass it by one turn.
+    pub deadline: Option<Instant>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +145,15 @@ impl Agent {
         let stop = loop {
             if turns >= self.max_turns {
                 break Stop::MaxTurns;
+            }
+            if self.deadline.is_some_and(|d| Instant::now() >= d) {
+                // without this a climb's time limit only held between attempts:
+                // one attempt of a slow model ran 33 minutes past a 10-minute limit
+                let reason = "the time limit was reached".to_string();
+                self.log.append(Event::BudgetExceeded {
+                    reason: reason.clone(),
+                })?;
+                break Stop::Budget(reason);
             }
             turns += 1;
 

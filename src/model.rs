@@ -411,7 +411,10 @@ fn wire_message(message: &Message) -> Value {
 impl Model for OpenAiCompat {
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
         let url = format!("{}/chat/completions", self.base_url);
-        let mut request = ureq::post(&url).set("content-type", "application/json");
+        // a server that never answers must not hold a run forever
+        let mut request = ureq::post(&url)
+            .timeout(std::time::Duration::from_secs(600))
+            .set("content-type", "application/json");
         if let Some(key) = &self.api_key {
             request = request.set("authorization", &format!("Bearer {key}"));
         }
