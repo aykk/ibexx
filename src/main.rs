@@ -6,7 +6,7 @@ use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::effects::{Approver, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::mcp;
-use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel};
+use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel, Usage};
 use ibexx::sandbox::Sandbox;
 use ibexx::snapshot::{Store, STORE_DIR};
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
@@ -86,10 +86,13 @@ struct AgentArgs {
     /// protected one. Linux and bubblewrap only.
     #[arg(long)]
     sandbox: bool,
-    /// Climb only: use another agent's command line for each attempt instead
-    /// of the built-in agent, such as `pi -p "$IBEXX_PROMPT"`. The attempt's
-    /// prompt is in `$IBEXX_PROMPT`. Ibexx still scores, runs the held-out
-    /// check and decides what is kept.
+    /// Use another agent's command line instead of the built-in agent, such
+    /// as `pi -p "$IBEXX_PROMPT"`. The prompt is in `$IBEXX_PROMPT`. With
+    /// climb it does each attempt, and Ibexx still scores, runs the held-out
+    /// check and decides what is kept. With run it does the task after Ibexx
+    /// took a save point, and `$IBEXX_CONTINUE` is set when --continue is
+    /// given, so the command can pass on its own flag for carrying on, as in
+    /// `claude -p "$IBEXX_PROMPT" ${IBEXX_CONTINUE:+--continue}`.
     #[arg(long = "agent")]
     agent_cmd: Option<String>,
     /// Seconds an external agent may run per attempt before it is killed.
@@ -360,6 +363,143 @@ fn session_in(
     })
 }
 
+/// `run --agent`: another agent's command line does the task. Ibexx takes a
+/// save point first, so `ibexx undo` works on whatever the agent did, holds it
+/// in the sandbox when asked to, and says how many files it left changed.
+fn run_outside_agent(
+    workspace: &Path,
+    args: &AgentArgs,
+    command: &str,
+    task: &str,
+    carry_on: bool,
+) -> Result<()> {
+    if args.max_tokens.is_some() || args.max_tool_calls.is_some() {
+        bail!("token and tool-call limits cannot be enforced on an external agent; use --agent-timeout");
+    }
+    if !args.mcp.is_empty() {
+        bail!("--mcp works with the built-in agent only");
+    }
+    let rules = PathRules::new(workspace, &args.hide, &args.protect)?;
+    if !args.sandbox && rules.has_hidden() {
+        bail!("--agent with --hide needs --sandbox, because an external agent is not bound by Ibexx's own tools");
+    }
+    if !args.sandbox && !args.sandbox_hide.is_empty() {
+        bail!("--sandbox-hide needs --sandbox");
+    }
+    let sandbox = if args.sandbox {
+        if !Sandbox::available() {
+            bail!(
+                "--sandbox needs {} on PATH; install it or drop --sandbox",
+                Sandbox::backend()
+            );
+        }
+        let mut sandbox = rules.sandbox();
+        // the save points are what `undo` restores from. the agent must not reach them.
+        sandbox.hidden.push(workspace.join(STORE_DIR));
+        for path in &args.sandbox_hide {
+            sandbox.masked.push(
+                path.canonicalize()
+                    .with_context(|| format!("--sandbox-hide {} not found", path.display()))?,
+            );
+        }
+        for path in &args.agent_writable {
+            sandbox.writable.push(
+                path.canonicalize()
+                    .with_context(|| format!("--agent-writable {} not found", path.display()))?,
+            );
+        }
+        Some(sandbox)
+    } else {
+        None
+    };
+
+    let store = Store::for_workspace(workspace)?;
+    let session_dir = stamped_dir(&sessions_dir(workspace))?;
+    let log = EventLog::open(session_dir.join("events.jsonl"))?;
+    let start = store.snapshot(workspace)?;
+    log.append(Event::Snapshot {
+        id: start.clone(),
+        label: START_POINT.to_string(),
+    })?;
+    log.append(Event::SessionStart {
+        task: task.to_string(),
+        snapshot: Some(start.clone()),
+    })?;
+    fs::write(session_dir.join("prompt.txt"), task)?;
+
+    let mut envs = vec![("IBEXX_PROMPT", task)];
+    if carry_on {
+        envs.push(("IBEXX_CONTINUE", "1"));
+    }
+    let limit = Duration::from_secs(args.agent_timeout);
+    let out = run_sh_env(workspace, command, limit, sandbox.as_ref(), &envs)?;
+    fs::write(session_dir.join("agent.log"), out.combined())?;
+    let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !said.is_empty() {
+        println!("{said}");
+    }
+    log.append(Event::ModelResponse {
+        text: (!said.is_empty()).then(|| said.clone()),
+        tool_calls: Vec::new(),
+        usage: Usage::default(),
+    })?;
+
+    let now = store.snapshot(workspace)?;
+    let diff = Store::diff(&store.manifest(&start)?, &store.manifest(&now)?);
+    let changed = diff.added.len() + diff.removed.len() + diff.changed.len();
+    let failure = if out.timed_out {
+        Some(format!(
+            "the agent was stopped after {} seconds",
+            limit.as_secs()
+        ))
+    } else {
+        match out.code {
+            Some(0) => None,
+            Some(code) => Some(format!("the agent exited with code {code}")),
+            None => Some("the agent was ended by a signal".to_string()),
+        }
+    };
+    log.append(Event::SessionEnd {
+        reason: failure.clone().unwrap_or_else(|| "done".to_string()),
+    })?;
+    eprintln!(
+        "ibexx: {changed} file(s) changed.{} Session: {}",
+        if changed > 0 {
+            " `ibexx undo` puts them back."
+        } else {
+            ""
+        },
+        session_dir.display()
+    );
+    if !rules.is_empty() {
+        // without the sandbox nothing held the agent to --protect. say so if it went through.
+        let touched = rules.guarded(
+            workspace,
+            diff.added
+                .iter()
+                .chain(diff.removed.iter())
+                .chain(diff.changed.iter()),
+        );
+        if !touched.is_empty() {
+            eprintln!(
+                "ibexx: warning: {} guarded path(s) changed during this run: {}. `ibexx undo` puts them back.",
+                touched.len(),
+                touched.join(", ")
+            );
+        }
+    }
+    if let Some(failure) = failure {
+        // the end of what it wrote to standard error is usually the reason
+        let errors = String::from_utf8_lossy(&out.stderr);
+        let lines: Vec<&str> = errors.lines().filter(|l| !l.trim().is_empty()).collect();
+        for line in &lines[lines.len().saturating_sub(5)..] {
+            eprintln!("  {line}");
+        }
+        bail!("{failure}");
+    }
+    Ok(())
+}
+
 /// The file in a session directory that holds the conversation so far.
 const MESSAGES: &str = "messages.json";
 
@@ -570,7 +710,7 @@ fn real_main() -> Result<()> {
             agent: args,
         } => {
             if args.agent_cmd.is_some() {
-                bail!("--agent works with climb only");
+                bail!("--agent works with run and climb only");
             }
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::OneHour)?;
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
@@ -581,8 +721,8 @@ fn real_main() -> Result<()> {
             carry_on,
             agent: args,
         } => {
-            if args.agent_cmd.is_some() {
-                bail!("--agent works with climb only");
+            if let Some(command) = &args.agent_cmd {
+                return run_outside_agent(&workspace, &args, command, &task, carry_on);
             }
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::FiveMinutes)?;
             let store = Arc::new(Store::for_workspace(&workspace)?);

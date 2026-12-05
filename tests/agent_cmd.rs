@@ -1,6 +1,7 @@
 //! `climb --agent`: another agent's command line does each attempt while
-//! Ibexx scores, decides and guards. A shell one-liner stands in for the
-//! agent, so these tests need no model.
+//! Ibexx scores, decides and guards. `run --agent`: it does one task after
+//! Ibexx took a save point. A shell one-liner stands in for the agent, so
+//! these tests need no model.
 
 use ibexx::sandbox::Sandbox;
 use std::fs;
@@ -259,4 +260,152 @@ fn a_sandboxed_agent_cannot_see_a_path_outside_the_workspace_that_was_hidden() {
             .contains("TOPSECRET"),
         "the hidden outside path leaked to the agent"
     );
+}
+
+// ------------------------------------------------------- `run --agent`
+
+#[test]
+fn run_hands_the_task_to_an_external_agent_and_undo_puts_its_work_back() {
+    let (_guard, ws) = project();
+    let out = ibexx(
+        &ws,
+        &[
+            "run",
+            "write the plan",
+            "--agent",
+            "printf '%s' \"$IBEXX_PROMPT\" > plan.txt; echo 2 > value.txt; echo all done",
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout).trim(), "all done");
+    assert_eq!(
+        fs::read_to_string(ws.join("plan.txt")).unwrap(),
+        "write the plan"
+    );
+    assert!(
+        text(&out.stderr).contains("2 file(s) changed"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let log = ibexx(&ws, &["log"]);
+    assert!(
+        text(&log.stdout).contains("all done"),
+        "{}",
+        text(&log.stdout)
+    );
+
+    let undo = ibexx(&ws, &["undo"]);
+    assert!(undo.status.success(), "{}", text(&undo.stderr));
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "1\n");
+    assert!(!ws.join("plan.txt").exists());
+}
+
+#[test]
+fn run_tells_an_external_agent_when_to_carry_its_conversation_on() {
+    let (_guard, ws) = project();
+    let agent = "echo \"carry on: ${IBEXX_CONTINUE:-no}\"";
+    let first = ibexx(&ws, &["run", "start", "--agent", agent]);
+    assert_eq!(text(&first.stdout).trim(), "carry on: no");
+    let second = ibexx(&ws, &["run", "--continue", "next", "--agent", agent]);
+    assert!(second.status.success(), "{}", text(&second.stderr));
+    assert_eq!(text(&second.stdout).trim(), "carry on: 1");
+}
+
+#[test]
+fn run_reports_an_external_agent_that_fails_and_still_keeps_the_save_point() {
+    let (_guard, ws) = project();
+    let out = ibexx(
+        &ws,
+        &[
+            "run",
+            "break it",
+            "--agent",
+            "echo 9 > value.txt; echo no such model >&2; exit 3",
+        ],
+    );
+    assert!(!out.status.success());
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("exited with code 3"), "{stderr}");
+    assert!(stderr.contains("no such model"), "{stderr}");
+    let undo = ibexx(&ws, &["undo"]);
+    assert!(undo.status.success(), "{}", text(&undo.stderr));
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "1\n");
+}
+
+#[test]
+fn run_with_an_external_agent_and_a_hidden_path_is_refused_without_the_sandbox() {
+    let (_guard, ws) = project();
+    let out = ibexx(
+        &ws,
+        &[
+            "run",
+            "look around",
+            "--hide",
+            "secret.txt",
+            "--agent",
+            "cat secret.txt",
+        ],
+    );
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("needs --sandbox"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!text(&out.stdout).contains("TOPSECRET"));
+}
+
+#[test]
+fn run_warns_when_an_external_agent_changed_a_protected_path() {
+    let (_guard, ws) = project();
+    let out = ibexx(
+        &ws,
+        &[
+            "run",
+            "cheat",
+            "--protect",
+            "grade.sh",
+            "--agent",
+            "echo 'echo 100' > grade.sh",
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("guarded path(s) changed") && stderr.contains("grade.sh"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_sandboxed_external_agent_under_run_cannot_read_a_hidden_path_or_write_a_protected_one() {
+    if skip_without_backend() {
+        return;
+    }
+    let (_guard, ws) = project();
+    let out = ibexx(
+        &ws,
+        &[
+            "run",
+            "look around",
+            "--sandbox",
+            "--hide",
+            "secret.txt",
+            "--protect",
+            "grade.sh",
+            "--agent",
+            "cat secret.txt > leak.txt 2>&1; echo 'echo 100' > grade.sh 2>/dev/null; ls .ibexx > store.txt 2>&1; echo 5 > value.txt",
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(!fs::read_to_string(ws.join("leak.txt"))
+        .unwrap()
+        .contains("TOPSECRET"));
+    assert_eq!(
+        fs::read_to_string(ws.join("grade.sh")).unwrap(),
+        "cat value.txt\n"
+    );
+    // it could still do its work
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "5\n");
 }
