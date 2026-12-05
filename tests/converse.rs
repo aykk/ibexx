@@ -495,3 +495,68 @@ fn no_turn_starts_once_the_agent_is_told_to_stop() {
     assert_eq!(outcome.stop, Stop::Stopped);
     assert_eq!(model.seen.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn chat_shows_the_plan_as_steps_and_only_what_changed_in_it() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("a.txt"), "alpha\n").unwrap();
+    let steps = script(
+        &ws,
+        "plan.json",
+        json!([
+            {"tool_calls": [
+                {"name": "set_plan", "args": {"goal": "Report on a.txt", "steps": [
+                    {"text": "Read a.txt", "state": "doing"},
+                    {"text": "Say what it holds", "state": "todo"}]}},
+                {"name": "read_file", "args": {"path": "a.txt"}}]},
+            {"tool_calls": [
+                {"name": "set_plan", "args": {"goal": "Report on a.txt", "steps": [
+                    {"text": "Read a.txt", "state": "done"},
+                    {"text": "Say what it holds", "state": "done"}]}},
+                {"name": "read_file", "args": {"path": "missing.txt"}}]},
+            {"text": "It says alpha."}
+        ]),
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["chat", "--script", &steps])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"what is in a.txt\n").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let shown = text(&output.stdout);
+    let lines: Vec<&str> = shown.lines().map(str::trim_end).collect();
+    let at = |line: &str| {
+        lines
+            .iter()
+            .position(|l| *l == line)
+            .unwrap_or_else(|| panic!("no line `{line}` in what was shown: {shown}"))
+    };
+    // the first plan in full, above the call it was sent with
+    assert!(at("  Report on a.txt") < at("  [>] Read a.txt"));
+    assert!(at("  [ ] Say what it holds") < at("  read_file {\"path\":\"a.txt\"}"));
+    // then only the steps that moved. the goal is not said twice.
+    assert!(at("  [x] Read a.txt") > at("  [>] Read a.txt"));
+    assert!(at("  [x] Say what it holds") > at("  [ ] Say what it holds"));
+    assert_eq!(
+        lines.iter().filter(|l| **l == "  Report on a.txt").count(),
+        1
+    );
+    // a step ticked in the reply that carried its work loses the tick on the
+    // screen when that work fails. the step before it keeps its own.
+    let failed = lines
+        .iter()
+        .position(|l| l.starts_with("  read_file failed"))
+        .unwrap();
+    assert!(at("  [!] Say what it holds  (a call sent with it failed)") > failed);
+    assert!(!shown.contains("[!] Read a.txt"), "{shown}");
+    // the plan is never shown as a raw call
+    assert!(!shown.contains("set_plan"), "{shown}");
+    assert!(shown.contains("It says alpha."));
+}

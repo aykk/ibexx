@@ -630,27 +630,65 @@ fn chat(
     let sent = Arc::new(Mutex::new(String::new()));
     {
         let sent = sent.clone();
-        agent.log.observe(move |event| match event {
-            Event::ModelResponse {
-                text, tool_calls, ..
-            } => {
-                if let Some(text) = text {
-                    println!("{}", text.trim());
-                }
-                for call in tool_calls {
-                    println!("  {} {}", call.name, short(&call.args.to_string(), 80));
+        // where the work stands, and the lines of it already on the screen
+        let plan = Mutex::new((ibexx::status::Tracker::new(), Vec::<String>::new()));
+        agent.log.observe(move |event| {
+            if let Event::ModelResponse {
+                text: Some(text), ..
+            } = event
+            {
+                println!("{}", text.trim());
+            }
+            // the plan is shown as steps, and only what changed in it
+            let mut moved = Vec::new();
+            {
+                let mut plan = plan.lock().expect("plan lock poisoned");
+                let at = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                if plan.0.take(event, at) {
+                    let lines = plan.0.status().lines();
+                    moved = lines
+                        .iter()
+                        .filter(|line| !plan.1.contains(line))
+                        .cloned()
+                        .collect();
+                    plan.1 = lines;
                 }
             }
-            Event::ToolResult {
-                tool,
-                ok: false,
-                output,
-                ..
-            } => println!("  {tool} failed: {}", short(output, 80)),
-            Event::UserMessage { text } if *text != *sent.lock().expect("sent lock poisoned") => {
-                println!("  got your note: {}", short(text, 80));
+            // a reply's plan goes above the calls sent with it; what a result
+            // does to the plan goes below the result
+            let reply = matches!(event, Event::ModelResponse { .. });
+            if reply {
+                for line in &moved {
+                    println!("  {line}");
+                }
             }
-            _ => {}
+            match event {
+                Event::ModelResponse { tool_calls, .. } => {
+                    for call in tool_calls.iter().filter(|call| call.name != "set_plan") {
+                        println!("  {} {}", call.name, short(&call.args.to_string(), 80));
+                    }
+                }
+                Event::ToolResult {
+                    tool,
+                    ok: false,
+                    output,
+                    ..
+                } => println!("  {tool} failed: {}", short(output, 80)),
+                Event::UserMessage { text }
+                    if *text != *sent.lock().expect("sent lock poisoned") =>
+                {
+                    println!("  got your note: {}", short(text, 80));
+                }
+                _ => {}
+            }
+            if !reply {
+                for line in &moved {
+                    println!("  {line}");
+                }
+            }
         });
     }
 

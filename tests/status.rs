@@ -375,7 +375,7 @@ fn a_terminal_gets_the_same_status_as_lines_of_text() {
         tracker.status().lines(),
         [
             "Add a stats module",
-            "[!] Read the README  (a call sent with it failed)",
+            "[x] Read the README",
             "[!] Write stats.py  (a call sent with it failed)",
             "    chose: raise on empty input",
             "[>] Edit the README",
@@ -399,7 +399,7 @@ fn a_terminal_gets_the_same_status_as_lines_of_text() {
             "[x] Read the README",
             "[x] Write stats.py",
             "    chose: raise on empty input",
-            "[x] Edit the README  2m 5s  (taken as done, the agent did not say so)",
+            "[x] Edit the README  2m 5s  (assumed)",
             "[ ] Run the tests",
         ]
     );
@@ -453,4 +453,181 @@ fn a_finished_plan_is_put_away_when_the_next_message_comes() {
     tracker.take(&next, 60_000);
     tracker.take(&reply(plan(&[("Edit the README", "done")]), &[]), 61_000);
     assert!(!step(tracker.status(), "Edit the README").unconfirmed);
+}
+
+// ---------------------------------------------------- whose work a failure was
+
+#[test]
+fn a_failure_while_starting_the_next_step_says_nothing_against_the_step_before() {
+    // the agent as it is told to work: step one ticked after its results
+    // were seen, in the reply that starts step two. a file not found there
+    // is step two's trouble.
+    let mut tracker = Tracker::new();
+    tracker.take(
+        &calls(
+            Some(plan(&[("Read the code", "doing"), ("Patch it", "todo")])),
+            &[("r1", "read_file", "src/a.py")],
+        ),
+        1_000,
+    );
+    tracker.take(&result("r1", true), 1_100);
+    tracker.take(
+        &calls(
+            Some(plan(&[("Read the code", "done"), ("Patch it", "doing")])),
+            &[("e1", "edit_file", "src/a.py")],
+        ),
+        2_000,
+    );
+    assert!(
+        !tracker.take(&result("e1", false), 2_100),
+        "nothing on the screen changes"
+    );
+    assert!(!step(tracker.status(), "Read the code").unconfirmed);
+}
+
+#[test]
+fn a_step_ticked_without_ever_being_in_hand_is_doubted_when_a_call_beside_it_fails() {
+    let mut tracker = Tracker::new();
+    tracker.take(
+        &calls(
+            Some(plan(&[
+                ("Read the code", "doing"),
+                ("Patch it", "todo"),
+                ("Note it", "todo"),
+            ])),
+            &[("r1", "read_file", "src/a.py")],
+        ),
+        1_000,
+    );
+    tracker.take(&result("r1", true), 1_100);
+    // "Patch it" goes straight to done in the reply that carries the patch
+    tracker.take(
+        &calls(
+            Some(plan(&[
+                ("Read the code", "done"),
+                ("Patch it", "done"),
+                ("Note it", "doing"),
+            ])),
+            &[("e1", "edit_file", "src/a.py")],
+        ),
+        2_000,
+    );
+    tracker.take(&result("e1", false), 2_100);
+    let status = tracker.status();
+    assert!(step(status, "Patch it").unconfirmed);
+    assert!(
+        !step(status, "Read the code").unconfirmed,
+        "it was in hand before, and its read went through"
+    );
+}
+
+#[test]
+fn a_tick_beside_a_failed_call_is_doubted_when_nothing_else_could_own_the_call() {
+    // the last step, ticked in the reply that carries its last call
+    let mut tracker = Tracker::new();
+    tracker.take(
+        &calls(
+            Some(plan(&[("Patch it", "doing")])),
+            &[("r1", "read_file", "src/a.py")],
+        ),
+        1_000,
+    );
+    tracker.take(&result("r1", true), 1_100);
+    tracker.take(
+        &calls(
+            Some(plan(&[("Patch it", "done")])),
+            &[("e1", "edit_file", "src/a.py")],
+        ),
+        2_000,
+    );
+    tracker.take(&result("e1", false), 2_100);
+    assert!(step(tracker.status(), "Patch it").unconfirmed);
+}
+
+#[test]
+fn the_file_a_failed_call_names_decides_which_tick_it_speaks_against() {
+    // the live run this comes from: four steps ticked at once, one edit of
+    // the README failed, and all four were marked
+    let all = plan(&[
+        ("Inspect the workspace", "done"),
+        ("Create stats.py with mean and median", "done"),
+        ("Create test_stats.py", "done"),
+        ("Add a short section to README.md", "done"),
+    ]);
+    let mut tracker = Tracker::new();
+    tracker.take(
+        &calls(
+            Some(all),
+            &[
+                ("w1", "write_file", "stats.py"),
+                ("w2", "write_file", "test_stats.py"),
+                ("e1", "edit_file", "./README.md"),
+            ],
+        ),
+        1_000,
+    );
+    tracker.take(&result("w1", true), 1_100);
+    tracker.take(&result("w2", true), 1_200);
+    tracker.take(&result("e1", false), 1_300);
+    let doubted: Vec<&str> = tracker
+        .status()
+        .steps
+        .iter()
+        .filter(|s| s.unconfirmed)
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(doubted, ["Add a short section to README.md"]);
+
+    // the name also finds a step ticked beside its own last call while the
+    // next one is already in hand, which the order of the steps would miss
+    let mut tracker = Tracker::new();
+    tracker.take(
+        &calls(
+            Some(plan(&[
+                ("Edit README.md", "doing"),
+                ("Write the tests", "todo"),
+            ])),
+            &[("r1", "read_file", "README.md")],
+        ),
+        1_000,
+    );
+    tracker.take(&result("r1", true), 1_100);
+    tracker.take(
+        &calls(
+            Some(plan(&[
+                ("Edit README.md", "done"),
+                ("Write the tests", "doing"),
+            ])),
+            &[("e1", "edit_file", "README.md")],
+        ),
+        2_000,
+    );
+    tracker.take(&result("e1", false), 2_100);
+    assert!(step(tracker.status(), "Edit README.md").unconfirmed);
+
+    // and a named step that is only in hand takes the failure without any tick being doubted
+    let mut tracker = Tracker::new();
+    tracker.take(
+        &calls(
+            Some(plan(&[
+                ("Read the code", "doing"),
+                ("Edit README.md", "todo"),
+            ])),
+            &[("r1", "read_file", "a.py")],
+        ),
+        1_000,
+    );
+    tracker.take(&result("r1", true), 1_100);
+    tracker.take(
+        &calls(
+            Some(plan(&[
+                ("Read the code", "done"),
+                ("Edit README.md", "doing"),
+            ])),
+            &[("e1", "edit_file", "README.md")],
+        ),
+        2_000,
+    );
+    tracker.take(&result("e1", false), 2_100);
+    assert!(tracker.status().steps.iter().all(|s| !s.unconfirmed));
 }

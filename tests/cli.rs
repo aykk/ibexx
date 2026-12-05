@@ -549,6 +549,8 @@ fn log_plan_shows_where_the_work_stands_and_does_not_tick_what_failed() {
     let plan = text(&ibexx(&ws, &["log", "--plan"]).stdout);
     let lines: Vec<&str> = plan.lines().collect();
     assert_eq!(lines[0], "Fix the sign");
+    // in hand before, and its read went through: the failed edit is not held against it
+    assert_eq!(lines[1], "[x] Read the code");
     // called done beside the edit that failed: not a tick
     assert_eq!(
         lines[2],
@@ -556,10 +558,7 @@ fn log_plan_shows_where_the_work_stands_and_does_not_tick_what_failed() {
     );
     assert_eq!(lines[3], "    chose: plus, as the name says");
     assert!(lines[4].starts_with("[x] Write the notes"), "{plan}");
-    assert!(
-        lines[4].ends_with("(taken as done, the agent did not say so)"),
-        "{plan}"
-    );
+    assert!(lines[4].ends_with("(assumed)"), "{plan}");
     // the plan is not a step of the work: a session without one says so
     let (_guard, ws, script) = project();
     let run = ibexx(

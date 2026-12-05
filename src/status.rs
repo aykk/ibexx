@@ -6,16 +6,37 @@
 //! edit for it, and the edit then failed. So what a screen shows is not the
 //! plan as sent but the plan held against what the log says happened:
 //!
-//! * a step called done in the same reply as a call that then failed or was
-//!   declined is marked unconfirmed. The mark goes when the same call later
-//!   goes through (the same file changed, the same command run), or when the
-//!   agent calls the step done again in a later reply, having seen the
-//!   failure;
+//! * a step ticked in the same reply that carried its work, when that work
+//!   then failed or was declined, is marked unconfirmed. The mark goes when
+//!   the same call later goes through (the same file changed, the same
+//!   command run), or when the agent calls the step done again in a later
+//!   reply, having seen the failure;
 //! * a step still in hand when the agent ends its turn normally is taken as
 //!   done, and marked as taken so, not as said so;
 //! * the time on a step runs while the agent has it in hand;
 //! * a plan with nothing left on it is put away when the person's next
 //!   message comes, so finished work is never shown as the work in hand.
+//!
+//! Whose work a failed call was is not in the log, so it is worked out. The
+//! agent is told to tick a step only after seeing its results, and to keep a
+//! step in hand while its calls are being sent. So the calls of a reply
+//! belong to the steps in hand after it, and a failure among them says
+//! nothing against a tick given in that reply for work done before: a file
+//! not found while starting step two is no reason to doubt step one. What
+//! does speak against a tick:
+//!
+//! * the failed call names a file that the ticked step names;
+//! * failing that, the step went straight to done without ever being in
+//!   hand, so its work can only have been in this reply;
+//! * or nothing is in hand and nothing was skipped, so the calls of the
+//!   reply can only belong to the steps just ticked.
+//!
+//! This leaves one early tick unseen: a step in hand ticked beside its own
+//! last call, with the next step taken in hand in the same reply, when
+//! neither names the file. The first rule, doubting every tick in a reply
+//! with a failure, saw that one too, and in a live run marked four steps
+//! for one failed edit, three of them wrongly. An alarm that is mostly false
+//! stops being read.
 //!
 //! One reducer, fed one event at a time, so the command line and the app show
 //! the same thing and the rules above can be tested without a screen.
@@ -24,7 +45,7 @@ use crate::eventlog::{Event, Record};
 use crate::tools::ToolCall;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,9 +61,9 @@ pub struct Step {
     pub state: State,
     /// A choice the agent says it made on its own at this step.
     pub decided: Option<String>,
-    /// Called done in the same reply as a call that failed or was declined,
-    /// and neither has that call gone through since nor has the agent called
-    /// the step done again.
+    /// Ticked in the same reply that carried its work, and that work failed
+    /// or was declined; neither has the same call gone through since nor has
+    /// the agent called the step done again.
     pub unconfirmed: bool,
     /// Never called done by the agent: it ended its turn with the step in hand.
     pub assumed: bool,
@@ -63,7 +84,8 @@ pub struct Status {
 
 impl Status {
     /// The status as lines of plain text, for a terminal. Empty when the
-    /// agent set no plan.
+    /// agent set no plan. A tick marked "assumed" is one the agent never
+    /// gave: it finished with the step in hand.
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if self.goal.is_empty() && self.steps.is_empty() {
@@ -73,7 +95,7 @@ impl Status {
         for step in &self.steps {
             let (mark, note) = match step.state {
                 State::Done if step.unconfirmed => ("[!]", "a call sent with it failed"),
-                State::Done if step.assumed => ("[x]", "taken as done, the agent did not say so"),
+                State::Done if step.assumed => ("[x]", "assumed"),
                 State::Done => ("[x]", ""),
                 State::Doing => ("[>]", ""),
                 State::Todo => ("[ ]", ""),
@@ -103,12 +125,40 @@ fn span(seconds: u64) -> String {
     }
 }
 
-/// A call that failed, and the steps that were called done alongside it.
+/// A call that failed, and the ticks it speaks against.
 #[derive(Debug)]
 struct Doubt {
     /// What the call was for, so the same thing going through later lifts it.
     about: String,
     steps: Vec<String>,
+}
+
+/// What a reply's plan said, kept for each call sent with it until the
+/// call's result is in.
+#[derive(Debug, Clone, Default)]
+struct Sent {
+    /// Ticked without ever having been in hand, or ticked again after a doubt.
+    skipped: Vec<String>,
+    /// Ticked after being in hand in an earlier reply.
+    earlier: Vec<String>,
+    /// In hand after this reply's plan.
+    in_hand: Vec<String>,
+}
+
+impl Sent {
+    /// The ticks a failed call speaks against. `file` is the name of the
+    /// file the call was for, in lower case, when it was for one.
+    fn doubted(&self, file: Option<&str>) -> Vec<String> {
+        let names = |step: &&String| file.is_some_and(|file| step.to_lowercase().contains(file));
+        let ticked = || self.skipped.iter().chain(&self.earlier);
+        if ticked().chain(&self.in_hand).any(|step| names(&step)) {
+            return ticked().filter(names).cloned().collect();
+        }
+        if self.skipped.is_empty() && self.in_hand.is_empty() {
+            return self.earlier.clone();
+        }
+        self.skipped.clone()
+    }
 }
 
 /// Follows a session's events and keeps its [`Status`].
@@ -119,9 +169,10 @@ pub struct Tracker {
     since: HashMap<String, u64>,
     /// What each call was for.
     about: HashMap<String, String>,
-    /// For every call still to be answered: the steps called done in the
-    /// reply that made the call.
-    riding: HashMap<String, Vec<String>>,
+    /// For every call still to be answered: what the plan of its reply said.
+    riding: HashMap<String, Sent>,
+    /// The steps that have been in hand at some time.
+    handled: HashSet<String>,
     doubts: Vec<Doubt>,
 }
 
@@ -163,16 +214,19 @@ impl Tracker {
         let before = self.status.clone();
         match event {
             Event::ModelResponse { tool_calls, .. } => {
-                let mut called_done = Vec::new();
+                let mut sent = Sent::default();
                 for call in tool_calls.iter().filter(|c| c.name == "set_plan") {
-                    called_done = self.plan(&call.args, at);
+                    sent = self.plan(&call.args, at);
                 }
+                let ticked = !(sent.skipped.is_empty() && sent.earlier.is_empty());
                 for call in tool_calls.iter().filter(|c| c.name != "set_plan") {
                     self.about.insert(call.id.clone(), about(call));
-                    if !called_done.is_empty() {
-                        self.riding.insert(call.id.clone(), called_done.clone());
+                    if ticked {
+                        self.riding.insert(call.id.clone(), sent.clone());
                     }
                 }
+                // from the next reply on, these have been in hand before
+                self.handled.extend(sent.in_hand);
             }
             Event::GateDecision {
                 call_id, decision, ..
@@ -203,6 +257,7 @@ impl Tracker {
                 }
                 self.since.clear();
                 self.riding.clear();
+                self.about.clear();
             }
             Event::UserMessage { .. } | Event::SessionStart { .. } => {
                 let all_done = self.status.steps.iter().all(|s| s.state == State::Done);
@@ -211,6 +266,7 @@ impl Tracker {
                     self.status = Status::default();
                     self.doubts.clear();
                     self.riding.clear();
+                    self.handled.clear();
                 }
                 // work goes on: a step left in hand is in hand again
                 for step in &self.status.steps {
@@ -232,25 +288,40 @@ impl Tracker {
         self.status != before
     }
 
-    /// A call failed or was declined: the steps called done alongside it are
-    /// not to be trusted yet.
+    /// A call failed or was declined: the ticks it speaks against are not to
+    /// be trusted yet.
     fn failed(&mut self, call_id: &str) {
-        let about = self.about.get(call_id).cloned().unwrap_or_default();
-        if let Some(steps) = self.riding.remove(call_id) {
+        let about = self.about.remove(call_id).unwrap_or_default();
+        let Some(sent) = self.riding.remove(call_id) else {
+            return;
+        };
+        // "change:src/a.py" is for the file a.py. a command names no file.
+        let file = about
+            .strip_prefix("change:")
+            .or_else(|| about.strip_prefix("read_file:"))
+            .map(|path| {
+                path.rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(path)
+                    .to_lowercase()
+            })
+            .filter(|name| name.len() >= 3);
+        let steps = sent.doubted(file.as_deref());
+        if !steps.is_empty() {
             self.doubts.push(Doubt { about, steps });
         }
     }
 
-    /// Take a plan as the agent sent it. Returns the steps whose "done" is
-    /// new with this plan, or said again after a failure.
-    fn plan(&mut self, args: &Value, at: u64) -> Vec<String> {
+    /// Take a plan as the agent sent it. Returns what it ticked for the
+    /// first time, or again after a doubt, and what it has in hand.
+    fn plan(&mut self, args: &Value, at: u64) -> Sent {
         let old: HashMap<String, Step> = self
             .status
             .steps
             .drain(..)
             .map(|step| (step.text.clone(), step))
             .collect();
-        let mut called_done = Vec::new();
+        let mut said = Sent::default();
         let text_of = |value: Option<&Value>| {
             value
                 .and_then(Value::as_str)
@@ -288,12 +359,19 @@ impl Tracker {
             let settled = was.is_some_and(|s| s.state == State::Done && !s.unconfirmed);
             if state == State::Done && !settled {
                 // said for the first time, or said again by an agent that has
-                // seen what failed. what was held against it is dropped, and
-                // it rides on the calls sent with this plan.
+                // seen what failed. what was held against it is dropped.
                 for doubt in &mut self.doubts {
                     doubt.steps.retain(|step| step != &text);
                 }
-                called_done.push(text.clone());
+                let doubted = was.is_some_and(|s| s.unconfirmed);
+                if self.handled.contains(&text) && !doubted {
+                    said.earlier.push(text.clone());
+                } else {
+                    said.skipped.push(text.clone());
+                }
+            }
+            if state == State::Doing {
+                said.in_hand.push(text.clone());
             }
             self.status.steps.push(Step {
                 text,
@@ -310,6 +388,6 @@ impl Tracker {
         // a step the new plan dropped stops its clock
         let kept: Vec<&String> = self.status.steps.iter().map(|s| &s.text).collect();
         self.since.retain(|text, _| kept.contains(&text));
-        called_done
+        said
     }
 }

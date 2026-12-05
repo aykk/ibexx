@@ -84,11 +84,64 @@ function mark(cls) {
 }
 
 // plain text, with `code` set apart. nothing from a model is ever put in as markup.
-function prose(node, text) {
-  text.split(/(`[^`\n]+`)/).forEach((part) => {
+// `code` and **bold** inside a line. everything else stays as written.
+function inline(node, text) {
+  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).forEach((part) => {
     if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) node.append(el("code", "", part.slice(1, -1)));
-    else node.append(document.createTextNode(part));
+    else if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) inline(node.appendChild(el("strong")), part.slice(2, -2));
+    else if (part) node.append(document.createTextNode(part));
   });
+}
+
+const ROW = /^\s*\|.*\|\s*$/;
+const RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const ITEM = /^\s*([-*]|\d+[.)])\s+/;
+const HEAD = /^#{1,4}\s+/;
+const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
+
+// the reply as the model wrote it, with what it marks up shown as such: paragraphs, lists, tables,
+// headings and fenced code. built node by node, so nothing in the text can become markup of its own.
+function prose(node, text) {
+  const lines = text.replace(/\r/g, "").split("\n");
+  const fence = (n) => lines[n].trim().startsWith("```");
+  const table = (n) => ROW.test(lines[n]) && n + 1 < lines.length && RULE.test(lines[n + 1]);
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i += 1;
+    } else if (fence(i)) {
+      const code = [];
+      for (i += 1; i < lines.length && !fence(i); i += 1) code.push(lines[i]);
+      i += 1;
+      node.append(el("pre", "", code.join("\n")));
+    } else if (table(i)) {
+      const grid = el("table");
+      const head = grid.appendChild(el("thead")).appendChild(el("tr"));
+      for (const cell of cells(line)) inline(head.appendChild(el("th")), cell);
+      const body = grid.appendChild(el("tbody"));
+      for (i += 2; i < lines.length && ROW.test(lines[i]); i += 1) {
+        const row = body.appendChild(el("tr"));
+        for (const cell of cells(lines[i])) inline(row.appendChild(el("td")), cell);
+      }
+      node.append(grid);
+    } else if (ITEM.test(line)) {
+      const list = el(/^\s*\d/.test(line) ? "ol" : "ul");
+      // a line set in under an item goes on with that item
+      for (; i < lines.length && (ITEM.test(lines[i]) || /^\s{2,}\S/.test(lines[i])); i += 1) {
+        if (ITEM.test(lines[i])) inline(list.appendChild(el("li")), lines[i].replace(ITEM, ""));
+        else inline(list.lastChild, " " + lines[i].trim());
+      }
+      node.append(list);
+    } else if (HEAD.test(line)) {
+      inline(node.appendChild(el("p", "head")), line.replace(HEAD, ""));
+      i += 1;
+    } else {
+      const para = [];
+      for (; i < lines.length && lines[i].trim() && !ITEM.test(lines[i]) && !HEAD.test(lines[i]) && !fence(i) && !table(i); i += 1) para.push(lines[i]);
+      inline(node.appendChild(el("p")), para.join("\n"));
+    }
+  }
 }
 
 function follow() {
@@ -163,7 +216,7 @@ function showPlan() {
     const row = el("li", look + (look === "doing" && !busy ? " idle" : ""));
     const glyph = { done: "i-check", assumed: "i-check", unconfirmed: "i-warn", doing: "i-working", todo: "i-todo" }[look];
     row.append(icon(glyph), el("span", "what", step.text));
-    if (look === "unconfirmed") row.title = "Called done in the same reply as a step that then failed";
+    if (look === "unconfirmed") row.title = "Ticked in the same reply that carried its work, and that work failed";
     if (look === "assumed") row.title = "Taken as done: the agent finished without saying so";
     const took = el("span", "took", stepTime(step));
     if (step.since) plan.clocks.push([took, step]);
@@ -492,9 +545,13 @@ function onText(piece) {
   if (!turn) return;
   if (!turn.live) {
     turn.live = el("div", "reply live");
+    turn.liveText = "";
     turn.box.append(turn.live);
   }
-  turn.live.append(document.createTextNode(piece));
+  // shown as it will be when whole, so a table does not sit there as bars and dashes
+  turn.liveText += piece;
+  turn.live.replaceChildren();
+  prose(turn.live, turn.liveText);
   follow();
 }
 

@@ -911,10 +911,17 @@ fn landing(updated: &str, at: usize, old: &str, new: &str) -> String {
 /// and which of them are done.
 ///
 /// It is for the person, not for the model. Nothing is sent back but a word
-/// of receipt, and the plan is not repeated into the conversation, so keeping
-/// it up to date costs only the few tokens of writing it. A screen reads it
-/// from the log, where every call is kept. What it holds is what the agent
-/// says, as opposed to what the log shows it did.
+/// of receipt, and the plan is not repeated into the conversation. A screen
+/// reads it from the log, where every call is kept. What it holds is what the
+/// agent says, as opposed to what the log shows it did.
+///
+/// It is not free: every call stays in the conversation and is read again
+/// with each later request. Measured on a session of 44 small jobs, an agent
+/// that planned each of them, two calls a job, cost 37 and 77 per 100 more
+/// than one with no plan, the dearer of the two because it took a turn of
+/// its own to tick the last step of every job. Hence the wording below: for
+/// longer work only, never alone, and the last step is ticked by the
+/// harness.
 pub struct SetPlan;
 
 /// The states a step of a plan can be in.
@@ -925,7 +932,7 @@ impl Tool for SetPlan {
         "set_plan"
     }
     fn description(&self) -> &str {
-        "Show the person where the work stands. Call it before work of more than a step or two, and again each time a step is finished, added or dropped, always with the whole plan: the goal in one line and the steps in order. Call a step done only once you have seen the results of the calls made for it; while its calls are being sent it is doing. Send the plan together with your other tool calls of that turn, not on a turn of its own. It goes to the person's screen and is not kept in front of you."
+        "Show the person where a longer piece of work stands. Use it only for work that will take more than about five tool calls; for a small job do not call it at all. Send the goal in one line and the steps in order, and send the whole plan again when a step is finished, added or dropped. Call a step done only once you have seen the results of the calls made for it; while its calls are being sent it is doing. Always send it together with your other tool calls, never on a turn of its own: do not call it just to tick the last step, which is ticked for you when you finish. It goes to the person's screen and is not kept in front of you."
     }
     fn schema(&self) -> Value {
         json!({
