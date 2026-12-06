@@ -332,6 +332,10 @@ fn turn(
             }
         }
     });
+    // which model this turn runs on, for whoever prices the session later
+    log.append(ibexx::eventlog::Event::Model {
+        name: model.to_string(),
+    })?;
     let inbox = session_dir.join("inbox");
     fs::OpenOptions::new()
         .create(true)
@@ -703,7 +707,7 @@ fn answers(open: u64, id: u64) -> bool {
 }
 
 /// Forget the conversation and start a fresh one with the next message.
-#[tauri::command]
+#[tauri::command(async)]
 fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
     if state.busy.load(Ordering::SeqCst) {
         return Err("Still working on the last message.".to_string());
@@ -835,7 +839,7 @@ fn open_session(
 
 /// Switch the browser on or off. Off closes the browser at once. On takes
 /// effect with the next message, which is when the helper is started.
-#[tauri::command]
+#[tauri::command(async)]
 fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
     if state.busy.load(Ordering::SeqCst) {
         return Err("Wait for the work under way to end.".to_string());

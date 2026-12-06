@@ -3009,3 +3009,38 @@ fn a_command_that_ran_out_of_time_does_not_go_on_to_the_rest_of_its_line() {
         "the command after the one that was ended ran anyway"
     );
 }
+
+#[test]
+fn a_very_large_file_and_a_command_that_prints_without_end_are_not_held_whole() {
+    let (_guard, ws) = workspace();
+    // as large as a data file is: made without writing it out
+    let big = ws.join("data.bin");
+    fs::File::create(&big)
+        .unwrap()
+        .set_len(ibexx::tools::MAX_READ_BYTES + 1)
+        .unwrap();
+    let tools = Registry::builtin();
+    let ctx = ToolCtx::new(ws.to_path_buf());
+    let refused = tools
+        .get("read_file")
+        .unwrap()
+        .run(&ctx, &json!({"path": "data.bin"}))
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("too large to read"),
+        "{refused:#}"
+    );
+    // a search passes it by, and still finds what is in the other files
+    write(&ws, "notes.txt", "the needle is here\n");
+    let found = tools
+        .get("search")
+        .unwrap()
+        .run(&ctx, &json!({"pattern": "needle"}))
+        .unwrap();
+    assert!(found.contains("notes.txt:1"), "{found}");
+
+    // twenty million bytes printed: what is kept of them has a limit
+    let ran = ibexx::tools::run_sh(&ws, "yes | head -c 20000000", Duration::from_secs(60)).unwrap();
+    assert_eq!(ran.code, Some(0));
+    assert_eq!(ran.stdout.len(), ibexx::tools::MAX_KEPT_OUTPUT);
+}

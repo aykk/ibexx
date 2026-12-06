@@ -241,6 +241,9 @@ async function reopen(name) {
   let last = 0;
   let working = false; // the reply before this one asked for tools, so the turn is still going
   let ended = null; // how the log says the turn ended
+  // the model the log says the turns ran on. none for a session from before that was written
+  // down: its cost is then unknown, and not a guess from the model picked today.
+  let ranOn = "";
   const unanswered = new Set(); // calls the reply asked for that have no result yet
   // how a turn ended, from the word the log has for it. every turn was drawn as finished
   // before: one that broke with an error or was stopped looked as if it had simply ended.
@@ -274,9 +277,11 @@ async function reopen(name) {
       turn.steps.append(line);
     } else if (said !== null) {
       close();
-      open(said, [], record.pictures || 0, record.ts_ms || 0);
+      open(said, [], record.pictures || 0, record.ts_ms || 0, ranOn);
       began = record.ts_ms || 0;
       working = false;
+    } else if (record.type === "model") {
+      ranOn = record.name;
     } else if (record.type === "ran") {
       // a command the person ran themselves, between two messages
       close();
@@ -491,6 +496,7 @@ async function showDiff(path) {
   else if (change.state === "same") say("This file is as it was when the session began.");
   else if (change.binary) say(`This file was ${change.state}. It is not text, or too long to show line by line.`);
   else if (change.state === "removed") say("This file was removed. What it held:");
+  else if (change.state === "changed" && !change.hunks.length) say("Only the line endings or the last line break of this file changed. Every line reads as it did.");
   for (const hunk of change.hunks) {
     const part = el("div", "hunk");
     let [before, after] = [hunk.before_start, hunk.after_start];
@@ -647,7 +653,8 @@ function showPasted() {
 
 // `pictures` are the ones just sent with it. `logged` is for a session drawn from its log, which
 // says how many came with a message and does not hold them.
-function open(text, pictures = [], logged = 0, at = 0) {
+// `ranOn` is the model a turn drawn from a log ran on; a turn sent now runs on the one picked
+function open(text, pictures = [], logged = 0, at = 0, ranOn = null) {
   const first = transcript.querySelector(".turn") === null;
   const you = block(true, at);
   you.box.append(el("div", "said", text));
@@ -668,7 +675,7 @@ function open(text, pictures = [], logged = 0, at = 0) {
   who.append(count);
   const steps = el("ul", "steps");
   box.append(steps);
-  const model = $("model").value;
+  const model = ranOn === null ? $("model").value : ranOn;
   plan.from.clear();
   turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "" };
   setBusy(true);

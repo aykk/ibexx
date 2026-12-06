@@ -1449,3 +1449,42 @@ fn a_paste_takes_text_as_text_and_only_pictures_a_model_can_take() {
     assert_eq!(result["aloneStopped"], true);
     assert_eq!(result["shown"], 1);
 }
+
+#[test]
+fn a_reopened_session_is_priced_at_the_model_it_ran_on_not_the_one_picked_now() {
+    let Some(result) = page(
+        r##"
+        const records = (model) => [
+          ...(model ? [{ seq: 0, ts_ms: 900, type: "model", name: model }] : []),
+          { seq: 1, ts_ms: 1000, type: "session_start", task: "first", snapshot: null },
+          { seq: 2, ts_ms: 2000, type: "model_response", text: "Done.", tool_calls: [], usage: { input_tokens: 1000000, output_tokens: 100000 } },
+          { seq: 3, ts_ms: 2100, type: "session_end", reason: "done" },
+        ];
+        const costWith = async (picked, logged) => {
+          document.getElementById("model").value = picked;
+          replies.sessions = [{ name: "s1", first: "first", last: null, ago: "1 h ago", current: false }];
+          replies.open_session = { status: null, unread: null, records: records(logged) };
+          await showSessions();
+          document.querySelector("#p-sessions li").click();
+          for (let n = 0; n < 8; n++) await tick();
+          return document.getElementById("p-cost").textContent;
+        };
+        return {
+          haikuSeenWithOpusPicked: await costWith("claude-opus-5-5", "claude-haiku-5-5"),
+          haikuSeenWithHaikuPicked: await costWith("claude-haiku-5-5", "claude-haiku-5-5"),
+          unknownA: await costWith("claude-opus-5-5", null),
+          unknownB: await costWith("claude-haiku-5-5", null),
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["haikuSeenWithOpusPicked"], result["haikuSeenWithHaikuPicked"],
+        "the cost of a past session changed with the model picked today"
+    );
+    assert_ne!(result["haikuSeenWithHaikuPicked"], "Unknown");
+    // a session from before the model was written down: no guess is shown as a price
+    assert_eq!(result["unknownA"], "Unknown");
+    assert_eq!(result["unknownB"], "Unknown");
+}

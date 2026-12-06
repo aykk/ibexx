@@ -579,3 +579,36 @@ fn a_restore_does_not_write_through_a_link_that_stands_where_a_folder_was() {
         .is_symlink());
     assert_eq!(fs::read_to_string(ws.join("a/x.txt")).unwrap(), "A");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_restore_gives_a_file_back_the_permissions_it_had() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_guard, _root, ws) = project();
+    let key = ws.join("deploy_key");
+    fs::write(&key, "private").unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    let script = ws.join("run.sh");
+    fs::write(&script, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o750)).unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+
+    // changed, and put back: readable by its owner alone, as before
+    fs::write(&key, "changed").unwrap();
+    fs::write(&script, "#!/bin/sh\necho changed\n").unwrap();
+    store.restore(&id, &ws).unwrap();
+    assert_eq!(
+        mode(&key),
+        0o600,
+        "a private file came back readable by others"
+    );
+    assert_eq!(mode(&script), 0o750);
+
+    // removed, and put back
+    fs::remove_file(&key).unwrap();
+    store.restore(&id, &ws).unwrap();
+    assert_eq!(fs::read_to_string(&key).unwrap(), "private");
+    assert_eq!(mode(&key), 0o600);
+}

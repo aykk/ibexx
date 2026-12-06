@@ -1927,6 +1927,10 @@ fn real_main() -> Result<()> {
                 removed += change.removed;
                 if change.binary {
                     println!("{file}: {}, not text or too long to show", change.state);
+                } else if change.hunks.is_empty() && change.state == "changed" {
+                    // every line reads the same and the file is not the same:
+                    // listed with nothing under it, it looked like a mistake
+                    println!("{file}: only its line endings or its last line break changed");
                 } else {
                     print!("{}", ibexx::diff::unified(file, &change.hunks));
                 }
@@ -2396,6 +2400,7 @@ fn describe(event: &Event) -> String {
         Event::PictureRefused { reason, .. } => {
             format!("picture   taken back out, the model's API refused it: {reason}")
         }
+        Event::Model { name } => format!("model     {name}"),
         Event::Ran { command, code, .. } => format!(
             "ran       ! {command}  ({})",
             code.map_or("no exit code".to_string(), |code| format!("exit {code}"))

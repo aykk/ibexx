@@ -294,3 +294,55 @@ fn a_file_is_found_however_its_path_is_spelt() {
     let out = String::from_utf8_lossy(&shown.stdout).into_owned();
     assert!(out.contains("-one") && out.contains("+two"), "{out}");
 }
+
+#[test]
+fn a_side_with_no_lines_starts_at_zero_and_a_change_of_line_endings_alone_is_said() {
+    use ibexx::diff::{hunks, lines, unified};
+    // a new file, as `diff -u` writes it
+    let added = unified("new.txt", &hunks(&lines("", "one\ntwo\nthree\n"), 3));
+    assert!(added.contains("@@ -0,0 +1,3 @@"), "{added}");
+    let emptied = unified("old.txt", &hunks(&lines("one\ntwo\n", ""), 3));
+    assert!(emptied.contains("@@ -1,2 +0,0 @@"), "{emptied}");
+
+    // the agent rewrote a file with other line endings: every line reads the same
+    let (_guard, ws) = project();
+    fs::write(ws.join("crlf.txt"), "a\r\nb\r\n").unwrap();
+    let script = ws.parent().unwrap().join("endings.json");
+    fs::write(
+        &script,
+        r#"[{"tool_calls": [{"name": "write_file", "args": {"path": "crlf.txt", "content": "a\nb\n"}}]}, {"text": "Done."}]"#,
+    )
+    .unwrap();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "rewrite it",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(run.status.success());
+    let shown = String::from_utf8_lossy(&ibexx(&ws, &["diff"]).stdout).into_owned();
+    assert!(
+        shown.contains("crlf.txt") && shown.contains("line endings"),
+        "a file that changed is listed with nothing to show for it: {shown}"
+    );
+}
+
+#[test]
+fn a_file_too_long_to_show_is_still_told_apart_from_what_it_was() {
+    let (_guard, ws) = project();
+    let long = "line\n".repeat(400_000);
+    fs::write(ws.join("long.txt"), &long).unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    let same = store.file_change(&id, &ws, "long.txt").unwrap();
+    assert_eq!((same.state.as_str(), same.binary), ("same", true));
+    fs::write(ws.join("long.txt"), format!("{long}more\n")).unwrap();
+    let changed = store.file_change(&id, &ws, "long.txt").unwrap();
+    assert_eq!((changed.state.as_str(), changed.binary), ("changed", true));
+    assert!(changed.hunks.is_empty());
+}
