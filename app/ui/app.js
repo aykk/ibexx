@@ -240,15 +240,32 @@ async function reopen(name) {
   let began = 0;
   let last = 0;
   let working = false; // the reply before this one asked for tools, so the turn is still going
+  let ended = null; // how the log says the turn ended
+  const unanswered = new Set(); // calls the reply asked for that have no result yet
+  // how a turn ended, from the word the log has for it. every turn was drawn as finished
+  // before: one that broke with an error or was stopped looked as if it had simply ended.
+  const ending = (reason) => {
+    if (!reason || reason === "done" || reason === "planned") return { stop: "done", error: null };
+    if (reason.startsWith("error: ")) return { stop: "error", error: reason.slice(7) };
+    if (reason === "stopped") return { stop: "stopped", error: null };
+    if (reason === "max_turns") return { stop: "turn limit", error: null };
+    return { stop: reason.replace(/^budget: /, ""), error: null };
+  };
   const close = () => {
     if (!turn) return;
     // how long the turn took then, not how long it took to draw it now
     turn.started = Date.now() - Math.max(0, last - began);
-    onFinished({ text: null, stop: "done", error: null, next: null });
+    onFinished({ text: null, ...ending(ended), next: null });
+    ended = null;
+    unanswered.clear();
   };
-  for (const record of records) {
+  for (const [index, record] of records.entries()) {
     const said = record.type === "session_start" ? record.task : record.type === "user_message" ? record.text : null;
-    if (said !== null && turn && working) {
+    // a turn that was cut off (the app closed, the program killed) left calls that never got
+    // a result. what the person said after that is the message the conversation was carried
+    // on with, not a note to the turn that was cut.
+    const cut = unanswered.size > 0 && !records.slice(index + 1).some((later) => later.type === "tool_result" && unanswered.has(later.call_id));
+    if (said !== null && turn && working && !cut) {
       // said while the agent was at work: it was a note, read at its next step
       const line = el("li", "step noted read");
       const words = el("span", "target", said);
@@ -257,7 +274,7 @@ async function reopen(name) {
       turn.steps.append(line);
     } else if (said !== null) {
       close();
-      open(said, [], record.pictures || 0);
+      open(said, [], record.pictures || 0, record.ts_ms || 0);
       began = record.ts_ms || 0;
       working = false;
     } else if (record.type === "ran") {
@@ -267,7 +284,12 @@ async function reopen(name) {
     } else {
       if (record.type === "model_response") working = record.tool_calls.length > 0 && !(record.text && closesThePlan(record.tool_calls));
       // the turn ended there, stopped or broken off. what the person said next is a message.
-      if (record.type === "session_end") working = false;
+      if (record.type === "session_end") {
+        working = false;
+        ended = record.reason;
+      }
+      if (record.type === "model_response") for (const call of record.tool_calls) unanswered.add(call.id);
+      if (record.type === "tool_result") unanswered.delete(record.call_id);
       onEvent(record);
     }
     last = record.ts_ms || last;
@@ -534,13 +556,15 @@ function resetConversation() {
 
 // ------------------------------------------------------------ a message and its reply
 
-function block(isYou) {
+// `at` is when it was said, for a session drawn again from its log: every message of a
+// session three days old was stamped with the minute it was reopened.
+function block(isYou, at = 0) {
   $("empty")?.remove();
   const box = el("div", "turn");
   const who = el("div", "who");
   if (isYou) who.append(el("span", "avatar"), el("span", "speaker", "You"));
   else who.append(mark("mark"));
-  who.append(el("span", "time", clock()));
+  who.append(el("span", "time", at ? stamp(at) : clock()));
   box.append(who);
   transcript.append(box);
   return { box, who };
@@ -623,9 +647,9 @@ function showPasted() {
 
 // `pictures` are the ones just sent with it. `logged` is for a session drawn from its log, which
 // says how many came with a message and does not hold them.
-function open(text, pictures = [], logged = 0) {
+function open(text, pictures = [], logged = 0, at = 0) {
   const first = transcript.querySelector(".turn") === null;
-  const you = block(true);
+  const you = block(true, at);
   you.box.append(el("div", "said", text));
   if (pictures.length || logged) {
     const strip = el("div", "said-with");
@@ -639,7 +663,7 @@ function open(text, pictures = [], logged = 0) {
     you.box.append(strip);
   }
   if (first) $("tab-title").textContent = text.split("\n")[0].slice(0, 60);
-  const { box, who } = block(false);
+  const { box, who } = block(false, at);
   const count = el("span", "count", "");
   who.append(count);
   const steps = el("ul", "steps");
@@ -1005,7 +1029,7 @@ function onFinished(finished) {
   tally();
   // no key yet, or one the provider refuses: the box to enter one comes back. a refused key
   // was a dead end before, every message failing with nowhere to put another.
-  if (finished.error && /API key|HTTP 401|authentication_error|x-api-key/i.test(finished.error)) {
+  if (!replaying && finished.error && /API key|HTTP 401|authentication_error|x-api-key/i.test(finished.error)) {
     $("key").hidden = false;
     $("key-input").focus();
   }
@@ -1152,13 +1176,24 @@ document.addEventListener("contextmenu", (event) => {
 });
 // a screenshot pasted into the message box goes with the message, as a picture
 $("message").addEventListener("paste", (event) => {
-  const files = [...(event.clipboardData?.items || [])]
-    .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+  const items = [...(event.clipboardData?.items || [])];
+  // words on the clipboard are what the person means to paste, also when a picture of them
+  // came along, as with cells copied from a spreadsheet: the picture kept the words out
+  if (items.some((item) => item.kind === "string" && item.type === "text/plain")) return;
+  const pictures = items.filter((item) => item.kind === "file" && item.type.startsWith("image/"));
+  // only the kinds a model takes. another kind showed its thumbnail and was refused on
+  // sending, with the message already drawn as said.
+  const taken = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+  if (pictures.some((item) => !taken.includes(item.type))) {
+    $("state").textContent = "That kind of picture cannot be sent: PNG, JPEG, GIF or WebP";
+  }
+  const files = pictures
+    .filter((item) => taken.includes(item.type))
     .map((item) => item.getAsFile())
     .filter(Boolean);
+  if (pictures.length) event.preventDefault();
   if (!files.length) return;
   // the picture itself, not the name of its file typed into the box
-  event.preventDefault();
   for (const file of files) {
     const reader = new FileReader();
     reader.onload = () => {
