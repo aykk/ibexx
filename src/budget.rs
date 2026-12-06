@@ -128,6 +128,20 @@ impl Budget {
                 .is_some_and(|limit| self.tool_calls_used() >= limit)
     }
 
+    /// The tokens left before the nearest limit, here or further up the
+    /// tree. None when nothing limits them.
+    pub fn tokens_left(&self) -> Option<u64> {
+        let own = self
+            .0
+            .max_tokens
+            .map(|limit| limit.saturating_sub(self.tokens_used()));
+        let above = self.0.parent.as_ref().and_then(Budget::tokens_left);
+        match (own, above) {
+            (Some(own), Some(above)) => Some(own.min(above)),
+            (own, above) => own.or(above),
+        }
+    }
+
     pub fn tokens_used(&self) -> u64 {
         self.0.tokens.load(Ordering::SeqCst)
     }

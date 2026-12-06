@@ -876,7 +876,11 @@ impl Agent {
         }
 
         let started = Instant::now();
-        let (ok, content, image, spent) = match tool.run_full(&self.ctx, &call.args) {
+        let ctx = ToolCtx {
+            allowance: Some(self.budget.clone()),
+            ..self.ctx.clone()
+        };
+        let (ok, content, image, spent) = match tool.run_full(&ctx, &call.args) {
             Ok(returned) if returned.failed => (
                 false,
                 truncate(format!("Error: {}", returned.text)),

@@ -102,7 +102,15 @@ impl Tool for Consult {
             tools: reading_tools(),
             policy: Policy::read_only(),
             log: Arc::new(EventLog::open(&log_path)?),
-            budget: Budget::unlimited(),
+            // what is left of the task's allowance is all it may use. with
+            // none of its own, a consult agent on a task allowed a thousand
+            // tokens made four requests of fifty thousand. its spending is
+            // counted against the task when it comes back, so this is an
+            // allowance beside the task's, not a share of it.
+            budget: match ctx.allowance.as_ref().and_then(Budget::tokens_left) {
+                Some(left) => Budget::new(Some(left), None),
+                None => Budget::unlimited(),
+            },
             // the same folder and the same paths kept out of reach
             ctx: ctx.clone(),
             store: None,
@@ -152,6 +160,9 @@ impl Tool for Consult {
             Stop::Done if !said.trim().is_empty() => said,
             Stop::Done => "The consult agent came back with no answer.".to_string(),
             Stop::Stopped => "The consult agent was stopped before it had an answer.".to_string(),
+            Stop::Budget(reason) => {
+                format!("The consult agent stopped before it had an answer: {reason}.")
+            }
             _ => format!(
                 "The consult agent ran out of turns before it had an answer. What it had last said: {}",
                 if said.trim().is_empty() {

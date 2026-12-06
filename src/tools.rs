@@ -133,6 +133,9 @@ pub struct ToolCtx {
     pub stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The person's own Ibexx folder, which the file tools keep out of.
     pub home: Option<PathBuf>,
+    /// The allowance of the task the call is part of. A tool that makes
+    /// requests of its own, such as a consult agent, stays within it.
+    pub allowance: Option<crate::budget::Budget>,
 }
 
 impl ToolCtx {
@@ -142,6 +145,7 @@ impl ToolCtx {
             rules: PathRules::default(),
             stop: None,
             home: crate::home::dir(),
+            allowance: None,
         }
     }
 

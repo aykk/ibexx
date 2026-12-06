@@ -1,7 +1,7 @@
 //! Consult agents: helpers that read and report in a conversation of their
 //! own. Scripted models stand in, so these tests need no network.
 
-use ibexx::agent::Agent;
+use ibexx::agent::{Agent, Stop};
 use ibexx::budget::Budget;
 use ibexx::consult::{self, CONSULT_BRIEF};
 use ibexx::effects::Policy;
@@ -376,4 +376,42 @@ fn a_consult_agent_that_fails_part_way_is_still_counted_for_what_it_used() {
         .collect();
     assert_eq!(spent, vec![730]);
     assert_eq!(agent.budget.tokens_used(), 730);
+}
+
+#[test]
+fn a_consult_agent_stops_when_the_allowance_of_the_task_is_used_up() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let model = routed(
+        json!([
+            {"tool_calls": [{"name": "consult", "args": {"task": "Read a.txt four times."}}]},
+            {"text": "Done."}
+        ]),
+        // four requests of fifty thousand tokens, on a task allowed a thousand
+        json!([
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}],
+             "usage": {"input_tokens": 50000, "output_tokens": 10}},
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}],
+             "usage": {"input_tokens": 50000, "output_tokens": 10}},
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}],
+             "usage": {"input_tokens": 50000, "output_tokens": 10}},
+            {"text": "It says alpha.", "usage": {"input_tokens": 50000, "output_tokens": 10}}
+        ]),
+        1,
+    );
+    let (mut agent, _log) = agent(&ws, model.clone(), ToolCtx::new(ws.clone()));
+    agent.budget = Budget::new(Some(1000), None);
+    let outcome = agent.run("Ask a helper.").unwrap();
+    assert!(
+        matches!(outcome.stop, Stop::Budget(_)),
+        "{:?}",
+        outcome.stop
+    );
+    // the request that went over is made, and no more after it
+    assert_eq!(
+        model.helper_saw.lock().unwrap().len(),
+        1,
+        "the consult agent went on spending past the allowance"
+    );
+    assert_eq!(agent.budget.tokens_used(), 50010);
 }
