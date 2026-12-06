@@ -50,6 +50,22 @@ pub struct Manifest {
     pub files: BTreeMap<String, Entry>,
 }
 
+/// What became of one file since a save point, for showing to a person.
+#[derive(Debug, Clone, Serialize)]
+pub struct FileChange {
+    pub path: String,
+    /// changed, added, removed or same
+    pub state: String,
+    /// Not text, or too long to compare line by line: said, not shown.
+    pub binary: bool,
+    pub added: usize,
+    pub removed: usize,
+    pub hunks: Vec<crate::diff::Hunk>,
+}
+
+/// The largest file that is compared line by line.
+const MAX_COMPARED: usize = 1024 * 1024;
+
 /// What an undo did, and the save point that holds what was there before it.
 #[derive(Debug, Clone)]
 pub struct Undone {
@@ -725,6 +741,74 @@ impl Store {
             self.write_entry(&target.files[key], &dest)?;
         }
         Ok(diff)
+    }
+
+    /// The files that differ from a save point: what was added, removed and
+    /// changed to get from it to the folder as it is now.
+    pub fn changed_since(&self, id: &str, workspace: &Path) -> Result<Diff> {
+        let then = self.manifest(id)?;
+        let now = self.scan(workspace, false)?;
+        Ok(Self::diff(&then, &now))
+    }
+
+    /// One file as it is now, held against what it was at a save point.
+    pub fn file_change(&self, id: &str, workspace: &Path, key: &str) -> Result<FileChange> {
+        let path = workspace.join(key);
+        if !key_stays_inside(key) || !lands_inside(workspace, &path) {
+            bail!("`{key}` is not a file of this folder");
+        }
+        let before = match self.manifest(id)?.files.get(key) {
+            Some(entry) => Some(
+                fs::read(self.object_path(&entry.hash))
+                    .with_context(|| format!("reading `{key}` as it was at the save point"))?,
+            ),
+            None => None,
+        };
+        // a link is not followed: what it points at is not this folder's
+        let is_file = path
+            .symlink_metadata()
+            .map(|meta| meta.is_file())
+            .unwrap_or(false);
+        let after = match is_file {
+            true => Some(fs::read(&path).with_context(|| format!("reading {}", path.display()))?),
+            false => None,
+        };
+        let state = match (&before, &after) {
+            (None, None) => bail!("there is no `{key}` here, now or at that save point"),
+            (None, Some(_)) => "added",
+            (Some(_), None) => "removed",
+            (Some(before), Some(after)) if before == after => "same",
+            _ => "changed",
+        };
+        let as_text = |bytes: &Option<Vec<u8>>| match bytes {
+            None => Some(String::new()),
+            Some(bytes) if bytes.len() <= MAX_COMPARED && !bytes.contains(&0) => {
+                String::from_utf8(bytes.clone()).ok()
+            }
+            Some(_) => None,
+        };
+        let mut change = FileChange {
+            path: key.to_string(),
+            state: state.to_string(),
+            binary: true,
+            added: 0,
+            removed: 0,
+            hunks: Vec::new(),
+        };
+        if let (Some(before), Some(after)) = (as_text(&before), as_text(&after)) {
+            let lines = crate::diff::lines(&before, &after);
+            change.binary = false;
+            change.added = lines
+                .iter()
+                .filter(|line| matches!(line, crate::diff::Line::Added(_)))
+                .count();
+            change.removed = lines
+                .iter()
+                .filter(|line| matches!(line, crate::diff::Line::Removed(_)))
+                .count();
+            change.hunks = crate::diff::hunks(&lines, 3);
+        }
+        Ok(change)
     }
 
     /// [`Store::restore`] for a person's undo: what is in the folder now is

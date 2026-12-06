@@ -47,6 +47,15 @@
 
 <div class="body">
   <main>
+    <section id="diff" hidden aria-label="What changed in a file">
+      <header>
+        <svg class="icon dim"><use href="#i-file"/></svg>
+        <span id="diff-path" class="path"></span>
+        <span id="diff-count" class="count"></span>
+        <button id="diff-close" class="text-button" title="Back to the conversation (Esc)">Close</button>
+      </header>
+      <div id="diff-body"></div>
+    </section>
     <div id="transcript">
       <div id="empty">
         <svg class="mark big" viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg>

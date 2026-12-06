@@ -371,10 +371,11 @@ function showPanel() {
   files.replaceChildren();
   if (!all.files.size) files.append(el("li", "none", "None yet"));
   for (const path of all.files) {
-    const row = el("li");
+    const row = el("li", path === diffOf ? "file shown" : "file");
     const name = el("span", "path", path);
-    name.title = path;
+    name.title = `${path}\nClick to see what changed in it`;
     row.append(icon("i-file", "small dim"), name);
+    row.onclick = () => showDiff(path);
     files.append(row);
   }
 
@@ -393,6 +394,54 @@ function showPanel() {
     saves.append(row);
   }
   $("restore").disabled = !chosen || busy;
+}
+
+// what changed in one file since the session's first save point, shown over the conversation.
+// `diffOf` is the file on show.
+let diffOf = null;
+async function showDiff(path) {
+  const since = all.saves[0]?.id;
+  if (!since || !folder) return;
+  const body = $("diff-body");
+  let change;
+  try {
+    change = await invoke("file_diff", { workspace: folder, id: since, path });
+  } catch (problem) {
+    change = { state: "unknown", binary: true, hunks: [], added: 0, removed: 0, problem: String(problem) };
+  }
+  diffOf = path;
+  $("diff-path").textContent = path;
+  $("diff-count").textContent = change.binary ? "" : `+${change.added} \u2212${change.removed}`;
+  body.replaceChildren();
+  const say = (words) => body.append(el("div", "said", words));
+  if (change.problem) say(change.problem);
+  else if (change.state === "same") say("This file is as it was when the session began.");
+  else if (change.binary) say(`This file was ${change.state}. It is not text, or too long to show line by line.`);
+  else if (change.state === "removed") say("This file was removed. What it held:");
+  for (const hunk of change.hunks) {
+    const part = el("div", "hunk");
+    let [before, after] = [hunk.before_start, hunk.after_start];
+    if (change.hunks.length > 1 || before > 1) part.append(el("div", "at", `line ${after}`));
+    for (const line of hunk.lines) {
+      const row = el("div", "line " + line.kind);
+      const n = line.kind === "removed" ? before : after;
+      const mark = line.kind === "added" ? "+" : line.kind === "removed" ? "\u2212" : " ";
+      row.append(el("span", "n", String(n)), el("span", "text", `${mark} ${line.text}`));
+      part.append(row);
+      if (line.kind !== "added") before += 1;
+      if (line.kind !== "removed") after += 1;
+    }
+    body.append(part);
+  }
+  $("diff").hidden = false;
+  body.scrollTop = 0;
+  showPanel();
+}
+function closeDiff() {
+  if ($("diff").hidden) return;
+  $("diff").hidden = true;
+  diffOf = null;
+  showPanel();
 }
 
 // Restore puts the whole folder back, so it takes two presses: the first says what the second
@@ -418,6 +467,7 @@ function resetConversation() {
   plan.from.clear();
   chosen = null;
   disarm();
+  closeDiff();
   $("context").textContent = "0%";
   $("context-bar").style.width = "0";
   $("tokens-in").textContent = "0";
@@ -940,6 +990,11 @@ $("restore").onclick = async () => {
     $("restore-note").textContent = String(problem);
   }
 };
+$("diff-close").onclick = closeDiff;
+document.addEventListener("keydown", (event) => {
+  // Esc closes the file on show, unless a question is waiting for that key
+  if (event.key === "Escape" && !asked) closeDiff();
+});
 // the keys that reload a page. reloaded, the page forgets the session it shows while the
 // engine keeps it, and the two no longer agree on what is on screen.
 document.addEventListener(

@@ -306,6 +306,15 @@ enum Cmd {
     Restore { id: String },
     /// Write a save point out as a new, separate workspace.
     Fork { id: String, dest: PathBuf },
+    /// Show what changed in the files since the latest session started,
+    /// line by line.
+    Diff {
+        /// Only this file.
+        path: Option<String>,
+        /// Compare with this save point instead: an id, or the start of one.
+        #[arg(long)]
+        since: Option<String>,
+    },
     /// Put the workspace back to how it was before the latest session started.
     Undo {
         /// Only revert the most recent turn that changed something.
@@ -1679,6 +1688,59 @@ fn real_main() -> Result<()> {
                     }
                     println!("A flag on the command line wins over the file.");
                 }
+            }
+        }
+        Cmd::Diff { path, since } => {
+            let store = Store::for_workspace(&workspace)?;
+            let id = match since {
+                Some(id) => store.resolve(&id)?,
+                None => {
+                    // what `ibexx undo` would go back to: the folder as the
+                    // latest session found it
+                    let session = active_session(&workspace).context(
+                        "there is no session to compare with. `ibexx diff --since <id>` compares with a save point",
+                    )?;
+                    EventLog::read(&session.join("events.jsonl"))?
+                        .into_iter()
+                        .find_map(|record| match record.event {
+                            Event::Snapshot { id, .. } => Some(id),
+                            _ => None,
+                        })
+                        .ok_or_else(|| {
+                            anyhow!("the latest session took no save point, so there is nothing to compare with")
+                        })?
+                }
+            };
+            let diff = store.changed_since(&id, &workspace)?;
+            let mut paths: Vec<&String> = diff
+                .changed
+                .iter()
+                .chain(&diff.added)
+                .chain(&diff.removed)
+                .filter(|file| path.as_ref().is_none_or(|only| *file == only))
+                .collect();
+            paths.sort();
+            let (mut added, mut removed) = (0, 0);
+            for file in &paths {
+                let change = store.file_change(&id, &workspace, file)?;
+                added += change.added;
+                removed += change.removed;
+                if change.binary {
+                    println!("{file}: {}, not text or too long to show", change.state);
+                } else {
+                    print!("{}", ibexx::diff::unified(file, &change.hunks));
+                }
+            }
+            match paths.len() {
+                0 => println!("Nothing has changed since save point {}.", short_id(&id)),
+                1 => println!(
+                    "1 file changed, +{added} -{removed}, since save point {}.",
+                    short_id(&id)
+                ),
+                n => println!(
+                    "{n} files changed, +{added} -{removed}, since save point {}.",
+                    short_id(&id)
+                ),
             }
         }
         Cmd::Undo { last } => {
