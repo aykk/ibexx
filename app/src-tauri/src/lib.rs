@@ -313,6 +313,7 @@ fn turn(
         // written down at every step, so a turn cut short by closing the window
         // can be carried on
         keep: Some(keep_in(&session_dir)),
+        shorten_wait: Default::default(),
         // the person's own rules and the project's, read afresh for every message
         standing: Some(ibexx::standing::load(
             &workspace,

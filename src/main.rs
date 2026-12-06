@@ -499,6 +499,7 @@ fn session_in(
         on_text: None,
         shorten_at: setup.shorten_at,
         keep: None,
+        shorten_wait: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),
     })
 }

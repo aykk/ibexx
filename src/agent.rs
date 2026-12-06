@@ -15,7 +15,7 @@ use anyhow::Result;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -69,6 +69,12 @@ pub struct Agent {
     /// the conversation writes it down here, so that a run that is killed
     /// can be carried on from its last finished step.
     pub keep: Option<Keep>,
+    /// The size the conversation has to reach before a summary is asked for
+    /// again, after one that did not come or one that left it still long.
+    /// Kept here and not for one message only: reset with every message, a
+    /// summary that never came was asked and paid for again each time the
+    /// person spoke.
+    pub shorten_wait: AtomicU64,
     /// The person's standing rules, read from their files when the agent was
     /// made. A session starts with them, and a conversation that is carried
     /// on is told when they have changed. None leaves them out altogether.
@@ -430,7 +436,9 @@ impl Agent {
         let mut turns = 0usize;
         // how large the next request will be, going by the last one
         let mut size = 0u64;
-        let mut shorten_at = self.shorten_at;
+        let mut shorten_at = self
+            .shorten_at
+            .map(|at| at.max(self.shorten_wait.load(Ordering::Relaxed)));
         let mut just_shortened = false;
 
         let stop = loop {
@@ -466,7 +474,11 @@ impl Agent {
                     Shortened::Wait => {}
                     // no summary came of it. asking again at every turn would
                     // pay for the attempt each time, so wait for a fifth more.
-                    Shortened::Not => shorten_at = Some(size + size / 5),
+                    Shortened::Not => {
+                        let wait = size + size / 5;
+                        self.shorten_wait.store(wait, Ordering::Relaxed);
+                        shorten_at = Some(wait);
+                    }
                     Shortened::Over(exceeded) => break self.over_budget(exceeded)?,
                 }
             }
@@ -508,7 +520,9 @@ impl Agent {
                 // would pay for a summary of almost nothing, every turn: in
                 // the first live run that happened 22 times in 50 turns. so
                 // the next one waits until there is half as much again.
-                shorten_at = self.shorten_at.map(|at| at.max(size + size / 2));
+                let wait = size + size / 2;
+                self.shorten_wait.store(wait, Ordering::Relaxed);
+                shorten_at = self.shorten_at.map(|at| at.max(wait));
             }
             if let Err(exceeded) = self.budget.charge_tokens(completion.usage.total()) {
                 // the reply that used up the allowance was paid for and is

@@ -65,6 +65,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         on_text: None,
         shorten_at: None,
         keep: None,
+        shorten_wait: Default::default(),
         standing: None,
     };
     Rig {
@@ -2253,4 +2254,45 @@ fn a_turn_that_ends_in_an_error_is_closed_in_the_log() {
         }
         other => panic!("the log ends with {other:?}, not with the end of the turn"),
     }
+}
+
+#[test]
+fn a_summary_that_did_not_come_is_not_asked_for_again_with_every_message() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    // six messages, each answered with two reads and a reply. every request
+    // reports the same large prompt, so the conversation never grows by the
+    // fifth that would justify another attempt.
+    let big = json!({"input_tokens": 1000, "output_tokens": 0});
+    let read =
+        json!({"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}], "usage": big});
+    let reply = json!({"text": "Read.", "usage": big});
+    let steps: Vec<Value> = (0..6)
+        .flat_map(|_| [read.clone(), read.clone(), reply.clone()])
+        .collect();
+    let model = Arc::new(Summarising {
+        inner: ScriptedModel::from_json(&Value::Array(steps).to_string()).unwrap(),
+        summary: None,
+        asked: Mutex::new(Vec::new()),
+        last_seen: Mutex::new(Vec::new()),
+    });
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(500);
+    let mut messages = Vec::new();
+    rig.agent.start(&mut messages, "Read it.").unwrap();
+    for _ in 0..5 {
+        rig.agent.follow_up(&mut messages, "Again.").unwrap();
+    }
+    // each attempt is a paid request that brings nothing
+    assert_eq!(
+        model.asked.lock().unwrap().len(),
+        1,
+        "asked again with a new message"
+    );
 }
