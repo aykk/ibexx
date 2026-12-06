@@ -385,6 +385,29 @@ impl Agent {
         self.start_with(messages, task, Vec::new())
     }
 
+    /// What a file write does here, which the tool cannot tell from its
+    /// arguments. A write is allowed unasked because a save point undoes it.
+    /// One that no save point holds is not undone by anything, and one that
+    /// changes what save points hold, or what the next session reads as the
+    /// person's rules, is more than a change to a file: each is asked about
+    /// as a command is.
+    fn effect_here(&self, effect: Effect, call: &ToolCall) -> Effect {
+        let path = call.args.get("path").and_then(serde_json::Value::as_str);
+        let (Effect::Write, Some(store), Some(path)) = (effect, &self.store, path) else {
+            return effect;
+        };
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let ignore_file = name == ".gitignore" || name == ".ignore";
+        if ignore_file
+            || !store.holds(&self.ctx.workspace, path)
+            || crate::standing::is_rules_file(&self.ctx.workspace, path)
+        {
+            Effect::Irreversible
+        } else {
+            effect
+        }
+    }
+
     /// A planning turn: the person's message is answered with a plan, and
     /// nothing is changed or run on the way to it. It starts the conversation
     /// or carries it on, whichever `messages` calls for. The message after
@@ -946,7 +969,7 @@ impl Agent {
             )?));
         };
 
-        let effect = tool.effect(&call.args);
+        let effect = self.effect_here(tool.effect(&call.args), call);
         // a planning turn changes nothing and runs nothing, whatever is
         // allowed, and nobody is asked: the answer would be no
         if self.planning.load(Ordering::SeqCst)

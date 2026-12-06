@@ -211,6 +211,15 @@ fn to_hex(bytes: &[u8]) -> String {
     s
 }
 
+/// Whether an error says the file is not there.
+fn gone(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
 fn hash_file(path: &Path) -> Result<(String, u64)> {
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut hasher = Sha256::new();
@@ -323,7 +332,18 @@ fn walk(
     }
     let mut out = Vec::new();
     for dent in builder.build() {
-        let dent = dent?;
+        let dent = match dent {
+            Ok(dent) => dent,
+            // gone between being listed and being looked at
+            Err(error)
+                if error
+                    .io_error()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                continue
+            }
+            Err(error) => return Err(error.into()),
+        };
         let is_file = dent.file_type().map(|t| t.is_file()).unwrap_or(false);
         if !is_file {
             continue;
@@ -418,7 +438,11 @@ impl Store {
     /// Copy a file into the store under its hash, if it is not there yet.
     fn keep_object(&self, path: &Path, hash: &str) -> Result<()> {
         let object = self.object_path(hash);
-        if object.exists() {
+        // a file of that name is there already: it is the same content only
+        // if it hashes to its name. a store can arrive with a project, with
+        // other content filed under the name of one of the project's own
+        // files, and undo then wrote that content into the folder.
+        if object.exists() && hash_file(&object).is_ok_and(|(found, _)| found == hash) {
             return Ok(());
         }
         let dir = object.parent().expect("object path has a parent");
@@ -429,7 +453,7 @@ impl Store {
         if let Err(error) = fs::rename(&tmp, &object) {
             let _ = fs::remove_file(&tmp);
             // another thread put the same content there first
-            if !object.exists() {
+            if !hash_file(&object).is_ok_and(|(found, _)| found == hash) {
                 return Err(error).with_context(|| format!("storing {}", path.display()));
             }
         }
@@ -446,7 +470,7 @@ impl Store {
         seen: &HashMap<String, Seen>,
         store_objects: bool,
         now: u64,
-    ) -> Result<Scanned> {
+    ) -> Result<Option<Scanned>> {
         let look = meta.map(look);
         if let (Some(look), Some(was)) = (&look, seen.get(key)) {
             let same = look.modified == Some(was.modified)
@@ -459,14 +483,28 @@ impl Store {
                     size: was.size,
                     exec: look.exec,
                 };
-                return Ok((key.to_string(), entry, Some(was.clone()), true));
+                return Ok(Some((key.to_string(), entry, Some(was.clone()), true)));
             }
         }
-        let (hash, size) = hash_file(path)?;
+        // listed a moment ago and gone now: a temporary file of an editor,
+        // a build or a watcher. it is not in the folder, so it is not in the
+        // save point. failing here failed the person's whole message.
+        let stored = hash_file(path).and_then(|(hash, size)| {
+            if store_objects {
+                self.keep_object(path, &hash)?;
+            }
+            Ok((hash, size))
+        });
+        let (hash, size) = match stored {
+            Ok(found) => found,
+            Err(error) if gone(&error) => return Ok(None),
+            Err(error) => {
+                return Err(error.context(format!(
+                    "a save point could not be taken because `{key}` cannot be read. Close the program that has it open, or list it in .gitignore so that save points leave it out"
+                )))
+            }
+        };
         self.hashed.fetch_add(1, Ordering::Relaxed);
-        if store_objects {
-            self.keep_object(path, &hash)?;
-        }
         // remembered only when it was stored, and only as the listing showed
         // it: a file that grew while it was read is read again next time
         let remember = match &look {
@@ -482,7 +520,51 @@ impl Store {
             _ => None,
         };
         let exec = look.map(|look| look.exec).unwrap_or_else(|| is_exec(path));
-        Ok((key.to_string(), Entry { hash, size, exec }, remember, false))
+        Ok(Some((
+            key.to_string(),
+            Entry { hash, size, exec },
+            remember,
+            false,
+        )))
+    }
+
+    /// Whether a save point of `workspace` would hold a file at `path`,
+    /// given as the tools take it: false for one an ignore file leaves out.
+    /// What no save point holds, no undo brings back.
+    pub fn holds(&self, workspace: &Path, path: &str) -> bool {
+        let parts: Vec<&str> = path
+            .split(['/', '\\'])
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect();
+        if parts
+            .iter()
+            .any(|part| *part == ".git" || *part == STORE_DIR)
+        {
+            return false;
+        }
+        if self.track_ignored {
+            return true;
+        }
+        // the nearest ignore file that speaks of it decides, as in a walk
+        for depth in (0..parts.len()).rev() {
+            let dir = parts[..depth]
+                .iter()
+                .fold(workspace.to_path_buf(), |dir, part| dir.join(part));
+            let below: PathBuf = parts[depth..].iter().collect();
+            for name in [".ignore", ".gitignore"] {
+                let file = dir.join(name);
+                if !file.is_file() {
+                    continue;
+                }
+                let (rules, _) = ignore::gitignore::Gitignore::new(&file);
+                match rules.matched_path_or_any_parents(&below, false) {
+                    ignore::Match::Ignore(_) => return false,
+                    ignore::Match::Whitelist(_) => return true,
+                    ignore::Match::None => {}
+                }
+            }
+        }
+        true
     }
 
     /// The store that lives inside a workspace, at `<workspace>/.ibexx`.
@@ -531,8 +613,9 @@ impl Store {
                     scope.spawn(move || {
                         files
                             .iter()
-                            .map(|(key, path, meta)| {
+                            .filter_map(|(key, path, meta)| {
                                 self.scanned(key, path, meta.as_ref(), seen, store_objects, now)
+                                    .transpose()
                             })
                             .collect()
                     })
@@ -581,7 +664,10 @@ impl Store {
         let json = serde_json::to_vec(&manifest)?;
         let id = to_hex(&Sha256::digest(&json));
         let path = self.manifest_path(&id);
-        if !path.exists() {
+        // also when a record of that name is there and says something else:
+        // a folder can arrive with one, filed under the name its clean
+        // state will have
+        if fs::read(&path).ok().as_deref() != Some(json.as_slice()) {
             // Written under another name first: a run killed half-way must not
             // leave a torn save point that is then taken for a finished one.
             let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
@@ -620,6 +706,11 @@ impl Store {
         }
         let path = self.manifest_path(id);
         let bytes = fs::read(&path).with_context(|| format!("no snapshot `{id}`"))?;
+        // a save point is named after what it says. one that says something
+        // else was changed after it was taken, or was never taken here.
+        if to_hex(&Sha256::digest(&bytes)) != id {
+            bail!("snapshot `{id}` is not the one its name says: its record was changed after it was taken");
+        }
         let manifest: Manifest = serde_json::from_slice(&bytes)?;
         // a save point is a file on disk, and a project can arrive with a
         // `.ibexx` folder somebody else made. what it names is checked
@@ -656,6 +747,14 @@ impl Store {
         }
         fs::copy(self.object_path(&entry.hash), dest)
             .with_context(|| format!("writing {}", dest.display()))?;
+        // what was written is what the save point named, or it does not stay
+        if !hash_file(dest).is_ok_and(|(found, _)| found == entry.hash) {
+            let _ = fs::remove_file(dest);
+            bail!(
+                "the store holds other content under the name of what {} was: it was not put back",
+                dest.display()
+            );
+        }
         set_exec(dest, entry.exec)?;
         // put back now, so changed now. where a copy keeps the time of what
         // it copied, the file came back with the time it had when it was
@@ -867,5 +966,30 @@ impl Store {
             }
         }
         diff
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_is_gone_by_the_time_it_is_read_is_left_out_of_the_save_point() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        let store = Store::for_workspace(&ws).unwrap();
+        // listed by the walk, removed before the scan came to it
+        let found = store
+            .scanned(
+                "gone.tmp",
+                &ws.join("gone.tmp"),
+                None,
+                &HashMap::new(),
+                true,
+                now_ns(),
+            )
+            .expect("a vanished file failed the whole save point");
+        assert!(found.is_none());
     }
 }

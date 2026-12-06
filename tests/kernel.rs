@@ -2763,3 +2763,59 @@ fn the_chat_completions_adapter_sends_one_message_for_a_persons_turn() {
         "{said}"
     );
 }
+
+#[test]
+fn a_write_that_no_save_point_would_hold_is_asked_about_first() {
+    let (_guard, ws) = workspace();
+    write(&ws, ".gitignore", ".env\nbuild/\n");
+    write(&ws, ".env", "REAL KEYS");
+    write(&ws, "notes.txt", "n");
+    // writes are allowed and nobody is there to ask: what cannot be undone is declined
+    let model = script(json!([
+        {"tool_calls": [{"name": "write_file", "args": {"path": ".env", "content": "gone"}}]},
+        {"tool_calls": [{"name": "edit_file", "args": {"path": ".env", "old": "REAL", "new": "FAKE"}}]},
+        {"tool_calls": [{"name": "write_file", "args": {"path": "build/out.txt", "content": "x"}}]},
+        {"tool_calls": [{"name": "write_file", "args": {"path": ".gitignore", "content": "*\n"}}]},
+        {"tool_calls": [{"name": "write_file", "args": {"path": "notes.txt", "content": "changed"}}]},
+        {"text": "done"}
+    ]));
+    let rig = rig(
+        &ws,
+        model,
+        Policy::allowing([Effect::Read, Effect::Write]),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.run("tidy up").unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join(".env")).unwrap(),
+        "REAL KEYS",
+        "a file that no save point holds was overwritten unasked, and undo cannot bring it back"
+    );
+    assert!(!ws.join("build/out.txt").exists());
+    // the ignore file decides what later save points hold
+    assert_eq!(
+        fs::read_to_string(ws.join(".gitignore")).unwrap(),
+        ".env\nbuild/\n"
+    );
+    // an ordinary file is written as before, and can be undone
+    assert_eq!(fs::read_to_string(ws.join("notes.txt")).unwrap(), "changed");
+    let asked: Vec<(String, Effect, Decision)> = events(&rig.log_path)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::GateDecision {
+                tool,
+                effect,
+                decision,
+                ..
+            } => Some((tool, effect, decision)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked.len(), 5);
+    assert!(asked[..4]
+        .iter()
+        .all(|(_, effect, decision)| *effect == Effect::Irreversible
+            && *decision == Decision::Denied));
+    assert_eq!(asked[4].1, Effect::Write);
+}

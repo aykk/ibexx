@@ -9,6 +9,7 @@
 
 use crate::model::{Message, Role};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 /// Where a project's rules are looked for. The first one found is read.
@@ -66,8 +67,40 @@ fn decoded(bytes: &[u8]) -> String {
     }
 }
 
+/// A rules file of the project, as the file it really is: a file inside the
+/// project. A link under that name that leads out of the project is no rules
+/// file: followed, it put a private file of the person's into the first
+/// message of every session, and so in front of the model's provider.
+fn of_the_project(workspace: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let real = fs::canonicalize(workspace.join(name)).ok()?;
+    let top = fs::canonicalize(workspace).ok()?;
+    real.starts_with(top).then_some(real)
+}
+
+/// Whether a write to `path`, given from the top of the project, lands in
+/// the file the project's rules are read from: by its name, or because the
+/// rules file is a link to it.
+pub fn is_rules_file(workspace: &Path, path: &str) -> bool {
+    let Ok(written) = fs::canonicalize(workspace.join(path)) else {
+        return false;
+    };
+    PROJECT_FILES
+        .iter()
+        .any(|name| of_the_project(workspace, name).is_some_and(|rules| rules == written))
+}
+
 fn read(path: &Path) -> Option<String> {
-    let text = decoded(&fs::read(path).ok()?);
+    // a file, and no more of it than is used: a link to a device never ended
+    if !fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_CHARS as u64 * 4 + 4)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let text = decoded(&bytes);
     let text = text.trim();
     if text.is_empty() {
         return None;
@@ -96,10 +129,10 @@ pub fn load(workspace: &Path, home: Option<&Path>) -> Standing {
     if let Some(text) = home.and_then(|home| read(&home.join(OWN_FILE))) {
         add("The person's own, for every project", OWN_FILE, text);
     }
-    if let Some((name, text)) = PROJECT_FILES
-        .iter()
-        .find_map(|name| read(&workspace.join(name)).map(|text| (*name, text)))
-    {
+    if let Some((name, text)) = PROJECT_FILES.iter().find_map(|name| {
+        let file = of_the_project(workspace, name)?;
+        read(&file).map(|text| (*name, text))
+    }) {
         add("This project's", name, text);
     }
     standing
