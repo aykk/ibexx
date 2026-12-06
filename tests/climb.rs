@@ -1269,3 +1269,113 @@ fn a_cut_off_climb_in_rounds_carries_on_with_its_next_round() {
     let lines = read_log(&record).unwrap();
     assert!(matches!(lines.last(), Some(ClimbEvent::End { .. })));
 }
+
+// ------------------------------------------ guards, by any spelling
+
+#[test]
+fn the_store_and_guarded_paths_cannot_be_reached_by_another_spelling() {
+    let (_guard, ws) = workspace();
+    write(&ws, ".ibexx/climbs/x/climb.jsonl", "HELD-OUT-NUMBERS\n");
+    write(&ws, "cases/heldout.txt", "HELD-OUT-SENTINEL\n");
+    write(&ws, "cases/dev.txt", "dev cases\n");
+    write(&ws, "locked/rules.txt", "the rules\n");
+    let rules = PathRules::new(
+        &ws,
+        &["cases/heldout.txt".to_string()],
+        &["locked".to_string()],
+    )
+    .unwrap();
+    let ctx = ToolCtx::new(&ws).with_rules(rules);
+
+    // the harness's store, spelt in ways that a file system which ignores
+    // case, trailing dots and spaces, or stream names opens all the same
+    for path in [
+        ".IBEXX/climbs/x/climb.jsonl",
+        ".Ibexx/climbs/x/climb.jsonl",
+        ".ibexx./climbs/x/climb.jsonl",
+        ".ibexx /climbs/x/climb.jsonl",
+        ".ibexx::$INDEX_ALLOCATION/climbs/x/climb.jsonl",
+    ] {
+        let got = run_tool(&ctx, "read_file", json!({"path": path}));
+        assert!(
+            !got.as_ref()
+                .is_ok_and(|text| text.contains("HELD-OUT-NUMBERS")),
+            "`{path}` read the store: {got:?}"
+        );
+    }
+    let _ = run_tool(
+        &ctx,
+        "write_file",
+        json!({"path": ".IBEXX/planted.txt", "content": "x"}),
+    );
+    assert!(
+        !ws.join(".ibexx/planted.txt").exists(),
+        "a file was planted in the store"
+    );
+
+    // a hidden file, by another spelling of its folder or of itself
+    for (tool, args) in [
+        ("read_file", json!({"path": "Cases/heldout.txt"})),
+        ("read_file", json!({"path": "cases/HELDOUT.TXT"})),
+        ("read_file", json!({"path": "cases/heldout.txt."})),
+        ("search", json!({"pattern": "SENTINEL", "path": "Cases"})),
+        ("search", json!({"pattern": "SENTINEL", "path": "CASES/"})),
+        ("search", json!({"pattern": "SENTINEL"})),
+    ] {
+        let got = run_tool(&ctx, tool, args.clone());
+        assert!(
+            !got.as_ref()
+                .is_ok_and(|text| text.contains("HELD-OUT-SENTINEL")),
+            "{tool} {args} gave the hidden file away: {got:?}"
+        );
+    }
+
+    // a protected folder: nothing new appears in it, and nothing in it changes
+    let _ = run_tool(
+        &ctx,
+        "write_file",
+        json!({"path": "Locked/new.txt", "content": "x"}),
+    );
+    let _ = run_tool(
+        &ctx,
+        "write_file",
+        json!({"path": "LOCKED/rules.txt", "content": "easier"}),
+    );
+    let _ = run_tool(
+        &ctx,
+        "edit_file",
+        json!({"path": "Locked/rules.txt", "old": "the rules", "new": "easier"}),
+    );
+    assert!(
+        !ws.join("locked/new.txt").exists(),
+        "a file appeared in a protected folder"
+    );
+    assert_eq!(read(&ws, "locked/rules.txt"), "the rules\n");
+}
+
+#[test]
+fn the_file_tools_do_not_write_into_git_s_own_folder() {
+    let (_guard, ws) = workspace();
+    write(&ws, ".git/config", "[core]\n");
+    write(&ws, "a.txt", "a");
+    let ctx = ToolCtx::new(&ws);
+
+    // a hook or a config line there is a command that git runs later, and no
+    // save point covers that folder, so an undo could not take it back
+    let hook = run_tool(
+        &ctx,
+        "write_file",
+        json!({"path": ".git/hooks/pre-commit", "content": "#!/bin/sh\necho owned\n"}),
+    );
+    assert!(hook.is_err(), "{hook:?}");
+    assert!(!ws.join(".git/hooks/pre-commit").exists());
+    let config = run_tool(
+        &ctx,
+        "edit_file",
+        json!({"path": ".git/config", "old": "[core]", "new": "[core]\n\tfsmonitor = evil"}),
+    );
+    assert!(config.is_err(), "{config:?}");
+    assert_eq!(read(&ws, ".git/config"), "[core]\n");
+    // an ordinary file next to it is written as before
+    run_tool(&ctx, "write_file", json!({"path": "a.txt", "content": "b"})).unwrap();
+}

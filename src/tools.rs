@@ -14,7 +14,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -223,11 +223,11 @@ impl PathRules {
     }
 
     pub fn is_hidden(&self, path: &Path) -> bool {
-        self.hidden.iter().any(|h| path.starts_with(h))
+        self.hidden.iter().any(|h| under(path, h))
     }
 
     pub fn is_protected(&self, path: &Path) -> bool {
-        self.protected.iter().any(|p| path.starts_with(p))
+        self.protected.iter().any(|p| under(path, p))
     }
 
     /// Of some workspace-relative paths, the ones a rule covers.
@@ -332,13 +332,77 @@ fn lexical(workspace: &Path, rel: &str) -> Result<PathBuf> {
     Ok(out)
 }
 
+/// One part of a path as the file system here takes it. Windows drops dots
+/// and spaces at the end of a name, and reads a colon as the start of a
+/// stream of the same file; Windows and macOS take no notice of case. A guard
+/// that compared the spelling alone let `.IBEXX`, `.ibexx.` and
+/// `.ibexx::$INDEX_ALLOCATION` through to the store, and a hidden file was
+/// read through its folder in capitals.
+fn folded(part: &std::ffi::OsStr) -> String {
+    let mut text = part.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        if let Some(at) = text.find(':') {
+            text.truncate(at);
+        }
+        let kept = text.trim_end_matches(['.', ' ']).len();
+        text.truncate(kept);
+    }
+    if cfg!(any(windows, target_os = "macos")) {
+        text = text.to_lowercase();
+    }
+    text
+}
+
+/// Whether `path` is `base` or lies beneath it, by the names the file system
+/// here would treat as the same.
+pub fn under(path: &Path, base: &Path) -> bool {
+    let mut parts = path.components();
+    for want in base.components() {
+        let same = match (parts.next(), want) {
+            (Some(Component::Normal(got)), Component::Normal(want)) => folded(got) == folded(want),
+            (Some(got), want) => folded(got.as_os_str()) == folded(want.as_os_str()),
+            (None, _) => false,
+        };
+        if !same {
+            return false;
+        }
+    }
+    true
+}
+
+/// The path as the file system resolves it, as far as it exists: links
+/// followed, and every name in the spelling it is stored under, which also
+/// turns a short `NAME~1` into the long name. What does not exist yet is
+/// added as given.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(real) = fs::canonicalize(at) {
+            let mut out = real;
+            for part in rest.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                at = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 /// Resolve a path the model gave us to an absolute path inside the workspace.
-/// Symlinks that point outside are not detected in this version. The
-/// harness's own store is refused: it holds logs the agent must not see or
-/// rewrite.
+/// The harness's own store is refused: it holds logs the agent must not see
+/// or rewrite. That holds for the path as it is written and for where it
+/// leads.
 pub fn resolve_path(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     let path = lexical(&ctx.workspace, rel)?;
-    if path.starts_with(ctx.workspace.join(STORE_DIR)) {
+    let store = ctx.workspace.join(STORE_DIR);
+    if under(&path, &store) || under(&resolved(&path), &resolved(&store)) {
         bail!("path `{rel}` is inside the harness's own store, which tools cannot touch");
     }
     Ok(path)
@@ -348,11 +412,10 @@ pub fn resolve_path(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
 /// ones reached through a symlink.
 pub fn resolve_read(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     let path = resolve_path(ctx, rel)?;
-    if ctx.rules.has_hidden() {
-        let real = fs::canonicalize(&path).ok();
-        if ctx.rules.is_hidden(&path) || real.as_deref().is_some_and(|r| ctx.rules.is_hidden(r)) {
-            bail!("path `{rel}` is hidden from the agent for this run");
-        }
+    if ctx.rules.has_hidden()
+        && (ctx.rules.is_hidden(&path) || ctx.rules.is_hidden(&resolved(&path)))
+    {
+        bail!("path `{rel}` is hidden from the agent for this run");
     }
     Ok(path)
 }
@@ -361,13 +424,19 @@ pub fn resolve_read(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
 /// protected paths.
 pub fn resolve_write(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     let path = resolve_read(ctx, rel)?;
-    if !ctx.rules.protected.is_empty() {
-        let real = fs::canonicalize(&path).ok();
-        if ctx.rules.is_protected(&path)
-            || real.as_deref().is_some_and(|r| ctx.rules.is_protected(r))
-        {
-            bail!("path `{rel}` is read-only for this run");
-        }
+    // a file that does not exist yet is checked by the folder it would land in
+    let real = resolved(&path);
+    if !ctx.rules.protected.is_empty()
+        && (ctx.rules.is_protected(&path) || ctx.rules.is_protected(&real))
+    {
+        bail!("path `{rel}` is read-only for this run");
+    }
+    // git runs what it finds in its own folder: a hook, a command named in
+    // its config. a file written there would be a command run later without
+    // being asked about, and no save point covers that folder to undo it.
+    let git = ctx.workspace.join(".git");
+    if under(&path, &git) || under(&real, &resolved(&git)) {
+        bail!("path `{rel}` is inside git's own folder, which the file tools do not write to");
     }
     Ok(path)
 }
@@ -587,18 +656,38 @@ pub fn run_sh_env(
             "starting shell"
         })?;
     let tree = tree::Tree::of(&child);
-    let mut stdout = child.stdout.take().expect("stdout is piped");
-    let mut stderr = child.stderr.take().expect("stderr is piped");
-    let out_reader = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        buf
-    });
+    // what the command prints is gathered as it comes, so that it can be
+    // handed over without waiting for the pipes to close
+    let gather = |mut pipe: Box<dyn Read + Send>, done: mpsc::Sender<()>| {
+        let into = Arc::new(Mutex::new(Vec::new()));
+        let filled = into.clone();
+        thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => filled
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .extend_from_slice(&chunk[..n]),
+                }
+            }
+            let _ = done.send(());
+        });
+        into
+    };
+    let (done, finished) = mpsc::channel();
+    let out = gather(
+        Box::new(child.stdout.take().expect("stdout is piped")),
+        done.clone(),
+    );
+    let err = gather(
+        Box::new(child.stderr.take().expect("stderr is piped")),
+        done,
+    );
+    let taken = |buf: &Arc<Mutex<Vec<u8>>>| {
+        std::mem::take(&mut *buf.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    };
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -610,22 +699,40 @@ pub fn run_sh_env(
             }
             let _ = child.kill();
             let _ = child.wait();
-            // The readers are left to finish on their own: a process the
-            // command started may still hold the pipes open.
+            // what it had printed by then is handed over. the pipes are not
+            // waited for: a process the command started may still hold them open.
             return Ok(ShOutput {
+                code: None,
+                stdout: taken(&out),
+                stderr: taken(&err),
                 timed_out: true,
-                ..ShOutput::default()
             });
         }
         thread::sleep(Duration::from_millis(10));
     };
+    // the shell is done, and the pipes close with it, unless something it
+    // left running holds them open (`server &`). waiting for the end would
+    // then be waiting for that program, past any time limit: a call with
+    // `sleep 6 &` and a limit of one second came back after six. so the
+    // pipes get a moment, and what was printed by then is the output.
+    let until = Instant::now() + LINGER;
+    for _ in 0..2 {
+        let left = until.saturating_duration_since(Instant::now());
+        if finished.recv_timeout(left).is_err() {
+            break;
+        }
+    }
     Ok(ShOutput {
         code: status.code(),
-        stdout: out_reader.join().unwrap_or_default(),
-        stderr: err_reader.join().unwrap_or_default(),
+        stdout: taken(&out),
+        stderr: taken(&err),
         timed_out: false,
     })
 }
+
+/// How long a finished command's output is waited for when something it
+/// started still holds the pipes.
+const LINGER: Duration = Duration::from_millis(300);
 
 /// Cut long output at a character boundary and say how much was dropped.
 pub fn truncate(text: String) -> String {
@@ -673,9 +780,11 @@ fn walker(root: &Path, rules: &PathRules) -> WalkBuilder {
         .parents(false)
         .filter_entry(move |entry| {
             let name = entry.file_name();
-            name != ".git"
-                && name != STORE_DIR
-                && !hidden.iter().any(|h| entry.path().starts_with(h))
+            // by the names the file system treats as the same: a search
+            // started in `Cases` must not see what is hidden under `cases`
+            folded(name) != ".git"
+                && folded(name) != STORE_DIR
+                && !hidden.iter().any(|h| under(entry.path(), h))
         });
     builder
 }

@@ -453,7 +453,28 @@ impl Agent {
             // measured, that turn cost about a third of a session of small jobs.
             let closing = completion.text.is_some() && closes_the_plan(&completion.tool_calls);
             messages.push(Message::reply(&completion));
-            let (mut outputs, exceeded) = self.execute(&completion.tool_calls, &mut save_points)?;
+            let (mut outputs, exceeded) = match self
+                .execute(&completion.tool_calls, &mut save_points)
+            {
+                Ok(done) => done,
+                Err(error) => {
+                    // the harness itself failed: a save point that could
+                    // not be taken, a log that could not be written. the
+                    // calls get an answer all the same. a call left
+                    // without one makes every later request fail, and
+                    // what is saved of the conversation could never be
+                    // carried on.
+                    for call in &completion.tool_calls {
+                        messages.push(Message::tool(
+                                call.id.clone(),
+                                format!(
+                                    "The harness failed while this turn's calls were running, so it is not known whether this one ran: {error:#}"
+                                ),
+                            ));
+                    }
+                    return Err(error);
+                }
+            };
             // a plan the agent last sent some steps ago is behind the work,
             // and the person is looking at it. say so where the agent reads.
             let behind = plan_behind(messages).filter(|steps| *steps >= PLAN_NUDGE_AFTER);

@@ -269,7 +269,10 @@ impl Store {
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
-        if dest.exists() {
+        if dest.is_dir() {
+            // a folder stands where the file belongs
+            fs::remove_dir_all(dest)?;
+        } else if dest.exists() {
             fs::remove_file(dest)?;
         }
         fs::copy(self.object_path(&entry.hash), dest)
@@ -293,16 +296,35 @@ impl Store {
     }
 
     /// Undo: make the workspace match a snapshot. Ignored files are left
-    /// alone. Returns what had to change to get there.
+    /// alone, and so are files that were ignored when the snapshot was taken.
+    /// Returns what had to change to get there.
     pub fn restore(&self, id: &str, workspace: &Path) -> Result<Diff> {
         let target = self.manifest(id)?;
         let current = self.scan(workspace, false)?;
-        let diff = Self::diff(&current, &target);
-        for key in diff.added.iter().chain(diff.changed.iter()) {
-            self.write_entry(&target.files[key], &workspace.join(key))?;
+        let mut diff = Self::diff(&current, &target);
+        if !self.track_ignored {
+            // a file that is in the workspace and not in the snapshot was
+            // either made since, or it was there all along and ignored, and
+            // so never stored. the second kind must stay: deleting it would
+            // lose it for good. the rules that say which is which are the
+            // ones the snapshot itself holds, not today's: an agent that
+            // tidied `.gitignore` had its person's `local.env` deleted by undo.
+            let then = self.ignored_then(&target, workspace)?;
+            diff.removed.retain(|key| {
+                let path = workspace.join(key);
+                !then.iter().any(|(root, rules)| {
+                    path.starts_with(root)
+                        && rules.matched_path_or_any_parents(&path, false).is_ignore()
+                })
+            });
         }
+        // what has to go goes first, so that a file can take the place of a
+        // folder and a folder the place of a file
         for key in &diff.removed {
             let path = workspace.join(key);
+            if path.is_dir() {
+                continue;
+            }
             fs::remove_file(&path)?;
             let mut dir = path.parent();
             while let Some(d) = dir {
@@ -312,7 +334,50 @@ impl Store {
                 dir = d.parent();
             }
         }
+        for key in diff.added.iter().chain(diff.changed.iter()) {
+            let dest = workspace.join(key);
+            // a file standing where one of the folders on the way belongs
+            let mut above = dest.parent();
+            while let Some(dir) = above {
+                if dir == workspace {
+                    break;
+                }
+                if dir.is_file() {
+                    fs::remove_file(dir)?;
+                }
+                above = dir.parent();
+            }
+            self.write_entry(&target.files[key], &dest)?;
+        }
         Ok(diff)
+    }
+
+    /// The ignore rules as a snapshot held them: one set for each
+    /// `.gitignore` or `.ignore` in it, with the folder it speaks for.
+    fn ignored_then(
+        &self,
+        target: &Manifest,
+        workspace: &Path,
+    ) -> Result<Vec<(PathBuf, ignore::gitignore::Gitignore)>> {
+        let mut out = Vec::new();
+        for (key, entry) in &target.files {
+            let name = key.rsplit('/').next().unwrap_or(key);
+            if name != ".gitignore" && name != ".ignore" {
+                continue;
+            }
+            let root = match Path::new(key).parent() {
+                Some(dir) => workspace.join(dir),
+                None => workspace.to_path_buf(),
+            };
+            let text = fs::read(self.object_path(&entry.hash)).unwrap_or_default();
+            let mut builder = ignore::gitignore::GitignoreBuilder::new(&root);
+            for line in String::from_utf8_lossy(&text).lines() {
+                // a line that is not a rule is skipped, as git skips it
+                let _ = builder.add_line(None, line);
+            }
+            out.push((root, builder.build()?));
+        }
+        Ok(out)
     }
 
     /// What it takes to get from `from` to `to`.

@@ -1874,3 +1874,100 @@ fn a_lookup_with_nothing_to_look_up_is_refused_before_it_goes_out() {
     );
     assert!(model.asked.lock().unwrap().is_empty());
 }
+
+// ------------------------------------------- found in the bug hunt
+
+#[test]
+fn a_command_that_leaves_something_running_does_not_outlast_its_time_limit() {
+    let (_guard, ws) = workspace();
+    // the shell is done at once, but what it started holds the output open
+    let started = Instant::now();
+    let out = ibexx::tools::run_sh(&ws, "sleep 6 & echo started", Duration::from_secs(1)).unwrap();
+    let took = started.elapsed();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("started"));
+    assert!(took < Duration::from_secs(4), "the call took {took:?}");
+}
+
+/// A scripted model that breaks the store of save points once the run has
+/// started, so that the save point before the first write cannot be taken.
+struct StoreBreaks {
+    inner: ScriptedModel,
+    store_dir: PathBuf,
+}
+
+impl Model for StoreBreaks {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        let snapshots = self.store_dir.join("snapshots");
+        if snapshots.is_dir() {
+            fs::remove_dir_all(&snapshots).unwrap();
+            fs::write(&snapshots, "not a folder").unwrap();
+        }
+        self.inner.complete(messages, tools)
+    }
+}
+
+#[test]
+fn a_harness_failure_while_tools_run_leaves_no_call_without_an_answer() {
+    let (_guard, ws) = workspace();
+    let steps = json!([
+        {"tool_calls": [{"name": "write_file", "args": {"path": "a.txt", "content": "x"}}]},
+        {"text": "Written."}
+    ]);
+    let model = Arc::new(StoreBreaks {
+        inner: ScriptedModel::from_json(&steps.to_string()).unwrap(),
+        store_dir: ws.join(".ibexx"),
+    });
+    let rig = rig(
+        &ws,
+        model,
+        Policy::allowing([Effect::Read, Effect::Write]),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    let error = rig.agent.start(&mut messages, "Write the file.");
+    assert!(
+        error.is_err(),
+        "the save point could not be taken, so the turn fails"
+    );
+
+    // what is left of the conversation can still be sent to a model: every
+    // call the model made has its answer, or is not there at all
+    let asked: Vec<&str> = messages
+        .iter()
+        .flat_map(|m| m.tool_calls.iter().map(|c| c.id.as_str()))
+        .collect();
+    let answered: Vec<&str> = messages
+        .iter()
+        .filter_map(|m| m.tool_call_id.as_deref())
+        .collect();
+    assert_eq!(asked, answered, "a call was left without an answer");
+}
+
+#[test]
+fn a_log_with_a_torn_last_line_can_still_be_read_and_added_to() {
+    let (_guard, ws) = workspace();
+    let path = ws.join("events.jsonl");
+    {
+        let log = EventLog::open(&path).unwrap();
+        log.append(Event::UserMessage { text: "one".into() })
+            .unwrap();
+        log.append(Event::UserMessage { text: "two".into() })
+            .unwrap();
+    }
+    // the process was killed in the middle of writing a line
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(b"{\"seq\":2,\"ts_ms\":1,\"type\":\"user_mess")
+        .unwrap();
+    drop(file);
+
+    assert_eq!(EventLog::read(&path).unwrap().len(), 2);
+    let log = EventLog::open(&path).unwrap();
+    log.append(Event::UserMessage {
+        text: "three".into(),
+    })
+    .unwrap();
+    let records = EventLog::read(&path).unwrap();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[2].seq, 2);
+}
