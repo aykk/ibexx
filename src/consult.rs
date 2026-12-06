@@ -116,13 +116,16 @@ impl Tool for Consult {
             store: None,
             inbox: None,
             max_turns: MAX_TURNS,
-            deadline: None,
+            // the time limit of the work it is part of. with none of its
+            // own it ran on for up to its turn limit, past a climb's limit.
+            deadline: ctx.deadline,
             // the person's stop reaches the consult agent too: it ends at its next step
             stop: ctx.stop.clone(),
             on_text: None,
             shorten_at: None,
             keep: None,
             shorten_wait: Default::default(),
+            last_size: Default::default(),
             planning: Default::default(),
             aside: Default::default(),
             standing: None,

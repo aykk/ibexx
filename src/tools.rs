@@ -190,6 +190,10 @@ pub struct ToolCtx {
     /// The allowance of the task the call is part of. A tool that makes
     /// requests of its own, such as a consult agent, stays within it.
     pub allowance: Option<crate::budget::Budget>,
+    /// When the work this call is part of has to end, if it has a time
+    /// limit. A tool that starts work of its own, as a consult agent does,
+    /// holds that work to it.
+    pub deadline: Option<std::time::Instant>,
 }
 
 impl ToolCtx {
@@ -200,6 +204,7 @@ impl ToolCtx {
             stop: None,
             home: crate::home::dir(),
             allowance: None,
+            deadline: None,
         }
     }
 

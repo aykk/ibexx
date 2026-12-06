@@ -670,7 +670,7 @@ impl Climb<'_> {
             mut misses,
             first,
             over,
-        } = self.begin(on_event)?;
+        } = self.begin(on_event, 1)?;
         let mut ended = Ended::AttemptsUsed;
 
         if let Some(over) = over {
@@ -861,7 +861,7 @@ impl Climb<'_> {
             bail!("a round needs at least two attempts");
         }
         let ws = self.workspace;
-        let mut standing = self.begin(on_event)?;
+        let mut standing = self.begin(on_event, width)?;
         let mut ended = Ended::AttemptsUsed;
 
         if let Some(over) = standing.over {
@@ -1166,7 +1166,9 @@ impl Climb<'_> {
 
     /// Where the climb stands before its next attempt: at the start for a
     /// new climb, or where a cut-off one had got to, rebuilt from its record.
-    fn begin(&self, on_event: &mut dyn FnMut(&ClimbEvent)) -> Result<Standing> {
+    /// `width` is how many attempts a round holds: 1 when they run one after
+    /// the other.
+    fn begin(&self, on_event: &mut dyn FnMut(&ClimbEvent), width: usize) -> Result<Standing> {
         if self.attempts == 0 {
             bail!("a climb needs at least one attempt");
         }
@@ -1215,6 +1217,18 @@ impl Climb<'_> {
                 }
                 _ => misses += 1,
             }
+        }
+        // in rounds, a round that kept a change is no miss, whatever its other
+        // attempts did. counted one attempt at a time, a resumed climb found
+        // two misses where the first run had none, and ended at once.
+        if width > 1 {
+            misses = history.chunks(width).fold(0, |misses, round| {
+                if round.iter().any(|a| a.verdict == Verdict::Kept) {
+                    0
+                } else {
+                    misses + round.len()
+                }
+            });
         }
         if resumed {
             // The attempt that was cut off may have left half a change behind.

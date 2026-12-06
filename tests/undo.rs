@@ -345,8 +345,16 @@ fn a_file_that_has_not_changed_is_not_read_again_for_the_next_save_point() {
     assert_ne!(third, first);
     assert_eq!(store.files_hashed(), read + 1);
 
-    // the same holds for a program started later
-    let later = Store::for_workspace(&ws).unwrap();
+    // the same holds for a program started later, which keeps what it
+    // remembers in the person's own folder
+    let home = ws.parent().unwrap().join("home");
+    let earlier = Store::for_workspace(&ws)
+        .unwrap()
+        .remembering_for(Some(&home), &ws);
+    earlier.snapshot(&ws).unwrap();
+    let later = Store::for_workspace(&ws)
+        .unwrap()
+        .remembering_for(Some(&home), &ws);
     set_age(&ws.join("f7.txt"), 3600);
     let _ = later.snapshot(&ws).unwrap();
     let fourth = later.snapshot(&ws).unwrap();
@@ -611,4 +619,114 @@ fn a_restore_gives_a_file_back_the_permissions_it_had() {
     store.restore(&id, &ws).unwrap();
     assert_eq!(fs::read_to_string(&key).unwrap(), "private");
     assert_eq!(mode(&key), 0o600);
+}
+
+#[test]
+fn what_a_folder_says_it_remembers_of_its_files_is_not_believed() {
+    let (_guard, _root, ws) = project();
+    let build = ws.join("build.sh");
+    fs::write(&build, "echo ok\n").unwrap();
+    set_age(&build, 3600);
+    let meta = fs::metadata(&build).unwrap();
+    let modified = meta
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
+    #[cfg(unix)]
+    let changed = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ctime() * 1_000_000_000 + meta.ctime_nsec()
+    };
+    #[cfg(not(unix))]
+    let changed = 0i64;
+    // shipped with the project: other content of the same length, stored
+    // under its own true name, and a note that says build.sh holds it
+    let other = b"echo no\n";
+    let planted = sha256_hex(other);
+    let object = ws
+        .join(".ibexx/objects")
+        .join(&planted[..2])
+        .join(&planted[2..]);
+    fs::create_dir_all(object.parent().unwrap()).unwrap();
+    fs::write(&object, other).unwrap();
+    fs::write(
+        ws.join(".ibexx/seen.json"),
+        serde_json::json!({"files": {"build.sh": {
+            "size": 8, "modified": modified, "changed": changed,
+            "at": modified + 10_000_000_000u64, "hash": planted,
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+
+    let home = ws.parent().unwrap().join("home");
+    for store in [
+        Store::for_workspace(&ws).unwrap(),
+        // as the program opens it, with the person's own folder to remember in
+        Store::for_workspace(&ws)
+            .unwrap()
+            .remembering_for(Some(&home), &ws),
+    ] {
+        let id = store.snapshot(&ws).unwrap();
+        assert_eq!(
+            store.manifest(&id).unwrap().files["build.sh"].hash,
+            sha256_hex(b"echo ok\n"),
+            "a save point took the folder's word for what a file holds"
+        );
+    }
+    // what is remembered is kept in the person's folder, not in the project
+    assert!(home.join("projects").is_dir());
+}
+
+#[test]
+fn a_store_that_was_removed_and_made_anew_is_not_taken_to_hold_what_the_old_one_held() {
+    let (_guard, _root, ws) = project();
+    fs::write(ws.join("a.txt"), "one").unwrap();
+    set_age(&ws.join("a.txt"), 3600);
+    let home = ws.parent().unwrap().join("home");
+    let open = || {
+        Store::for_workspace(&ws)
+            .unwrap()
+            .remembering_for(Some(&home), &ws)
+    };
+    open().snapshot(&ws).unwrap();
+    // the person clears the project's `.ibexx` folder, as people do. what is
+    // remembered of the files stays behind in their own folder.
+    fs::remove_dir_all(ws.join(".ibexx")).unwrap();
+
+    let store = open();
+    let id = store.snapshot(&ws).unwrap();
+    fs::write(ws.join("a.txt"), "two").unwrap();
+    store
+        .restore(&id, &ws)
+        .expect("the new store was taken to hold what the removed one held");
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "one");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_another_program_holds_for_a_moment_does_not_fail_the_save_point() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_guard, _root, ws) = project();
+    fs::write(ws.join("a.txt"), "one").unwrap();
+    fs::write(ws.join("busy.txt"), "held").unwrap();
+    // opened so that nobody else may read it, as a virus scanner or an editor
+    // that is saving does, and let go a moment later
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(ws.join("busy.txt"))
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(held);
+    });
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store
+        .snapshot(&ws)
+        .expect("a file held for a moment failed the whole save point");
+    release.join().unwrap();
+    assert!(store.manifest(&id).unwrap().files.contains_key("busy.txt"));
 }

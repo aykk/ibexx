@@ -118,6 +118,8 @@ pub struct Agent {
     /// made. A session starts with them, and a conversation that is carried
     /// on is told when they have changed. None leaves them out altogether.
     pub standing: Option<Standing>,
+    /// How large the last request was, kept from one message to the next.
+    pub last_size: AtomicU64,
     /// What the agent is to be told ahead of the person's next message,
     /// each as a message of its own: a command they ran themselves since the
     /// last one. Taken when that message is sent.
@@ -632,8 +634,17 @@ impl Agent {
         if let Some(stop) = &self.stop {
             self.model.watch(stop.clone());
         }
-        // how large the next request will be, going by the last one
-        let mut size = 0u64;
+        // how large the next request will be, going by the last one: the one
+        // before this message too. counted from nothing with every message,
+        // a conversation of single replies was never shortened, and grew
+        // until the model refused it for its length. a conversation carried
+        // on by a new program has no last request, so its text is weighed.
+        let weighed = messages
+            .iter()
+            .map(|message| message.content.len() as u64)
+            .sum::<u64>()
+            / 4;
+        let mut size = self.last_size.load(Ordering::Relaxed).max(weighed);
         let mut shorten_at = self
             .shorten_at
             .map(|at| at.max(self.shorten_wait.load(Ordering::Relaxed)));
@@ -727,6 +738,7 @@ impl Agent {
             }
             // the next request carries this prompt and this reply
             size = completion.usage.total();
+            self.last_size.store(size, Ordering::Relaxed);
             if std::mem::take(&mut just_shortened) {
                 // what is left after a summary can still be over the limit,
                 // when the turns kept are large. summarising again at once
@@ -1112,6 +1124,8 @@ impl Agent {
         let started = Instant::now();
         let ctx = ToolCtx {
             allowance: Some(self.budget.clone()),
+            // a time limit on this work holds for what a tool starts too
+            deadline: self.deadline.or(self.ctx.deadline),
             ..self.ctx.clone()
         };
         let (ok, content, image, spent) = match tool.run_full(&ctx, &call.args) {

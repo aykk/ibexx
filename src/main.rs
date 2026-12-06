@@ -129,7 +129,9 @@ struct AgentArgs {
     /// `files="npx -y @modelcontextprotocol/server-filesystem ."`. Its tools
     /// are asked about the way a shell command is, with the effect
     /// `irreversible`: a server can do anything its command can, so allowing
-    /// `network` does not cover them. Repeatable. Not with --hide.
+    /// `network` does not cover them. The command is started in the project
+    /// folder, like one typed there, and reads what settings that folder
+    /// holds for it. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
     /// The model that consult agents run on. Left out, it is
@@ -553,6 +555,7 @@ fn session_in(
         shorten_at: setup.shorten_at,
         keep: None,
         shorten_wait: Default::default(),
+        last_size: Default::default(),
         planning: Default::default(),
         aside: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),
@@ -609,7 +612,7 @@ fn run_outside_agent(
         None
     };
 
-    let store = Store::for_workspace(workspace)?;
+    let store = store_of(workspace)?;
     let session_dir = new_session(workspace)?;
     let log = EventLog::open(session_dir.join("events.jsonl"))?;
     let start = store.snapshot(workspace)?;
@@ -784,7 +787,7 @@ fn chat(
     // input waits behind a read already blocked on it, so asking later could
     // hang forever when the input is a pipe.
     let at_terminal = io::stdin().is_terminal();
-    let store = Arc::new(Store::for_workspace(workspace)?);
+    let store = Arc::new(store_of(workspace)?);
     let (session_dir, mut messages, _held) = match carried {
         Some(carried) => carried,
         None => {
@@ -1410,7 +1413,7 @@ fn real_main() -> Result<()> {
             let carry_on = carried.is_some();
             no_sandbox_here(&args)?;
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::FiveMinutes)?;
-            let store = Arc::new(Store::for_workspace(&workspace)?);
+            let store = Arc::new(store_of(&workspace)?);
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
             let (mut agent, session_dir, mut messages, _held) = match carried {
                 Some((dir, messages, held)) => {
@@ -1616,7 +1619,7 @@ fn real_main() -> Result<()> {
             };
             // A climb tracks ignored files too, so an attempt cannot leave a
             // poisoned grader or other state in a path a restore would skip.
-            let store = Arc::new(Store::for_workspace(&workspace)?.tracking_ignored(true));
+            let store = Arc::new(store_of(&workspace)?.tracking_ignored(true));
             let (climb_dir, earlier) = if resume {
                 let dir = latest_dir(&climbs_dir(&workspace), "climbs")?;
                 let earlier = climb::read_unfinished(&dir.join("climb.jsonl"))?;
@@ -1727,13 +1730,35 @@ fn real_main() -> Result<()> {
             let report = if parallel > 1 {
                 // each attempt of a round works in a copy of the folder. the
                 // same rules apply there, and its log goes beside the others.
+                // each attempt works in a copy of the folder. a guarded path
+                // given in full names the folder itself, which the copy is
+                // not: every attempt failed with "outside the workspace".
+                // so such a path is taken from the top of the folder.
+                let from_the_top = |paths: &[String]| -> Vec<String> {
+                    paths
+                        .iter()
+                        .map(|given| {
+                            let path = Path::new(given);
+                            path.is_absolute()
+                                .then(|| path.canonicalize().ok())
+                                .flatten()
+                                .and_then(|real| {
+                                    real.strip_prefix(&workspace)
+                                        .ok()
+                                        .map(|below| below.to_string_lossy().replace('\\', "/"))
+                                })
+                                .unwrap_or_else(|| given.clone())
+                        })
+                        .collect()
+                };
+                let (hidden, protected) = (from_the_top(&args.hide), from_the_top(&args.protect));
                 let in_copy = |_attempt: usize, prompt: &str, dir: &Path| -> Result<AttemptRun> {
                     let budget = total.child(args.max_tokens, args.max_tool_calls);
                     let place = Setup {
                         model: setup.model.clone(),
                         policy: setup.policy.clone(),
                         tools: setup.tools.clone(),
-                        rules: PathRules::new(dir, &args.hide, &args.protect)?,
+                        rules: PathRules::new(dir, &hidden, &protected)?,
                         max_turns: setup.max_turns,
                         shorten_at: setup.shorten_at,
                         allowed: setup.allowed.clone(),
@@ -1819,17 +1844,17 @@ fn real_main() -> Result<()> {
             }
         }
         Cmd::Snapshot => {
-            let store = Store::for_workspace(&workspace)?;
+            let store = store_of(&workspace)?;
             println!("{}", store.snapshot(&workspace)?);
         }
         Cmd::Restore { id } => {
-            let store = Store::for_workspace(&workspace)?;
+            let store = store_of(&workspace)?;
             let id = store.resolve(&id)?;
             let undone = store.restore_keeping(&id, &workspace)?;
             report_restore(&id, &undone);
         }
         Cmd::Fork { id, dest } => {
-            let store = Store::for_workspace(&workspace)?;
+            let store = store_of(&workspace)?;
             let id = store.resolve(&id)?;
             let count = store.materialize(&id, &dest)?;
             println!(
@@ -1889,7 +1914,7 @@ fn real_main() -> Result<()> {
             }
         }
         Cmd::Diff { path, since } => {
-            let store = Store::for_workspace(&workspace)?;
+            let store = store_of(&workspace)?;
             let id = match since {
                 Some(id) => store.resolve(&id)?,
                 None => {
@@ -1948,7 +1973,7 @@ fn real_main() -> Result<()> {
             }
         }
         Cmd::Undo { last, all } => {
-            let store = Store::for_workspace(&workspace)?;
+            let store = store_of(&workspace)?;
             let session = active_session(&workspace)?;
             let records = EventLog::read(&session.join("events.jsonl"))?;
             // the last run: what the log holds after the end of the one
@@ -2178,6 +2203,12 @@ fn climbs_dir(workspace: &Path) -> PathBuf {
 }
 
 /// Create a new directory under `parent`, named so that names sort by time.
+/// The save points of a workspace, with the person's own Ibexx folder to
+/// remember in what its files looked like when they were last read.
+fn store_of(workspace: &Path) -> Result<Store> {
+    Ok(Store::for_workspace(workspace)?.remembering_for(home::dir().as_deref(), workspace))
+}
+
 /// A new session folder, counted as the person's own from the start: `undo`,
 /// `log` and `diff` look only at those.
 fn new_session(workspace: &Path) -> Result<PathBuf> {

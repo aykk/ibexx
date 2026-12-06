@@ -18,8 +18,11 @@
 //! 20,000 files, before each step that changed one. The rule is the one git
 //! uses for its index, with the same guard: a file modified within two
 //! seconds of its hashing is never trusted, since a second change in that
-//! time could leave size and time as they were. Nobody may remove objects
-//! from a store and leave `seen.json`: it says what the store holds.
+//! time could leave size and time as they were. What is remembered is kept
+//! in the person's own Ibexx folder and names the store it speaks of: a
+//! project cannot bring its own, and a store that was removed and made anew
+//! starts with nothing remembered. Nobody may remove objects from a store
+//! and leave the store itself: what is remembered says what it holds.
 
 use anyhow::{bail, Context, Result};
 use ignore::WalkBuilder;
@@ -131,6 +134,11 @@ pub struct Store {
     root: PathBuf,
     /// When true, snapshots also cover files matched by `.gitignore`.
     track_ignored: bool,
+    /// the name this store gave itself when it was made
+    id: String,
+    /// where what is remembered of the workspace's files is kept between
+    /// runs: a folder of the person's own. None keeps it for this run only.
+    memory: Option<PathBuf>,
     /// What files looked like when they were last hashed and stored here,
     /// for each workspace this store has taken save points of.
     seen: Mutex<HashMap<PathBuf, HashMap<String, Seen>>>,
@@ -161,6 +169,11 @@ const TOO_FRESH: u64 = 2_000_000_000;
 /// The remembered looks of one workspace's files, as kept on disk.
 #[derive(Default, Serialize, Deserialize)]
 struct SeenFile {
+    /// The store whose contents this speaks of, by the name it gave itself
+    /// when it was made. A project's `.ibexx` folder that was removed and
+    /// made anew is another store, and holds none of what the old one held.
+    #[serde(default)]
+    store: String,
     files: HashMap<String, Seen>,
 }
 
@@ -217,6 +230,17 @@ fn to_hex(bytes: &[u8]) -> String {
         s.push_str(&format!("{b:02x}"));
     }
     s
+}
+
+/// Whether an error says another program has the file and will not share it.
+fn held_elsewhere(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            // 32 and 33: the sharing and lock violations of Windows
+            io.kind() == std::io::ErrorKind::PermissionDenied
+                || (cfg!(windows) && matches!(io.raw_os_error(), Some(32) | Some(33)))
+        })
+    })
 }
 
 /// Whether an error says the file is not there.
@@ -401,9 +425,29 @@ impl Store {
         if !ignore.exists() {
             fs::write(&ignore, "*\n")?;
         }
+        // the store's own name, given once. what is remembered elsewhere of
+        // its contents is only believed when it names this store.
+        let named = root.join("id");
+        let id = match fs::read_to_string(&named) {
+            Ok(id) if !id.trim().is_empty() => id.trim().to_string(),
+            _ => {
+                let seed = format!(
+                    "{:?} {} {:p} {}",
+                    SystemTime::now(),
+                    std::process::id(),
+                    &root,
+                    root.display()
+                );
+                let id = to_hex(&Sha256::digest(seed.as_bytes()))[..32].to_string();
+                fs::write(&named, &id)?;
+                id
+            }
+        };
         Ok(Store {
             root,
+            id,
             track_ignored: false,
+            memory: None,
             seen: Mutex::new(HashMap::new()),
             hashed: AtomicU64::new(0),
             arriving: AtomicU64::new(0),
@@ -419,7 +463,8 @@ impl Store {
     /// Where the looks of a workspace's files are kept between runs. Only
     /// for the workspace the store lives in: any other is a passing copy.
     fn seen_file(&self, workspace: &Path) -> Option<PathBuf> {
-        (self.root.parent() == Some(workspace)).then(|| self.root.join("seen.json"))
+        let dir = self.memory.as_ref()?;
+        (self.root.parent() == Some(workspace)).then(|| dir.join("seen.json"))
     }
 
     /// Take out what is remembered of a workspace's files. It goes back in
@@ -431,6 +476,7 @@ impl Store {
         self.seen_file(workspace)
             .and_then(|file| fs::read(file).ok())
             .and_then(|bytes| serde_json::from_slice::<SeenFile>(&bytes).ok())
+            .filter(|kept| kept.store == self.id)
             .map(|kept| kept.files)
             .unwrap_or_default()
     }
@@ -439,7 +485,13 @@ impl Store {
         if changed {
             if let Some(file) = self.seen_file(workspace) {
                 // a help and no more: when it cannot be written, files are read again
-                let kept = SeenFile { files };
+                let kept = SeenFile {
+                    store: self.id.clone(),
+                    files,
+                };
+                if let Some(dir) = file.parent() {
+                    let _ = fs::create_dir_all(dir);
+                }
                 if let Ok(bytes) = serde_json::to_vec(&kept) {
                     let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
                     if fs::write(&tmp, bytes).is_ok() && fs::rename(&tmp, &file).is_err() {
@@ -514,12 +566,26 @@ impl Store {
         // listed a moment ago and gone now: a temporary file of an editor,
         // a build or a watcher. it is not in the folder, so it is not in the
         // save point. failing here failed the person's whole message.
-        let stored = hash_file(path).and_then(|(hash, size)| {
-            if store_objects {
-                self.keep_object(path, &hash)?;
+        let read = || {
+            hash_file(path).and_then(|(hash, size)| {
+                if store_objects {
+                    self.keep_object(path, &hash)?;
+                }
+                Ok((hash, size))
+            })
+        };
+        // another program may hold a file for a moment: a virus scanner, an
+        // editor that is saving, a build. it is asked for again a few times
+        // before the save point is given up on, which fails the person's
+        // whole message.
+        let mut stored = read();
+        for _ in 0..8 {
+            if !stored.as_ref().is_err_and(held_elsewhere) {
+                break;
             }
-            Ok((hash, size))
-        });
+            thread::sleep(std::time::Duration::from_millis(60));
+            stored = read();
+        }
         let (hash, size) = match stored {
             Ok(found) => found,
             Err(error) if gone(&error) => return Ok(None),
@@ -610,6 +676,19 @@ impl Store {
     /// ignored build caches alone.
     pub fn tracking_ignored(mut self, yes: bool) -> Self {
         self.track_ignored = yes;
+        self
+    }
+
+    /// Keep what is remembered of the workspace's files in the person's own
+    /// Ibexx folder, so that a program started later does not read every
+    /// file again.
+    ///
+    /// It is kept there and nowhere else. It used to lie in the store, in the
+    /// project: a project that arrived from somewhere else could then say of
+    /// its own files what they hold, and a save point took its word. An
+    /// undo wrote back content that was never in the file.
+    pub fn remembering_for(mut self, home: Option<&Path>, workspace: &Path) -> Self {
+        self.memory = home.map(|home| crate::allowed::project_dir(home, workspace));
         self
     }
 

@@ -109,6 +109,7 @@ fn agent(ws: &Path, model: Arc<Routed>, ctx: ToolCtx) -> (Agent, PathBuf) {
         shorten_at: None,
         keep: None,
         shorten_wait: Default::default(),
+        last_size: Default::default(),
         planning: Default::default(),
         aside: Default::default(),
         standing: None,
@@ -416,4 +417,34 @@ fn a_consult_agent_stops_when_the_allowance_of_the_task_is_used_up() {
         "the consult agent went on spending past the allowance"
     );
     assert_eq!(agent.budget.tokens_used(), 50010);
+}
+
+#[test]
+fn a_time_limit_that_has_run_out_reaches_a_consult_agent() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha\n");
+    let model = routed(
+        json!([]),
+        json!([
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]},
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]},
+            {"text": "It says alpha."}
+        ]),
+        1,
+    );
+    // the work it is part of had a time limit, and that has passed: a climb's
+    // attempt sends a consult agent in its last seconds
+    let mut ctx = ToolCtx::new(ws.clone());
+    ctx.deadline = Some(Instant::now());
+    let (agent, _) = agent(&ws, model.clone(), ctx);
+    let consult = agent.tools.get("consult").unwrap();
+
+    let _ = consult.run(&agent.ctx, &json!({"task": "What does a.txt say?"}));
+
+    // before this it ran on for up to its own turn limit, past the limit of the work
+    assert!(
+        model.helper_saw.lock().unwrap().is_empty(),
+        "a consult agent asked its model {} times after the time limit",
+        model.helper_saw.lock().unwrap().len()
+    );
 }
