@@ -2663,3 +2663,100 @@ fn in_a_planning_turn_nothing_is_changed_or_run_and_nobody_is_asked() {
     rig.agent.follow_up(&mut messages, "Go ahead.").unwrap();
     assert!(ws.join("made.txt").exists());
 }
+
+#[test]
+fn a_log_torn_in_the_middle_of_a_letter_can_still_be_read() {
+    let (_guard, ws) = workspace();
+    let path = ws.join("events.jsonl");
+    {
+        let log = EventLog::open(&path).unwrap();
+        for text in ["one", "two"] {
+            log.append(Event::UserMessage {
+                text: text.into(),
+                pictures: 0,
+            })
+            .unwrap();
+        }
+    }
+    // killed while writing a letter that takes three bytes: two of them made it
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(b"{\"seq\":2,\"ts_ms\":1,\"type\":\"user_message\",\"text\":\"")
+        .unwrap();
+    file.write_all(&"\u{c548}".as_bytes()[..2]).unwrap();
+    drop(file);
+
+    let records = EventLog::read(&path).expect("the whole log was refused for its torn end");
+    assert_eq!(records.len(), 2);
+    // and the record of a climb, read to resume it
+    let record = ws.join("climb.jsonl");
+    let mut torn = b"{\"type\":\"".to_vec();
+    torn.extend_from_slice(&"\u{c548}".as_bytes()[..2]);
+    fs::write(&record, torn).unwrap();
+    assert!(ibexx::climb::read_unfinished(&record)
+        .expect("the record was refused for its torn end")
+        .is_empty());
+}
+
+#[test]
+fn once_the_token_allowance_is_used_up_no_further_request_is_made() {
+    let (_guard, ws) = workspace();
+    let model = script(json!([
+        {"text": "a long answer", "usage": {"input_tokens": 1000, "output_tokens": 100}},
+        {"text": "should not be asked", "usage": {"input_tokens": 1000, "output_tokens": 100}}
+    ]));
+    let budget = Budget::new(Some(1000), None);
+    let rig = rig(
+        &ws,
+        model,
+        Policy::read_only(),
+        Registry::builtin(),
+        budget.clone(),
+    );
+    let mut messages = Vec::new();
+    let first = rig.agent.start(&mut messages, "say something").unwrap();
+    assert!(matches!(first.stop, Stop::Budget(_)));
+    assert_eq!(budget.tokens_used(), 1100);
+    // the next message costs nothing: every one sent a whole request before
+    let second = rig.agent.follow_up(&mut messages, "and more").unwrap();
+    assert!(matches!(second.stop, Stop::Budget(_)));
+    assert_eq!(second.text, None);
+    assert_eq!(
+        budget.tokens_used(),
+        1100,
+        "a request went out over a used-up allowance"
+    );
+}
+
+#[test]
+fn the_chat_completions_adapter_sends_one_message_for_a_persons_turn() {
+    // a planning notice, a rules change or a note follows the person's words
+    // as a second user message. servers that hold a model to its chat
+    // template refuse two in a row.
+    let reply = json!({
+        "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+    });
+    let (base_url, received) = stub_server(reply.to_string());
+    let model = OpenAiCompat::new(format!("{base_url}/"), "test-model", None);
+    model
+        .complete(
+            &[
+                Message::system("be brief"),
+                Message::user("rename the module"),
+                Message::user("[From the harness: this is a planning turn.]"),
+            ],
+            &[],
+        )
+        .unwrap();
+    let (_, body) = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    let sent: Value = serde_json::from_str(&body).unwrap();
+    let roles: Vec<&str> = sent["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, vec!["system", "user"], "{}", sent["messages"]);
+    let said = sent["messages"][1]["content"].to_string();
+    assert!(said.contains("rename the module") && said.contains("planning turn"), "{said}");
+}

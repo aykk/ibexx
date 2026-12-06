@@ -381,7 +381,23 @@ impl OpenAiCompat {
 
     /// The request body for one turn.
     pub fn request_body(&self, messages: &[Message], tools: &[ToolSpec]) -> Value {
-        let wire_messages: Vec<Value> = messages.iter().map(wire_message).collect();
+        let mut wire_messages: Vec<Value> = Vec::new();
+        for message in messages {
+            let next = wire_message(message);
+            // one message for the person's turn. a notice from the harness
+            // follows their words as a second user message, and a server
+            // that holds a model to its chat template refuses two in a row.
+            if let (Role::User, Some(before)) = (message.role, wire_messages.last_mut()) {
+                if before["role"] == "user" {
+                    if let (Some(said), Some(more)) = (before["content"].as_str(), next["content"].as_str())
+                    {
+                        before["content"] = Value::String(format!("{said}\n\n{more}"));
+                        continue;
+                    }
+                }
+            }
+            wire_messages.push(next);
+        }
         let mut body = json!({
             "model": self.model,
             "messages": wire_messages,

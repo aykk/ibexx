@@ -540,6 +540,11 @@ impl Agent {
             {
                 break Stop::Stopped;
             }
+            // an allowance that is used up stays used up: every further
+            // message sent one more whole request before it was told so
+            if let Err(exceeded) = self.budget.charge_tokens(0) {
+                break self.over_budget(exceeded)?;
+            }
             if self.deadline.is_some_and(|d| Instant::now() >= d) {
                 // without this a climb's time limit only held between attempts:
                 // one attempt of a slow model ran 33 minutes past a 10-minute limit

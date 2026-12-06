@@ -445,3 +445,23 @@ fn plan_first_in_a_chat_changes_nothing_until_go() {
     assert!(saved.contains("this is a planning turn"), "{saved}");
     assert!(saved.contains("Go ahead with the plan."), "{saved}");
 }
+
+#[test]
+fn go_with_nothing_planned_sends_nothing_to_the_model() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(&ws, r#"[{"text": "should not be asked"}]"#);
+    chat.say("/plan first");
+    wait_for(&chat.said, "Plan first is on");
+    // no planning turn happened yet: there is no plan to go ahead with
+    chat.say("/go");
+    wait_for(&chat.said, "Nothing is waiting for a go-ahead");
+    let (out, _) = chat.end();
+    assert!(!out.contains("should not be asked"), "{out}");
+    assert!(
+        !ws.join(".ibexx/sessions").exists()
+            || fs::read_dir(ws.join(".ibexx/sessions"))
+                .unwrap()
+                .all(|dir| !dir.unwrap().path().join("messages.json").exists()),
+        "a go-ahead for no plan was sent as a message"
+    );
+}

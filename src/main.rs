@@ -887,6 +887,8 @@ fn chat(
     let mut points: Vec<String> = Vec::new();
     // set by `/plan first`: messages are answered with a plan until `/go`
     let mut plan_first = false;
+    // a planning turn ended with a plan, which `/go` starts
+    let mut planned = false;
     {
         let sent = sent.clone();
         let first_save = first_save.clone();
@@ -986,9 +988,11 @@ fn chat(
         let typed = typed_line(line);
         // what goes to the agent: the line, or the go-ahead that `/go` stands for
         let mut said = line;
-        let go = matches!(typed, Typed::Command("go", _)) && plan_first;
+        // only a plan that was laid out can be gone ahead with
+        let go = matches!(typed, Typed::Command("go", _)) && plan_first && planned;
         if go {
             plan_first = false;
+            planned = false;
             said = "Go ahead with the plan.";
         }
         if !go && !matches!(typed, Typed::Words) {
@@ -999,6 +1003,7 @@ fn chat(
                 ),
                 Typed::Command("plan", true) => {
                     plan_first = !plan_first;
+                    planned = false;
                     println!(
                         "{}",
                         if plan_first {
@@ -1048,6 +1053,8 @@ fn chat(
         *ear.lock().expect("ear lock poisoned") = Ear::Idle;
         // also when the turn ended in an error: what it changed is still changed
         points.extend(first_save.lock().expect("save lock poisoned").take());
+        // a planning turn that came to its end laid out a plan to go ahead with
+        planned = plan_first && matches!(&result, Ok(outcome) if outcome.stop == Stop::Done);
         match result {
             Ok(outcome) => match &outcome.stop {
                 Stop::Done => {}
