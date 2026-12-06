@@ -2058,3 +2058,49 @@ fn calls_that_the_allowance_stopped_are_answered_and_logged_as_not_run() {
         .count();
     assert_eq!(not_run, 2);
 }
+
+// ------------------------------------------------------- line endings
+
+#[test]
+fn an_edit_keeps_the_line_endings_the_file_has() {
+    let (_guard, ws) = workspace();
+    // a file as Windows editors write it
+    fs::write(ws.join("win.txt"), "one\r\ntwo\r\nthree\r\n").unwrap();
+    let ctx = ToolCtx::new(ws.clone());
+    let edit = Registry::builtin().get("edit_file").unwrap();
+
+    // a model writes line breaks as \n. added lines must not come out
+    // different from the lines around them.
+    edit.run(
+        &ctx,
+        &json!({"path": "win.txt", "old": "two", "new": "two\ntwo and a half"}),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join("win.txt")).unwrap(),
+        "one\r\ntwo\r\ntwo and a half\r\nthree\r\n"
+    );
+
+    // and text that spans lines is found, though the model quotes it with \n
+    edit.run(
+        &ctx,
+        &json!({"path": "win.txt", "old": "one\ntwo", "new": "ONE\ntwo"}),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join("win.txt")).unwrap(),
+        "ONE\r\ntwo\r\ntwo and a half\r\nthree\r\n"
+    );
+
+    // a file with plain \n endings is left as it is
+    fs::write(ws.join("unix.txt"), "one\ntwo\n").unwrap();
+    edit.run(
+        &ctx,
+        &json!({"path": "unix.txt", "old": "two", "new": "two\nthree"}),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join("unix.txt")).unwrap(),
+        "one\ntwo\nthree\n"
+    );
+}

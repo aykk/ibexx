@@ -1095,6 +1095,24 @@ impl Tool for EditFile {
         }
         let path = resolve_write(ctx, rel)?;
         let text = fs::read_to_string(&path).with_context(|| format!("reading {rel}"))?;
+        // a model quotes and writes a line break as a bare line feed. in a
+        // file with Windows line endings that left text spanning lines
+        // unfound, and gave added lines an ending unlike the ones around them.
+        let windows = uses_crlf(&text);
+        let (old, new) = if text.contains(old) {
+            let one_line = !old.replace("\r\n", "").contains('\n');
+            let new = if windows && one_line {
+                to_crlf(new)
+            } else {
+                new.to_string()
+            };
+            (old.to_string(), new)
+        } else if windows {
+            (to_crlf(old), to_crlf(new))
+        } else {
+            (old.to_string(), new.to_string())
+        };
+        let (old, new) = (old.as_str(), new.as_str());
         match text.matches(old).count() {
             0 => bail!("`old` text not found in {rel}"),
             1 => {}
@@ -1107,6 +1125,18 @@ impl Tool for EditFile {
         fs::write(&path, &updated).with_context(|| format!("writing {rel}"))?;
         Ok(format!("Edited {rel}. {}", landing(&updated, at, old, new)))
     }
+}
+
+/// Whether a file's lines end the Windows way: most of its line breaks are
+/// a carriage return and a line feed.
+fn uses_crlf(text: &str) -> bool {
+    let windows = text.matches("\r\n").count();
+    windows > 0 && windows >= text.matches('\n').count() - windows
+}
+
+/// Text with every line break written the Windows way.
+fn to_crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
 /// Where an edit landed: the line numbers it touched, out of how many, with
