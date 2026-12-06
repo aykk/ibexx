@@ -42,6 +42,11 @@ pub struct Entry {
     pub hash: String,
     pub size: u64,
     pub exec: bool,
+    /// The file's permission bits, where the system has them. A restore
+    /// gives them back: with only `exec` kept, a key file readable by its
+    /// owner alone came back readable by everyone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,22 +170,25 @@ struct Look {
     modified: Option<u64>,
     changed: i64,
     exec: bool,
+    mode: Option<u32>,
 }
 
 fn look(meta: &fs::Metadata) -> Look {
     #[cfg(unix)]
-    let (changed, exec) = {
+    let (changed, exec, mode) = {
         use std::os::unix::fs::MetadataExt;
         (
             meta.ctime()
                 .saturating_mul(1_000_000_000)
                 .saturating_add(meta.ctime_nsec()),
             meta.mode() & 0o111 != 0,
+            Some(meta.mode() & 0o7777),
         )
     };
     #[cfg(not(unix))]
-    let (changed, exec) = (0, false);
+    let (changed, exec, mode) = (0, false, None);
     Look {
+        mode,
         size: meta.len(),
         modified: meta
             .modified()
@@ -249,16 +257,32 @@ fn is_exec(_path: &Path) -> bool {
     false
 }
 
+/// A file's permission bits, where the system has them.
 #[cfg(unix)]
-fn set_exec(path: &Path, exec: bool) -> Result<()> {
+fn mode_of(path: &Path) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;
-    let mode = if exec { 0o755 } else { 0o644 };
+    fs::metadata(path)
+        .ok()
+        .map(|meta| meta.permissions().mode() & 0o7777)
+}
+
+#[cfg(not(unix))]
+fn mode_of(_path: &Path) -> Option<u32> {
+    None
+}
+
+/// Give a restored file the permissions the save point kept for it. A save
+/// point from before they were kept says only whether it could be run.
+#[cfg(unix)]
+fn set_mode(path: &Path, entry: &Entry) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = entry.mode.unwrap_or(if entry.exec { 0o755 } else { 0o644 });
     fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn set_exec(_path: &Path, _exec: bool) -> Result<()> {
+fn set_mode(_path: &Path, _entry: &Entry) -> Result<()> {
     Ok(())
 }
 
@@ -482,6 +506,7 @@ impl Store {
                     hash: was.hash.clone(),
                     size: was.size,
                     exec: look.exec,
+                    mode: look.mode,
                 };
                 return Ok(Some((key.to_string(), entry, Some(was.clone()), true)));
             }
@@ -519,10 +544,18 @@ impl Store {
             }
             _ => None,
         };
-        let exec = look.map(|look| look.exec).unwrap_or_else(|| is_exec(path));
+        let (exec, mode) = match &look {
+            Some(look) => (look.exec, look.mode),
+            None => (is_exec(path), mode_of(path)),
+        };
         Ok(Some((
             key.to_string(),
-            Entry { hash, size, exec },
+            Entry {
+                hash,
+                size,
+                exec,
+                mode,
+            },
             remember,
             false,
         )))
@@ -693,6 +726,7 @@ impl Store {
                     hash,
                     size,
                     exec: is_exec(&path),
+                    mode: mode_of(&path),
                 },
             );
         }
@@ -795,7 +829,7 @@ impl Store {
                 dest.display()
             );
         }
-        set_exec(dest, entry.exec)?;
+        set_mode(dest, entry)?;
         // put back now, so changed now. where a copy keeps the time of what
         // it copied, the file came back with the time it had when it was
         // stored: older than what had been built since, and a build that

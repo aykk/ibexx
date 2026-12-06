@@ -99,7 +99,9 @@ pub enum Event {
     /// knows it, so that what a session cost can be worked out later: priced
     /// at whatever model was picked when it was looked at again, the same
     /// session read as 6 dollars or as 75 cents.
-    Model { name: String },
+    Model {
+        name: String,
+    },
     /// A command the person ran themselves, with `!` before it. No model
     /// asked for it and no gate was passed: it is their own doing.
     Ran {
