@@ -1,7 +1,7 @@
 name: release
 
-# builds the Windows installer and the command line from a version tag and
-# puts them on a draft release. a person reads the draft over and publishes it.
+# builds the installers and the command line from a version tag, for Windows and for the Mac,
+# and puts them on a draft release. a person reads the draft over and publishes it.
 on:
   push:
     tags: ["v*"]
@@ -15,9 +15,6 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 45
-    permissions:
-      # to create the draft release
-      contents: write
     defaults:
       run:
         shell: bash
@@ -49,15 +46,62 @@ jobs:
           mkdir out
           cp app/src-tauri/target/release/bundle/nsis/*-setup.exe "out/Ibexx-$version-windows-x64-setup.exe"
           cp target/release/ibexx.exe "out/ibexx-$version-windows-x64.exe"
-          cd out
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ibexx-windows
           path: out/
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test --locked
+        env:
+          IBEXX_REQUIRE_BROWSER: 1
+      - name: Add the other kind of Mac
+        # one file for both: Macs with Apple's own chips and those with Intel's
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build the command line
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output ibexx target/aarch64-apple-darwin/release/ibexx target/x86_64-apple-darwin/release/ibexx
+          lipo -info ibexx
+      - name: Build the app and its disk image
+        working-directory: app
+        run: npx --yes @tauri-apps/cli@2.13.0 build --target universal-apple-darwin --bundles dmg -- --locked
+      - name: Collect the files
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          mkdir out
+          cp app/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg "out/Ibexx-$version-macos.dmg"
+          cp ibexx "out/ibexx-$version-macos"
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibexx-macos
+          path: out/
+
+  draft:
+    # one draft with the files of both, and their checksums
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      # to create the draft release
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
       - name: Draft the release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* --draft --title "Ibexx ${GITHUB_REF_NAME#v}" --notes ""
+        run: |
+          cd out
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --title "Ibexx ${GITHUB_REF_NAME#v}" --notes ""
