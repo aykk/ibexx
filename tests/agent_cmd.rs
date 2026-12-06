@@ -9,8 +9,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
+/// The program, with the person's own Ibexx folder pointed at nothing, so
+/// that their rules and settings stay out of a test.
+fn program() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    command.env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"));
+    command
+}
+
 fn ibexx(workspace: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    program()
         .arg("--workspace")
         .arg(workspace)
         .args(args)

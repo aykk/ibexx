@@ -156,6 +156,15 @@ function follow() {
 function showFolder() {
   $("folder-name").textContent = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : "Choose a folder";
   $("folder").title = folder || "Choose the project folder";
+  showRules();
+}
+
+// which rules files a session in this folder starts with, shown before anything is sent
+function showRules(from) {
+  const say = (names) => ($("p-rules").textContent = names && names.length ? names.join(", ") : "None");
+  if (from) return say(from);
+  if (!folder) return say([]);
+  invoke("rules", { workspace: folder }).then(say, () => say([]));
 }
 
 function setBusy(now, state) {
@@ -504,6 +513,8 @@ function onEvent(event) {
     showPanel();
     follow();
   }
+  // the rules went into the session, or went in again because their file changed
+  if (event.type === "rules") showRules(event.from);
   if (event.type === "tool_spent" && turn) {
     // a tool's own request to the model, as a web lookup makes: counted like a reply, and a
     // search is paid for apiece on top

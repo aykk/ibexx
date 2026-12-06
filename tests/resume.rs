@@ -18,6 +18,14 @@ const AGENT: &str =
     r#"sleep 0.4; set -- 3 7 6 9 8 12; shift $((IBEXX_ATTEMPT - 1)); echo $1 > value.txt"#;
 const ATTEMPTS: &str = "6";
 
+/// The program, with the person's own Ibexx folder pointed at nothing, so
+/// that their rules and settings stay out of a test.
+fn program() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    command.env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"));
+    command
+}
+
 fn project() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().canonicalize().unwrap().join("ws");
@@ -28,7 +36,7 @@ fn project() -> (TempDir, PathBuf) {
 }
 
 fn climb(ws: &Path, extra: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    let mut cmd = program();
     cmd.arg("--workspace")
         .arg(ws)
         .args(["climb", "raise the value", "--score", "sh grade.sh"])
@@ -233,7 +241,7 @@ fn a_finished_climb_is_not_resumed() {
 fn resuming_with_a_different_score_command_is_refused() {
     let (_guard, ws) = project();
     run_and_kill(&ws, Duration::from_millis(700));
-    let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    let out = program()
         .arg("--workspace")
         .arg(&ws)
         .args(["climb", "raise the value", "--score", "echo 99"])
@@ -270,7 +278,7 @@ fn changes_made_after_the_kill_are_saved_before_the_best_version_is_put_back() {
         "the workspace holds the best version only"
     );
     let dest = ws.parent().unwrap().join("found-copy");
-    let fork = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    let fork = program()
         .arg("--workspace")
         .arg(&ws)
         .args(["fork", &id])

@@ -1,0 +1,115 @@
+//! Standing rules: what the person wrote down once, for every session.
+//!
+//! A project keeps them in `IBEXX.md`, or in `AGENTS.md` or `CLAUDE.md` where
+//! one of those is already there. The person's own, for every project, are
+//! `rules.md` in their Ibexx folder. A session starts with both. When a file
+//! changes while a session is going on, the new wording is handed to the
+//! agent with the person's next message, as a message of its own that says
+//! where it comes from. Nothing that was already said is rewritten.
+
+use crate::model::{Message, Role};
+use std::fs;
+use std::path::Path;
+
+/// Where a project's rules are looked for. The first one found is read.
+pub const PROJECT_FILES: [&str; 3] = ["IBEXX.md", "AGENTS.md", "CLAUDE.md"];
+/// The person's own rules, in their Ibexx folder.
+pub const OWN_FILE: &str = "rules.md";
+/// The most of one file that is read. A longer one is cut, and says so.
+pub const MAX_CHARS: usize = 20_000;
+
+/// The line after which the rules stand word for word, in the session's
+/// first message and in every later one that replaces them.
+const BEGIN: &str = "----- the rules, word for word -----";
+const OPENING: &str = "The person has written down standing rules. They hold for this whole \
+session and come before your own habits. Where a later message from the person says otherwise, \
+the later message wins.";
+const CHANGED: &str = "[From the harness, not typed by the person: the person's standing rules \
+changed on disk. This version replaces every earlier one.]";
+const GONE: &str = "[From the harness, not typed by the person: the person's standing rules were \
+removed from disk. The earlier ones no longer hold, unless the person says them again.]";
+
+/// The rules in force, and the files they were read from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Standing {
+    /// Word for word, with a heading over each file's part. Empty when the
+    /// person has written none.
+    pub text: String,
+    /// The names of the files, for saying where the rules come from.
+    pub from: Vec<String>,
+}
+
+fn read(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text.chars().count() <= MAX_CHARS {
+        return Some(text.to_string());
+    }
+    let kept: String = text.chars().take(MAX_CHARS).collect();
+    Some(format!(
+        "{kept}\n\n[This file goes on. It was cut here, after {MAX_CHARS} characters.]"
+    ))
+}
+
+/// Read the rules for a workspace: the person's own first, then the project's.
+pub fn load(workspace: &Path, home: Option<&Path>) -> Standing {
+    let mut standing = Standing::default();
+    let mut add = |heading: &str, name: &str, text: String| {
+        if !standing.text.is_empty() {
+            standing.text.push_str("\n\n");
+        }
+        standing
+            .text
+            .push_str(&format!("## {heading} ({name})\n\n{text}"));
+        standing.from.push(name.to_string());
+    };
+    if let Some(text) = home.and_then(|home| read(&home.join(OWN_FILE))) {
+        add("The person's own, for every project", OWN_FILE, text);
+    }
+    if let Some((name, text)) = PROJECT_FILES
+        .iter()
+        .find_map(|name| read(&workspace.join(name)).map(|text| (*name, text)))
+    {
+        add("This project's", name, text);
+    }
+    standing
+}
+
+impl Standing {
+    /// What a session's first message carries after the agent's own brief.
+    /// Nothing when there are no rules, so a session without them starts
+    /// exactly as it always did.
+    pub fn opening(&self) -> String {
+        if self.text.is_empty() {
+            return String::new();
+        }
+        format!("\n\n{OPENING}\n{BEGIN}\n{}", self.text)
+    }
+
+    /// The message that replaces the rules a conversation is carrying, when
+    /// they are no longer what is on disk. `None` when nothing changed.
+    pub fn update(&self, messages: &[Message]) -> Option<Message> {
+        let carried = in_force(messages).unwrap_or_default();
+        if carried.trim() == self.text.trim() {
+            return None;
+        }
+        let said = if self.text.is_empty() { GONE } else { CHANGED };
+        Some(Message::user(format!("{said}\n{BEGIN}\n{}", self.text)))
+    }
+}
+
+/// The rules a conversation is carrying: the wording after the last marker,
+/// in its first message or in a later one that replaced it.
+pub fn in_force(messages: &[Message]) -> Option<String> {
+    messages
+        .iter()
+        .rev()
+        .filter(|message| matches!(message.role, Role::System | Role::User))
+        .find_map(|message| {
+            let at = message.content.rfind(BEGIN)?;
+            Some(message.content[at + BEGIN.len()..].trim().to_string())
+        })
+}

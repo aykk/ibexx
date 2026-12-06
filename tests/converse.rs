@@ -15,6 +15,14 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
+/// The program, with the person's own Ibexx folder pointed at nothing, so
+/// that their rules and settings stay out of a test.
+fn program() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    command.env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"));
+    command
+}
+
 fn workspace() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().canonicalize().unwrap().join("ws");
@@ -61,6 +69,7 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
         on_text: None,
         shorten_at: None,
         keep: None,
+        standing: None,
     };
     (agent, log_path, inbox)
 }
@@ -267,7 +276,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 fn ibexx(ws: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    program()
         .arg("--workspace")
         .arg(ws)
         .args(args)
@@ -351,7 +360,7 @@ fn chat_answers_each_line_in_turn_and_keeps_the_conversation() {
             {"text": "Glad to help."}
         ]),
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    let mut child = program()
         .arg("--workspace")
         .arg(&ws)
         .args(["chat", "--script", &steps])
@@ -452,7 +461,7 @@ fn chat_continue_picks_the_conversation_up_again() {
     let out = ibexx(&ws, &["run", "What colour is it?", "--script", &first]);
     assert!(out.status.success(), "{}", text(&out.stderr));
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    let mut child = program()
         .arg("--workspace")
         .arg(&ws)
         .args(["chat", "--continue", "--script", &second])
@@ -480,7 +489,7 @@ fn chat_continue_picks_the_conversation_up_again() {
 fn no_line_is_lost_when_lines_arrive_faster_than_the_agent_answers() {
     let (_guard, ws) = workspace();
     let steps = script(&ws, "many.json", json!([]));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    let mut child = program()
         .arg("--workspace")
         .arg(&ws)
         .args(["chat", "--script", &steps])
@@ -557,7 +566,7 @@ fn chat_shows_the_plan_as_steps_and_only_what_changed_in_it() {
             {"text": "It says alpha."}
         ]),
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    let mut child = program()
         .arg("--workspace")
         .arg(&ws)
         .args(["chat", "--script", &steps])

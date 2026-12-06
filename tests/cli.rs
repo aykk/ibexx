@@ -5,8 +5,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
+/// The program, with the person's own Ibexx folder pointed at nothing, so
+/// that their rules and settings stay out of a test.
+fn program() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    command.env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"));
+    command
+}
+
 fn ibexx(workspace: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    program()
         .arg("--workspace")
         .arg(workspace)
         .args(args)
@@ -715,7 +723,7 @@ fn a_run_that_is_killed_mid_turn_can_still_be_carried_on() {
         ]"#,
     )
     .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    let mut child = program()
         .arg("--workspace")
         .arg(&ws)
         .args(["run", "write one and wait", "--script"])
@@ -854,5 +862,76 @@ fn a_sandbox_flag_that_would_do_nothing_is_refused_not_ignored() {
     assert_eq!(
         fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
         "total = a - b\n"
+    );
+}
+
+#[test]
+fn a_run_reads_the_persons_rules_files_and_the_log_names_them() {
+    let (_guard, ws, script) = project();
+    let home = ws.parent().unwrap().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("rules.md"), "Answer in one line.\n").unwrap();
+    fs::write(ws.join("AGENTS.md"), "Tabs, never spaces.\n").unwrap();
+    let with_home = |args: &[&str]| {
+        program()
+            .arg("--workspace")
+            .arg(&ws)
+            .args(args)
+            .env("IBEXX_HOME", &home)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+
+    let run = with_home(&[
+        "run",
+        "fix the sign",
+        "--script",
+        script.to_str().unwrap(),
+        "--allow",
+        "read,write",
+    ]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    // said at the start, so the person sees that their files were found
+    assert!(
+        text(&run.stderr).contains("ibexx: rules from rules.md and AGENTS.md"),
+        "{}",
+        text(&run.stderr)
+    );
+    let session = fs::read_dir(ws.join(".ibexx/sessions"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let saved = fs::read_to_string(session.join("messages.json")).unwrap();
+    assert!(
+        saved.contains("Answer in one line.") && saved.contains("Tabs, never spaces."),
+        "{saved}"
+    );
+    let log = text(&with_home(&["log"]).stdout);
+    assert!(
+        log.contains("rules     read from rules.md and AGENTS.md"),
+        "{log}"
+    );
+
+    // the file is edited, and the conversation is carried on: the new rules go along
+    fs::write(ws.join("AGENTS.md"), "Spaces, never tabs.\n").unwrap();
+    let next = ws.parent().unwrap().join("next.json");
+    fs::write(&next, r#"[{"text": "Noted."}]"#).unwrap();
+    let again = with_home(&[
+        "run",
+        "--continue",
+        "and now?",
+        "--script",
+        next.to_str().unwrap(),
+    ]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    let saved = fs::read_to_string(session.join("messages.json")).unwrap();
+    assert!(saved.contains("Spaces, never tabs."), "{saved}");
+    let log = text(&with_home(&["log"]).stdout);
+    assert!(
+        log.contains("rules     changed, read again from rules.md and AGENTS.md"),
+        "{log}"
     );
 }

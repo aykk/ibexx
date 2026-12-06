@@ -36,7 +36,7 @@ localStorage.clear();
 localStorage.setItem("folder", "C:/work");
 window.calls = [];
 window.handlers = {};
-window.replies = { has_key: true, opening: null };
+window.replies = { has_key: true, opening: null, rules: ["rules.md", "AGENTS.md"] };
 window.__TAURI__ = {
   core: {
     invoke: async (command, args) => {
@@ -317,4 +317,29 @@ fn a_note_that_was_never_read_comes_back_into_the_message_box() {
         "the note is the person's to send again"
     );
     assert_eq!(result["line"], "Not read");
+}
+
+#[test]
+fn the_side_panel_names_the_rules_files_before_and_during_a_session() {
+    let Some(result) = page(
+        r#"
+        // asked of the engine for the folder that is open, before anything is sent
+        for (let n = 0; n < 4; n++) await tick();
+        const before = document.getElementById("p-rules").textContent;
+        const asked = made("rules");
+        await begin("do it");
+        // the person edited the project's file and took their own away
+        emit("ibexx-event", { type: "rules", from: ["IBEXX.md"], chars: 40, changed: true });
+        await tick();
+        return { before, asked, during: document.getElementById("p-rules").textContent };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["asked"][0],
+        serde_json::json!({ "workspace": "C:/work" })
+    );
+    assert_eq!(result["before"], "rules.md, AGENTS.md");
+    assert_eq!(result["during"], "IBEXX.md");
 }

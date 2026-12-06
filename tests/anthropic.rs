@@ -23,6 +23,14 @@ struct Reply {
     body: Value,
 }
 
+/// The program, with the person's own Ibexx folder pointed at nothing, so
+/// that their rules and settings stay out of a test.
+fn program() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    command.env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"));
+    command
+}
+
 fn ok(body: Value) -> Reply {
     Reply {
         status: 200,
@@ -580,7 +588,7 @@ fn a_run_and_its_follow_up_keep_the_reasoning_across_processes() {
         )),
     ]);
     let ibexx = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        program()
             .arg("--workspace")
             .arg(&ws)
             .args(args)
@@ -627,7 +635,7 @@ fn a_run_and_its_follow_up_keep_the_reasoning_across_processes() {
 fn the_anthropic_provider_needs_a_key_and_the_cache_flag_needs_the_provider() {
     let dir = tempfile::tempdir().unwrap();
     let ibexx = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        program()
             .arg("--workspace")
             .arg(dir.path())
             .args(args)

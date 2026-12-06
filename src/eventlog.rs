@@ -60,6 +60,15 @@ pub enum Event {
         /// it can be priced
         usage: Usage,
     },
+    /// The person's standing rules went into the conversation: at its start,
+    /// or again because their file changed since.
+    Rules {
+        /// the files they were read from
+        from: Vec<String>,
+        chars: usize,
+        /// false at the start of a session, true when they replace earlier ones
+        changed: bool,
+    },
     /// A tool made a request to a model of its own, as a web lookup does.
     /// Kept apart from the tool's result so that it can be priced.
     ToolSpent {

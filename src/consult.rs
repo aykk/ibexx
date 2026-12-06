@@ -114,6 +114,7 @@ impl Tool for Consult {
             on_text: None,
             shorten_at: None,
             keep: None,
+            standing: None,
         };
         let mut messages = vec![Message::system(CONSULT_BRIEF)];
         let outcome = agent.follow_up(&mut messages, task)?;

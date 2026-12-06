@@ -1,4 +1,4 @@
-use ibexx::agent::{cut_point, Agent, Stop};
+use ibexx::agent::{cut_point, Agent, Stop, SYSTEM_PROMPT};
 use ibexx::budget::Budget;
 use ibexx::effects::{Decision, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
@@ -7,6 +7,7 @@ use ibexx::model::{
     Usage,
 };
 use ibexx::snapshot::Store;
+use ibexx::standing;
 use ibexx::tools::{
     base64, image_kind, resolve_path, Registry, Tool, ToolCall, ToolCtx, MAX_IMAGE_BYTES,
 };
@@ -64,6 +65,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         on_text: None,
         shorten_at: None,
         keep: None,
+        standing: None,
     };
     Rig {
         agent,
@@ -2103,4 +2105,97 @@ fn an_edit_keeps_the_line_endings_the_file_has() {
         fs::read_to_string(ws.join("unix.txt")).unwrap(),
         "one\ntwo\nthree\n"
     );
+}
+
+// ------------------------------------------------------- standing rules
+
+#[test]
+fn a_session_starts_with_the_persons_rules_and_without_any_it_starts_as_it_always_did() {
+    let (_guard, ws) = workspace();
+    write(&ws, "AGENTS.md", "Tabs, never spaces.\n");
+    let mut with = rig(
+        &ws,
+        script(json!([{"text": "ok"}])),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    with.agent.standing = Some(standing::load(&ws, None));
+    let mut messages = Vec::new();
+    with.agent.start(&mut messages, "hello").unwrap();
+    // the agent's own brief first, unchanged, then the rules word for word
+    assert!(messages[0].content.starts_with(SYSTEM_PROMPT));
+    assert!(messages[0].content.contains("Tabs, never spaces."));
+    assert!(messages[0].content.contains("(AGENTS.md)"));
+    // and the log says which file they came from
+    let logged = EventLog::read(&with.log_path).unwrap();
+    assert!(logged.iter().any(|r| matches!(
+        &r.event,
+        Event::Rules { from, changed: false, .. } if from == &["AGENTS.md".to_string()]
+    )));
+
+    // no rules file: the first message is the brief and nothing else
+    let (_guard, bare) = workspace();
+    let mut without = rig(
+        &bare,
+        script(json!([{"text": "ok"}])),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    without.agent.standing = Some(standing::load(&bare, None));
+    let mut messages = Vec::new();
+    without.agent.start(&mut messages, "hello").unwrap();
+    assert_eq!(messages[0].content, SYSTEM_PROMPT);
+    let logged = EventLog::read(&without.log_path).unwrap();
+    assert!(!logged
+        .iter()
+        .any(|r| matches!(&r.event, Event::Rules { .. })));
+}
+
+#[test]
+fn rules_edited_during_a_session_reach_the_agent_with_the_next_message_and_only_once() {
+    let (_guard, ws) = workspace();
+    write(&ws, "AGENTS.md", "Use spaces.\n");
+    let mut rig = rig(
+        &ws,
+        script(json!([{"text": "one"}, {"text": "two"}, {"text": "three"}])),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.standing = Some(standing::load(&ws, None));
+    let mut messages = Vec::new();
+    rig.agent.start(&mut messages, "first").unwrap();
+
+    // the person edits the file, then says something. the files are read
+    // again for each message, as the command line and the app do.
+    write(&ws, "AGENTS.md", "Use tabs.\n");
+    rig.agent.standing = Some(standing::load(&ws, None));
+    rig.agent.follow_up(&mut messages, "second").unwrap();
+    let said: Vec<&str> = messages
+        .iter()
+        .filter(|m| m.role == ibexx::model::Role::User)
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(said.len(), 3, "{said:?}");
+    // the new wording comes before what the person said, and is marked as the harness's
+    assert!(said[1].starts_with("[From the harness") && said[1].contains("Use tabs."));
+    assert_eq!(said[2], "second");
+    // nothing that was already said is rewritten
+    assert!(messages[0].content.contains("Use spaces."));
+
+    // no change, no second telling
+    rig.agent.follow_up(&mut messages, "third").unwrap();
+    let harness = messages
+        .iter()
+        .filter(|m| m.content.starts_with("[From the harness"))
+        .count();
+    assert_eq!(harness, 1);
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    let changes = logged
+        .iter()
+        .filter(|r| matches!(&r.event, Event::Rules { changed: true, .. }))
+        .count();
+    assert_eq!(changes, 1);
 }
