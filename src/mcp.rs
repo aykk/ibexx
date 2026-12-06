@@ -172,7 +172,8 @@ pub struct Server {
 impl Server {
     /// Start `command` in `dir` and agree on a protocol with it.
     pub fn start(name: &str, command: &str, dir: &Path) -> Result<Arc<Server>> {
-        let mut child = Command::new(crate::tools::shell())
+        let mut starting = Command::new(crate::tools::shell());
+        let mut child = crate::tools::windowless(&mut starting)
             .arg("-c")
             .arg(command)
             .current_dir(dir)

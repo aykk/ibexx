@@ -523,6 +523,29 @@ fn find_shell() -> PathBuf {
     PathBuf::from("sh")
 }
 
+/// Whether helper programs are started without a console window of their own.
+static NO_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For a program that has no console, such as the desktop app: start every
+/// helper program (a shell command, a tool server) without one too. On
+/// Windows each would otherwise open a terminal window on the person's
+/// screen. A program run in a terminal leaves this off, so that its helpers
+/// share its console and stop with it on Ctrl+C.
+pub fn start_helpers_without_a_window() {
+    NO_WINDOW.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Apply [`start_helpers_without_a_window`] to a command about to be started.
+pub fn windowless(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    if NO_WINDOW.load(std::sync::atomic::Ordering::Relaxed) {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW
+        command.creation_flags(0x0800_0000);
+    }
+    command
+}
+
 /// As [`run_sh_in`], with extra environment variables for the command. An
 /// external agent gets its prompt this way, so no quoting can mangle it.
 pub fn run_sh_env(
@@ -543,7 +566,7 @@ pub fn run_sh_env(
     for (key, value) in envs {
         builder.env(key, value);
     }
-    let mut child = builder
+    let mut child = windowless(&mut builder)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

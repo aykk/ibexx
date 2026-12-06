@@ -542,12 +542,16 @@ function onEvent(event) {
       const args = call.args || {};
       // the plan is drawn in the side panel, not as a step of the work
       if (call.name === "set_plan") continue;
-      const [verb, glyph] = TOOLS[call.name] || [call.name, "i-tool"];
+      // a step in the browser reads "Browser  click Learn more": what it did, then to what
+      const inBrowser = call.name.startsWith("browser__");
+      const [verb, glyph] = inBrowser ? ["Browser", "i-globe"] : TOOLS[call.name] || [call.name, "i-tool"];
+      const did = inBrowser ? call.name.replace(/^browser__(browser_)?/, "").replaceAll("_", " ") : "";
       // the colour the step will most likely get, so a command is red while it still waits for a yes.
       // the engine's own verdict replaces it when it comes.
       const guess = call.name === "shell" ? "irreversible" : call.name === "write_file" || call.name === "edit_file" ? "write" : "";
       const line = el("li", "step " + guess);
-      const target = el("span", "target", String(args.command ?? args.path ?? args.pattern ?? args.query ?? args.url ?? ""));
+      const about = String(args.command ?? args.path ?? args.pattern ?? args.query ?? args.url ?? args.element ?? args.text ?? "");
+      const target = el("span", "target", inBrowser ? `${did} ${about}`.trim() : about);
       target.title = target.textContent;
       line.append(icon(glyph), el("span", "verb", verb), target, el("span", "took", ""));
       line.dataset.tool = call.name;
@@ -714,6 +718,26 @@ $("key-save").onclick = async () => {
 $("model").value = localStorage.getItem("model") || $("model").value;
 $("model").onchange = () => localStorage.setItem("model", $("model").value);
 
+// the browser switch. off closes the browser; on takes effect with the next message.
+async function setBrowser(on) {
+  const button = $("browser");
+  try {
+    await invoke("browser", { on });
+  } catch (problem) {
+    // said where the state of the app is said, and the switch stays as it was
+    $("state").textContent = String(problem);
+    return;
+  }
+  button.setAttribute("aria-pressed", String(on));
+  localStorage.setItem("browser", on ? "on" : "off");
+}
+$("browser").onclick = () => setBrowser($("browser").getAttribute("aria-pressed") !== "true");
+if (localStorage.getItem("browser") === "on") setBrowser(true);
+listen("ibexx-browser", (message) => {
+  if (message.payload === "starting") $("state").textContent = "Starting the browser";
+  else if (busy) $("state").textContent = "Working";
+});
+
 // the side panel is out unless it was put away
 if (localStorage.getItem("panel") === "hidden") $("panel-toggle").click();
 showFolder();
@@ -724,10 +748,10 @@ $("message").focus();
 // started from a script with a folder and a task: begin at once
 invoke("opening").then((opening) => {
   if (!opening) return;
-  const [startFolder, task, model] = opening;
+  const [startFolder, task, model, withBrowser] = opening;
   folder = startFolder;
   showFolder();
   if (model) $("model").value = model;
   $("message").value = task;
-  send();
+  (withBrowser === null ? Promise.resolve() : setBrowser(withBrowser)).then(send);
 });
