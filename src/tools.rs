@@ -20,6 +20,13 @@ use std::time::{Duration, Instant};
 
 /// Tool output longer than this is cut, with a note saying how much was dropped.
 pub const MAX_OUTPUT_CHARS: usize = 16_000;
+/// The largest file `search` looks into.
+pub const MAX_SEARCHED_BYTES: u64 = 2 * 1024 * 1024;
+/// The largest file `read_file` reads.
+pub const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
+/// How much of what a command prints is kept, of each of its two streams.
+/// What comes after is read and dropped, so that the command is not held up.
+pub const MAX_KEPT_OUTPUT: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
@@ -840,10 +847,15 @@ pub fn run_sh_until(
             loop {
                 match pipe.read(&mut chunk) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => filled
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .extend_from_slice(&chunk[..n]),
+                    Ok(n) => {
+                        let mut kept = filled
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        // a command that prints without end, `yes` say, is
+                        // read to its end and not kept beyond this
+                        let room = MAX_KEPT_OUTPUT.saturating_sub(kept.len());
+                        kept.extend_from_slice(&chunk[..n.min(room)]);
+                    }
                 }
             }
             let _ = done.send(());
@@ -1039,6 +1051,16 @@ impl Tool for ReadFile {
     fn run_full(&self, ctx: &ToolCtx, args: &Value) -> Result<Returned> {
         let rel = str_arg(args, "path")?;
         let path = resolve_read(ctx, rel)?;
+        // asked before it is read: a file is read whole even when a few
+        // lines of it are wanted
+        let size = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        if size > MAX_READ_BYTES {
+            bail!(
+                "{rel} is {:.0} MB, too large to read here ({} MB at most). Use `search` to find the lines you need in it, or a command that prints a part of it.",
+                size as f64 / 1e6,
+                MAX_READ_BYTES / 1_000_000
+            );
+        }
         let bytes = fs::read(&path).with_context(|| format!("reading {rel}"))?;
         if let Some(media_type) = image_kind(&bytes) {
             if bytes.len() > MAX_IMAGE_BYTES {
@@ -1182,10 +1204,21 @@ impl Tool for Search {
                     if !dent.file_type().map(|t| t.is_file()).unwrap_or(false) {
                         return WalkState::Continue;
                     }
+                    // its size first, from the listing: read whole to learn
+                    // that it is too large, a data file of many gigabytes
+                    // in the project took the memory of the machine
+                    if dent
+                        .metadata()
+                        .is_ok_and(|meta| meta.len() > MAX_SEARCHED_BYTES)
+                    {
+                        return WalkState::Continue;
+                    }
                     let Ok(bytes) = fs::read(dent.path()) else {
                         return WalkState::Continue;
                     };
-                    if bytes.len() > 2 * 1024 * 1024 || bytes.iter().take(8000).any(|b| *b == 0) {
+                    if bytes.len() as u64 > MAX_SEARCHED_BYTES
+                        || bytes.iter().take(8000).any(|b| *b == 0)
+                    {
                         return WalkState::Continue;
                     }
                     let hits = search_bytes(&re, &bytes, max);

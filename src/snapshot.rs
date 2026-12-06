@@ -967,18 +967,44 @@ impl Store {
         if !key_stays_inside(key) || !lands_inside(workspace, &path) {
             bail!("`{key}` is not a file of this folder");
         }
-        let before = match self.manifest(id)?.files.get(key) {
+        let was = self.manifest(id)?.files.get(key).cloned();
+        // a link is not followed: what it points at is not this folder's
+        let is_file = path
+            .symlink_metadata()
+            .map(|meta| meta.is_file())
+            .unwrap_or(false);
+        // too long to show line by line: told apart by what they hash to,
+        // and not read into memory. both sides of a file of gigabytes were
+        // read whole before their length was looked at.
+        let now_len = match is_file {
+            true => fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0),
+            false => 0,
+        };
+        let long = |len: u64| len > MAX_COMPARED as u64;
+        if long(now_len) || was.as_ref().is_some_and(|entry| long(entry.size)) {
+            let state = match (&was, is_file) {
+                (None, false) => bail!("there is no `{key}` here, now or at that save point"),
+                (None, true) => "added",
+                (Some(_), false) => "removed",
+                (Some(entry), true) if hash_file(&path)?.0 == entry.hash => "same",
+                _ => "changed",
+            };
+            return Ok(FileChange {
+                path: key.to_string(),
+                state: state.to_string(),
+                binary: true,
+                added: 0,
+                removed: 0,
+                hunks: Vec::new(),
+            });
+        }
+        let before = match &was {
             Some(entry) => Some(
                 fs::read(self.object_path(&entry.hash))
                     .with_context(|| format!("reading `{key}` as it was at the save point"))?,
             ),
             None => None,
         };
-        // a link is not followed: what it points at is not this folder's
-        let is_file = path
-            .symlink_metadata()
-            .map(|meta| meta.is_file())
-            .unwrap_or(false);
         let after = match is_file {
             true => Some(fs::read(&path).with_context(|| format!("reading {}", path.display()))?),
             false => None,

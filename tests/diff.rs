@@ -331,3 +331,18 @@ fn a_side_with_no_lines_starts_at_zero_and_a_change_of_line_endings_alone_is_sai
         "a file that changed is listed with nothing to show for it: {shown}"
     );
 }
+
+#[test]
+fn a_file_too_long_to_show_is_still_told_apart_from_what_it_was() {
+    let (_guard, ws) = project();
+    let long = "line\n".repeat(400_000);
+    fs::write(ws.join("long.txt"), &long).unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    let same = store.file_change(&id, &ws, "long.txt").unwrap();
+    assert_eq!((same.state.as_str(), same.binary), ("same", true));
+    fs::write(ws.join("long.txt"), format!("{long}more\n")).unwrap();
+    let changed = store.file_change(&id, &ws, "long.txt").unwrap();
+    assert_eq!((changed.state.as_str(), changed.binary), ("changed", true));
+    assert!(changed.hunks.is_empty());
+}
