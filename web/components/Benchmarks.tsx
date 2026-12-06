@@ -1,29 +1,34 @@
 import { benchmarks } from "@/lib/release";
 
-// one small chart for each thing measured: three tools, one bar each, the figure at its end.
-// Ibexx wears the brand's colour in every chart and the other two stay grey.
+// one plain card for each thing measured: a short title, a bar for each row, the figure at the
+// bar's end, one small line under it. the highlighted rows wear the brand's colour.
+type Row = { name: string; value: number; show?: string; ours?: boolean };
+export type Chart = { id: string; point: string; title: string; unit: string; top?: number; rows: Row[]; how: string };
+
 const format = (value: number) => (value >= 10000 && value % 1000 === 0 ? `${value / 1000}k` : value.toLocaleString("en-US"));
 
-export function Benchmarks() {
+export function Charts({ charts }: { charts: Chart[] }) {
   return (
-    <div className="charts">
-      {benchmarks.map((chart) => {
-        // a count out of 40 is drawn against 40. a token count is drawn against the largest.
-        const top = chart.unit === "of 40" ? 40 : Math.max(...chart.rows.map((row) => row.value));
+    <div className="charts" style={{ ["--n" as string]: charts.length }}>
+      {charts.map((chart) => {
+        // drawn against the chart's own top when it has one (a count out of 40), else against the largest
+        const top = chart.top ?? Math.max(...chart.rows.map((row) => row.value));
         return (
           <figure key={chart.id} className="chart">
             <figcaption>
-              <span className="title">{chart.title}</span>
-              <span className="better">{chart.lower ? "Lower is better" : "Higher is better"}</span>
+              <span className="point">{chart.point}</span>
+              <span className="title">
+                {chart.title}
+              </span>
             </figcaption>
             <ul>
               {chart.rows.map((row) => (
-                <li key={row.name} className={row.name === "Ibexx" ? "ours" : undefined} title={`${row.name}: ${row.value.toLocaleString("en-US")} ${chart.unit}`}>
+                <li key={row.name} className={(row.ours ?? row.name === "Ibexx") ? "ours" : undefined} title={`${row.name}: ${row.show ?? row.value.toLocaleString("en-US")} ${chart.unit}`}>
                   <span className="who">{row.name}</span>
                   <span className="track">
-                    <span className="bar" style={{ width: `${(row.value / top) * 100}%` }} />
+                    <span className="bar" style={{ ["--share" as string]: row.value / top }} />
+                    <span className="value">{row.show ?? format(row.value)}</span>
                   </span>
-                  <span className="value">{format(row.value)}</span>
                 </li>
               ))}
             </ul>
@@ -33,4 +38,8 @@ export function Benchmarks() {
       })}
     </div>
   );
+}
+
+export function Benchmarks() {
+  return <Charts charts={benchmarks} />;
 }

@@ -48,10 +48,16 @@ export function Nav({ home = true }: { home?: boolean }) {
   const at = home ? "" : "/";
   return (
     <header className="nav">
-      <a className="brand" href="/" aria-label="Ibexx">
-        <Mark size={22} />
-        <span className="name">ibexx</span>
-      </a>
+      <span className="brand-line">
+        <a className="brand" href="/" aria-label="Ibexx">
+          <Mark size={22} />
+          <span className="name">ibexx</span>
+        </a>
+        {/* the version on show everywhere on the site, and the way to what changed in it */}
+        <a className="version" href={release.notes} title="Release notes">
+          v{release.version}
+        </a>
+      </span>
       <nav>
         <a href="/docs/">Docs</a>
         <a href={`${at}#download`}>Download</a>

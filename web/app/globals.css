@@ -15,6 +15,9 @@
   --label: #868690;
   --peach: #ee9d68;
   --blue: #8eb6f5;
+  /* the app's colours for what a step does: a command, a write */
+  --red: #e8614a;
+  --yellow: #f2c97d;
   --ink: #0b0b0d;
   --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
   --mono: "Cascadia Code", "Cascadia Mono", "SF Mono", Menlo, Consolas, ui-monospace, monospace;
@@ -92,6 +95,9 @@ h2 {
 .nav a:hover { color: var(--bright); }
 .brand { display: inline-flex; align-items: center; gap: 9px; }
 .brand .name { font: 600 18px var(--name); color: var(--bright); }
+.brand-line { display: inline-flex; align-items: center; gap: 9px; }
+.nav .version { position: relative; top: 2px; font: 12px var(--mono); color: var(--label); }
+.nav .version:hover { color: var(--body); }
 .nav nav { display: flex; gap: clamp(12px, 2.4vw, 28px); font-size: 14.5px; }
 .nav .plain { display: inline-flex; padding: 6px; }
 .star {
@@ -127,7 +133,7 @@ main { flex: 1; width: 100%; overflow: clip; }
   padding: clamp(40px, 6.5vw, 80px) var(--side) clamp(44px, 6vw, 76px);
 }
 /* the mark, with the summit laid under it so that the top of the one is the middle of the other */
-.peak { position: relative; width: clamp(84px, 11vw, 124px); aspect-ratio: 1; }
+.peak { --peak: clamp(84px, 11vw, 124px); position: relative; width: var(--peak); aspect-ratio: 1; }
 .peak > .mark { position: relative; display: block; width: 100%; height: 100%; }
 .summit {
   --s: clamp(1000px, 128vw, 1900px);
@@ -143,10 +149,25 @@ main { flex: 1; width: 100%; overflow: clip; }
   -webkit-mask-image: radial-gradient(circle calc(var(--s) * 0.42) at calc(var(--px) * 100%) calc(var(--py) * 100%), #000 0, #000 48%, transparent 100%);
   mask-image: radial-gradient(circle calc(var(--s) * 0.42) at calc(var(--px) * 100%) calc(var(--py) * 100%), #000 0, #000 48%, transparent 100%);
 }
-.route-box { position: absolute; z-index: -1; right: 50%; top: 50%; width: 50vw; height: clamp(230px, 40vw, 520px); pointer-events: none; }
+.route-box {
+  --w: 100vw;
+  --down: clamp(230px, 40vw, 520px);
+  position: absolute;
+  z-index: -1;
+  left: calc(50% - var(--w) / 2);
+  /* a third of the box is above the mark's middle: more than the room over the mark at any width,
+     so the line runs out under the bar and the page cuts it there */
+  top: calc(50% - var(--down) / 2);
+  width: var(--w);
+  height: calc(var(--down) * 1.5);
+  pointer-events: none;
+  /* the line goes behind the mark: it fades out under it and comes back on the far side */
+  -webkit-mask-image: radial-gradient(circle at 50% 33.333%, transparent calc(var(--peak) * 0.38), #000 calc(var(--peak) * 0.52));
+  mask-image: radial-gradient(circle at 50% 33.333%, transparent calc(var(--peak) * 0.38), #000 calc(var(--peak) * 0.52));
+}
 .route-box svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .route { stroke: var(--peach); stroke-width: 2.5; stroke-dasharray: 2 9; stroke-linecap: round; }
-.route-reveal { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 2.2s 0.25s ease-out forwards; }
+.route-reveal { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 2.8s 0.25s ease-out forwards; }
 .camp {
   position: absolute;
   width: 13px;
@@ -235,6 +256,8 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 .figures div { display: flex; flex-direction: column; align-items: center; }
 .figures dt { font-size: 12.5px; color: var(--label); }
 .figures dd { margin: 0; font: 600 clamp(18px, 2.2vw, 24px) var(--name); color: var(--bright); }
+/* the arrow between a score before and after is not a figure, and stays quiet */
+.figures dd i { font-style: normal; color: var(--label); }
 
 /* ------------------------------------------------------------ the climb and the benchmarks */
 
@@ -254,44 +277,26 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 .band > * { min-width: 0; }
 .band-text p { margin: 0 0 18px; max-width: 520px; text-shadow: 0 0 10px var(--backdrop); }
 .band-text p.how { margin: 0; }
+pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--well); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); white-space: pre-wrap; font: 13px/1.65 var(--mono); color: var(--bright); }
 
-/* the chart has a solid backing: the map's lines would compete with the data */
-.climb-chart { margin: 0; padding: 18px 18px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--window); }
-.climb-chart .scroll { overflow-x: auto; scrollbar-width: none; }
-.climb-chart .scroll::-webkit-scrollbar { display: none; }
-.climb-chart .scroll svg { display: block; width: 100%; min-width: 600px; height: auto; }
-.grid { stroke: var(--line); }
-.base { stroke: var(--line-strong); }
-.tick, .axis-title, .verdict { fill: var(--label); font: 13px var(--sans); }
-.verdict.kept { fill: var(--bright); }
-.ground { fill: rgba(238, 157, 104, 0.09); }
-.best { fill: none; stroke: var(--peach); stroke-width: 2; stroke-linejoin: round; }
-.clear { fill: var(--window); }
-.mark-start { fill: var(--window); stroke: var(--peach); stroke-width: 2; }
-.mark-kept { fill: var(--peach); }
-.mark-rejected { fill: none; stroke: var(--grey); stroke-width: 2; stroke-linecap: round; }
-.mark-none { fill: var(--window); stroke: var(--grey); stroke-width: 2; }
-.mark-held { fill: var(--blue); stroke: var(--window); stroke-width: 2; paint-order: stroke; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--body); }
-.legend li { display: inline-flex; align-items: center; gap: 8px; }
-.legend svg { flex: none; }
-
-/* three measures on one sheet of dark glass, a line between them */
-.charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 12px; background: var(--glass); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
-.chart { margin: 0; padding: 22px clamp(16px, 2.2vw, 26px); display: flex; flex-direction: column; }
+/* the charts of one section on one sheet of dark glass, a line between them. their rows share
+   one set of lines, so the bars stand level from card to card. */
+.charts { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); grid-template-rows: auto auto auto; border: 1px solid var(--line); border-radius: 12px; background: var(--glass); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.chart { display: grid; grid-row: span 3; grid-template-rows: subgrid; margin: 0; padding: 24px clamp(16px, 2.2vw, 28px); }
 .chart + .chart { border-left: 1px solid var(--line); }
-.chart figcaption { display: flex; flex-direction: column; gap: 2px; margin-bottom: 18px; }
-.chart .title { font-size: 16px; color: var(--bright); }
-.chart .better { font-size: 13px; color: var(--label); }
-.chart ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.chart li { display: grid; grid-template-columns: 112px minmax(0, 1fr) 54px; align-items: center; gap: 10px; font-size: 14px; }
+.chart figcaption { display: flex; flex-direction: column; gap: 8px; padding-bottom: 20px; }
+.chart .point { font: 600 clamp(19px, 1.9vw, 23px) / 1.2 var(--name); letter-spacing: -0.02em; word-spacing: -0.28em; color: var(--bright); text-wrap: balance; }
+.chart .title { font-size: 13px; line-height: 1.45; color: var(--label); }
+.chart ul { display: grid; gap: 12px; align-content: start; margin: 0; padding: 0; list-style: none; }
+.chart li { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 14px; }
 .chart .who { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chart .ours .who { color: var(--bright); font-weight: 600; }
-.chart .track { height: 14px; }
-.chart .bar { display: block; height: 100%; min-width: 3px; border-radius: 0 4px 4px 0; background: var(--label); }
+/* the figure rides at the end of its bar, and the longest bar leaves it room */
+.chart .track { display: flex; align-items: center; gap: 8px; height: 16px; }
+.chart .bar { flex: none; width: calc(var(--share) * (100% - 64px)); min-width: 3px; height: 14px; border-radius: 0 4px 4px 0; background: var(--label); }
 .chart .ours .bar { background: var(--peach); }
-.chart .value { font: 14px var(--mono); color: var(--bright); text-align: right; }
-.chart .how { margin-top: auto; padding-top: 18px; }
+.chart .value { font: 14px var(--mono); color: var(--bright); }
+.chart .how { padding-top: 20px; }
 
 /* ------------------------------------------------------------ the last screen and the foot */
 
@@ -343,7 +348,8 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 
 @media (max-width: 900px) {
   .band { grid-template-columns: minmax(0, 1fr); }
-  .charts { grid-template-columns: minmax(0, 1fr); }
+  .charts { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .chart { display: block; grid-row: auto; }
   .chart + .chart { border-left: 0; border-top: 1px solid var(--line); }
 }
 @media (max-width: 760px) {
@@ -353,10 +359,11 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
   .nav .star { height: 32px; padding: 0 9px; }
   .nav .star .count { padding-left: 0; margin-left: 0; border-left: 0; }
   /* the route keeps to the edge of a narrow screen, clear of the name */
-  .route-box { width: 80vw; }
+  .route-box { --w: 160vw; }
   .buttons { flex-direction: column; width: 100%; }
   .button { width: 100%; }
-  .figures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 8px; }
+  .figures { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 8px; }
+  .figures .lead { grid-column: 1 / -1; }
   .docs { grid-template-columns: 1fr; }
   .docs-nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 6px 16px; }
   .docs-body td:first-child { white-space: normal; }

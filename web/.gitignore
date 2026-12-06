@@ -9,3 +9,5 @@ next-env.d.ts
 /demo/figures.json
 # the page at /docs. a folder of this name is kept out of the repository everywhere else
 !/app/docs/
+# the type checker's own notes
+*.tsbuildinfo

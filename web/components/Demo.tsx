@@ -17,11 +17,14 @@ const MODELS: Record<string, string> = {
 
 // what the buttons above the app make it show. each is something the recording holds.
 const SHOWS = [
-  { id: "watch", name: "Watch it work", line: "A real session, played from its own log" },
-  { id: "ask", name: "It asks first", line: "A command waits for your yes. Answer it in the app" },
+  { id: "watch", name: "Watch it climb", line: "A real session, played from its own log" },
+  { id: "steer", name: "Steer it mid-task", line: "A note typed while it works. It reads it at its next step" },
   { id: "changes", name: "See every change", line: "Each changed file, line by line" },
-  { id: "undo", name: "Undo any step", line: "A save point before every change. One more press puts the folder back" },
+  { id: "undo", name: "Revert to any point", line: "A save point before every change. One more press puts the folder back" },
 ];
+
+// 0.8573 is shown as 85.7%: the scorer prints a share of the images, and a person reads a percentage
+const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 
 export function Demo() {
   const room = useRef<HTMLDivElement>(null);
@@ -82,6 +85,7 @@ export function Demo() {
   };
 
   const shown = figures.shown;
+  const scores = figures.scores;
   const now = SHOWS.find((one) => one.id === showing) || SHOWS[0];
   return (
     <section className="demo" id="demo" aria-label="The app, playing a recorded session">
@@ -111,30 +115,41 @@ export function Demo() {
           </div>
         ) : (
           <div className="demo-picture" tabIndex={0}>
-            <img src="/session.png" alt="The Ibexx desktop app after a session: the task, 22 tool calls, the changed files and the save points" width={2560} height={1720} />
+            <img src="/session.png" alt="The Ibexx desktop app after a session on Fashion-MNIST: a table of eight tries, three kept, with the plan, the time, the tokens and the cost beside it" width={2560} height={1720} />
           </div>
         )}
       </div>
+      {/* what the session did, then what it took: the first two are measured outside the app */}
       <dl className="figures">
+        <div className="lead">
+          <dt>Accuracy</dt>
+          <dd>
+            {percent(scores.start.dev)} <i aria-label="to">&rarr;</i> {percent(scores.end.dev)}
+          </dd>
+        </div>
+        <div className="lead held">
+          <dt>Hidden test</dt>
+          <dd>
+            {percent(scores.start.hidden)} <i aria-label="to">&rarr;</i> {percent(scores.end.hidden)}
+          </dd>
+        </div>
+        <div>
+          <dt>Tries kept</dt>
+          <dd>
+            {figures.tries.kept} of {figures.tries.all}
+          </dd>
+        </div>
         <div>
           <dt>Model</dt>
           <dd>{MODELS[figures.model] || figures.model}</dd>
         </div>
         <div>
-          <dt>Tool calls</dt>
-          <dd>{figures.tools}</dd>
-        </div>
-        <div>
-          <dt>Working time</dt>
+          <dt>Time</dt>
           <dd>{shown.time}</dd>
         </div>
         <div>
           <dt>Tokens</dt>
           <dd>{shown.tokens}</dd>
-        </div>
-        <div>
-          <dt>From cache</dt>
-          <dd>{shown.cache}</dd>
         </div>
         <div>
           <dt>Cost</dt>

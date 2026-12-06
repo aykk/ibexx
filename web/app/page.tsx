@@ -1,5 +1,4 @@
-import { Benchmarks } from "@/components/Benchmarks";
-import { Climb } from "@/components/Climb";
+import { Benchmarks, Charts } from "@/components/Benchmarks";
 import { Demo } from "@/components/Demo";
 import { Buttons, Command } from "@/components/Download";
 import { Foot } from "@/components/Foot";
@@ -7,7 +6,7 @@ import { Mark } from "@/components/Icons";
 import { Nav, StarButton } from "@/components/Nav";
 import { Route } from "@/components/Route";
 import { Summit } from "@/components/Summit";
-import { climb, release } from "@/lib/release";
+import { climb, climbCharts, release } from "@/lib/release";
 
 export default function Page() {
   return (
@@ -27,7 +26,6 @@ export default function Page() {
           <Buttons />
           <Command />
           <p className="meta">
-            <span>Version {release.version}</span>
             <span>Open source</span>
             <span>Written in Rust</span>
           </p>
@@ -35,20 +33,20 @@ export default function Page() {
 
         <Demo />
 
-        <section className="band" id="climb">
+        <section className="band stacked" id="climb">
           <div className="band-text">
             <h2>Give it a score to climb</h2>
             <p>A change is kept only if the score goes up. The check it never sees says whether the gain is real.</p>
             <pre className="well">{climb.command.replace(/ --/g, " \\\n  --")}</pre>
-            <p className="how">A real run: Haiku 5.5, six attempts, 6 Dec 2026.</p>
+            <p className="how">{climb.how}</p>
           </div>
-          <Climb />
+          <Charts charts={climbCharts} />
         </section>
 
         <section className="band stacked" id="benchmarks">
           <div className="band-text">
             <h2>Benchmarks</h2>
-            <p>The same model in three tools. Every run is counted, wins and losses.</p>
+            <p>One test on one model. Under each chart: what it covers and what it does not.</p>
           </div>
           <Benchmarks />
         </section>
