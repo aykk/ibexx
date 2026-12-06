@@ -10,6 +10,7 @@ use ibexx::agent::{Agent, Stop, leave_note, take_note};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
+use ibexx::mcp;
 use ibexx::model::{Anthropic, Cache, Live, Message, Model};
 use ibexx::snapshot::Store;
 use ibexx::status::Tracker;
@@ -43,6 +44,21 @@ struct Shared {
     allowed: Mutex<Vec<Effect>>,
     /// where the work stands: the agent's plan held against what happened
     status: Mutex<Tracker>,
+    /// the browser the agent may drive, when the person switched it on
+    browser: Mutex<Browser>,
+}
+
+/// The browser helper: Playwright's own tool server, started by the app when
+/// the switch is on. The version is fixed, so a new release of it is only
+/// run here once someone has looked at it. Its browser keeps nothing between
+/// conversations and is not signed in anywhere.
+const BROWSER_HELPER: &str = "npx -y @playwright/mcp@0.0.86 --isolated";
+
+#[derive(Default)]
+struct Browser {
+    on: bool,
+    /// the helper and the folder it was started in
+    running: Option<(Arc<mcp::Server>, PathBuf)>,
 }
 
 /// A step that needs the person's yes before it runs.
@@ -83,7 +99,9 @@ fn api_key() -> Option<String> {
 
 /// What a step is about, in one short line: the command, or the path.
 fn detail_of(args: &Value) -> String {
-    for key in ["command", "path", "pattern"] {
+    for key in [
+        "command", "path", "pattern", "url", "query", "element", "text",
+    ] {
         if let Some(text) = args.get(key).and_then(Value::as_str) {
             return text.chars().take(300).collect();
         }
@@ -204,6 +222,13 @@ fn turn(
     let mut tools = Registry::builtin();
     // searching the web and reading a page. the gate asks before either.
     ibexx::web::register(&mut tools, &model);
+    // a browser to drive, when the switch is on. its tools reach the network,
+    // so the gate asks before the first one.
+    if let Some(helper) = browser_for(app, shared, &workspace)? {
+        for tool in mcp::tools_of(&helper)? {
+            tools.register(tool);
+        }
+    }
     let agent = Agent {
         model,
         tools,
@@ -257,6 +282,35 @@ fn turn(
         error: None,
         next: None,
     })
+}
+
+/// The browser helper for this folder, started if the switch is on and it is
+/// not running yet. Starting it can take a while the first time, when the
+/// helper is downloaded.
+fn browser_for(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    workspace: &Path,
+) -> Result<Option<Arc<mcp::Server>>> {
+    let mut browser = shared.browser.lock().expect("browser lock");
+    if !browser.on {
+        return Ok(None);
+    }
+    if let Some((helper, folder)) = &browser.running
+        && folder == workspace
+    {
+        return Ok(Some(helper.clone()));
+    }
+    // another folder: the old helper goes, and its browser with it
+    browser.running = None;
+    let _ = app.emit("ibexx-browser", "starting");
+    let started = mcp::Server::start("browser", BROWSER_HELPER, workspace);
+    let _ = app.emit("ibexx-browser", "ready");
+    let helper = started.context(
+        "the browser could not be started. It needs Node.js on this computer (nodejs.org)",
+    )?;
+    browser.running = Some((helper.clone(), workspace.to_path_buf()));
+    Ok(Some(helper))
 }
 
 /// The file the agent reads notes from, once the conversation has one.
@@ -352,6 +406,34 @@ fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
     *state.conversation.lock().expect("conversation lock") = Conversation::default();
     state.allowed.lock().expect("allowed lock").clear();
     *state.status.lock().expect("status lock") = Tracker::new();
+    // a new conversation gets a fresh browser, with nothing left open in it
+    state.browser.lock().expect("browser lock").running = None;
+    Ok(())
+}
+
+/// Switch the browser on or off. Off closes the browser at once. On takes
+/// effect with the next message, which is when the helper is started.
+#[tauri::command]
+fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+    if state.busy.load(Ordering::SeqCst) {
+        return Err("Wait for the work under way to end.".to_string());
+    }
+    if on {
+        // said now, not in the middle of the first message that needs it
+        let mut asking = std::process::Command::new(ibexx::tools::shell());
+        let found = ibexx::tools::windowless(&mut asking)
+            .args(["-c", "npx --version"])
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if !found {
+            return Err("The browser needs Node.js on this computer (nodejs.org).".to_string());
+        }
+    }
+    let mut browser = state.browser.lock().expect("browser lock");
+    browser.on = on;
+    if !on {
+        browser.running = None;
+    }
     Ok(())
 }
 
@@ -403,18 +485,26 @@ fn save_key(key: String) -> Result<(), String> {
 
 /// A folder, a task and a model to start with, taken from the environment.
 /// For trying the app from a script: `IBEXX_APP_FOLDER`, `IBEXX_APP_TASK`
-/// and optionally `IBEXX_APP_MODEL`.
+/// and optionally `IBEXX_APP_MODEL` and `IBEXX_APP_BROWSER`.
 #[tauri::command]
-fn opening() -> Option<(String, String, Option<String>)> {
+fn opening() -> Option<(String, String, Option<String>, Option<bool>)> {
     Some((
         std::env::var("IBEXX_APP_FOLDER").ok()?,
         std::env::var("IBEXX_APP_TASK").ok()?,
         std::env::var("IBEXX_APP_MODEL").ok(),
+        // the browser switch: on, or off with `0`. left out, it stays as the
+        // person last set it. the gate still asks before the browser is used.
+        std::env::var("IBEXX_APP_BROWSER")
+            .ok()
+            .map(|set| set != "0"),
     ))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // the app has no console in a release build. without this, every command
+    // the agent runs and the browser helper would each open a terminal window.
+    ibexx::tools::start_helpers_without_a_window();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(Shared::default()))
@@ -424,6 +514,7 @@ pub fn run() {
             stop,
             answer,
             new_conversation,
+            browser,
             has_key,
             save_key,
             restore,
