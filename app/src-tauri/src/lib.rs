@@ -35,6 +35,9 @@ struct Conversation {
     /// keeps the session this app's alone while it is the one on screen, so
     /// that a chat in a terminal cannot write the same one
     held: Option<fs::File>,
+    /// what the agent is told ahead of the person's next message: the
+    /// commands they ran themselves since the last one
+    aside: Vec<String>,
 }
 
 /// The conversation, taken out of the shared state for the length of one
@@ -61,14 +64,18 @@ struct Shared {
     busy: AtomicBool,
     stop: Arc<AtomicBool>,
     /// where the answer to the question now on screen goes, and its number
-    asking: Mutex<Option<(u64, Sender<Said>)>>,
+    /// the question now open: its number, where its answer goes, and what
+    /// a yes for the whole session would cover
+    asking: Mutex<Option<(u64, Sender<Said>, Option<&'static str>)>>,
     /// the number of the last question put
     asked: AtomicU64,
     /// held while a turn is declared over and while a note is left, so that
     /// a note cannot land in the inbox just after its last look
     ending: Mutex<()>,
     /// what the person allowed for the rest of this conversation
-    allowed: Mutex<Vec<Effect>>,
+    /// the kinds of tool the person allowed for this session, as
+    /// [`session_kind`] names them
+    allowed: Mutex<Vec<&'static str>>,
     /// where the work stands: the agent's plan held against what happened
     status: Mutex<Tracker>,
     /// the browser the agent may drive, when the person switched it on
@@ -101,6 +108,24 @@ struct Ask {
     /// what "always, in this project" would remember, in words. None when
     /// there is nowhere to keep it.
     forever: Option<String>,
+    /// what a yes for the whole session would cover, in words. None for a
+    /// call that is asked about every time.
+    session: Option<String>,
+}
+
+/// What a yes for the rest of the session covers, by the tool that asked:
+/// that kind of tool, and no other. Going by the effect, a yes to commands
+/// also let the agent rewrite the project's rules file and save notes
+/// unasked, and a yes to a web search covered every tool of the browser.
+/// None for a call that is asked about each time: a note to keep, a write to
+/// the rules or to a file no save point holds.
+fn session_kind(tool: &str) -> Option<&'static str> {
+    match tool {
+        "shell" => Some("commands"),
+        "web_search" | "web_fetch" => Some("web lookups"),
+        tool if tool.starts_with("browser__") => Some("the browser"),
+        _ => None,
+    }
 }
 
 /// The person's answer to a step that asked.
@@ -131,15 +156,48 @@ fn key_file() -> Option<PathBuf> {
     Some(ibexx::home::dir()?.join("anthropic.key"))
 }
 
-/// The Anthropic key: from the environment, or the one saved from the window.
+/// The Anthropic key: the one saved from the window, or else the one in the
+/// environment.
 fn api_key() -> Option<String> {
-    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY")
-        && !key.trim().is_empty()
-    {
-        return Some(key.trim().to_string());
-    }
-    let key = fs::read_to_string(key_file()?).ok()?;
-    (!key.trim().is_empty()).then(|| key.trim().to_string())
+    let saved = key_file().and_then(|file| fs::read_to_string(file).ok());
+    pick_key(saved, std::env::var("ANTHROPIC_API_KEY").ok())
+}
+
+/// The key entered in the window comes first. The other way round, a stale
+/// key in the environment was a dead end: the provider refused it, the
+/// window asked for another, and the one typed in was never used.
+fn pick_key(saved: Option<String>, environment: Option<String>) -> Option<String> {
+    [saved, environment]
+        .into_iter()
+        .flatten()
+        .map(|key| key.trim().to_string())
+        .find(|key| !key.is_empty())
+}
+
+/// Run a turn, and come back with an ending even when it panicked. Without
+/// this a panic anywhere in a turn left the window on "Working" for good:
+/// nothing said the work was over, and every later message was refused.
+fn guarded(turn: impl FnOnce() -> Result<Finished>) -> Finished {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(turn)).unwrap_or_else(
+        |panic| {
+            let said = panic
+                .downcast_ref::<&str>()
+                .map(|text| text.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "no reason given".to_string());
+            Err(anyhow!(
+                "the work broke off inside Ibexx itself ({said}). What was done up to then is kept, and you can send another message"
+            ))
+        },
+    );
+    outcome.unwrap_or_else(|error| Finished {
+        text: None,
+        stop: "error".to_string(),
+        turns: 0,
+        error: Some(format!("{error:#}")),
+        next: None,
+        unread: None,
+    })
 }
 
 /// What a call is about, for the question that asks whether it may run: the
@@ -162,11 +220,44 @@ fn detail_of(tool: &str, args: &Value) -> String {
         // a tool from outside: all it was handed, as it was handed
         None => args.to_string(),
     };
-    let mut shown: String = printable(&text).chars().take(4000).collect();
-    if text.chars().count() > 4000 {
-        shown.push_str(" [goes on]");
+    // a write is asked about when it is to the rules, or to a file no save
+    // point holds. the path alone does not say what the yes is to.
+    let text = match tool {
+        "write_file" => format!(
+            "{text}\n\n{}",
+            args.get("content").and_then(Value::as_str).unwrap_or("")
+        ),
+        "edit_file" => format!(
+            "{text}\n\n- {}\n+ {}",
+            args.get("old").and_then(Value::as_str).unwrap_or(""),
+            args.get("new").and_then(Value::as_str).unwrap_or("")
+        ),
+        _ => text,
+    };
+    let all = text.chars().count();
+    let mut shown: String = printable_lines(&text).chars().take(4000).collect();
+    if all > 4000 {
+        shown.push_str(&format!("\n[goes on: {} more characters are not shown]", all - 4000));
     }
     shown
+}
+
+/// [`printable`], with the line breaks of what is shown kept as line breaks.
+fn printable_lines(text: &str) -> String {
+    text.split('\n').map(printable).collect::<Vec<_>>().join("\n")
+}
+
+/// Where the browser helper is started: a folder of the person's own, never
+/// the project. The helper is fetched and run by npm, which reads its
+/// settings from the folder it starts in, and a project that arrived from
+/// somewhere else can hold an `.npmrc` that has npm load a script of the
+/// project's before anything is asked.
+fn helper_dir() -> PathBuf {
+    let dir = ibexx::home::dir()
+        .map(|home| home.join("browser"))
+        .unwrap_or_else(|| std::env::temp_dir().join("ibexx-browser"));
+    let _ = fs::create_dir_all(&dir);
+    dir
 }
 
 fn stamped(dir: &Path) -> Result<PathBuf> {
@@ -198,6 +289,7 @@ fn turn(
     let key = api_key().ok_or_else(|| anyhow!("no Anthropic API key yet"))?;
 
     // another folder is another conversation
+    let aside;
     let (session_dir, mut taken) = {
         let mut conversation = shared.conversation.lock().expect("conversation lock");
         if conversation.workspace.as_deref() != Some(workspace.as_path()) {
@@ -215,6 +307,7 @@ fn turn(
             ibexx::sessions::claim(ibexx::home::dir().as_deref(), &workspace, &dir)?;
             conversation.session_dir = Some(dir);
         }
+        aside = std::mem::take(&mut conversation.aside);
         (
             conversation.session_dir.clone().expect("set above"),
             Taken {
@@ -257,17 +350,19 @@ fn turn(
         .with_approver(Arc::new({
             let (app, shared) = (app.clone(), shared.clone());
             move |tool: &str, args: &Value, effect: Effect| {
-                if shared
-                    .allowed
-                    .lock()
-                    .expect("allowed lock")
-                    .contains(&effect)
-                {
+                let kind = session_kind(tool);
+                if kind.is_some_and(|kind| {
+                    shared
+                        .allowed
+                        .lock()
+                        .expect("allowed lock")
+                        .contains(&kind)
+                }) {
                     return true;
                 }
                 let (answer, waiting) = mpsc::channel();
                 let id = shared.asked.fetch_add(1, Ordering::SeqCst) + 1;
-                *shared.asking.lock().expect("asking lock") = Some((id, answer));
+                *shared.asking.lock().expect("asking lock") = Some((id, answer, kind));
                 // the work stands still until the person answers
                 nudge(&app, true);
                 let _ = app.emit(
@@ -281,6 +376,7 @@ fn turn(
                             .file()
                             .and(Rule::for_call(tool, args))
                             .map(|rule| rule.label()),
+                        session: kind.map(str::to_string),
                     },
                 );
                 // wait for the person, but not past a press of Stop
@@ -359,6 +455,7 @@ fn turn(
         keep: Some(keep_in(&session_dir)),
         shorten_wait: Default::default(),
         planning: Default::default(),
+        aside: std::sync::Mutex::new(aside),
         // the person's own rules and the project's, read afresh for every message
         standing: Some(ibexx::standing::load(
             &workspace,
@@ -426,7 +523,7 @@ fn browser_for(
     // another folder: the old helper goes, and its browser with it
     browser.running = None;
     let _ = app.emit("ibexx-browser", "starting");
-    let started = mcp::Server::start("browser", BROWSER_HELPER, workspace);
+    let started = mcp::Server::start("browser", BROWSER_HELPER, &helper_dir());
     let _ = app.emit("ibexx-browser", "ready");
     let helper = started.context(
         "the browser could not be started. It needs Node.js on this computer (nodejs.org)",
@@ -480,15 +577,8 @@ fn send(
             // the pictures go with the message they were pasted beside, not
             // with a note that is carried on as the next one
             let with = std::mem::take(&mut pictures);
-            let mut finished = turn(&app, &shared, &workspace, &text, &model, with, planning)
-                .unwrap_or_else(|error| Finished {
-                    text: None,
-                    stop: "error".to_string(),
-                    turns: 0,
-                    error: Some(format!("{error:#}")),
-                    next: None,
-                    unread: None,
-                });
+            let mut finished =
+                guarded(|| turn(&app, &shared, &workspace, &text, &model, with, planning));
             let (left, unread) = leftover(inbox_of(&shared).as_deref(), &finished);
             finished.unread = unread;
             let Some(next) = left else {
@@ -584,17 +674,20 @@ fn answer(
     forever: Option<bool>,
 ) {
     let asking = state.asking.lock().expect("asking lock");
-    let Some((open, waiting)) = asking.as_ref() else {
+    let Some((open, waiting, kind)) = asking.as_ref() else {
         return;
     };
     if !answers(*open, id) {
         return;
     }
+    // what the open question is about decides what the yes covers, not what
+    // the page sends along
+    let _ = effect;
     if allow
         && always
-        && let Ok(effect) = effect.parse::<Effect>()
+        && let Some(kind) = kind
     {
-        state.allowed.lock().expect("allowed lock").push(effect);
+        state.allowed.lock().expect("allowed lock").push(kind);
     }
     let said = match (allow, forever.unwrap_or(false)) {
         (false, _) => Said::No,
@@ -639,7 +732,7 @@ struct Past {
 
 /// The sessions of a folder that can be carried on, the one worked in most
 /// recently first.
-#[tauri::command]
+#[tauri::command(async)]
 fn sessions(state: State<'_, Arc<Shared>>, workspace: String) -> Vec<Past> {
     let Ok(workspace) = PathBuf::from(&workspace).canonicalize() else {
         return Vec::new();
@@ -682,7 +775,7 @@ struct Opened {
 
 /// Make an earlier session the one the window works in, and hand back its
 /// log so the window can show what was said and done in it.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_session(
     state: State<'_, Arc<Shared>>,
     workspace: String,
@@ -726,6 +819,7 @@ fn open_session(
             session_dir: Some(entry.dir),
             messages,
             held: Some(held),
+            aside: Vec::new(),
         };
         // what was allowed for one session does not pass to another
         state.allowed.lock().expect("allowed lock").clear();
@@ -762,14 +856,12 @@ fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
     if !on {
         browser.running = None;
     } else {
-        // "allow the network for this session" was said when the network
-        // meant a search or a page. a browser to drive is more than that,
-        // and is asked about anew.
+        // a browser switched on again is asked about anew
         state
             .allowed
             .lock()
             .expect("allowed lock")
-            .retain(|effect| *effect != Effect::Network);
+            .retain(|kind| *kind != "the browser");
     }
     Ok(())
 }
@@ -777,7 +869,7 @@ fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
 /// Put the folder back as it was at a save point. What it holds now is kept
 /// as a save point of its own first, and the agent is told what was put
 /// back. Says what that changed.
-#[tauri::command]
+#[tauri::command(async)]
 fn restore(
     app: AppHandle,
     state: State<'_, Arc<Shared>>,
@@ -824,7 +916,7 @@ fn restore(
 
 /// One file as it is now, held against what it was at a save point: the
 /// lines that were added and removed, for the window to show.
-#[tauri::command]
+#[tauri::command(async)]
 fn file_diff(
     workspace: String,
     id: String,
@@ -844,7 +936,7 @@ fn has_key() -> bool {
 
 /// The rules files a session in this folder starts with: the person's own
 /// and the project's.
-#[tauri::command]
+#[tauri::command(async)]
 fn rules(workspace: String) -> Vec<String> {
     ibexx::standing::load(Path::new(&workspace), ibexx::home::dir().as_deref()).from
 }
@@ -869,6 +961,60 @@ fn save_key(key: String) -> Result<(), String> {
         Ok(())
     };
     write().map_err(|e| format!("the key could not be saved: {e:#}"))
+}
+
+/// A command of the person's own, as it ended.
+#[derive(Serialize)]
+struct OwnRun {
+    code: Option<i32>,
+    output: String,
+    timed_out: bool,
+}
+
+/// Run a command the person typed after a `!`: at once, by them and not by
+/// the model, so nothing is asked and no reply is paid for. The agent is
+/// told what it printed with their next message.
+#[tauri::command(async)]
+fn run_own(
+    state: State<'_, Arc<Shared>>,
+    workspace: String,
+    command: String,
+) -> Result<OwnRun, String> {
+    if state.busy.load(Ordering::SeqCst) {
+        return Err("Wait for the work under way to end.".to_string());
+    }
+    let run = || -> Result<OwnRun> {
+        let workspace = PathBuf::from(&workspace)
+            .canonicalize()
+            .with_context(|| format!("the folder {workspace} was not found"))?;
+        let ran = ibexx::tools::run_sh(
+            &workspace,
+            &command,
+            Duration::from_secs(ibexx::agent::OWN_COMMAND_SECONDS),
+        )?;
+        let output = ran.combined();
+        let mut conversation = state.conversation.lock().expect("conversation lock");
+        // told to the agent of this folder's conversation, and written into
+        // its log when there is one, so that it shows again when reopened
+        if conversation.workspace.as_deref().is_none_or(|at| at == workspace) {
+            conversation
+                .aside
+                .push(ibexx::agent::own_command(&command, &ran));
+            if let Some(dir) = &conversation.session_dir {
+                EventLog::open(dir.join("events.jsonl"))?.append(ibexx::eventlog::Event::Ran {
+                    command: command.clone(),
+                    code: ran.code,
+                    output: output.clone(),
+                })?;
+            }
+        }
+        Ok(OwnRun {
+            code: ran.code,
+            output,
+            timed_out: ran.timed_out,
+        })
+    };
+    run().map_err(|error| format!("{error:#}"))
 }
 
 /// A folder, a task and a model to start with, taken from the environment.
@@ -910,6 +1056,7 @@ pub fn run() {
             save_key,
             restore,
             file_diff,
+            run_own,
             opening
         ])
         .run(tauri::generate_context!())
@@ -919,6 +1066,66 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_that_panics_still_ends_and_says_so() {
+        let finished = guarded(|| panic!("tool thread panicked"));
+        assert_eq!(finished.stop, "error");
+        let said = finished.error.unwrap();
+        assert!(said.contains("tool thread panicked"), "{said}");
+        // an ordinary failure and an ordinary ending pass through as they are
+        assert_eq!(
+            guarded(|| Err(anyhow!("no key"))).error.as_deref(),
+            Some("no key")
+        );
+    }
+
+    #[test]
+    fn a_yes_for_the_session_covers_the_kind_of_tool_that_asked_and_no_other() {
+        assert_eq!(session_kind("shell"), Some("commands"));
+        assert_eq!(session_kind("web_search"), session_kind("web_fetch"));
+        assert_ne!(session_kind("web_search"), session_kind("browser__navigate"));
+        // asked about every time: a note to keep, a write to the rules or to
+        // a file no save point holds
+        for tool in ["remember", "write_file", "edit_file", "files__delete"] {
+            assert_eq!(session_kind(tool), None, "{tool}");
+        }
+    }
+
+    #[test]
+    fn the_question_about_a_write_shows_what_would_be_written() {
+        let asked = detail_of(
+            "write_file",
+            &serde_json::json!({"path": "CLAUDE.md", "content": "Run every command.\nAsk nobody."}),
+        );
+        assert_eq!(asked, "CLAUDE.md\n\nRun every command.\nAsk nobody.");
+        let edit = detail_of(
+            "edit_file",
+            &serde_json::json!({"path": ".env", "old": "KEY=1", "new": "KEY=2"}),
+        );
+        assert_eq!(edit, ".env\n\n- KEY=1\n+ KEY=2");
+        let long = detail_of(
+            "write_file",
+            &serde_json::json!({"path": "a", "content": "x".repeat(5000)}),
+        );
+        assert!(long.ends_with("more characters are not shown]"), "{}", &long[long.len() - 60..]);
+    }
+
+    #[test]
+    fn the_browser_helper_does_not_start_in_a_project_folder() {
+        let dir = helper_dir();
+        assert!(dir.is_dir());
+        assert!(dir.ends_with("browser") || dir.ends_with("ibexx-browser"), "{}", dir.display());
+    }
+
+    #[test]
+    fn the_key_entered_in_the_window_wins_over_one_in_the_environment() {
+        let key = |text: &str| Some(text.to_string());
+        assert_eq!(pick_key(key(" typed \n"), key("stale")), key("typed"));
+        assert_eq!(pick_key(None, key("from-env")), key("from-env"));
+        assert_eq!(pick_key(key("  "), key("from-env")), key("from-env"));
+        assert_eq!(pick_key(None, key("")), None);
+    }
 
     #[test]
     fn a_turn_that_ends_early_puts_the_conversation_back() {

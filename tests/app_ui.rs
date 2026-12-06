@@ -54,7 +54,13 @@ window.__TAURI__ = {
   dialog: { open: async () => "C:/work" },
 };
 // what a test uses
-window.emit = (name, payload) => window.handlers[name]({ payload });
+window.emit = (name, payload) => {
+  // the engine says what a yes for the session would cover: commands for a command, web
+  // lookups for a search or a page, and nothing for a call that is asked about each time
+  if (name === "ibexx-ask" && payload.session === undefined)
+    payload.session = payload.tool === "shell" ? "commands" : /^web_/.test(payload.tool || "") ? "web lookups" : null;
+  return window.handlers[name]({ payload });
+};
 window.tick = () => new Promise((done) => setTimeout(done, 0));
 // long enough for a question to start taking answers
 window.settle = () => new Promise((done) => setTimeout(done, 600));
@@ -904,6 +910,7 @@ fn plan_first_sends_a_planning_turn_and_one_press_starts_the_work() {
         document.getElementById("plan-first").click();
         await begin("rename the module");
         const planned = made("send")[0];
+        emit("ibexx-status", { goal: "Rename the module", steps: [{ text: "Rename three files", state: "todo", ms: 0 }], behind: 0, finished: false });
         emit("ibexx-event", { type: "model_response", text: "I would rename three files.", tool_calls: [], usage: { input_tokens: 10, output_tokens: 5 } });
         emit("ibexx-finished", { text: "I would rename three files.", stop: "done", error: null, next: null, unread: null });
         await tick();
@@ -972,4 +979,321 @@ fn a_session_that_came_with_the_folder_is_marked_and_opens_on_a_second_press() {
     assert_eq!(result["told"], "not yours: press again to open");
     assert_eq!(result["forgotten"], "came with the folder");
     assert_eq!(result["opened"], serde_json::json!(["theirs"]));
+}
+
+#[test]
+fn a_question_under_an_open_diff_is_not_answered_by_the_keys_that_close_or_scroll_it() {
+    let Some(result) = page(
+        r##"
+        replies.file_diff = { path: "a.txt", state: "changed", binary: false, added: 1, removed: 0,
+          hunks: [{ before_start: 1, after_start: 1, lines: [{ kind: "added", text: "x" }] }] };
+        await begin("run it");
+        emit("ibexx-event", { type: "snapshot", id: "abc1234", label: "start", ts_ms: 1 });
+        // the person clicked somewhere in the window: the keyboard is not in the message box
+        document.activeElement.blur();
+        emit("ibexx-ask", { id: 1, tool: "shell", effect: "irreversible", detail: "rm -rf build", forever: null });
+        await settle();
+        // the person looks at a changed file before answering: the diff now covers the question
+        await showDiff("a.txt");
+        const covered = !document.getElementById("diff").hidden;
+        const target = document.activeElement || document.body;
+        press(target, "Escape");
+        await tick();
+        const afterEsc = { answers: made("answer").length, diffOpen: !document.getElementById("diff").hidden };
+        // again, and this time the keys that would allow
+        await showDiff("a.txt");
+        press(document.body, "1");
+        press(document.body, "2");
+        document.querySelector(".ask button").click();
+        await tick();
+        const afterKeys = made("answer").length;
+        // with the diff closed the question takes its keys again
+        press(document.body, "Escape");
+        await tick();
+        press(document.body, "Escape");
+        await tick();
+        const closed = { diffOpen: !document.getElementById("diff").hidden, answers: made("answer") };
+        // a question that arrives while a diff is open is not left hidden
+        await showDiff("a.txt");
+        emit("ibexx-ask", { id: 2, tool: "shell", effect: "irreversible", detail: "ls", forever: null });
+        await tick();
+        return { covered, afterEsc, afterKeys, closed, hiddenAfterAsk: document.getElementById("diff").hidden };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["covered"], true);
+    assert_eq!(
+        result["afterEsc"],
+        serde_json::json!({"answers": 0, "diffOpen": false}),
+        "Esc on an open diff closes the diff, and answers nothing"
+    );
+    assert_eq!(
+        result["afterKeys"], 0,
+        "a question that cannot be seen was answered"
+    );
+    assert_eq!(result["closed"]["diffOpen"], false);
+    assert_eq!(result["closed"]["answers"].as_array().unwrap().len(), 1);
+    assert_eq!(result["closed"]["answers"][0]["allow"], false);
+    assert_eq!(
+        result["hiddenAfterAsk"], true,
+        "a new question was left under the diff"
+    );
+}
+
+#[test]
+fn a_key_the_provider_refuses_brings_the_key_box_back() {
+    let Some(result) = page(
+        r##"
+        await begin("hello");
+        emit("ibexx-finished", { text: null, stop: "done", next: null, unread: null,
+          error: 'Anthropic returned HTTP 401: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}' });
+        await tick();
+        const shown = !document.getElementById("key").hidden;
+        // a key that cannot be saved says so, and the box stays
+        replies.save_key = () => { throw "no home folder to keep the key in"; };
+        document.getElementById("key-input").value = "sk-new";
+        document.getElementById("key-save").click();
+        for (let n = 0; n < 4; n++) await tick();
+        return { shown, stillShown: !document.getElementById("key").hidden, said: document.getElementById("key").innerText };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["shown"], true,
+        "a refused key left no way to enter another"
+    );
+    assert_eq!(result["stillShown"], true);
+    assert!(
+        result["said"].as_str().unwrap().contains("no home folder"),
+        "{}",
+        result["said"]
+    );
+}
+
+#[test]
+fn the_view_stays_where_the_person_scrolled_while_the_agent_writes() {
+    let Some(result) = page(
+        r##"
+        await begin("write a lot");
+        const lines = Array.from({ length: 200 }, (_, n) => "line " + n).join("\n");
+        emit("ibexx-text", lines);
+        await tick();
+        const transcript = document.getElementById("transcript");
+        const tall = transcript.scrollHeight > transcript.clientHeight + 200;
+        const atBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+        // the person scrolls up to read
+        transcript.scrollTop = 0;
+        transcript.dispatchEvent(new Event("scroll"));
+        emit("ibexx-text", "\nmore\nand more");
+        await tick();
+        const held = transcript.scrollTop;
+        // back at the bottom, it follows again
+        transcript.scrollTop = transcript.scrollHeight;
+        transcript.dispatchEvent(new Event("scroll"));
+        emit("ibexx-text", "\n" + lines);
+        await tick();
+        const follows = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+        return { tall, atBottom, held, follows };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["tall"], true,
+        "the test needs a transcript taller than its window"
+    );
+    assert_eq!(result["atBottom"], true);
+    assert_eq!(
+        result["held"], 0,
+        "the view jumped back to the bottom while the person read"
+    );
+    assert_eq!(result["follows"], true);
+}
+
+#[test]
+fn two_presses_of_start_the_work_start_it_once_and_enter_mid_composition_sends_nothing() {
+    let Some(result) = page(
+        r##"
+        // a letter being composed (Korean, Japanese, Chinese input): its Enter picks the letter
+        const box = document.getElementById("message");
+        box.value = "안녕";
+        press(box, "Enter", { isComposing: true });
+        press(box, "Process", { keyCode: 229 });
+        for (let n = 0; n < 5; n++) await tick();
+        const composing = made("send").length;
+        box.value = "";
+
+        document.getElementById("plan-first").click();
+        await begin("rename the module");
+        emit("ibexx-status", { goal: "Rename", steps: [{ text: "Rename three files", state: "todo", ms: 0 }], behind: 0, finished: false });
+        emit("ibexx-finished", { text: "A plan.", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        // the engine answers about the key a moment late, and the button is pressed twice
+        let release;
+        replies.has_key = () => new Promise((done) => { release = () => done(true); });
+        const go = document.querySelector(".go-ahead");
+        go.click();
+        go.click();
+        await tick();
+        release();
+        for (let n = 0; n < 6; n++) await tick();
+        return { composing, sends: made("send").length, button: document.getElementById("go-text").textContent };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["composing"], 0,
+        "Enter while a letter was being composed sent the message"
+    );
+    assert_eq!(result["sends"], 2, "the planning turn and one go-ahead");
+    assert_eq!(result["button"], "Stop");
+}
+
+#[test]
+fn a_question_that_is_asked_each_time_offers_no_yes_for_the_session() {
+    let Some(result) = page(
+        r##"
+        await begin("remember it");
+        document.activeElement.blur();
+        emit("ibexx-ask", { id: 1, tool: "remember", effect: "irreversible", detail: "The code word is heron.", forever: "the tool `remember`", session: null });
+        await settle();
+        const labels = [...document.querySelectorAll(".ask button .label")].map((node) => node.textContent);
+        // 2 is the key of a choice that is not there, and 3 is still Deny
+        press(document.body, "2");
+        await tick();
+        const afterTwo = made("answer").length;
+        press(document.body, "3");
+        await tick();
+        return { labels, afterTwo, answers: made("answer") };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["labels"],
+        serde_json::json!([
+            "Allow",
+            "Deny",
+            "Always allow the tool `remember` in this project"
+        ])
+    );
+    assert_eq!(result["afterTwo"], 0);
+    assert_eq!(result["answers"][0]["allow"], false);
+}
+
+#[test]
+fn a_planning_turn_that_only_answered_offers_nothing_to_start() {
+    let Some(result) = page(
+        r##"
+        document.getElementById("plan-first").click();
+        await begin("Reply with exactly the word pong.");
+        // no plan was laid out: the message needed no work
+        emit("ibexx-event", { type: "model_response", text: "pong", tool_calls: [], usage: { input_tokens: 10, output_tokens: 1 } });
+        emit("ibexx-finished", { text: "pong", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        return { offered: document.querySelectorAll(".go-ahead").length };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["offered"], 0,
+        "a button to start work that was never planned"
+    );
+}
+
+#[test]
+fn on_windows_the_bar_carries_the_windows_own_buttons_and_elsewhere_it_does_not() {
+    let Some(result) = page(
+        r##"
+        const made = [];
+        let full = false;
+        window.__TAURI__.window = { getCurrentWindow: () => ({
+          minimize: async () => made.push("minimize"),
+          toggleMaximize: async () => { full = !full; made.push("toggle"); },
+          close: async () => made.push("close"),
+          isMaximized: async () => full,
+          onResized: async () => () => {},
+        }) };
+        frameBar("windows");
+        await tick();
+        const shown = !document.getElementById("window-buttons").hidden;
+        for (const id of ["win-min", "win-max", "win-close"]) document.getElementById(id).click();
+        await tick();
+        // the bar itself is what the window is dragged by
+        const drag = document.querySelector(".frame.top").hasAttribute("data-tauri-drag-region");
+        frameBar("mac");
+        const mac = { hidden: document.getElementById("window-buttons").hidden, room: document.body.classList.contains("mac") };
+        frameBar("linux");
+        const linux = document.getElementById("window-buttons").hidden;
+        return { shown, made, drag, mac, linux };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["shown"], true);
+    assert_eq!(
+        result["made"],
+        serde_json::json!(["minimize", "toggle", "close"])
+    );
+    assert_eq!(result["drag"], true);
+    assert_eq!(
+        result["mac"],
+        serde_json::json!({"hidden": true, "room": true})
+    );
+    assert_eq!(result["linux"], true);
+}
+
+#[test]
+fn a_message_that_starts_with_a_bang_runs_as_the_persons_own_command() {
+    let Some(result) = page(
+        r##"
+        replies.run_own = (args) => ({ code: args.command === "false" ? 1 : 0, output: "hi from " + args.command + "\n", timed_out: false });
+        const box = document.getElementById("message");
+        box.value = "!git status";
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
+        box.value = "!false";
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
+        const blocks = [...document.querySelectorAll(".ran")].map((node) => [
+          node.querySelector(".ran-line").textContent,
+          node.querySelector(".ran-out").textContent,
+          node.querySelector(".ran-end")?.textContent || "",
+        ]);
+        // from the log, when the session is opened again
+        replies.sessions = [{ name: "s1", first: "first", last: null, ago: "1 h ago", current: false }];
+        replies.open_session = { status: null, unread: null, records: [
+          { seq: 1, ts_ms: 1000, type: "session_start", task: "first", snapshot: null },
+          { seq: 2, ts_ms: 2000, type: "model_response", text: "Done.", tool_calls: [], usage: { input_tokens: 1, output_tokens: 1 } },
+          { seq: 3, ts_ms: 2100, type: "session_end", reason: "done" },
+          { seq: 4, ts_ms: 3000, type: "ran", command: "ls", code: 0, output: "a.txt\n" },
+        ] };
+        await showSessions();
+        document.querySelector("#p-sessions li").click();
+        for (let n = 0; n < 8; n++) await tick();
+        const replayed = [...document.querySelectorAll(".ran")].map((node) => node.querySelector(".ran-line").textContent + " | " + node.querySelector(".ran-out").textContent);
+        return { blocks, sent: made("send").length, ran: made("run_own").map((call) => call.command), empty: box.value, busy, replayed };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["ran"], serde_json::json!(["git status", "false"]));
+    assert_eq!(
+        result["sent"], 0,
+        "a command of the person's own went to the model"
+    );
+    assert_eq!(
+        result["blocks"],
+        serde_json::json!([
+            ["! git status", "hi from git status", ""],
+            ["! false", "hi from false", "exit code 1"]
+        ])
+    );
+    assert_eq!(result["empty"], "");
+    assert_eq!(result["busy"], false);
+    assert_eq!(result["replayed"], serde_json::json!(["! ls | a.txt"]));
 }

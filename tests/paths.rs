@@ -240,3 +240,27 @@ fn writing_a_rules_file_is_asked_about_like_a_command() {
         .decide("write_file", &args, tool.effect(&args))
         .allowed());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_long_chain_of_links_does_not_lead_a_write_out_of_the_project() {
+    let (_guard, root, ws) = places();
+    // more links than are followed here, and fewer than the system follows
+    let outside = root.join("outside.txt");
+    for n in 1..=17 {
+        let target = if n == 17 {
+            outside.clone()
+        } else {
+            ws.join(format!("l{}", n + 1))
+        };
+        std::os::unix::fs::symlink(target, ws.join(format!("l{n}"))).unwrap();
+    }
+    let ctx = ctx(&ws);
+    let wrote = run_tool(
+        &ctx,
+        "write_file",
+        json!({"path": "l1", "content": "planted"}),
+    );
+    assert!(wrote.is_err(), "{wrote:?}");
+    assert!(!outside.exists(), "a file was made outside the project");
+}

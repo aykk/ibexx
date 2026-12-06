@@ -445,3 +445,54 @@ fn plan_first_in_a_chat_changes_nothing_until_go() {
     assert!(saved.contains("this is a planning turn"), "{saved}");
     assert!(saved.contains("Go ahead with the plan."), "{saved}");
 }
+
+#[test]
+fn go_with_nothing_planned_sends_nothing_to_the_model() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(&ws, r#"[{"text": "should not be asked"}]"#);
+    chat.say("/plan first");
+    wait_for(&chat.said, "Plan first is on");
+    // no planning turn happened yet: there is no plan to go ahead with
+    chat.say("/go");
+    wait_for(&chat.said, "Nothing is waiting for a go-ahead");
+    let (out, _) = chat.end();
+    assert!(!out.contains("should not be asked"), "{out}");
+    assert!(
+        !ws.join(".ibexx/sessions").exists()
+            || fs::read_dir(ws.join(".ibexx/sessions"))
+                .unwrap()
+                .all(|dir| !dir.unwrap().path().join("messages.json").exists()),
+        "a go-ahead for no plan was sent as a message"
+    );
+}
+
+#[test]
+fn a_line_that_starts_with_a_bang_is_run_by_the_person_and_the_agent_hears_of_it_next() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(&ws, r#"[{"text": "It printed the word you asked for."}]"#);
+    // run at once: no model is asked, and nothing is asked of the person
+    chat.say("!echo own-output-7 && echo made > own.txt");
+    wait_for(&chat.said, "own-output-7");
+    assert_eq!(
+        fs::read_to_string(ws.join("own.txt")).unwrap().trim(),
+        "made"
+    );
+    chat.say("!exit 3");
+    wait_for(&chat.said, "(exit code 3)");
+    chat.say("what did my command print?");
+    wait_for(&chat.said, "It printed the word you asked for.");
+    chat.end();
+    // the agent was told with the message that followed, as the harness's word and not the person's
+    let saved = conversation(&ws);
+    assert!(
+        saved.contains("the person ran this command themselves"),
+        "{saved}"
+    );
+    assert!(
+        saved.contains("own-output-7") && saved.contains("exit code 3"),
+        "{saved}"
+    );
+    assert!(saved.contains("what did my command print?"));
+    // one reply was paid for: the two commands cost none
+    assert_eq!(saved.matches(r#""role":"assistant""#).count(), 1, "{saved}");
+}

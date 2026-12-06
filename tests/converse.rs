@@ -74,6 +74,7 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
         keep: None,
         shorten_wait: Default::default(),
         planning: Default::default(),
+        aside: Default::default(),
         standing: None,
     };
     (agent, log_path, inbox)

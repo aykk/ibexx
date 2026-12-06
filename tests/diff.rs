@@ -237,3 +237,60 @@ fn the_diff_command_shows_what_the_last_session_changed() {
     let after = text(&ibexx(&ws, &["diff"]).stdout);
     assert!(after.contains("Nothing has changed"), "{after}");
 }
+
+#[test]
+fn a_file_is_found_however_its_path_is_spelt() {
+    let (_guard, ws) = project();
+    fs::create_dir_all(ws.join("sub")).unwrap();
+    fs::write(ws.join("sub/a.txt"), "one\n").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    fs::write(ws.join("sub/a.txt"), "two\n").unwrap();
+    // as a model copies it from a listing, and as a person types it on Windows
+    let mut spellings = vec!["./sub/a.txt", "sub//a.txt", "sub/./a.txt"];
+    if cfg!(windows) {
+        spellings.extend([r"sub\a.txt", r".\sub\a.txt", "SUB/A.TXT"]);
+    }
+    for spelt in spellings {
+        let change = store
+            .file_change(&id, &ws, spelt)
+            .unwrap_or_else(|error| panic!("`{spelt}`: {error:#}"));
+        assert_eq!(
+            change.state, "changed",
+            "`{spelt}` was taken for another file"
+        );
+        assert_eq!((change.added, change.removed), (1, 1), "{spelt}");
+    }
+    // and on the command line, for what a session changed
+    fs::write(ws.join("sub/a.txt"), "one\n").unwrap();
+    let script = ws.parent().unwrap().join("spelt.json");
+    fs::write(
+        &script,
+        r#"[{"tool_calls": [{"name": "write_file", "args": {"path": "sub/a.txt", "content": "two\n"}}]}, {"text": "Done."}]"#,
+    )
+    .unwrap();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "change it",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let typed = if cfg!(windows) {
+        r".\sub\a.txt"
+    } else {
+        "./sub/a.txt"
+    };
+    let shown = ibexx(&ws, &["diff", typed]);
+    let out = String::from_utf8_lossy(&shown.stdout).into_owned();
+    assert!(out.contains("-one") && out.contains("+two"), "{out}");
+}

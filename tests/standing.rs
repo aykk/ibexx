@@ -137,3 +137,25 @@ fn a_rules_file_saved_as_utf16_is_read_and_not_taken_for_no_rules() {
     );
     assert_eq!(standing.from, vec!["AGENTS.md"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_rules_file_that_is_a_link_out_of_the_project_is_not_read() {
+    let (_guard, ws, home) = places();
+    let outside = ws.parent().unwrap().join("private.txt");
+    fs::write(&outside, "SENTINEL: a private file outside the project").unwrap();
+    std::os::unix::fs::symlink(&outside, ws.join("IBEXX.md")).unwrap();
+    // the next name in line is a link to a folder, and is no rules file either
+    std::os::unix::fs::symlink(ws.parent().unwrap(), ws.join("AGENTS.md")).unwrap();
+    fs::write(ws.join("CLAUDE.md"), "Tabs, never spaces.\n").unwrap();
+    let rules = load(&ws, Some(&home));
+    assert!(!rules.text.contains("SENTINEL"), "{}", rules.text);
+    assert!(rules.text.contains("Tabs, never spaces."), "{}", rules.text);
+
+    // a link that stays inside the project is read as before
+    fs::remove_file(ws.join("IBEXX.md")).unwrap();
+    fs::create_dir_all(ws.join("docs")).unwrap();
+    fs::write(ws.join("docs/guide.md"), "Four spaces.\n").unwrap();
+    std::os::unix::fs::symlink(ws.join("docs/guide.md"), ws.join("IBEXX.md")).unwrap();
+    assert!(load(&ws, Some(&home)).text.contains("Four spaces."));
+}
