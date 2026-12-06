@@ -320,11 +320,16 @@ enum Cmd {
         #[arg(long)]
         since: Option<String>,
     },
-    /// Put the workspace back to how it was before the latest session started.
+    /// Put the workspace back to how it was before the last run changed it.
+    /// What is there now is kept as a save point first.
     Undo {
-        /// Only revert the most recent turn that changed something.
+        /// Only revert the most recent step that changed something.
         #[arg(long)]
         last: bool,
+        /// Go back to where the whole conversation began, however many runs
+        /// carried it on, and whatever was done in the folder in between.
+        #[arg(long, conflicts_with = "last")]
+        all: bool,
     },
     /// List the sessions in this workspace that can be carried on, the one
     /// worked in most recently first.
@@ -1474,7 +1479,7 @@ fn real_main() -> Result<()> {
             );
             if !outcome.save_points.is_empty() {
                 eprintln!(
-                    "ibexx: {} save point(s) taken. `ibexx undo` reverts this whole session; `ibexx undo --last` reverts only its last changing turn.",
+                    "ibexx: {} save point(s) taken. `ibexx undo` puts back what this run changed; `ibexx undo --last` only its last changing step.",
                     outcome.save_points.len()
                 );
             }
@@ -1933,24 +1938,63 @@ fn real_main() -> Result<()> {
                 ),
             }
         }
-        Cmd::Undo { last } => {
+        Cmd::Undo { last, all } => {
             let store = Store::for_workspace(&workspace)?;
             let session = active_session(&workspace)?;
             let records = EventLog::read(&session.join("events.jsonl"))?;
-            let wanted = if last { SAVE_POINT } else { START_POINT };
-            let mut matching = records.iter().filter_map(|r| match &r.event {
-                Event::Snapshot { id, label } if label == wanted => Some(id.clone()),
-                _ => None,
-            });
-            let found = if last {
-                matching.next_back()
+            // the last run: what the log holds after the end of the one
+            // before it. a conversation that was carried on began days ago,
+            // and going back to its start also took away what other
+            // sessions and the person's own hands had done since.
+            let ends: Vec<usize> = records
+                .iter()
+                .enumerate()
+                .filter(|(_, record)| matches!(record.event, Event::SessionEnd { .. }))
+                .map(|(at, _)| at)
+                .collect();
+            let ended = records
+                .last()
+                .is_some_and(|record| matches!(record.event, Event::SessionEnd { .. }));
+            // the end that closes the last run is not the one before it
+            let before = if ended {
+                ends.iter().rev().nth(1)
             } else {
-                matching.next()
+                ends.last()
+            };
+            let last_run = &records[before.map_or(0, |at| at + 1)..];
+            let point =
+                |records: &[ibexx::eventlog::Record], wanted: Option<&str>, newest: bool| {
+                    let mut matching = records.iter().filter_map(|r| match &r.event {
+                        Event::Snapshot { id, label } if wanted.is_none_or(|w| label == w) => {
+                            Some(id.clone())
+                        }
+                        _ => None,
+                    });
+                    if newest {
+                        matching.next_back()
+                    } else {
+                        matching.next()
+                    }
+                };
+            let found = if last {
+                point(&records, Some(SAVE_POINT), true)
+            } else if all {
+                point(&records, Some(START_POINT), false)
+            } else {
+                // the first save point of the last run, whatever it is called:
+                // the folder as it was before that run changed anything
+                point(last_run, None, false)
             };
             let id = found.ok_or_else(|| {
-                anyhow!(
-                    "the latest session recorded no such save point, so there is nothing to undo. After a climb, use `ibexx restore <id>` with an id from `ibexx log --climb`"
-                )
+                if last || all {
+                    anyhow!(
+                        "the latest session recorded no such save point, so there is nothing to undo. After a climb, use `ibexx restore <id>` with an id from `ibexx log --climb`"
+                    )
+                } else {
+                    anyhow!(
+                        "the last run changed no file, so there is nothing to undo. `ibexx undo --all` goes back to where the whole conversation began"
+                    )
+                }
             })?;
             let undone = store.restore_keeping(&id, &workspace)?;
             report_restore(&id, &undone);

@@ -828,7 +828,7 @@ fn undo_and_log_act_on_the_session_that_was_worked_in_last() {
     );
     assert!(three.status.success(), "{}", text(&three.stderr));
     // the run itself says what undo will do
-    assert!(text(&three.stderr).contains("`ibexx undo --last` reverts only its last changing turn"));
+    assert!(text(&three.stderr).contains("`ibexx undo --last` only its last changing step"));
     assert!(ws.join("a.txt").exists() && ws.join("b.txt").exists() && ws.join("c.txt").exists());
 
     // the log shown by default is the one of the session just worked in
@@ -998,4 +998,70 @@ fn a_run_that_plans_first_changes_nothing_and_the_next_run_does_the_work() {
     );
     assert!(go.status.success(), "{}", text(&go.stderr));
     assert_eq!(fs::read_to_string(ws.join("made.txt")).unwrap(), "made");
+}
+
+#[test]
+fn undo_puts_back_what_the_last_run_changed_and_not_the_whole_conversation() {
+    let (_guard, ws, _) = project();
+    let root = ws.parent().unwrap().to_path_buf();
+    let step = |name: &str, file: &str| -> String {
+        let script = root.join(name);
+        fs::write(
+            &script,
+            format!(
+                r#"[{{"tool_calls": [{{"name": "write_file", "args": {{"path": "{file}", "content": "made"}}}}]}}, {{"text": "Done."}}]"#
+            ),
+        )
+        .unwrap();
+        script.to_string_lossy().into_owned()
+    };
+    // Monday: the first run of a conversation
+    let first = step("first.json", "a.txt");
+    assert!(ibexx(
+        &ws,
+        &[
+            "run",
+            "write a",
+            "--script",
+            &first,
+            "--allow",
+            "read,write"
+        ]
+    )
+    .status
+    .success());
+    // in between, the person's own work
+    fs::write(ws.join("b.txt"), "by hand").unwrap();
+    // Tuesday: the conversation is carried on
+    let second = step("second.json", "c.txt");
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "write c",
+            "--continue",
+            "--script",
+            &second,
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert!(ws.join("a.txt").exists() && ws.join("b.txt").exists() && ws.join("c.txt").exists());
+
+    let undone = ibexx(&ws, &["undo"]);
+    assert!(undone.status.success(), "{}", text(&undone.stderr));
+    assert!(
+        !ws.join("c.txt").exists(),
+        "what the last run made is still there"
+    );
+    assert!(
+        ws.join("a.txt").exists() && ws.join("b.txt").exists(),
+        "undo went back past the last run: the earlier run's file and the person's own were removed"
+    );
+
+    // the whole conversation, when that is what is meant
+    let all = ibexx(&ws, &["undo", "--all"]);
+    assert!(all.status.success(), "{}", text(&all.stderr));
+    assert!(!ws.join("a.txt").exists());
 }

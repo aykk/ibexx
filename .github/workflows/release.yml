@@ -31,6 +31,12 @@ jobs:
           echo "tag $GITHUB_REF_NAME, command line $version, app $app"
           test "v$version" = "$GITHUB_REF_NAME"
           test "$app" = "$version"
+      - name: Test
+        # what is released has passed its tests on the machine that built it: a tag can be
+        # put on any commit, whether or not the checks ran there
+        run: cargo test --locked
+        env:
+          IBEXX_REQUIRE_BROWSER: 1
       - name: Build the command line
         run: cargo build --release --locked
       - name: Build the app and its installer
