@@ -222,6 +222,8 @@ fn turn(
     let mut tools = Registry::builtin();
     // searching the web and reading a page. the gate asks before either.
     ibexx::web::register(&mut tools, &model);
+    // consult agents: helpers that read and report, run by the same model
+    ibexx::consult::register(&mut tools, &model, None);
     // a browser to drive, when the switch is on. its tools reach the network,
     // so the gate asks before the first one.
     if let Some(helper) = browser_for(app, shared, &workspace)? {

@@ -3,6 +3,7 @@ use clap::{Args, Parser, Subcommand};
 use ibexx::agent::{leave_note, take_note, Agent, Stop, SAVE_POINT, START_POINT};
 use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
+use ibexx::consult;
 use ibexx::effects::{Approver, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::mcp;
@@ -121,6 +122,10 @@ struct AgentArgs {
     /// that effect allowed or approved. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
+    /// The model that consult agents run on, when it should not be the
+    /// conversation's own. With --provider anthropic only.
+    #[arg(long)]
+    consult_model: Option<String>,
     /// The model that does web searches and reads pages. Left out, it is
     /// claude-haiku-5-5, which did lookups as well as a larger model in our
     /// tests at a quarter of the cost. With --provider anthropic only.
@@ -347,6 +352,22 @@ fn setup(
     }
     // searching the web and reading a page, where the model's provider can
     web::register(&mut tools, &model);
+    // consult agents: helpers that read and report. run by the conversation's
+    // model unless another is named.
+    match (&args.consult_model, provider) {
+        (None, _) => consult::register(&mut tools, &model, None),
+        (Some(name), Some("anthropic")) => {
+            let helper = Anthropic::new(
+                args.base_url.as_deref().unwrap_or(Anthropic::DEFAULT_URL),
+                name.clone(),
+                key("ANTHROPIC_API_KEY"),
+                args.cache.unwrap_or(default_cache),
+            );
+            let helper: Arc<dyn Model> = Arc::new(helper);
+            consult::register(&mut tools, &helper, Some(name.clone()));
+        }
+        (Some(_), _) => bail!("--consult-model works with --provider anthropic only"),
+    }
     Ok(Setup {
         model,
         policy,
