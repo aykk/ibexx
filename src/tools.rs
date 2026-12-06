@@ -127,6 +127,8 @@ pub struct ToolCtx {
     /// Set from outside when the person says stop. A tool that runs for long
     /// on its own, such as a consult agent, looks at it and ends early.
     pub stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// The person's own Ibexx folder, which the file tools keep out of.
+    pub home: Option<PathBuf>,
 }
 
 impl ToolCtx {
@@ -135,6 +137,7 @@ impl ToolCtx {
             workspace: workspace.into(),
             rules: PathRules::default(),
             stop: None,
+            home: crate::home::dir(),
         }
     }
 
@@ -404,6 +407,14 @@ pub fn resolve_path(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     let store = ctx.workspace.join(STORE_DIR);
     if under(&path, &store) || under(&resolved(&path), &resolved(&store)) {
         bail!("path `{rel}` is inside the harness's own store, which tools cannot touch");
+    }
+    // the person's own Ibexx folder holds their settings, their rules and
+    // what they allowed for good. where it lies inside the workspace, a tool
+    // that could write there could grant itself a permission.
+    if let Some(home) = &ctx.home {
+        if under(&path, home) || under(&resolved(&path), &resolved(home)) {
+            bail!("path `{rel}` is inside your own Ibexx folder, which tools cannot touch");
+        }
     }
     Ok(path)
 }

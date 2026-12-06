@@ -3,6 +3,7 @@ use clap::{Args, Parser, Subcommand};
 use ibexx::agent::{
     keep_in, leave_note, save_conversation, take_note, Agent, Stop, SAVE_POINT, START_POINT,
 };
+use ibexx::allowed::{Allowed, Rule};
 use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::consult;
@@ -17,6 +18,7 @@ use ibexx::snapshot::{Store, STORE_DIR};
 use ibexx::standing;
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
 use ibexx::web;
+use serde_json::Value;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -278,6 +280,13 @@ enum Cmd {
     },
     /// Show the settings file: where it is and what it sets.
     Settings,
+    /// List what you allowed for good in this project, by answering "always"
+    /// when asked. With --forget, take one back.
+    Allowed {
+        /// The number of the entry to forget, as the list shows it.
+        #[arg(long)]
+        forget: Option<usize>,
+    },
     /// Show what a session did. Defaults to the latest session.
     Log {
         #[arg(long)]
@@ -307,6 +316,8 @@ struct Setup {
     rules: PathRules,
     max_turns: usize,
     shorten_at: Option<u64>,
+    /// what the person allowed for good in this project
+    allowed: Arc<Allowed>,
 }
 
 fn setup(
@@ -369,11 +380,13 @@ fn setup(
             .collect::<Result<Vec<_>>>()?,
         None => default_allow.to_vec(),
     };
-    let mut policy = Policy::allowing(effects);
+    // what the person allowed for good here is looked at before they are asked again
+    let allowed = Arc::new(Allowed::for_workspace(home::dir().as_deref(), workspace)?);
+    let mut policy = Policy::allowing(effects).with_allowed(allowed.clone());
     if args.yes {
         policy = policy.with_approver(Arc::new(|_, _, _| true));
     } else if io::stdin().is_terminal() {
-        policy = policy.with_approver(prompt_approver());
+        policy = policy.with_approver(prompt_approver(allowed.clone()));
     }
     let rules = PathRules::new(workspace, &args.hide, &args.protect)?;
     let mut tools = Registry::builtin();
@@ -428,6 +441,7 @@ fn setup(
         rules,
         max_turns: args.max_turns,
         shorten_at: args.shorten_at.filter(|at| *at > 0),
+        allowed,
     })
 }
 
@@ -708,12 +722,13 @@ fn chat(
     if ask_approval {
         let ear = ear.clone();
         let answers = Mutex::new(answer_rx);
+        let allowed = setup.allowed.clone();
         setup.policy = setup
             .policy
             .clone()
             .with_approver(Arc::new(move |tool, args, effect| {
                 *ear.lock().expect("ear lock poisoned") = Ear::Asking;
-                eprint!("ibexx: allow `{tool}` ({effect}) with {args}? [y/N] ");
+                eprint!("{}", ask_line(tool, args, effect, &allowed));
                 let _ = io::stderr().flush();
                 let answer = answers
                     .lock()
@@ -721,7 +736,7 @@ fn chat(
                     .recv()
                     .unwrap_or_default();
                 *ear.lock().expect("ear lock poisoned") = Ear::Working;
-                matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+                answered(&answer, tool, args, &allowed)
             }));
     }
 
@@ -1192,6 +1207,7 @@ fn real_main() -> Result<()> {
                         rules: PathRules::new(dir, &args.hide, &args.protect)?,
                         max_turns: setup.max_turns,
                         shorten_at: setup.shorten_at,
+                        allowed: setup.allowed.clone(),
                     };
                     let session_dir = stamped_dir(&sessions_dir(&workspace))?;
                     let mut agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;
@@ -1293,6 +1309,28 @@ fn real_main() -> Result<()> {
                 dest.display()
             );
         }
+        Cmd::Allowed { forget } => {
+            let allowed = Allowed::for_workspace(home::dir().as_deref(), &workspace)?;
+            if let Some(number) = forget {
+                match allowed.forget(number)? {
+                    Some(rule) => println!("Forgotten: {}.", rule.label()),
+                    None => bail!("there is no entry {number} in the list"),
+                }
+            }
+            let rules = allowed.rules();
+            if rules.is_empty() {
+                println!("Nothing is allowed for good in this project. Answer `a` when asked about a call to remember it.");
+            } else {
+                println!("Allowed for good in this project, without asking:");
+                for (n, rule) in rules.iter().enumerate() {
+                    println!("{:>3}  {}", n + 1, rule.label());
+                }
+                println!("Take one back with `ibexx allowed --forget <number>`.");
+            }
+            if let Some(file) = allowed.file() {
+                println!("Kept in {}", file.display());
+            }
+        }
         Cmd::Settings => {
             let home = home::dir();
             match settings::file(home.as_deref()) {
@@ -1385,15 +1423,50 @@ fn report_restore(id: &str, diff: &ibexx::snapshot::Diff) {
     );
 }
 
-fn prompt_approver() -> Approver {
-    Arc::new(|tool, args, effect| {
-        eprint!("ibexx: allow `{tool}` ({effect}) with {args}? [y/N] ");
+/// The question put to the person about one call, with what "always" would
+/// remember spelled out.
+fn ask_line(tool: &str, args: &Value, effect: Effect, allowed: &Allowed) -> String {
+    let always = match allowed.file() {
+        Some(_) => format!(
+            " / [a]lways for {} in this project",
+            Rule::for_call(tool, args).label()
+        ),
+        // nowhere to keep it, so it is not offered
+        None => String::new(),
+    };
+    format!("ibexx: allow `{tool}` ({effect}) with {args}? [y]es{always} / [N]o ")
+}
+
+/// What the person answered. "always" is written down before it counts.
+fn answered(answer: &str, tool: &str, args: &Value, allowed: &Allowed) -> bool {
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => true,
+        "a" | "always" => {
+            let rule = Rule::for_call(tool, args);
+            match allowed.add(rule.clone()) {
+                Ok(()) => eprintln!(
+                    "ibexx: remembered for this project: {}. `ibexx allowed` lists what is remembered.",
+                    rule.label()
+                ),
+                Err(error) => {
+                    eprintln!("ibexx: allowed this once. It could not be remembered: {error:#}")
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn prompt_approver(allowed: Arc<Allowed>) -> Approver {
+    Arc::new(move |tool, args, effect| {
+        eprint!("{}", ask_line(tool, args, effect, &allowed));
         let _ = io::stderr().flush();
         let mut answer = String::new();
         if io::stdin().read_line(&mut answer).is_err() {
             return false;
         }
-        matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+        answered(&answer, tool, args, &allowed)
     })
 }
 

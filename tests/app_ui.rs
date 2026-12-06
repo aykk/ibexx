@@ -194,7 +194,7 @@ fn the_number_keys_answer_a_question_when_nothing_is_being_typed() {
     assert_eq!(result["focused"], "BUTTON");
     assert_eq!(
         result["answers"],
-        serde_json::json!([{ "allow": true, "always": true, "effect": "network" }])
+        serde_json::json!([{ "allow": true, "always": true, "effect": "network", "forever": false }])
     );
 }
 
@@ -342,4 +342,65 @@ fn the_side_panel_names_the_rules_files_before_and_during_a_session() {
     );
     assert_eq!(result["before"], "rules.md, AGENTS.md");
     assert_eq!(result["during"], "IBEXX.md");
+}
+
+#[test]
+fn always_in_this_project_is_a_fourth_choice_and_deny_stays_the_third() {
+    let Some(result) = page(
+        r#"
+        await begin("run the tests");
+        const ask = { effect: "irreversible", tool: "shell", args: { command: "cargo test" },
+                      forever: "commands that start with `cargo test`" };
+        emit("ibexx-ask", ask);
+        await tick();
+        const labels = [...document.querySelectorAll(".ask button .label")].map((label) => label.textContent);
+        press(document.activeElement, "4");
+        await tick();
+        const fourth = made("answer").slice();
+        // asked again: the third key is still "Deny", as a hand has learned it
+        emit("ibexx-ask", ask);
+        await tick();
+        press(document.activeElement, "3");
+        await tick();
+        return { labels, fourth, third: made("answer").slice(fourth.length) };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["labels"],
+        serde_json::json!([
+            "Allow",
+            "Allow commands for this session",
+            "Deny",
+            "Always allow commands that start with `cargo test` in this project"
+        ])
+    );
+    assert_eq!(
+        result["fourth"],
+        serde_json::json!([{ "allow": true, "always": false, "effect": "irreversible", "forever": true }])
+    );
+    assert_eq!(
+        result["third"],
+        serde_json::json!([{ "allow": false, "always": false, "effect": "irreversible", "forever": false }])
+    );
+}
+
+#[test]
+fn with_nowhere_to_remember_it_the_lasting_choice_is_not_offered() {
+    let Some(result) = page(
+        r#"
+        await begin("run the tests");
+        emit("ibexx-ask", { effect: "irreversible", tool: "shell", args: { command: "cargo test" }, forever: null });
+        await tick();
+        const choices = document.querySelectorAll(".ask button").length;
+        press(document.activeElement, "4");
+        await tick();
+        return { choices, answers: made("answer") };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["choices"], 3);
+    assert_eq!(result["answers"], serde_json::json!([]));
 }

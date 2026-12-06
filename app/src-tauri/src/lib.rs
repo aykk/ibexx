@@ -7,6 +7,7 @@
 
 use anyhow::{Context, Result, anyhow};
 use ibexx::agent::{Agent, Stop, keep_in, leave_note, save_conversation, take_note};
+use ibexx::allowed::{Allowed, Rule};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
@@ -57,7 +58,7 @@ struct Shared {
     busy: AtomicBool,
     stop: Arc<AtomicBool>,
     /// where the answer to the question now on screen goes
-    asking: Mutex<Option<Sender<bool>>>,
+    asking: Mutex<Option<Sender<Said>>>,
     /// what the person allowed for the rest of this conversation
     allowed: Mutex<Vec<Effect>>,
     /// where the work stands: the agent's plan held against what happened
@@ -85,6 +86,18 @@ struct Ask {
     tool: String,
     effect: String,
     detail: String,
+    /// what "always, in this project" would remember, in words. None when
+    /// there is nowhere to keep it.
+    forever: Option<String>,
+}
+
+/// The person's answer to a step that asked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Said {
+    No,
+    Yes,
+    /// yes, and for good in this project
+    Always,
 }
 
 /// How a message from the person ended.
@@ -198,42 +211,54 @@ fn turn(
 
     // reads and file changes run on their own: a save point is taken before
     // the first change of every turn. a command or the network asks first.
-    let policy = Policy::allowing([Effect::Read, Effect::Write]).with_approver(Arc::new({
-        let (app, shared) = (app.clone(), shared.clone());
-        move |tool: &str, args: &Value, effect: Effect| {
-            if shared
-                .allowed
-                .lock()
-                .expect("allowed lock")
-                .contains(&effect)
-            {
-                return true;
-            }
-            let (answer, waiting) = mpsc::channel();
-            *shared.asking.lock().expect("asking lock") = Some(answer);
-            let _ = app.emit(
-                "ibexx-ask",
-                Ask {
-                    tool: tool.to_string(),
-                    effect: effect.to_string(),
-                    detail: detail_of(args),
-                },
-            );
-            // wait for the person, but not past a press of Stop
-            let allowed = loop {
-                match waiting.recv_timeout(Duration::from_millis(200)) {
-                    Ok(allowed) => break allowed,
-                    Err(RecvTimeoutError::Timeout) if shared.stop.load(Ordering::Relaxed) => {
-                        break false;
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break false,
+    // what the person allowed for good in this project is looked at before they are asked
+    let kept = Arc::new(Allowed::for_workspace(
+        ibexx::home::dir().as_deref(),
+        &workspace,
+    )?);
+    let policy = Policy::allowing([Effect::Read, Effect::Write])
+        .with_allowed(kept.clone())
+        .with_approver(Arc::new({
+            let (app, shared) = (app.clone(), shared.clone());
+            move |tool: &str, args: &Value, effect: Effect| {
+                if shared
+                    .allowed
+                    .lock()
+                    .expect("allowed lock")
+                    .contains(&effect)
+                {
+                    return true;
                 }
-            };
-            *shared.asking.lock().expect("asking lock") = None;
-            allowed
-        }
-    }));
+                let (answer, waiting) = mpsc::channel();
+                *shared.asking.lock().expect("asking lock") = Some(answer);
+                let _ = app.emit(
+                    "ibexx-ask",
+                    Ask {
+                        tool: tool.to_string(),
+                        effect: effect.to_string(),
+                        detail: detail_of(args),
+                        forever: kept.file().map(|_| Rule::for_call(tool, args).label()),
+                    },
+                );
+                // wait for the person, but not past a press of Stop
+                let said = loop {
+                    match waiting.recv_timeout(Duration::from_millis(200)) {
+                        Ok(said) => break said,
+                        Err(RecvTimeoutError::Timeout) if shared.stop.load(Ordering::Relaxed) => {
+                            break Said::No;
+                        }
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break Said::No,
+                    }
+                };
+                *shared.asking.lock().expect("asking lock") = None;
+                if said == Said::Always {
+                    // written down before it counts. if that fails, this one call still runs.
+                    let _ = kept.add(Rule::for_call(tool, args));
+                }
+                said != Said::No
+            }
+        }));
 
     // a person pauses between messages, so the cache is kept for an hour
     let mut model = Anthropic::new(Anthropic::DEFAULT_URL, model, Some(key), Cache::OneHour);
@@ -442,17 +467,30 @@ fn stop(state: State<'_, Arc<Shared>>) {
     state.stop.store(true, Ordering::SeqCst);
 }
 
-/// The person's answer to a step that asked. `always` covers the rest of the conversation.
+/// The person's answer to a step that asked. `always` covers everything of
+/// that kind for the rest of the session. `forever` remembers this one
+/// command or tool for good, in this project.
 #[tauri::command]
-fn answer(state: State<'_, Arc<Shared>>, allow: bool, always: bool, effect: String) {
+fn answer(
+    state: State<'_, Arc<Shared>>,
+    allow: bool,
+    always: bool,
+    effect: String,
+    forever: Option<bool>,
+) {
     if allow
         && always
         && let Ok(effect) = effect.parse::<Effect>()
     {
         state.allowed.lock().expect("allowed lock").push(effect);
     }
+    let said = match (allow, forever.unwrap_or(false)) {
+        (false, _) => Said::No,
+        (true, true) => Said::Always,
+        (true, false) => Said::Yes,
+    };
     if let Some(waiting) = state.asking.lock().expect("asking lock").as_ref() {
-        let _ = waiting.send(allow);
+        let _ = waiting.send(said);
     }
 }
 
