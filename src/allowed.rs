@@ -130,6 +130,9 @@ const WARY: &[&str] = &[
     "tar",
 ];
 
+/// The tools that write files. No rule speaks for them.
+const FILE_TOOLS: [&str; 2] = ["write_file", "edit_file"];
+
 /// Subcommands that run the word after them: `uv run pytest`, `npm exec
 /// tsc`. A rule for such a line takes that word in.
 const RUNS_NEXT: [&str; 4] = ["run", "exec", "x", "dlx"];
@@ -229,8 +232,14 @@ fn is_plain_word(word: &str) -> bool {
 
 impl Rule {
     /// The rule that would be remembered for this call, were the person to
-    /// say "always".
-    pub fn for_call(tool: &str, args: &Value) -> Rule {
+    /// say "always". None when nothing can be remembered for it.
+    pub fn for_call(tool: &str, args: &Value) -> Option<Rule> {
+        // a file write is asked about only when it is to a rules file. the
+        // rule would read "the tool write_file", which is every file.
+        (!FILE_TOOLS.contains(&tool)).then(|| Self::of_call(tool, args))
+    }
+
+    fn of_call(tool: &str, args: &Value) -> Rule {
         if tool != "shell" {
             return Rule::Tool(tool.to_string());
         }
@@ -264,7 +273,7 @@ impl Rule {
     /// line that names it is never covered by how it starts.
     fn covers_outside(&self, tool: &str, args: &Value, home: Option<&str>) -> bool {
         match self {
-            Rule::Tool(name) => tool != "shell" && tool == name,
+            Rule::Tool(name) => tool != "shell" && !FILE_TOOLS.contains(&tool) && tool == name,
             Rule::Exactly(line) => tool == "shell" && command_of(args) == line,
             Rule::Starts(start) => {
                 let command = command_of(args);

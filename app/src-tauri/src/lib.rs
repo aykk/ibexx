@@ -239,7 +239,10 @@ fn turn(
                         tool: tool.to_string(),
                         effect: effect.to_string(),
                         detail: detail_of(args),
-                        forever: kept.file().map(|_| Rule::for_call(tool, args).label()),
+                        forever: kept
+                            .file()
+                            .and(Rule::for_call(tool, args))
+                            .map(|rule| rule.label()),
                     },
                 );
                 // wait for the person, but not past a press of Stop
@@ -256,7 +259,9 @@ fn turn(
                 *shared.asking.lock().expect("asking lock") = None;
                 if said == Said::Always {
                     // written down before it counts. if that fails, this one call still runs.
-                    let _ = kept.add(Rule::for_call(tool, args));
+                    if let Some(rule) = Rule::for_call(tool, args) {
+                        let _ = kept.add(rule);
+                    }
                 }
                 said != Said::No
             }

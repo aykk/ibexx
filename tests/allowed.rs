@@ -38,7 +38,7 @@ fn exactly(text: &str) -> Rule {
 
 #[test]
 fn a_command_is_remembered_by_how_it_starts_and_a_risky_one_only_as_it_stands() {
-    let rule = |command: &str| Rule::for_call("shell", &shell(command));
+    let rule = |command: &str| Rule::for_call("shell", &shell(command)).unwrap();
     // a program and its subcommand, whatever follows
     assert_eq!(rule("cargo test"), starts("cargo test"));
     assert_eq!(rule("cargo test --lib -- parses"), starts("cargo test"));
@@ -71,7 +71,7 @@ fn a_command_is_remembered_by_how_it_starts_and_a_risky_one_only_as_it_stands() 
     // any other tool is remembered by its name
     assert_eq!(
         Rule::for_call("web_search", &json!({"query": "x"})),
-        Rule::Tool("web_search".to_string())
+        Some(Rule::Tool("web_search".to_string()))
     );
     // and the person is told in words what they are saying yes to
     assert_eq!(
@@ -136,7 +136,7 @@ fn an_exact_rule_covers_that_line_only_and_a_tool_rule_that_tool_only() {
 
 #[test]
 fn a_program_that_runs_other_programs_is_never_remembered_by_how_it_starts() {
-    let rule = |command: &str| Rule::for_call("shell", &shell(command));
+    let rule = |command: &str| Rule::for_call("shell", &shell(command)).unwrap();
     // the rule would read "commands that start with `timeout 60`", and that
     // is every command there is
     for line in [
@@ -653,7 +653,7 @@ fn a_command_cannot_redraw_the_question_it_is_shown_in() {
     // an escape that clears the line, a carriage return, and a mark that
     // makes what follows read right to left
     let command = "rm -rf victim #\u{1b}[2K\u{1b}[1A\rls\u{202e}";
-    let label = Rule::for_call("shell", &shell(command)).label();
+    let label = Rule::for_call("shell", &shell(command)).unwrap().label();
     assert!(!label.contains(['\u{1b}', '\r', '\u{202e}']), "{label:?}");
     assert!(
         label.contains("\\u{1b}") && label.contains("\\u{202e}"),

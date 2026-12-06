@@ -1704,12 +1704,9 @@ fn undo_notice(diff: &ibexx::snapshot::Diff) -> String {
 /// The question put to the person about one call, with what "always" would
 /// remember spelled out.
 fn ask_line(tool: &str, args: &Value, effect: Effect, allowed: &Allowed) -> String {
-    let always = match allowed.file() {
-        Some(_) => format!(
-            " / [a]lways for {} in this project",
-            Rule::for_call(tool, args).label()
-        ),
-        // nowhere to keep it, so it is not offered
+    let always = match allowed.file().and(Rule::for_call(tool, args)) {
+        Some(rule) => format!(" / [a]lways for {} in this project", rule.label()),
+        // nowhere to keep it, or nothing that could be kept: not offered
         None => String::new(),
     };
     format!(
@@ -1724,7 +1721,10 @@ fn answered(answer: &str, tool: &str, args: &Value, allowed: &Allowed) -> bool {
     match answer.trim().to_ascii_lowercase().as_str() {
         "y" | "yes" => true,
         "a" | "always" => {
-            let rule = Rule::for_call(tool, args);
+            let Some(rule) = Rule::for_call(tool, args) else {
+                eprintln!("ibexx: allowed this once. A call of this kind is not remembered.");
+                return true;
+            };
             match allowed.add(rule.clone()) {
                 Ok(()) => eprintln!(
                     "ibexx: remembered for this project: {}. `ibexx allowed` lists what is remembered.",
