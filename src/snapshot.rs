@@ -36,6 +36,13 @@ pub struct Manifest {
     pub files: BTreeMap<String, Entry>,
 }
 
+/// What an undo did, and the save point that holds what was there before it.
+#[derive(Debug, Clone)]
+pub struct Undone {
+    pub kept: String,
+    pub diff: Diff,
+}
+
 /// What differs between two trees, as paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Diff {
@@ -114,6 +121,51 @@ fn set_exec(_path: &Path, _exec: bool) -> Result<()> {
 /// `track_ignored`, files matched by `.gitignore` are included too; a climb
 /// needs this so an attempt cannot hide state (a poisoned grader, say) in an
 /// ignored file that a restore would then leave in place.
+/// Whether a save point's name for a file is one [`walk`] could have given
+/// it: a path below the folder, and not in the store or in git's own folder.
+fn key_stays_inside(key: &str) -> bool {
+    use std::path::Component;
+    let mut parts = Path::new(key).components().peekable();
+    parts.peek().is_some()
+        && parts.all(|part| match part {
+            Component::Normal(name) => {
+                !is_own_folder(name) && !(cfg!(windows) && name.to_string_lossy().contains(':'))
+            }
+            _ => false,
+        })
+}
+
+/// The store's folder or git's, however the name is spelt.
+fn is_own_folder(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy().to_lowercase();
+    // windows reads `.ibexx.` and `.ibexx ` as `.ibexx`
+    let name = name.trim_end_matches(['.', ' ']);
+    name == STORE_DIR || name == ".git"
+}
+
+/// Whether a file a restore is about to write lands in the folder, seen
+/// through any link or short name on the way to it. [`walk`] never follows
+/// a link, so a save point taken honestly never needs one followed.
+fn lands_inside(workspace: &Path, dest: &Path) -> bool {
+    let Ok(root) = workspace.canonicalize() else {
+        return false;
+    };
+    // the deepest folder on the way that exists. what is below it is made new.
+    let mut at = dest.parent();
+    while let Some(dir) = at {
+        if let Ok(real) = dir.canonicalize() {
+            return match real.strip_prefix(&root) {
+                Ok(below) => below
+                    .components()
+                    .all(|part| !is_own_folder(part.as_os_str())),
+                Err(_) => false,
+            };
+        }
+        at = dir.parent();
+    }
+    false
+}
+
 fn walk(workspace: &Path, track_ignored: bool) -> Result<Vec<(String, PathBuf)>> {
     let mut builder = WalkBuilder::new(workspace);
     builder
@@ -260,20 +312,46 @@ impl Store {
     }
 
     pub fn manifest(&self, id: &str) -> Result<Manifest> {
+        // an id is the hex of a hash. anything else could be a path, and
+        // would be read as one.
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("no snapshot `{id}`");
+        }
         let path = self.manifest_path(id);
         let bytes = fs::read(&path).with_context(|| format!("no snapshot `{id}`"))?;
-        Ok(serde_json::from_slice(&bytes)?)
+        let manifest: Manifest = serde_json::from_slice(&bytes)?;
+        // a save point is a file on disk, and a project can arrive with a
+        // `.ibexx` folder somebody else made. what it names is checked
+        // before anything is written or removed on its word.
+        for (key, entry) in &manifest.files {
+            if !key_stays_inside(key) {
+                bail!("snapshot `{id}` names `{key}`, which is not a file of the folder it was taken of");
+            }
+            if entry.hash.len() != 64 || !entry.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                bail!("snapshot `{id}` holds an entry for `{key}` that is not a stored file");
+            }
+        }
+        Ok(manifest)
     }
 
     fn write_entry(&self, entry: &Entry, dest: &Path) -> Result<()> {
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
-        if dest.is_dir() {
+        match dest.symlink_metadata() {
+            // a link stands where the file belongs. the link goes, and what
+            // it points at is left alone: a copy would be written through it.
+            Ok(meta) if meta.file_type().is_symlink() => fs::remove_file(dest)
+                .or_else(|_| fs::remove_dir(dest))
+                .with_context(|| format!("removing the link {}", dest.display()))?,
             // a folder stands where the file belongs
-            fs::remove_dir_all(dest)?;
-        } else if dest.exists() {
-            fs::remove_file(dest)?;
+            Ok(meta) if meta.is_dir() => {
+                fs::remove_dir_all(dest).with_context(|| format!("removing {}", dest.display()))?
+            }
+            Ok(_) => {
+                fs::remove_file(dest).with_context(|| format!("rewriting {}", dest.display()))?
+            }
+            Err(_) => {}
         }
         fs::copy(self.object_path(&entry.hash), dest)
             .with_context(|| format!("writing {}", dest.display()))?;
@@ -318,6 +396,11 @@ impl Store {
                 })
             });
         }
+        for key in diff.added.iter().chain(diff.changed.iter()) {
+            if !lands_inside(workspace, &workspace.join(key)) {
+                bail!("`{key}` would be written outside the folder, through a link in it. Nothing was changed.");
+            }
+        }
         // what has to go goes first, so that a file can take the place of a
         // folder and a folder the place of a file
         for key in &diff.removed {
@@ -325,7 +408,7 @@ impl Store {
             if path.is_dir() {
                 continue;
             }
-            fs::remove_file(&path)?;
+            fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
             let mut dir = path.parent();
             while let Some(d) = dir {
                 if d == workspace || fs::remove_dir(d).is_err() {
@@ -343,13 +426,25 @@ impl Store {
                     break;
                 }
                 if dir.is_file() {
-                    fs::remove_file(dir)?;
+                    fs::remove_file(dir).with_context(|| format!("removing {}", dir.display()))?;
                 }
                 above = dir.parent();
             }
             self.write_entry(&target.files[key], &dest)?;
         }
         Ok(diff)
+    }
+
+    /// [`Store::restore`] for a person's undo: what is in the folder now is
+    /// kept as a save point of its own first, so the undo can be taken back.
+    pub fn restore_keeping(&self, id: &str, workspace: &Path) -> Result<Undone> {
+        // read first: a save point that cannot be used costs nothing
+        self.manifest(id)?;
+        let kept = self.snapshot(workspace)?;
+        let diff = self.restore(id, workspace).with_context(|| {
+            format!("the files as they were before this are kept as save point {kept}")
+        })?;
+        Ok(Undone { kept, diff })
     }
 
     /// The ignore rules as a snapshot held them: one set for each

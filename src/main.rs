@@ -15,7 +15,7 @@ use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel
 use ibexx::sandbox::Sandbox;
 use ibexx::sessions;
 use ibexx::settings::{self, Settings};
-use ibexx::snapshot::{Store, STORE_DIR};
+use ibexx::snapshot::{Store, Undone, STORE_DIR};
 use ibexx::standing;
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
 use ibexx::web;
@@ -773,8 +773,13 @@ fn chat(
     // What the person just sent, so the screen can tell it from a note that
     // came in while the agent was working.
     let sent = Arc::new(Mutex::new(String::new()));
+    // the save point taken before the first change a message led to. `/undo`
+    // goes back through these, one message at a time.
+    let first_save = Arc::new(Mutex::new(None::<String>));
+    let mut points: Vec<String> = Vec::new();
     {
         let sent = sent.clone();
+        let first_save = first_save.clone();
         // where the work stands, and the lines of it already on the screen
         let plan = Mutex::new((ibexx::status::Tracker::new(), Vec::<String>::new()));
         agent.log.observe(move |event| {
@@ -783,6 +788,14 @@ fn chat(
             } = event
             {
                 println!("{}", text.trim());
+            }
+            if let Event::Snapshot { id, label } = event {
+                if label == SAVE_POINT {
+                    first_save
+                        .lock()
+                        .expect("save lock poisoned")
+                        .get_or_insert_with(|| id.clone());
+                }
             }
             // the plan is shown as steps, and only what changed in it
             let mut moved = Vec::new();
@@ -865,11 +878,11 @@ fn chat(
             if let Err(error) = chat_command(
                 command,
                 workspace,
-                &session_dir,
                 &store,
                 &agent,
                 &allowed,
                 &mut messages,
+                &mut points,
             ) {
                 eprintln!("ibexx: {error:#}");
             }
@@ -879,12 +892,15 @@ fn chat(
         }
         *sent.lock().expect("sent lock poisoned") = line.to_string();
         *ear.lock().expect("ear lock poisoned") = Ear::Working;
+        *first_save.lock().expect("save lock poisoned") = None;
         let result = if messages.is_empty() {
             agent.start(&mut messages, line)
         } else {
             agent.follow_up(&mut messages, line)
         };
         *ear.lock().expect("ear lock poisoned") = Ear::Idle;
+        // also when the turn ended in an error: what it changed is still changed
+        points.extend(first_save.lock().expect("save lock poisoned").take());
         match result {
             Ok(outcome) => match &outcome.stop {
                 Stop::Done => {}
@@ -951,8 +967,8 @@ fn say_sessions(workspace: &Path) {
 }
 
 const CHAT_HELP: &str = "Commands, between turns:
-  /undo        put the files back as they were before the last turn that changed them
-  /undo all    put the files back as they were when this session began
+  /undo        put the files back as they were before your last message that changed them
+  /undo all    put the files back as they were before this chat changed any
   /plan        where the work stands
   /usage       tokens and tool calls so far
   /rules       the rules files this session reads
@@ -966,43 +982,59 @@ const CHAT_HELP: &str = "Commands, between turns:
 fn chat_command(
     line: &str,
     workspace: &Path,
-    session_dir: &Path,
     store: &Store,
     agent: &Agent,
     allowed: &Allowed,
     messages: &mut Vec<Message>,
+    points: &mut Vec<String>,
 ) -> Result<()> {
     let mut words = line.split_whitespace();
     match (words.next().unwrap_or(""), words.next()) {
         ("help", _) => println!("{CHAT_HELP}"),
         ("undo", which) => {
             let all = which == Some("all");
-            let wanted = if all { START_POINT } else { SAVE_POINT };
-            let records = EventLog::read(&session_dir.join("events.jsonl"))?;
-            let mut points = records.iter().filter_map(|r| match &r.event {
-                Event::Snapshot { id, label } if label == wanted => Some(id.clone()),
-                _ => None,
-            });
-            let point = if all { points.next() } else { points.next_back() };
-            let Some(id) = point else {
-                println!("Nothing in this session has changed a file yet, so there is nothing to undo.");
+            if points.is_empty() {
+                // only what this chat did. a session carried on from days ago
+                // has save points from then, and going back to one would take
+                // everything made since with it.
+                println!("This chat has changed no file yet, so there is nothing to undo. Outside the chat, `ibexx undo` takes back what an earlier session did.");
+                return Ok(());
+            }
+            // one message back at a time, past any whose changes are already gone
+            let mut done = None;
+            while let Some(id) = if all { points.first() } else { points.last() }.cloned() {
+                let undone = match store.restore_keeping(&id, workspace) {
+                    Ok(undone) => undone,
+                    Err(error) => {
+                        if !messages.is_empty() {
+                            messages.push(Message::user(
+                                "[From the harness, not typed by the person: the person started to undo your changes and it stopped on an error, so some files may be back as they were before and some not. Read a file again before you rely on it.]",
+                            ));
+                        }
+                        return Err(error);
+                    }
+                };
+                if all {
+                    points.clear();
+                } else {
+                    points.pop();
+                }
+                if !undone.diff.is_empty() {
+                    done = Some((id, undone));
+                    break;
+                }
+            }
+            let Some((id, undone)) = done else {
+                println!("The files already are as they were, so there is nothing to undo.");
                 return Ok(());
             };
-            let diff = store.restore(&id, workspace)?;
-            report_restore(&id, &diff);
+            report_restore(&id, &undone);
             if !messages.is_empty() {
-                messages.push(Message::user(format!(
-                    "[From the harness, not typed by the person: the person undid your changes. The files are back as they were {}. What you wrote or edited since then is no longer on disk.]",
-                    if all {
-                        "when this session began"
-                    } else {
-                        "before your last turn that changed any"
-                    }
-                )));
+                messages.push(Message::user(undo_notice(&undone.diff)));
             }
         }
         ("plan", _) => {
-            let records = EventLog::read(&session_dir.join("events.jsonl")).unwrap_or_default();
+            let records = EventLog::read(agent.log.path()).unwrap_or_default();
             let lines = ibexx::status::Tracker::of(&records).lines();
             if lines.is_empty() {
                 println!("The agent set no plan in this session.");
@@ -1472,8 +1504,8 @@ fn real_main() -> Result<()> {
         Cmd::Restore { id } => {
             let store = Store::for_workspace(&workspace)?;
             let id = store.resolve(&id)?;
-            let diff = store.restore(&id, &workspace)?;
-            report_restore(&id, &diff);
+            let undone = store.restore_keeping(&id, &workspace)?;
+            report_restore(&id, &undone);
         }
         Cmd::Fork { id, dest } => {
             let store = Store::for_workspace(&workspace)?;
@@ -1481,7 +1513,7 @@ fn real_main() -> Result<()> {
             let count = store.materialize(&id, &dest)?;
             println!(
                 "Wrote {count} file(s) from {} to {}",
-                &id[..12],
+                short_id(&id),
                 dest.display()
             );
         }
@@ -1542,8 +1574,8 @@ fn real_main() -> Result<()> {
                     "the latest session recorded no such save point, so there is nothing to undo. After a climb, use `ibexx restore <id>` with an id from `ibexx log --climb`"
                 )
             })?;
-            let diff = store.restore(&id, &workspace)?;
-            report_restore(&id, &diff);
+            let undone = store.restore_keeping(&id, &workspace)?;
+            report_restore(&id, &undone);
         }
         Cmd::Log {
             session,
@@ -1580,14 +1612,78 @@ fn real_main() -> Result<()> {
     Ok(())
 }
 
-fn report_restore(id: &str, diff: &ibexx::snapshot::Diff) {
+fn report_restore(id: &str, undone: &Undone) {
+    let diff = &undone.diff;
     println!(
         "Restored {}: {} file(s) rewritten, {} brought back, {} removed.",
-        &id[..12],
+        short_id(id),
         diff.changed.len(),
         diff.added.len(),
         diff.removed.len()
     );
+    // by name: a restore puts the whole folder back, and a file the person
+    // made since goes with it. they should see that it did.
+    let named = [
+        ("rewritten", &diff.changed),
+        ("brought back", &diff.added),
+        ("removed", &diff.removed),
+    ];
+    let mut shown = 0;
+    for (what, files) in named {
+        for file in files {
+            if shown == 20 {
+                println!("  and {} more", diff.len() - shown);
+                break;
+            }
+            println!("  {what}  {file}");
+            shown += 1;
+        }
+        if shown == 20 && diff.len() > shown {
+            break;
+        }
+    }
+    if !diff.is_empty() {
+        println!(
+            "What was there before is kept. `ibexx restore {}` brings it back.",
+            short_id(&undone.kept)
+        );
+    }
+}
+
+/// The start of a save point's id, as it is shown and can be typed.
+fn short_id(id: &str) -> &str {
+    &id[..id.len().min(12)]
+}
+
+/// What the agent is told when the person took its changes back: which
+/// files, so it does not go on as if they held what it wrote.
+fn undo_notice(diff: &ibexx::snapshot::Diff) -> String {
+    let list = |files: &[String]| {
+        let mut names = files
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if files.len() > 20 {
+            names.push_str(&format!(" and {} more", files.len() - 20));
+        }
+        names
+    };
+    let mut parts = Vec::new();
+    if !diff.changed.is_empty() {
+        parts.push(format!("back as they were before: {}", list(&diff.changed)));
+    }
+    if !diff.added.is_empty() {
+        parts.push(format!("brought back: {}", list(&diff.added)));
+    }
+    if !diff.removed.is_empty() {
+        parts.push(format!("removed: {}", list(&diff.removed)));
+    }
+    format!(
+        "[From the harness, not typed by the person: the person undid your changes. Files {}. What you wrote to them is no longer on disk. Read a file again before you rely on it.]",
+        parts.join("; ")
+    )
 }
 
 /// The question put to the person about one call, with what "always" would

@@ -35,8 +35,12 @@ fn collect(mut from: impl Read + Send + 'static) -> Arc<Mutex<String>> {
 }
 
 fn wait_for(seen: &Arc<Mutex<String>>, needle: &str) {
+    wait_for_times(seen, needle, 1)
+}
+
+fn wait_for_times(seen: &Arc<Mutex<String>>, needle: &str, times: usize) {
     let until = Instant::now() + Duration::from_secs(30);
-    while !seen.lock().unwrap().contains(needle) {
+    while seen.lock().unwrap().matches(needle).count() < times {
         assert!(
             Instant::now() < until,
             "never saw {needle:?} in: {}",
@@ -55,6 +59,10 @@ struct Chat {
 
 /// A chat on a script, with writes allowed so a turn can change a file.
 fn chat(ws: &Path, steps: &str) -> Chat {
+    chat_with(ws, steps, &[])
+}
+
+fn chat_with(ws: &Path, steps: &str, more: &[&str]) -> Chat {
     let script = ws.parent().unwrap().join("chat.json");
     fs::write(&script, steps).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
@@ -63,6 +71,7 @@ fn chat(ws: &Path, steps: &str) -> Chat {
         .args(["chat", "--script"])
         .arg(&script)
         .args(["--allow", "read,write"])
+        .args(more)
         .env("IBEXX_HOME", ws.parent().unwrap().join("home"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -206,4 +215,164 @@ fn a_command_typed_while_it_works_is_not_handed_to_the_agent_as_a_note() {
         .path();
     let saved = fs::read_to_string(session.join("messages.json")).unwrap();
     assert!(!saved.contains("/usage"), "{saved}");
+}
+
+/// The one session's saved conversation.
+fn conversation(ws: &Path) -> String {
+    let session = fs::read_dir(ws.join(".ibexx/sessions"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::read_to_string(session.join("messages.json")).unwrap()
+}
+
+#[test]
+fn undo_takes_back_the_whole_last_message_not_only_its_last_step() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(
+        &ws,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "one.txt", "content": "1"}}]},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "two.txt", "content": "2"}}]},
+          {"text": "Wrote both."}
+        ]"#,
+    );
+    chat.say("write two files");
+    wait_for(&chat.said, "Wrote both.");
+    chat.say("/undo");
+    wait_for(&chat.said, "What was there before is kept");
+    assert!(!ws.join("two.txt").exists());
+    assert!(
+        !ws.join("one.txt").exists(),
+        "the first step of the same message stayed"
+    );
+    chat.end();
+    // the agent is told which files, not only that something was undone
+    let saved = conversation(&ws);
+    assert!(
+        saved.contains("one.txt") && saved.contains("the person undid"),
+        "{saved}"
+    );
+}
+
+#[test]
+fn a_second_undo_goes_one_message_further_back() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(
+        &ws,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "one.txt", "content": "1"}}]},
+          {"text": "First done."},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "two.txt", "content": "2"}}]},
+          {"text": "Second done."}
+        ]"#,
+    );
+    chat.say("first");
+    wait_for(&chat.said, "First done.");
+    chat.say("second");
+    wait_for(&chat.said, "Second done.");
+
+    chat.say("/undo");
+    wait_for(&chat.said, "What was there before is kept");
+    assert!(!ws.join("two.txt").exists());
+    assert!(ws.join("one.txt").exists(), "one undo is one message");
+
+    chat.say("/undo");
+    wait_for_times(&chat.said, "What was there before is kept", 2);
+    assert!(!ws.join("one.txt").exists(), "the second undo did nothing");
+
+    chat.say("/undo");
+    wait_for(&chat.said, "nothing to undo");
+    chat.end();
+    assert_eq!(conversation(&ws).matches("the person undid").count(), 2);
+}
+
+#[test]
+fn an_undo_that_changes_nothing_is_not_reported_to_the_agent() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(
+        &ws,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "one.txt", "content": "1"}}]},
+          {"text": "First done."}
+        ]"#,
+    );
+    chat.say("first");
+    wait_for(&chat.said, "First done.");
+    // the person already took the file away by hand
+    fs::remove_file(ws.join("one.txt")).unwrap();
+    chat.say("/undo");
+    wait_for(&chat.said, "nothing to undo");
+    chat.end();
+    let saved = conversation(&ws);
+    assert!(!saved.contains("the person undid"), "{saved}");
+}
+
+#[test]
+fn undo_in_a_chat_reaches_only_what_this_chat_did() {
+    let (_guard, ws) = workspace();
+    let mut first = chat(
+        &ws,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "kept.txt", "content": "1"}}]},
+          {"text": "First done."}
+        ]"#,
+    );
+    first.say("first");
+    wait_for(&first.said, "First done.");
+    first.end();
+    // days pass, the person builds on what the session left
+    fs::write(ws.join("mine.txt"), "my own work").unwrap();
+
+    let mut second = chat_with(&ws, r#"[{"text": "unused"}]"#, &["--continue"]);
+    second.say("/undo");
+    wait_for(&second.said, "nothing to undo");
+    second.say("/undo all");
+    wait_for(&second.said, "ibexx undo");
+    second.end();
+    assert!(ws.join("kept.txt").exists(), "a chat undid an earlier one");
+    assert!(
+        ws.join("mine.txt").exists(),
+        "the person's file was deleted"
+    );
+}
+
+#[test]
+fn undo_in_a_chat_keeps_a_file_the_person_made_meanwhile() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(
+        &ws,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "one.txt", "content": "1"}}]},
+          {"text": "First done."}
+        ]"#,
+    );
+    chat.say("first");
+    wait_for(&chat.said, "First done.");
+    fs::write(ws.join("mine.txt"), "made by hand while chatting").unwrap();
+    chat.say("/undo");
+    wait_for(&chat.said, "ibexx restore ");
+    let (said, _) = chat.end();
+    assert!(!ws.join("one.txt").exists());
+    // the folder goes back whole. the person's file is named and kept.
+    assert!(said.contains("mine.txt"), "{said}");
+    let at = said.find("ibexx restore ").unwrap() + "ibexx restore ".len();
+    let id: String = said[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_hexdigit())
+        .collect();
+    let back = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["restore", &id])
+        .env("IBEXX_HOME", ws.parent().unwrap().join("home"))
+        .output()
+        .unwrap();
+    assert!(back.status.success());
+    assert_eq!(
+        fs::read_to_string(ws.join("mine.txt")).unwrap(),
+        "made by hand while chatting"
+    );
 }
