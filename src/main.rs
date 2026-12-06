@@ -714,7 +714,7 @@ fn chat(
                     Ear::Asking => {
                         let _ = answer_tx.send(line);
                     }
-                    Ear::Working if !leaving && line.trim_start().starts_with('/') => {
+                    Ear::Working if !leaving && !matches!(typed_line(&line), Typed::Words) => {
                         // a word to the harness. passed on as a note, the
                         // model would be handed "/undo" to make sense of.
                         eprintln!(
@@ -888,18 +888,29 @@ fn chat(
         if matches!(line, "/exit" | "/quit") {
             break;
         }
-        if let Some(command) = line.strip_prefix('/') {
-            // a line that begins with a slash is a word to the harness, never to the model
-            if let Err(error) = chat_command(
-                command,
-                workspace,
-                &store,
-                &agent,
-                &allowed,
-                &mut messages,
-                &mut points,
-            ) {
-                eprintln!("ibexx: {error:#}");
+        let typed = typed_line(line);
+        if !matches!(typed, Typed::Words) {
+            // a word to the harness, never to the model
+            match typed {
+                Typed::Command(name, all) => {
+                    if let Err(error) = chat_command(
+                        name,
+                        all,
+                        &store,
+                        &agent,
+                        &allowed,
+                        &mut messages,
+                        &mut points,
+                    ) {
+                        eprintln!("ibexx: {error:#}");
+                    }
+                }
+                Typed::NotQuite(name) => println!(
+                    "`/{name}` is a command and stands alone{}. Nothing was done. To say this to the agent, begin the line with another word.",
+                    if name == "undo" { ", or with `all`" } else { "" }
+                ),
+                Typed::NoSuch(name) => println!("There is no command /{name}. /help lists them."),
+                Typed::Words => {}
             }
             save_messages(&session_dir, &messages)?;
             io::stdout().flush()?;
@@ -991,23 +1002,64 @@ const CHAT_HELP: &str = "Commands, between turns:
   /sessions    the sessions of this project that can be carried on
   /exit        end the chat";
 
-/// A line in a chat that begins with a slash: a word to the harness. It
-/// never reaches the model as a message. When it changes the files, the
-/// conversation is told, so the agent does not go on as if they were there.
+/// The commands a chat takes.
+const COMMANDS: [&str; 10] = [
+    "help", "undo", "plan", "usage", "cost", "rules", "allowed", "sessions", "exit", "quit",
+];
+
+/// What a line typed into a chat is.
+enum Typed<'a> {
+    /// A command and nothing else: its name, and whether `all` followed `/undo`.
+    Command(&'a str, bool),
+    /// Begins like a command and goes on. Nothing is done with it. Read as
+    /// the command, "/undo all the formatting changes" took back everything.
+    NotQuite(&'a str),
+    /// One word after a slash that is no command: a slip of the hand.
+    NoSuch(&'a str),
+    /// Words for the agent. A line may begin with a slash and be that:
+    /// "/usr/bin/x is broken, why?"
+    Words,
+}
+
+fn typed_line(line: &str) -> Typed<'_> {
+    let Some(rest) = line.trim().strip_prefix('/') else {
+        return Typed::Words;
+    };
+    let mut words = rest.split_whitespace();
+    let name = words.next().unwrap_or("");
+    let more: Vec<&str> = words.collect();
+    if !COMMANDS.contains(&name) {
+        let slip =
+            more.is_empty() && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic());
+        return if slip {
+            Typed::NoSuch(name)
+        } else {
+            Typed::Words
+        };
+    }
+    match more.as_slice() {
+        [] => Typed::Command(name, false),
+        ["all"] if name == "undo" => Typed::Command(name, true),
+        _ => Typed::NotQuite(name),
+    }
+}
+
+/// A command typed into a chat: a word to the harness. It never reaches the
+/// model as a message. When it changes the files, the conversation is told,
+/// so the agent does not go on as if they were there.
 fn chat_command(
-    line: &str,
-    workspace: &Path,
+    name: &str,
+    all: bool,
     store: &Store,
     agent: &Agent,
     allowed: &Allowed,
     messages: &mut Vec<Message>,
     points: &mut Vec<String>,
 ) -> Result<()> {
-    let mut words = line.split_whitespace();
-    match (words.next().unwrap_or(""), words.next()) {
-        ("help", _) => println!("{CHAT_HELP}"),
-        ("undo", which) => {
-            let all = which == Some("all");
+    let workspace = agent.ctx.workspace.as_path();
+    match name {
+        "help" => println!("{CHAT_HELP}"),
+        "undo" => {
             if points.is_empty() {
                 // only what this chat did. a session carried on from days ago
                 // has save points from then, and going back to one would take
@@ -1048,7 +1100,7 @@ fn chat_command(
                 messages.push(Message::user(undo_notice(&undone.diff)));
             }
         }
-        ("plan", _) => {
+        "plan" => {
             let records = EventLog::read(agent.log.path()).unwrap_or_default();
             let lines = ibexx::status::Tracker::of(&records).lines();
             if lines.is_empty() {
@@ -1058,18 +1110,18 @@ fn chat_command(
                 println!("{line}");
             }
         }
-        ("usage" | "cost", _) => println!(
+        "usage" | "cost" => println!(
             "{} tokens and {} tool calls in this chat so far.",
             agent.budget.tokens_used(),
             agent.budget.tool_calls_used()
         ),
-        ("rules", _) => match agent.standing.as_ref().filter(|s| !s.from.is_empty()) {
+        "rules" => match agent.standing.as_ref().filter(|s| !s.from.is_empty()) {
             Some(standing) => println!("Rules from {}.", standing.from.join(" and ")),
             None => println!("No rules file. Ibexx reads IBEXX.md, AGENTS.md or CLAUDE.md in the folder, and rules.md in your Ibexx folder."),
         },
-        ("allowed", _) => say_allowed(allowed),
-        ("sessions", _) => say_sessions(workspace),
-        (other, _) => println!("There is no command /{other}. /help lists them."),
+        "allowed" => say_allowed(allowed),
+        "sessions" => say_sessions(workspace),
+        other => println!("There is no command /{other}. /help lists them."),
     }
     Ok(())
 }

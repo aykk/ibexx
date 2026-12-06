@@ -376,3 +376,41 @@ fn undo_in_a_chat_keeps_a_file_the_person_made_meanwhile() {
         "made by hand while chatting"
     );
 }
+
+#[test]
+fn a_line_that_only_begins_like_a_command_is_not_run_as_one() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(
+        &ws,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "one.txt", "content": "1"}}]},
+          {"text": "Wrote it."}
+        ]"#,
+    );
+    chat.say("make a file");
+    wait_for(&chat.said, "Wrote it.");
+    // a sentence, not the command: taken as `/undo all` it took back everything
+    chat.say("/undo all the formatting changes but keep the file");
+    wait_for(&chat.said, "Nothing was done");
+    assert!(ws.join("one.txt").exists(), "a sentence ran `/undo all`");
+    // the help text, pasted back: every line of it begins with a command
+    chat.say("  /undo        put the files back as they were before your last message");
+    wait_for_times(&chat.said, "Nothing was done", 2);
+    chat.say("/help me understand this");
+    wait_for_times(&chat.said, "Nothing was done", 3);
+    assert!(ws.join("one.txt").exists(), "pasted help text ran `/undo`");
+    chat.end();
+    // refused, and not handed to the agent either
+    let saved = conversation(&ws);
+    assert!(!saved.contains("formatting changes"), "{saved}");
+}
+
+#[test]
+fn a_message_that_begins_with_a_path_reaches_the_agent() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(&ws, r#"[{"text": "It is a path."}]"#);
+    chat.say("/usr/bin/x is broken, why?");
+    wait_for(&chat.said, "It is a path.");
+    chat.end();
+    assert!(conversation(&ws).contains("/usr/bin/x is broken, why?"));
+}
