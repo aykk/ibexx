@@ -1,0 +1,13 @@
+/node_modules
+/.next
+/out
+next-env.d.ts
+# made from app/ui and demo/session.json by scripts/sync-demo.mjs
+/public/demo
+/public/fonts
+/public/map.svg
+/demo/figures.json
+# the page at /docs. a folder of this name is kept out of the repository everywhere else
+!/app/docs/
+# the type checker's own notes
+*.tsbuildinfo
