@@ -2758,5 +2758,8 @@ fn the_chat_completions_adapter_sends_one_message_for_a_persons_turn() {
         .collect();
     assert_eq!(roles, vec!["system", "user"], "{}", sent["messages"]);
     let said = sent["messages"][1]["content"].to_string();
-    assert!(said.contains("rename the module") && said.contains("planning turn"), "{said}");
+    assert!(
+        said.contains("rename the module") && said.contains("planning turn"),
+        "{said}"
+    );
 }

@@ -1021,11 +1021,17 @@ fn a_question_under_an_open_diff_is_not_answered_by_the_keys_that_close_or_scrol
         serde_json::json!({"answers": 0, "diffOpen": false}),
         "Esc on an open diff closes the diff, and answers nothing"
     );
-    assert_eq!(result["afterKeys"], 0, "a question that cannot be seen was answered");
+    assert_eq!(
+        result["afterKeys"], 0,
+        "a question that cannot be seen was answered"
+    );
     assert_eq!(result["closed"]["diffOpen"], false);
     assert_eq!(result["closed"]["answers"].as_array().unwrap().len(), 1);
     assert_eq!(result["closed"]["answers"][0]["allow"], false);
-    assert_eq!(result["hiddenAfterAsk"], true, "a new question was left under the diff");
+    assert_eq!(
+        result["hiddenAfterAsk"], true,
+        "a new question was left under the diff"
+    );
 }
 
 #[test]
@@ -1047,7 +1053,10 @@ fn a_key_the_provider_refuses_brings_the_key_box_back() {
     ) else {
         return;
     };
-    assert_eq!(result["shown"], true, "a refused key left no way to enter another");
+    assert_eq!(
+        result["shown"], true,
+        "a refused key left no way to enter another"
+    );
     assert_eq!(result["stillShown"], true);
     assert!(
         result["said"].as_str().unwrap().contains("no home folder"),
@@ -1084,9 +1093,15 @@ fn the_view_stays_where_the_person_scrolled_while_the_agent_writes() {
     ) else {
         return;
     };
-    assert_eq!(result["tall"], true, "the test needs a transcript taller than its window");
+    assert_eq!(
+        result["tall"], true,
+        "the test needs a transcript taller than its window"
+    );
     assert_eq!(result["atBottom"], true);
-    assert_eq!(result["held"], 0, "the view jumped back to the bottom while the person read");
+    assert_eq!(
+        result["held"], 0,
+        "the view jumped back to the bottom while the person read"
+    );
     assert_eq!(result["follows"], true);
 }
 
@@ -1121,7 +1136,10 @@ fn two_presses_of_start_the_work_start_it_once_and_enter_mid_composition_sends_n
     ) else {
         return;
     };
-    assert_eq!(result["composing"], 0, "Enter while a letter was being composed sent the message");
+    assert_eq!(
+        result["composing"], 0,
+        "Enter while a letter was being composed sent the message"
+    );
     assert_eq!(result["sends"], 2, "the planning turn and one go-ahead");
     assert_eq!(result["button"], "Stop");
 }

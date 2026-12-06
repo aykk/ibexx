@@ -389,7 +389,8 @@ impl OpenAiCompat {
             // that holds a model to its chat template refuses two in a row.
             if let (Role::User, Some(before)) = (message.role, wire_messages.last_mut()) {
                 if before["role"] == "user" {
-                    if let (Some(said), Some(more)) = (before["content"].as_str(), next["content"].as_str())
+                    if let (Some(said), Some(more)) =
+                        (before["content"].as_str(), next["content"].as_str())
                     {
                         before["content"] = Value::String(format!("{said}\n\n{more}"));
                         continue;

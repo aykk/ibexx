@@ -131,15 +131,48 @@ fn key_file() -> Option<PathBuf> {
     Some(ibexx::home::dir()?.join("anthropic.key"))
 }
 
-/// The Anthropic key: from the environment, or the one saved from the window.
+/// The Anthropic key: the one saved from the window, or else the one in the
+/// environment.
 fn api_key() -> Option<String> {
-    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY")
-        && !key.trim().is_empty()
-    {
-        return Some(key.trim().to_string());
-    }
-    let key = fs::read_to_string(key_file()?).ok()?;
-    (!key.trim().is_empty()).then(|| key.trim().to_string())
+    let saved = key_file().and_then(|file| fs::read_to_string(file).ok());
+    pick_key(saved, std::env::var("ANTHROPIC_API_KEY").ok())
+}
+
+/// The key entered in the window comes first. The other way round, a stale
+/// key in the environment was a dead end: the provider refused it, the
+/// window asked for another, and the one typed in was never used.
+fn pick_key(saved: Option<String>, environment: Option<String>) -> Option<String> {
+    [saved, environment]
+        .into_iter()
+        .flatten()
+        .map(|key| key.trim().to_string())
+        .find(|key| !key.is_empty())
+}
+
+/// Run a turn, and come back with an ending even when it panicked. Without
+/// this a panic anywhere in a turn left the window on "Working" for good:
+/// nothing said the work was over, and every later message was refused.
+fn guarded(turn: impl FnOnce() -> Result<Finished>) -> Finished {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(turn)).unwrap_or_else(
+        |panic| {
+            let said = panic
+                .downcast_ref::<&str>()
+                .map(|text| text.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "no reason given".to_string());
+            Err(anyhow!(
+                "the work broke off inside Ibexx itself ({said}). What was done up to then is kept, and you can send another message"
+            ))
+        },
+    );
+    outcome.unwrap_or_else(|error| Finished {
+        text: None,
+        stop: "error".to_string(),
+        turns: 0,
+        error: Some(format!("{error:#}")),
+        next: None,
+        unread: None,
+    })
 }
 
 /// What a call is about, for the question that asks whether it may run: the
@@ -480,15 +513,8 @@ fn send(
             // the pictures go with the message they were pasted beside, not
             // with a note that is carried on as the next one
             let with = std::mem::take(&mut pictures);
-            let mut finished = turn(&app, &shared, &workspace, &text, &model, with, planning)
-                .unwrap_or_else(|error| Finished {
-                    text: None,
-                    stop: "error".to_string(),
-                    turns: 0,
-                    error: Some(format!("{error:#}")),
-                    next: None,
-                    unread: None,
-                });
+            let mut finished =
+                guarded(|| turn(&app, &shared, &workspace, &text, &model, with, planning));
             let (left, unread) = leftover(inbox_of(&shared).as_deref(), &finished);
             finished.unread = unread;
             let Some(next) = left else {
@@ -919,6 +945,28 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_that_panics_still_ends_and_says_so() {
+        let finished = guarded(|| panic!("tool thread panicked"));
+        assert_eq!(finished.stop, "error");
+        let said = finished.error.unwrap();
+        assert!(said.contains("tool thread panicked"), "{said}");
+        // an ordinary failure and an ordinary ending pass through as they are
+        assert_eq!(
+            guarded(|| Err(anyhow!("no key"))).error.as_deref(),
+            Some("no key")
+        );
+    }
+
+    #[test]
+    fn the_key_entered_in_the_window_wins_over_one_in_the_environment() {
+        let key = |text: &str| Some(text.to_string());
+        assert_eq!(pick_key(key(" typed \n"), key("stale")), key("typed"));
+        assert_eq!(pick_key(None, key("from-env")), key("from-env"));
+        assert_eq!(pick_key(key("  "), key("from-env")), key("from-env"));
+        assert_eq!(pick_key(None, key("")), None);
+    }
 
     #[test]
     fn a_turn_that_ends_early_puts_the_conversation_back() {
