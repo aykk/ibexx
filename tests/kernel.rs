@@ -2893,3 +2893,119 @@ fn stop_ends_a_turn_while_the_reply_is_being_written_and_the_model_is_told() {
         .iter()
         .all(|m| m.role != ibexx::model::Role::Assistant));
 }
+
+/// A model whose provider declines the first request it is sent, and that
+/// keeps what every request held.
+struct Declining {
+    seen: Mutex<Vec<String>>,
+}
+
+impl Model for Declining {
+    fn complete(&self, messages: &[Message], _tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        let all: String = messages
+            .iter()
+            .map(|m| m.content.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut seen = self.seen.lock().unwrap();
+        seen.push(all);
+        if seen.len() == 1 {
+            return Err(anyhow::Error::new(ibexx::model::Refused("cyber".into())));
+        }
+        Ok(Completion {
+            text: Some("fine".into()),
+            ..Completion::default()
+        })
+    }
+}
+
+#[test]
+fn a_message_the_provider_declined_does_not_stay_in_the_conversation() {
+    let (_guard, ws) = workspace();
+    let model = Arc::new(Declining {
+        seen: Mutex::new(Vec::new()),
+    });
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    let refused = rig.agent.start(&mut messages, "DECLINED-TEXT do the thing");
+    let error = format!("{:#}", refused.unwrap_err());
+    assert!(error.contains("declined"), "{error}");
+    // sent again with every later message, it would be declined again, and
+    // the conversation could not go on
+    assert!(
+        messages
+            .iter()
+            .all(|m| !m.content.contains("DECLINED-TEXT")),
+        "the declined message is still in the conversation"
+    );
+    let next = rig
+        .agent
+        .follow_up(&mut messages, "something else")
+        .unwrap();
+    assert_eq!(next.text.as_deref(), Some("fine"));
+    let seen = model.seen.lock().unwrap();
+    assert!(!seen[1].contains("DECLINED-TEXT"), "{}", seen[1]);
+    assert!(seen[1].contains("something else"));
+}
+
+#[test]
+fn stop_ends_a_command_that_is_still_running() {
+    let (_guard, ws) = workspace();
+    let model = script(json!([
+        {"tool_calls": [{"name": "shell", "args": {"command": "sleep 20; echo late > late.txt"}}]},
+        {"text": "should not get here"}
+    ]));
+    let mut rig = rig(
+        &ws,
+        model,
+        Policy::allowing([Effect::Read, Effect::Write, Effect::Irreversible]),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    rig.agent.stop = Some(stop.clone());
+    rig.agent.ctx = ToolCtx::new(ws.to_path_buf()).with_stop(stop.clone());
+    {
+        let stop = stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(600));
+            stop.store(true, Ordering::SeqCst);
+        });
+    }
+    let began = Instant::now();
+    let outcome = rig.agent.run("wait a while").unwrap();
+    let took = began.elapsed();
+    assert!(matches!(outcome.stop, Stop::Stopped));
+    assert!(
+        took < Duration::from_secs(8),
+        "Stop waited for the command to end by itself: {took:?}"
+    );
+    // and the model is told why the command has no result
+    let log = fs::read_to_string(&rig.log_path).unwrap();
+    assert!(log.contains("stopped by the person"), "{log}");
+    assert!(!ws.join("late.txt").exists());
+}
+
+#[test]
+fn a_command_that_ran_out_of_time_does_not_go_on_to_the_rest_of_its_line() {
+    let (_guard, ws) = workspace();
+    let ran = ibexx::tools::run_sh(
+        &ws,
+        "sleep 5; echo late > late.txt",
+        Duration::from_millis(400),
+    )
+    .unwrap();
+    assert!(ran.timed_out);
+    // long enough for a shell that was let go on to have written the file
+    thread::sleep(Duration::from_millis(400));
+    assert!(
+        !ws.join("late.txt").exists(),
+        "the command after the one that was ended ran anyway"
+    );
+}
