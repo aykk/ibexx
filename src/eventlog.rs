@@ -92,6 +92,11 @@ pub enum Event {
     SessionEnd {
         reason: String,
     },
+    /// An entry of a kind this version does not know, as a later version
+    /// writes. It keeps its place in the log; what it said is not read. One
+    /// such entry made the whole session unreadable.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

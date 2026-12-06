@@ -144,9 +144,24 @@ struct AgentArgs {
 
 impl AgentArgs {
     /// Fill in from the person's settings what no flag said.
-    fn settle(&mut self, set: &Settings) {
+    fn settle(&mut self, set: &Settings, climb: bool) {
         if self.allow.is_none() {
             self.allow = set.allow.clone();
+            // a climb tries changes, so it can always make them. a file that
+            // allowed only reads left every attempt declined, and the climb
+            // ended with nothing kept and no word of why.
+            if let (true, Some(allow)) = (climb, &mut self.allow) {
+                for needed in ["read", "write"] {
+                    if !allow.iter().any(|effect| effect == needed) {
+                        allow.push(needed.to_string());
+                    }
+                }
+            }
+        }
+        // `--mcp none`: no tool servers this time, whatever the file lists
+        let none = self.mcp.iter().any(|spec| spec.trim() == "none");
+        if none {
+            self.mcp.clear();
         }
         if self.shorten_at.is_none() {
             self.shorten_at = set.shorten_at;
@@ -168,15 +183,26 @@ impl AgentArgs {
             if self.api_key_env.is_none() {
                 self.api_key_env = set.api_key_env.clone();
             }
+            // the helper models are models of that endpoint. with another
+            // one named for this run they were sent there all the same, and
+            // the run failed with nothing on the command line to leave them out.
+            if self.web_model.is_none() {
+                self.web_model = set.web_model.clone();
+            }
+            if self.consult_model.is_none() {
+                self.consult_model = set.consult_model.clone();
+            }
         }
-        if self.web_model.is_none() {
-            self.web_model = set.web_model.clone();
-        }
-        if self.consult_model.is_none() {
-            self.consult_model = set.consult_model.clone();
-        }
-        if self.mcp.is_empty() {
-            self.mcp = set.mcp.clone();
+        if !none && self.mcp.is_empty() && !set.mcp.is_empty() {
+            if self.hide.is_empty() {
+                self.mcp = set.mcp.clone();
+            } else {
+                // a run with a hidden path takes no tool server. refused for
+                // the file's servers, such a run could not be started at all.
+                eprintln!(
+                    "ibexx: the tool servers in your settings are left out of this run, because a path is hidden from the agent."
+                );
+            }
         }
     }
 }
@@ -643,17 +669,18 @@ fn run_outside_agent(
 
 /// The file in a session directory that holds the conversation so far.
 fn save_messages(session_dir: &Path, messages: &[Message]) -> Result<()> {
+    // nothing said, nothing to carry on: a chat in which only `/help` was
+    // typed was offered as a session
+    if messages.is_empty() {
+        return Ok(());
+    }
     save_conversation(session_dir, messages)
 }
 
 /// The session to carry on and what was said in it: the one the person
 /// picked, or with `--continue` the one worked in most recently. None for a
 /// new session.
-fn carried(
-    workspace: &Path,
-    carry_on: bool,
-    session: Option<&str>,
-) -> Result<Option<(PathBuf, Vec<Message>)>> {
+fn carried(workspace: &Path, carry_on: bool, session: Option<&str>) -> Result<Option<Carried>> {
     let entry = match session {
         Some(which) => sessions::pick(workspace, which)?,
         None if carry_on => sessions::list(workspace)
@@ -662,9 +689,29 @@ fn carried(
             .ok_or_else(|| anyhow!("there is no conversation to continue in this workspace"))?,
         None => return Ok(None),
     };
+    let held = sessions::hold(&entry.dir)?;
     let messages = sessions::conversation(&entry)?;
-    Ok(Some((entry.dir, messages)))
+    // said before the work starts. a number in the list means another
+    // session after every use, since the one worked in last heads it.
+    eprintln!(
+        "ibexx: carrying on session {}: {}",
+        entry.name,
+        short(&entry.first, 70)
+    );
+    // a note written as the last turn ended, which nobody read. taken now,
+    // it would reach the agent as if the person had just said it.
+    if let Some(note) = take_note(&entry.dir.join("inbox"))? {
+        eprintln!(
+            "ibexx: a note from last time was never read, and is not sent now: {}",
+            short(&note, 300)
+        );
+    }
+    Ok(Some((entry.dir, messages, held)))
 }
+
+/// A session to go on with: its folder, what was said in it, and the hold
+/// that keeps it this program's alone.
+type Carried = (PathBuf, Vec<Message>, fs::File);
 
 /// Where a line typed into a chat goes.
 #[derive(Clone, Copy)]
@@ -682,7 +729,7 @@ enum Ear {
 fn chat(
     mut setup: Setup,
     workspace: &Path,
-    carried: Option<(PathBuf, Vec<Message>)>,
+    carried: Option<Carried>,
     ask_approval: bool,
     budget: Budget,
 ) -> Result<()> {
@@ -691,9 +738,13 @@ fn chat(
     // hang forever when the input is a pipe.
     let at_terminal = io::stdin().is_terminal();
     let store = Arc::new(Store::for_workspace(workspace)?);
-    let (session_dir, mut messages) = match carried {
+    let (session_dir, mut messages, _held) = match carried {
         Some(carried) => carried,
-        None => (stamped_dir(&sessions_dir(workspace))?, Vec::new()),
+        None => {
+            let dir = stamped_dir(&sessions_dir(workspace))?;
+            let held = sessions::hold(&dir)?;
+            (dir, Vec::new(), held)
+        }
     };
     let inbox = session_dir.join("inbox");
     let allowed = setup.allowed.clone();
@@ -919,6 +970,9 @@ fn chat(
         *sent.lock().expect("sent lock poisoned") = line.to_string();
         *ear.lock().expect("ear lock poisoned") = Ear::Working;
         *first_save.lock().expect("save lock poisoned") = None;
+        // read anew for every message, as the app does: a chat is open for
+        // hours, and a rule written down meanwhile was never seen by it
+        agent.standing = Some(standing::load(workspace, home::dir().as_deref()));
         let result = if messages.is_empty() {
             agent.start(&mut messages, line)
         } else {
@@ -1129,10 +1183,11 @@ fn chat_command(
 fn real_main() -> Result<()> {
     let mut cli = Cli::parse();
     // what the person set once, for whatever no flag says this time
+    let climb = matches!(cli.command, Cmd::Climb { .. });
     if let Cmd::Chat { agent, .. } | Cmd::Run { agent, .. } | Cmd::Climb { agent, .. } =
         &mut cli.command
     {
-        agent.settle(&settings::load(home::dir().as_deref())?);
+        agent.settle(&settings::load(home::dir().as_deref())?, climb);
     }
     let workspace = cli
         .workspace
@@ -1172,15 +1227,16 @@ fn real_main() -> Result<()> {
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::FiveMinutes)?;
             let store = Arc::new(Store::for_workspace(&workspace)?);
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
-            let (mut agent, session_dir, mut messages) = match carried {
-                Some((dir, messages)) => {
+            let (mut agent, session_dir, mut messages, _held) = match carried {
+                Some((dir, messages, held)) => {
                     let agent = session_in(&setup, &workspace, Some(&store), budget.clone(), &dir)?;
-                    (agent, dir, messages)
+                    (agent, dir, messages, held)
                 }
                 None => {
                     let (agent, dir) =
                         start_session(&setup, &workspace, Some(&store), budget.clone())?;
-                    (agent, dir, Vec::new())
+                    let held = sessions::hold(&dir)?;
+                    (agent, dir, Vec::new(), held)
                 }
             };
             // written down at every step, not only at the end: a run that is
@@ -2027,6 +2083,7 @@ fn describe(event: &Event) -> String {
                 from.join(" and ")
             }
         ),
+        Event::Unknown => "?         an entry written by a later version of Ibexx".to_string(),
         Event::PictureRefused { reason, .. } => {
             format!("picture   taken back out, the model's API refused it: {reason}")
         }

@@ -173,3 +173,189 @@ fn how_long_ago_reads_the_way_a_person_says_it() {
     // a clock that went backwards is not a reason to fail
     assert_eq!(ago(now, now + 5_000), "just now");
 }
+
+/// The folder of the one session in a workspace.
+fn only_session(ws: &Path) -> PathBuf {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+        .unwrap()
+        .map(|dir| dir.unwrap().path())
+        .collect();
+    assert_eq!(dirs.len(), 1, "{dirs:?}");
+    dirs.remove(0)
+}
+
+#[test]
+fn the_session_that_was_picked_is_named_before_the_work_starts() {
+    let (_guard, ws) = workspace();
+    two_sessions(&ws);
+    // number 2 is the older one today, and after this run it is number 1:
+    // the person is told which one a number came to
+    let more = replies(&ws, "more.json", &["Went on."]);
+    let out = ibexx(&ws, &["run", "go on", "--session", "2", "--script", &more]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let told = text(&out.stderr);
+    assert!(
+        told.contains("carrying on session") && told.contains("fix the failing tests"),
+        "{told}"
+    );
+}
+
+#[test]
+fn a_note_nobody_read_last_time_is_not_sent_as_a_message_this_time() {
+    let (_guard, ws) = workspace();
+    let one = replies(&ws, "one.json", &["First reply."]);
+    assert!(ibexx(&ws, &["run", "first", "--script", &one])
+        .status
+        .success());
+    // written while the last turn was ending, and never read
+    let session = only_session(&ws);
+    fs::write(session.join("inbox"), "delete the old folder too\n").unwrap();
+
+    let two = replies(&ws, "two.json", &["Second reply."]);
+    let out = ibexx(&ws, &["run", "second", "--continue", "--script", &two]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let saved = fs::read_to_string(session.join("messages.json")).unwrap();
+    assert!(
+        !saved.contains("delete the old folder too"),
+        "a note from last time went to the agent as if just said: {saved}"
+    );
+    // it is shown to the person instead, and it is gone from the inbox
+    assert!(
+        text(&out.stderr).contains("delete the old folder too"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(session.join("inbox"))
+            .unwrap_or_default()
+            .trim(),
+        ""
+    );
+}
+
+#[test]
+fn a_session_open_in_one_window_is_not_carried_on_from_another() {
+    let (_guard, ws) = workspace();
+    let script = replies(&ws, "chat.json", &["Hello back."]);
+    let mut chat = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["chat", "--script", &script])
+        .env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = chat.stdin.take().unwrap();
+    {
+        use std::io::{BufRead, BufReader, Write};
+        writeln!(stdin, "hello").unwrap();
+        let mut said = BufReader::new(chat.stdout.take().unwrap());
+        let mut line = String::new();
+        while !line.contains("Hello back.") {
+            line.clear();
+            assert!(
+                said.read_line(&mut line).unwrap() > 0,
+                "the chat ended early"
+            );
+        }
+    }
+    // the chat is still open on its session
+    let more = replies(&ws, "more.json", &["Went on."]);
+    let out = ibexx(&ws, &["run", "go on", "--continue", "--script", &more]);
+    assert!(!out.status.success(), "two programs wrote one session");
+    assert!(
+        text(&out.stderr).contains("open in another"),
+        "{}",
+        text(&out.stderr)
+    );
+    {
+        use std::io::Write;
+        writeln!(stdin, "/exit").unwrap();
+    }
+    drop(stdin);
+    assert!(chat.wait().unwrap().success());
+    // closed now: it can be carried on
+    let out = ibexx(&ws, &["run", "go on", "--continue", "--script", &more]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_chat_in_which_nothing_was_said_leaves_nothing_to_carry_on() {
+    let (_guard, ws) = workspace();
+    let script = replies(&ws, "chat.json", &["unused"]);
+    let mut chat = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["chat", "--script", &script])
+        .env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        let mut stdin = chat.stdin.take().unwrap();
+        writeln!(stdin, "/help").unwrap();
+        writeln!(stdin, "/exit").unwrap();
+    }
+    assert!(chat.wait().unwrap().success());
+    assert!(list(&ws).is_empty(), "{:?}", list(&ws));
+    // and one that somehow holds an empty conversation is not offered either
+    let dir = ws.join(".ibexx/sessions/0000000000001-1");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("messages.json"), "[]").unwrap();
+    fs::write(dir.join("events.jsonl"), "").unwrap();
+    assert!(list(&ws).is_empty(), "{:?}", list(&ws));
+}
+
+#[test]
+fn a_very_long_last_entry_does_not_make_a_session_look_ages_old() {
+    let (_guard, ws) = workspace();
+    let dir = ws.join(".ibexx/sessions/0000000000001-1");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("messages.json"),
+        r#"[{"role":"user","content":"hi"}]"#,
+    )
+    .unwrap();
+    // the last entry alone is longer than the piece read from the end of a log
+    let long = "x".repeat(400 * 1024);
+    let first =
+        r#"{"seq":0,"ts_ms":1000,"type":"session_start","task":"the first words","snapshot":null}"#;
+    let last = format!(r#"{{"seq":1,"ts_ms":2000,"type":"user_message","text":"{long}"}}"#);
+    let log = format!("{first}\n{last}\n");
+    fs::write(dir.join("events.jsonl"), log).unwrap();
+    let entries = list(&ws);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].first, "the first words");
+    assert_eq!(entries[0].last_ms, 2000, "taken for a session with no date");
+}
+
+#[test]
+fn a_log_with_an_entry_of_a_kind_this_version_does_not_know_can_still_be_read() {
+    let (_guard, ws) = workspace();
+    let log = ws.join("events.jsonl");
+    fs::write(
+        &log,
+        concat!(
+            r#"{"seq":0,"ts_ms":1,"type":"user_message","text":"one"}"#,
+            "\n",
+            r#"{"seq":1,"ts_ms":2,"type":"from_a_later_version","detail":{"x":1}}"#,
+            "\n",
+            r#"{"seq":2,"ts_ms":3,"type":"user_message","text":"two"}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    let records = ibexx::eventlog::EventLog::read(&log).expect("the log is readable");
+    assert_eq!(records.len(), 3);
+    // and the command line shows the session instead of failing on it
+    let dir = ws.join(".ibexx/sessions/0000000000001-1");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(&log, dir.join("events.jsonl")).unwrap();
+    let shown = ibexx(&ws, &["log"]);
+    assert!(shown.status.success(), "{}", text(&shown.stderr));
+}
