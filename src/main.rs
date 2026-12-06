@@ -1,7 +1,8 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use ibexx::agent::{
-    keep_in, leave_note, save_conversation, take_note, Agent, Stop, SAVE_POINT, START_POINT,
+    keep_in, leave_note, own_brief, save_conversation, take_note, Agent, Stop, SAVE_POINT,
+    START_POINT,
 };
 use ibexx::allowed::{printable, Allowed, Rule};
 use ibexx::budget::Budget;
@@ -690,7 +691,11 @@ fn carried(workspace: &Path, carry_on: bool, session: Option<&str>) -> Result<Op
         None => return Ok(None),
     };
     let held = sessions::hold(&entry.dir)?;
-    let messages = sessions::conversation(&entry)?;
+    let mut messages = sessions::conversation(&entry)?;
+    own_brief(
+        &mut messages,
+        Some(&standing::load(workspace, home::dir().as_deref())),
+    );
     // said before the work starts. a number in the list means another
     // session after every use, since the one worked in last heads it.
     eprintln!(

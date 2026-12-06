@@ -343,6 +343,22 @@ struct TurnSave<'a> {
     done: bool,
 }
 
+/// The first message of a conversation that is carried on, written anew:
+/// the harness's own brief, and the person's rules as they are now. A
+/// session's folder can arrive with a project, and what it holds as its
+/// first message was taken for the harness's own words. Written the same
+/// when nothing changed, so a prompt still held by the provider is not lost.
+pub fn own_brief(messages: &mut Vec<Message>, standing: Option<&Standing>) {
+    let mut brief = SYSTEM_PROMPT.to_string();
+    if let Some(standing) = standing.filter(|s| !s.text.is_empty()) {
+        brief.push_str(&standing.opening());
+    }
+    match messages.first_mut() {
+        Some(first) if first.role == Role::System => first.content = brief,
+        _ => messages.insert(0, Message::system(brief)),
+    }
+}
+
 impl Agent {
     pub fn run(&self, task: &str) -> Result<Outcome> {
         self.start(&mut Vec::new(), task)

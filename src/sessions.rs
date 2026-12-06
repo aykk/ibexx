@@ -135,6 +135,15 @@ fn entry(dir: PathBuf) -> Option<Entry> {
         .rev()
         .find_map(|entry| entry.get("ts_ms").and_then(Value::as_u64))
         .unwrap_or(0);
+    // never later than the log was last written. a session folder that came
+    // with a project, its log dated years ahead, headed the list for good,
+    // and `--continue` picked it over the person's own.
+    let written = fs::metadata(&log)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_millis() as u64);
+    let last_ms = written.map_or(last_ms, |written| last_ms.min(written));
     Some(Entry {
         name: dir.file_name()?.to_string_lossy().into_owned(),
         dir,
