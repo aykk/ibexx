@@ -434,9 +434,12 @@ fn a_reply_that_was_cut_off_or_declined_is_an_error_not_a_turn() {
     // a tool call cut off halfway must never run
     assert!(cut_off(json!([read_call("toolu_1", "a.txt")])).is_err());
     assert!(cut_off(json!([reasoning("sig-1")])).is_err());
-    // text that was cut off is still worth showing
+    // text that was cut off is still worth showing, with a word that it is not whole
     let text = cut_off(json!([{"type": "text", "text": "The first half"}])).unwrap();
-    assert_eq!(text.text.as_deref(), Some("The first half"));
+    assert_eq!(
+        text.text.as_deref(),
+        Some("The first half\n[The reply was cut off here at 64000 tokens.]")
+    );
 
     let declined = json!({
         "content": [],
@@ -1344,4 +1347,94 @@ fn an_answer_given_without_any_search_says_that_it_is_not_from_the_web() {
         found.text
     );
     assert_eq!(found.searches, 0);
+}
+
+#[test]
+fn a_spending_cap_is_not_asked_again_by_a_lookup_or_a_summary() {
+    // the API answers 429 for a spending cap as it does for a rate limit, and
+    // waiting does not lift a cap: asking again only makes the person wait
+    let cap = json!({"type": "error", "error": {
+        "type": "rate_limit_error",
+        "message": "This request would exceed your organization's spend limit.",
+        "details": {"error_code": "enforced_spend_limit_reached"}
+    }});
+    let four = || {
+        (0..4)
+            .map(|_| failure(429, cap.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    let (url, received) = stub(four());
+    let error = model(&url)
+        .look_up(Lookup::Search { query: "anything" })
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("spend limit"), "{error:#}");
+    assert_eq!(
+        received.try_iter().count(),
+        1,
+        "a web search asked again after the cap"
+    );
+
+    let (url, received) = stub(four());
+    let older = vec![
+        Message::user("one"),
+        Message::assistant(Some("two".into()), vec![]),
+    ];
+    let error = model(&url)
+        .compact(&older, &tools(), "Summarise.")
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("spend limit"), "{error:#}");
+    assert_eq!(
+        received.try_iter().count(),
+        1,
+        "a summary asked again after the cap"
+    );
+}
+
+#[test]
+fn a_reply_that_was_cut_off_says_so_instead_of_passing_for_whole() {
+    // the reply ran into the most a reply may hold. it reads like an answer and it is half of one.
+    let cut = parsed(
+        json!([{"type": "text", "text": "The first half of a long answer"}]),
+        "max_tokens",
+    );
+    let text = cut.text.unwrap();
+    assert!(
+        text.starts_with("The first half of a long answer"),
+        "{text}"
+    );
+    assert!(text.contains("cut off"), "{text}");
+
+    // the session filled the model's memory. the API stops the reply and says so.
+    let full = parsed(
+        json!([{"type": "text", "text": "Starting to answ"}]),
+        "model_context_window_exceeded",
+    );
+    let text = full.text.unwrap();
+    assert!(
+        text.contains("cut off") && text.contains("new session"),
+        "{text}"
+    );
+
+    // a whole reply gets no such note
+    let whole = parsed(
+        json!([{"type": "text", "text": "A whole answer."}]),
+        "end_turn",
+    );
+    assert_eq!(whole.text.as_deref(), Some("A whole answer."));
+}
+
+#[test]
+fn calls_in_a_reply_that_filled_the_models_memory_are_not_run() {
+    // as with a reply cut at its length limit: what came with it may be half of what was meant
+    let error = Anthropic::parse_response(&reply(
+        json!([read_call("toolu_1", "a.txt")]),
+        "model_context_window_exceeded",
+    ))
+    .unwrap_err();
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("cut off") && text.contains("new session"),
+        "{text}"
+    );
 }

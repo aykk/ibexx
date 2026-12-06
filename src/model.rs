@@ -999,7 +999,7 @@ impl Anthropic {
                         .header("retry-after")
                         .and_then(|s| s.trim().parse::<u64>().ok());
                     let detail = response.into_string().unwrap_or_default();
-                    if RETRYABLE.contains(&code) && tries < MAX_TRIES {
+                    if RETRYABLE.contains(&code) && !spend_capped(&detail) && tries < MAX_TRIES {
                         std::thread::sleep(Duration::from_secs(wait.unwrap_or(1 << tries).min(60)));
                         continue;
                     }
@@ -1171,14 +1171,32 @@ impl Anthropic {
                 _ => {}
             }
         }
+        // why the reply stopped short, when it did. the API has two ways of
+        // saying so: the reply ran into the most a reply may hold, or the
+        // session has filled the model's memory.
+        let cut = match stop {
+            Some("max_tokens") => Some(format!("at {MAX_REPLY_TOKENS} tokens")),
+            Some("model_context_window_exceeded") => Some(
+                "because this session has filled the model's memory. Start a new session, or \
+                 carry this one on with --shorten-at so that its older turns are summarised"
+                    .to_string(),
+            ),
+            _ => None,
+        };
         let half_a_call = body.get("cut_off_tool_call").is_some();
-        if half_a_call || stop == Some("max_tokens") && (!tool_calls.is_empty() || text.is_empty())
-        {
+        if half_a_call || cut.is_some() && (!tool_calls.is_empty() || text.is_empty()) {
             // a tool call that was cut off may be missing half its arguments,
             // and running it could write half a file
             bail!(
-                "the model's reply was cut off at {MAX_REPLY_TOKENS} tokens before it was usable"
+                "the model's reply was cut off {} before it was usable",
+                cut.unwrap_or_else(|| format!("at {MAX_REPLY_TOKENS} tokens"))
             );
+        }
+        // words alone are shown, and said to be half of what was meant: a
+        // reply cut off in mid-sentence read like an answer
+        let note = cut.map(|why| format!("[The reply was cut off here {why}.]"));
+        if let Some(note) = &note {
+            text.push(note);
         }
         let count = |name: &str| {
             body.pointer(&format!("/usage/{name}"))
@@ -1203,6 +1221,18 @@ impl Anthropic {
             raw: Some(Value::Array(blocks.clone())),
         })
     }
+}
+
+/// Whether a refusal is a spending cap. The API answers 429 for one as it
+/// does for a rate limit, and waiting does not lift a cap, so asking again
+/// only keeps the person waiting. Every request that retries looks here.
+fn spend_capped(detail: &str) -> bool {
+    serde_json::from_str::<Value>(detail).is_ok_and(|error| {
+        error
+            .pointer("/error/details/error_code")
+            .and_then(Value::as_str)
+            == Some("enforced_spend_limit_reached")
+    })
 }
 
 /// How a streamed reply went wrong.
@@ -1460,7 +1490,7 @@ impl Model for Anthropic {
                         .header("retry-after")
                         .and_then(|s| s.trim().parse::<u64>().ok());
                     let detail = response.into_string().unwrap_or_default();
-                    if RETRYABLE.contains(&code) && tries < MAX_TRIES {
+                    if RETRYABLE.contains(&code) && !spend_capped(&detail) && tries < MAX_TRIES {
                         std::thread::sleep(Duration::from_secs(wait.unwrap_or(1 << tries).min(60)));
                         continue;
                     }
@@ -1580,14 +1610,7 @@ impl Model for Anthropic {
                     continue;
                 }
             }
-            // a spending cap answers 429 as well, and waiting does not lift it
-            let capped = serde_json::from_str::<Value>(&detail).is_ok_and(|error| {
-                error
-                    .pointer("/error/details/error_code")
-                    .and_then(Value::as_str)
-                    == Some("enforced_spend_limit_reached")
-            });
-            if RETRYABLE.contains(&code) && !capped && tries < MAX_TRIES {
+            if RETRYABLE.contains(&code) && !spend_capped(&detail) && tries < MAX_TRIES {
                 let seconds = wait.unwrap_or(1 << tries).min(60);
                 std::thread::sleep(Duration::from_secs(seconds));
                 continue;
