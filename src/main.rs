@@ -122,8 +122,9 @@ struct AgentArgs {
     /// that effect allowed or approved. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
-    /// The model that consult agents run on, when it should not be the
-    /// conversation's own. With --provider anthropic only.
+    /// The model that consult agents run on. Left out, it is
+    /// claude-haiku-5-5, which found the same answers as a larger model in
+    /// our tests at a fraction of the cost. With --provider anthropic only.
     #[arg(long)]
     consult_model: Option<String>,
     /// The model that does web searches and reads pages. Left out, it is
@@ -352,9 +353,15 @@ fn setup(
     }
     // searching the web and reading a page, where the model's provider can
     web::register(&mut tools, &model);
-    // consult agents: helpers that read and report. run by the conversation's
-    // model unless another is named.
-    match (&args.consult_model, provider) {
+    // consult agents: helpers that read and report. on Anthropic's own
+    // address they run on the small model unless another is named: in our
+    // tests it found the same answers, and a consult agent reads a lot.
+    let consult_model = args.consult_model.clone().or_else(|| {
+        let ours = provider == Some("anthropic") && args.base_url.is_none();
+        let small = args.model.as_deref() == Some(Anthropic::LOOKUP_MODEL);
+        (ours && args.script.is_none() && !small).then(|| Anthropic::LOOKUP_MODEL.to_string())
+    });
+    match (&consult_model, provider) {
         (None, _) => consult::register(&mut tools, &model, None),
         (Some(name), Some("anthropic")) => {
             let helper = Anthropic::new(
