@@ -1,0 +1,320 @@
+//! The app's page, loaded in a headless browser with the engine stubbed out.
+//!
+//! What the page does with a key press, a note or a question from the engine
+//! is logic like any other, and it decides things that matter: which key
+//! allows a command to run. These tests drive the real `app/ui` files. They
+//! need a Chromium browser, and say so when none is found.
+
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn browser() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("IBEXX_BROWSER") {
+        return Some(PathBuf::from(path));
+    }
+    [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .find(|path| path.exists())
+}
+
+/// Stands in for the engine: keeps every call the page makes, answers the
+/// few the page waits on, and lets a test send the page an event.
+const STUB: &str = r#"
+localStorage.clear();
+localStorage.setItem("folder", "C:/work");
+window.calls = [];
+window.handlers = {};
+window.replies = { has_key: true, opening: null };
+window.__TAURI__ = {
+  core: {
+    invoke: async (command, args) => {
+      window.calls.push({ command, args: args || {} });
+      const reply = window.replies[command];
+      return typeof reply === "function" ? reply(args) : reply;
+    },
+  },
+  event: {
+    listen: async (name, handler) => {
+      window.handlers[name] = handler;
+      return () => {};
+    },
+  },
+  dialog: { open: async () => "C:/work" },
+};
+// what a test uses
+window.emit = (name, payload) => window.handlers[name]({ payload });
+window.tick = () => new Promise((done) => setTimeout(done, 0));
+window.press = (target, key, more) =>
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...(more || {}) }));
+window.made = (command) => window.calls.filter((call) => call.command === command).map((call) => call.args);
+// a turn under way: a message sent, and the engine has not finished it
+window.begin = async (text) => {
+  const box = document.getElementById("message");
+  box.value = text;
+  window.press(box, "Enter");
+  for (let n = 0; n < 5; n++) await window.tick();
+};
+"#;
+
+/// Run `scenario`, the body of an async function, in the page and hand back
+/// what it returned. `None` when there is no browser to run it in.
+fn page(scenario: &str) -> Option<Value> {
+    let Some(browser) = browser() else {
+        // where the browser is meant to be there, a skipped test would look like a kept promise
+        assert!(
+            std::env::var_os("IBEXX_REQUIRE_BROWSER").is_none(),
+            "IBEXX_REQUIRE_BROWSER is set but no Chromium browser was found"
+        );
+        eprintln!("skipping: no Chromium browser found (set IBEXX_BROWSER to one)");
+        return None;
+    };
+    let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("app").join("ui");
+    let address = |path: &Path| {
+        let text = path.to_string_lossy().replace('\\', "/");
+        format!("file:///{}", text.trim_start_matches('/'))
+    };
+    let html = fs::read_to_string(ui.join("index.html")).unwrap();
+    let wrapped = format!(
+        r#"<script>{STUB}</script><script src="app.js"></script><script>
+(async () => {{
+  let out;
+  try {{ out = await (async () => {{ {scenario} }})(); }} catch (problem) {{ out = {{ failed: String(problem && problem.stack || problem) }}; }}
+  const result = document.createElement("script");
+  result.id = "result";
+  result.type = "application/json";
+  result.textContent = JSON.stringify(out === undefined ? null : out);
+  document.body.append(result);
+}})();
+</script>"#
+    );
+    let marker = r#"<script src="app.js"></script>"#;
+    assert!(html.contains(marker), "index.html loads app.js");
+    // the page's own files come from where they are
+    let html = html.replace(marker, &wrapped).replacen(
+        "<head>",
+        &format!("<head><base href=\"{}/\">", address(&ui)),
+        1,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("page.html");
+    fs::write(&file, html).unwrap();
+
+    let mut command = Command::new(browser);
+    command
+        .arg("--headless=new")
+        .arg("--disable-gpu")
+        .arg("--no-first-run")
+        .arg("--allow-file-access-from-files")
+        // a profile of its own, so the person's browser is left alone
+        .arg(format!(
+            "--user-data-dir={}",
+            dir.path().join("profile").display()
+        ))
+        .arg("--virtual-time-budget=6000")
+        .arg("--dump-dom");
+    if cfg!(target_os = "linux") {
+        // the browser's own sandbox is refused on some Linux hosts. only our own files are loaded.
+        command.arg("--no-sandbox");
+    }
+    let out = command
+        .arg(address(&file))
+        .output()
+        .expect("the browser starts");
+    let dom = String::from_utf8_lossy(&out.stdout);
+    let open = r#"<script id="result" type="application/json">"#;
+    let from = dom.find(open).unwrap_or_else(|| {
+        panic!(
+            "the page gave no result. stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    }) + open.len();
+    let to = from + dom[from..].find("</script>").unwrap();
+    let value: Value = serde_json::from_str(&dom[from..to]).unwrap();
+    assert!(
+        value.get("failed").is_none(),
+        "the scenario failed: {value}"
+    );
+    Some(value)
+}
+
+#[test]
+fn typing_in_the_message_box_never_answers_a_question_about_permission() {
+    // the engine asks whether the network may be used. the person is in the
+    // middle of a note and types words with digits in them.
+    let Some(result) = page(
+        r#"
+        await begin("look it up");
+        emit("ibexx-ask", { effect: "network", tool: "web_search", args: { query: "x" } });
+        await tick();
+        const box = document.getElementById("message");
+        box.focus();
+        for (const key of ["u", "s", "e", " ", "p", "o", "r", "t", " ", "2", "1", "3"]) press(box, key);
+        await tick();
+        return { answers: made("answer"), asking: document.querySelector(".ask") !== null };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["answers"],
+        serde_json::json!([]),
+        "a typed digit allowed something"
+    );
+    assert_eq!(result["asking"], true, "the question is still open");
+}
+
+#[test]
+fn the_number_keys_answer_a_question_when_nothing_is_being_typed() {
+    let Some(result) = page(
+        r#"
+        await begin("look it up");
+        emit("ibexx-ask", { effect: "network", tool: "web_search", args: { query: "x" } });
+        await tick();
+        // focus is on the question, where the page puts it when the message box is empty
+        const on = document.activeElement;
+        press(on, "2");
+        await tick();
+        return { answers: made("answer"), focused: on.tagName };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["focused"], "BUTTON");
+    assert_eq!(
+        result["answers"],
+        serde_json::json!([{ "allow": true, "always": true, "effect": "network" }])
+    );
+}
+
+#[test]
+fn a_question_does_not_take_the_keyboard_away_from_a_note_being_written() {
+    // with focus moved to "Allow", the Enter that was meant to send the note
+    // would allow the call instead
+    let Some(result) = page(
+        r#"
+        await begin("look it up");
+        const box = document.getElementById("message");
+        box.focus();
+        box.value = "use the staging serv";
+        emit("ibexx-ask", { effect: "irreversible", tool: "shell", args: { command: "rm -rf build" } });
+        await tick();
+        return { focused: document.activeElement.id, asking: document.querySelector(".ask") !== null };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["asking"], true);
+    assert_eq!(result["focused"], "message", "the note keeps the keyboard");
+}
+
+#[test]
+fn a_second_enter_does_not_send_the_message_twice() {
+    // the first Enter is still asking the engine whether a key is set when the second arrives
+    let Some(result) = page(
+        r#"
+        const box = document.getElementById("message");
+        box.value = "do it";
+        press(box, "Enter");
+        press(box, "Enter");
+        for (let n = 0; n < 8; n++) await tick();
+        return { sends: made("send").length, said: document.querySelectorAll(".said").length };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["sends"], 1, "one message, one turn");
+    assert_eq!(result["said"], 1);
+}
+
+#[test]
+fn closing_words_sent_with_the_final_plan_are_shown_as_the_reply() {
+    // the agent is told to send its last plan together with its closing words.
+    // those words are the answer, not a remark on the way.
+    let Some(result) = page(
+        r#"
+        await begin("add them up");
+        emit("ibexx-event", {
+          type: "model_response",
+          text: "All done. The sum is 4.",
+          tool_calls: [{ id: "c9", name: "set_plan", args: { goal: "Add", steps: [{ text: "Add", state: "done" }] } }],
+          usage: { input_tokens: 100, output_tokens: 10 },
+        });
+        await tick();
+        emit("ibexx-finished", { text: "All done. The sum is 4.", stop: "done", error: null, next: null });
+        await tick();
+        const reply = document.querySelector(".reply");
+        return {
+          reply: reply ? reply.textContent : null,
+          remarks: [...document.querySelectorAll("li.note")].map((note) => note.textContent),
+        };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["reply"], "All done. The sum is 4.");
+    assert_eq!(result["remarks"], serde_json::json!([]));
+}
+
+#[test]
+fn a_helpers_many_small_requests_are_not_priced_as_one_long_one() {
+    // a consult agent made ten requests of 20,000 tokens. each is far under the size at which
+    // the price goes up five times, and their sum is over it.
+    let Some(result) = page(
+        r#"
+        document.getElementById("model").value = "claude-haiku-5-5";
+        await begin("ask a helper");
+        emit("ibexx-event", {
+          type: "tool_spent", call_id: "c1", tool: "consult", model: "claude-haiku-5-5",
+          usage: { input_tokens: 200000, output_tokens: 0 }, searches: 0,
+        });
+        await tick();
+        return { cost: document.getElementById("p-cost").textContent };
+        "#,
+    ) else {
+        return;
+    };
+    // 200,000 tokens at 10 cents a million is 2 cents. five times that would read $0.10.
+    assert_eq!(result["cost"], "$0.02");
+}
+
+#[test]
+fn a_note_that_was_never_read_comes_back_into_the_message_box() {
+    // the person wrote a note and then pressed Stop. the engine hands the note back unread.
+    let Some(result) = page(
+        r#"
+        await begin("tidy the folder");
+        const box = document.getElementById("message");
+        box.value = "also delete the old files";
+        press(box, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        const sent = made("note");
+        emit("ibexx-finished", { text: null, stop: "stopped", error: null, next: null, unread: "also delete the old files" });
+        await tick();
+        const line = document.querySelector("li.noted");
+        return { sent, box: box.value, line: line ? line.lastChild.textContent : null };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["sent"],
+        serde_json::json!([{ "text": "also delete the old files" }])
+    );
+    assert_eq!(
+        result["box"], "also delete the old files",
+        "the note is the person's to send again"
+    );
+    assert_eq!(result["line"], "Not read");
+}
