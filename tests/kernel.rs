@@ -134,6 +134,55 @@ fn gate_asks_the_approver_only_for_effects_that_are_not_auto_allowed() {
 }
 
 #[test]
+fn a_gate_the_person_changes_mid_turn_decides_the_very_next_call() {
+    // the app's side panel lets the person switch "ask before a file change"
+    // on while the agent works. a policy with a fixed set would go on
+    // letting writes through until the next message.
+    let writes_ask = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let policy = Policy::allowing([Effect::Read, Effect::Write])
+        .with_live(Arc::new({
+            let writes_ask = writes_ask.clone();
+            move |effect| match effect {
+                Effect::Read => true,
+                Effect::Write => !writes_ask.load(Ordering::SeqCst),
+                _ => false,
+            }
+        }))
+        .with_approver(Arc::new({
+            let asked = asked.clone();
+            move |_, _, _| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                false
+            }
+        }));
+    let args = json!({});
+    assert_eq!(
+        policy.decide("write_file", &args, Effect::Write),
+        Decision::AutoAllowed
+    );
+    writes_ask.store(true, Ordering::SeqCst);
+    assert_eq!(
+        policy.decide("write_file", &args, Effect::Write),
+        Decision::Denied,
+        "a write went through after the person asked to be asked"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    // a read is never asked about, whatever the switch says
+    assert_eq!(
+        policy.decide("read_file", &args, Effect::Read),
+        Decision::AutoAllowed
+    );
+    // and switched back, writes run on their own again
+    writes_ask.store(false, Ordering::SeqCst);
+    assert_eq!(
+        policy.decide("write_file", &args, Effect::Write),
+        Decision::AutoAllowed
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn effects_parse_from_text() {
     assert_eq!("Write".parse::<Effect>().unwrap(), Effect::Write);
     assert!("delete".parse::<Effect>().is_err());
