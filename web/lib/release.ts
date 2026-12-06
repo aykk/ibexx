@@ -18,8 +18,8 @@ export const release = {
 };
 
 // what was measured, with how and when. each list is one row of cards: one measure a card,
-// three tools. both tests were written down before they ran (bench/rig/PREREG.md, tests R and T)
-// and every run is counted: bench/results/r and bench/results/t.
+// three tools. the test was written down before it ran (bench/rig/PREREG.md, test R) and every
+// run is counted: bench/results/r.
 // test R: 30 SWE-bench Verified tasks, twice each, Opus 5.5, the same prompt for each tool,
 // tokens and cost read from the API's own figures. by the rule fixed beforehand: no difference
 // found in fixes solved between any two tools; Claude Code costs more than Ibexx (1.68 times,
@@ -36,7 +36,7 @@ export const benchmarks = [
       { name: "Pi", value: 48 },
       { name: "Claude Code", value: 52 },
     ],
-    how: "SWE-bench Verified on Opus 5.5, same prompt for each. A gap this size is inside run-to-run noise. 6 Dec 2026.",
+    how: "SWE-bench Verified on Opus 5.5, same prompt for each. With 30 tasks a gap of 3 or 4 is too close to call. 6 Dec 2026.",
   },
   {
     id: "tokens",
@@ -48,7 +48,7 @@ export const benchmarks = [
       { name: "Pi", value: 71000 },
       { name: "Claude Code", value: 227000 },
     ],
-    how: "Counted at the API, the same way for all three. Most of these are cheap cache reads: see the cost beside it.",
+    how: "Counted at the API for all three. Most of them are cached, so read this with the cost.",
   },
   {
     id: "cost",
@@ -60,39 +60,7 @@ export const benchmarks = [
       { name: "Pi", value: 0.112, show: "$0.11" },
       { name: "Claude Code", value: 0.177, show: "$0.18" },
     ],
-    how: "One model and one kind of task: other work may differ.",
-  },
-];
-
-// test T: 12 small jobs, each with one change of mind sent while the tool was at work (4 that
-// reverse an instruction, 4 that add a rule, 4 that drop one), twice each, Opus 5.5. followed:
-// the finished work passes the checks for the new instruction. delay: seconds from the change
-// being sent to the first request that carried it, median. no difference found by the rule.
-export const steering = [
-  {
-    id: "followed",
-    point: "Mid-task changes followed, of 24",
-    title: "A change of mind sent while it works",
-    unit: "of 24",
-    top: 24,
-    rows: [
-      { name: "Ibexx", value: 24 },
-      { name: "Pi", value: 24 },
-      { name: "Claude Code", value: 24 },
-    ],
-    how: "12 jobs, twice each, on Opus 5.5. All three followed every change. 6 Dec 2026.",
-  },
-  {
-    id: "delay",
-    point: "Seconds until it acts on the change",
-    title: "Median over the same 24 runs",
-    unit: "seconds",
-    rows: [
-      { name: "Ibexx", value: 2.6, show: "2.6 s" },
-      { name: "Pi", value: 2.3, show: "2.3 s" },
-      { name: "Claude Code", value: 2.05, show: "2.1 s" },
-    ],
-    how: "Each tool passed the change on with its very next request. Short jobs: a change sent during a long command waits for it.",
+    how: "API list price. One model, one kind of task.",
   },
 ];
 
