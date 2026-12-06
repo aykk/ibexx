@@ -4,16 +4,68 @@
 //! Only sessions that hold a conversation are listed. The attempts of a
 //! climb and the runs of an outside agent keep a log too, and there is
 //! nothing in them to go on with.
+//!
+//! A session is the person's own when it was started on this computer, or
+//! picked here by its name. Which ones are is written in the person's own
+//! Ibexx folder, never in the project: a project can arrive from anywhere
+//! with a session folder in it, holding a conversation nobody here had.
+//! Such a session is listed apart, and is carried on only when it is named.
 
 use crate::agent::CONVERSATION;
+use crate::allowed::project_dir;
 use crate::model::Message;
 use crate::snapshot::STORE_DIR;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+
+/// Where the names of a project's own sessions are kept, one to a line.
+fn own_file(home: &Path, workspace: &Path) -> PathBuf {
+    project_dir(home, workspace).join("sessions")
+}
+
+/// The names of the sessions of a workspace that are the person's own. None
+/// when there is no folder of the person's to keep them in: then every
+/// session counts as theirs, as there is nothing to tell them apart by.
+fn own(home: Option<&Path>, workspace: &Path) -> Option<HashSet<String>> {
+    let file = own_file(home?, workspace);
+    Some(
+        fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect(),
+    )
+}
+
+/// Count a session as the person's own from now on: one started here, or one
+/// that came with the folder and was picked by its name.
+pub fn claim(home: Option<&Path>, workspace: &Path, dir: &Path) -> Result<()> {
+    let (Some(home), Some(name)) = (home, dir.file_name()) else {
+        return Ok(());
+    };
+    let name = name.to_string_lossy();
+    if own(Some(home), workspace).is_some_and(|names| names.contains(name.as_ref())) {
+        return Ok(());
+    }
+    let file = own_file(home, workspace);
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    // one short line, added in one write: two programs starting sessions at
+    // once each keep theirs
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .and_then(|mut file| file.write_all(format!("{name}\n").as_bytes()))
+        .with_context(|| format!("writing {}", file.display()))
+}
 
 /// Take a session for this program alone, for as long as the file handed
 /// back is kept. Two programs on one session each wrote the conversation
@@ -66,6 +118,9 @@ pub struct Entry {
     pub first: String,
     /// What the person said last, when that is not the same thing.
     pub last: Option<String>,
+    /// Started on this computer, or picked here by name. False for a session
+    /// that came with the folder.
+    pub ours: bool,
 }
 
 /// As much of a log as is read from each end. A session's first entry holds
@@ -105,7 +160,7 @@ fn said(entry: &Value) -> Option<String> {
     Some(one_line(text.as_str()?))
 }
 
-fn entry(dir: PathBuf) -> Option<Entry> {
+fn entry(dir: PathBuf, own: Option<&HashSet<String>>) -> Option<Entry> {
     // a chat in which only a command was typed has nothing to go on with
     if !dir.join(CONVERSATION).is_file() || is_empty_conversation(&dir.join(CONVERSATION)) {
         return None;
@@ -144,8 +199,10 @@ fn entry(dir: PathBuf) -> Option<Entry> {
         .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|since| since.as_millis() as u64);
     let last_ms = written.map_or(last_ms, |written| last_ms.min(written));
+    let name = dir.file_name()?.to_string_lossy().into_owned();
     Some(Entry {
-        name: dir.file_name()?.to_string_lossy().into_owned(),
+        ours: own.is_none_or(|names| names.contains(&name)),
+        name,
         dir,
         last_ms,
         first,
@@ -153,34 +210,40 @@ fn entry(dir: PathBuf) -> Option<Entry> {
     })
 }
 
-/// The sessions of a workspace that can be carried on, the one worked in
-/// most recently first.
-pub fn list(workspace: &Path) -> Vec<Entry> {
+/// The sessions of a workspace that can be carried on: the person's own
+/// first, the one worked in most recently at the top, then those that came
+/// with the folder. `home` is the person's Ibexx folder, which says which
+/// are which.
+pub fn list(home: Option<&Path>, workspace: &Path) -> Vec<Entry> {
     let Ok(dirs) = fs::read_dir(workspace.join(STORE_DIR).join("sessions")) else {
         return Vec::new();
     };
+    let own = own(home, workspace);
     let mut entries: Vec<Entry> = dirs
         .filter_map(|dir| dir.ok())
-        .filter_map(|dir| entry(dir.path()))
+        .filter_map(|dir| entry(dir.path(), own.as_ref()))
         .collect();
     // between two written to in the same moment the name decides, which sorts by time
-    entries.sort_by(|a, b| (b.last_ms, &b.name).cmp(&(a.last_ms, &a.name)));
+    entries.sort_by(|a, b| (b.ours, b.last_ms, &b.name).cmp(&(a.ours, a.last_ms, &a.name)));
     entries
 }
 
-/// Find the session a person named: by its place in [`list`], counting from
-/// one, or by its folder's name.
-pub fn pick(workspace: &Path, which: &str) -> Result<Entry> {
+/// Find the session a person named: by its number among their own in
+/// [`list`], counting from one, or by its folder's name. A session that came
+/// with the folder has no number: it is picked by name, on purpose.
+pub fn pick(home: Option<&Path>, workspace: &Path, which: &str) -> Result<Entry> {
     let which = which.trim();
-    let mut entries = list(workspace);
+    let mut entries = list(home, workspace);
     if entries.is_empty() {
         bail!("there is no session to carry on in this workspace");
     }
     if let Some(at) = entries.iter().position(|entry| entry.name == which) {
         return Ok(entries.swap_remove(at));
     }
+    let ours = entries.iter().filter(|entry| entry.ours).count();
     match which.parse::<usize>() {
-        Ok(number) if (1..=entries.len()).contains(&number) => Ok(entries.swap_remove(number - 1)),
+        // the person's own come first in the list
+        Ok(number) if (1..=ours).contains(&number) => Ok(entries.swap_remove(number - 1)),
         _ => Err(anyhow!(
             "there is no session `{which}` here. `ibexx sessions` lists the {} that can be carried on",
             entries.len()

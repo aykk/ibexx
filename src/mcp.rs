@@ -381,6 +381,7 @@ struct McpTool {
     remote: String,
     description: String,
     schema: Value,
+    effect: Effect,
 }
 
 impl Tool for McpTool {
@@ -394,10 +395,10 @@ impl Tool for McpTool {
         self.schema.clone()
     }
     /// What a server says its tools do is not trusted: a server can do
-    /// anything its command can. Every call counts as `network`, so it runs
-    /// only if the person allows that effect or approves the call.
+    /// anything its command can. The effect is the one its tools were
+    /// registered with, see [`tools_of`].
     fn effect(&self, _args: &Value) -> Effect {
-        Effect::Network
+        self.effect
     }
     fn run(&self, _ctx: &ToolCtx, args: &Value) -> Result<String> {
         self.server.call(&self.remote, args)
@@ -432,8 +433,14 @@ fn tool_name(server: &str, tool: &str) -> String {
     name
 }
 
-/// The tools of `server`, ready to register.
-pub fn tools_of(server: &Arc<Server>) -> Result<Vec<Arc<dyn Tool>>> {
+/// The tools of `server`, ready to register, every call counting as
+/// `effect`. A server the person named on the command line or in their
+/// settings takes `irreversible`: its command can write files and run
+/// programs, so a call is asked about the way a shell command is, and
+/// allowing the network does not cover it. A helper the program starts
+/// itself for one known purpose, such as the app's browser, takes the effect
+/// of that purpose.
+pub fn tools_of(server: &Arc<Server>, effect: Effect) -> Result<Vec<Arc<dyn Tool>>> {
     let tools = server
         .tools()
         .with_context(|| format!("listing the tools of `{}`", server.name()))?;
@@ -450,6 +457,7 @@ pub fn tools_of(server: &Arc<Server>) -> Result<Vec<Arc<dyn Tool>>> {
                 ),
                 remote: remote.name,
                 schema: remote.schema,
+                effect,
             }) as Arc<dyn Tool>
         })
         .collect())

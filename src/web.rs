@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use url::Url;
 
 /// The most of a page that is downloaded.
 pub const MAX_PAGE_BYTES: usize = 5_000_000;
@@ -144,7 +145,20 @@ impl Tool for WebFetch {
             bail!("`url` has to start with https:// or http://");
         }
         let question = text_arg(args, "question")?;
-        let page = fetch(url)?;
+        let page = match fetch(url) {
+            Ok(page) => page,
+            Err(error) => {
+                // not a failure: the agent is told where the page went, and
+                // a call for that address is asked about under its own name
+                let elsewhere = error.downcast::<Elsewhere>()?;
+                return Ok(Returned {
+                    text: elsewhere.to_string(),
+                    image: None,
+                    spent: None,
+                    failed: false,
+                });
+            }
+        };
         self.model
             .look_up(Lookup::Read {
                 page: &page,
@@ -155,21 +169,96 @@ impl Tool for WebFetch {
     }
 }
 
-/// Get a page from where it lives, following redirects, and make it into
-/// something a model can read: text for a web page or a text file, the file
-/// itself for a PDF.
+/// How many times a page may send the reader on, within its own site.
+const MAX_REDIRECTS: usize = 8;
+
+/// A page that sent the reader on to another site. It is not followed: the
+/// person agreed to the address they were shown, and the gate never saw the
+/// new one. A call for it is asked about like any other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Elsewhere {
+    pub from: String,
+    pub to: String,
+}
+
+impl std::fmt::Display for Elsewhere {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} redirects to another site: {}\nIt was not followed. To read that page, call web_fetch with its address.",
+            self.from, self.to
+        )
+    }
+}
+
+impl std::error::Error for Elsewhere {}
+
+/// Whether two addresses are on one site: the same host, a leading `www.`
+/// aside, and the same port unless both leave it to their scheme, as a move
+/// from http to https does.
+pub fn same_site(a: &str, b: &str) -> bool {
+    match (Url::parse(a), Url::parse(b)) {
+        (Ok(a), Ok(b)) => on_one_site(&a, &b),
+        _ => false,
+    }
+}
+
+fn on_one_site(a: &Url, b: &Url) -> bool {
+    let host = |url: &Url| {
+        url.host_str().map(|host| {
+            let host = host.trim_end_matches('.');
+            host.strip_prefix("www.").unwrap_or(host).to_string()
+        })
+    };
+    let ports = (a.port().is_none() && b.port().is_none())
+        || a.port_or_known_default() == b.port_or_known_default();
+    host(a).is_some() && host(a) == host(b) && ports
+}
+
+/// Get a page from where it lives and make it into something a model can
+/// read: text for a web page or a text file, the file itself for a PDF. A
+/// redirect is followed within the site that was asked; one that leaves it
+/// comes back as [`Elsewhere`].
 pub fn fetch(url: &str) -> Result<Page> {
+    // redirects are followed here, one at a time, so each can be looked at
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(30))
-        .redirects(8)
+        .redirects(0)
         .user_agent(USER_AGENT)
         .build();
-    let response = match agent.get(url).set("accept", ACCEPT).call() {
-        Ok(response) => response,
-        Err(ureq::Error::Status(code, _)) => bail!("{url} answered HTTP {code}"),
-        Err(other) => bail!("could not reach {url}: {other}"),
+    // parsed once, by the parser the request is made with: an address read
+    // one way here and another way there could be judged to stay and then leave
+    let mut at = Url::parse(url).map_err(|error| anyhow!("{url} is not an address: {error}"))?;
+    let mut hops = 0;
+    let response = loop {
+        let response = match agent.request_url("GET", &at).set("accept", ACCEPT).call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(code, _)) => bail!("{at} answered HTTP {code}"),
+            Err(other) => bail!("could not reach {at}: {other}"),
+        };
+        let moved = matches!(response.status(), 301 | 302 | 303 | 307 | 308);
+        let Some(location) = response.header("location").filter(|_| moved) else {
+            break response;
+        };
+        let next = at
+            .join(location.trim())
+            .ok()
+            .filter(|next| matches!(next.scheme(), "http" | "https"))
+            .ok_or_else(|| anyhow!("{at} redirects to `{location}`, which is not a web address"))?;
+        if !on_one_site(&at, &next) {
+            return Err(anyhow::Error::new(Elsewhere {
+                from: url.to_string(),
+                to: next.to_string(),
+            }));
+        }
+        hops += 1;
+        if hops > MAX_REDIRECTS {
+            bail!("{url} redirected more than {MAX_REDIRECTS} times and never arrived");
+        }
+        at = next;
     };
+    let url = at.as_str();
     let landed = response.get_url().to_string();
     let kind = response.content_type().to_ascii_lowercase();
     let mut charset = response.header("content-type").and_then(named_charset);

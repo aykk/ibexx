@@ -933,3 +933,43 @@ fn plan_first_sends_a_planning_turn_and_one_press_starts_the_work() {
     );
     assert_eq!(result["left"], 0, "the button is gone once it was used");
 }
+
+#[test]
+fn a_session_that_came_with_the_folder_is_marked_and_opens_on_a_second_press() {
+    let Some(result) = page(
+        r##"
+        replies.sessions = [
+          { name: "mine", first: "my own work", last: null, ago: "1 h ago", current: false, ours: true },
+          { name: "theirs", first: "shipped with the project", last: null, ago: "just now", current: false, ours: false },
+        ];
+        replies.open_session = { status: null, unread: null, records: [] };
+        await showSessions();
+        const rows = [...document.querySelectorAll("#p-sessions li")];
+        const marks = rows.map((row) => [row.classList.contains("came"), row.querySelector(".when").textContent]);
+        rows[1].click();
+        await tick();
+        const afterOne = made("open_session").length;
+        const told = rows[1].querySelector(".when").textContent;
+        // the pointer leaves: the press is forgotten
+        rows[1].dispatchEvent(new Event("mouseleave"));
+        const forgotten = rows[1].querySelector(".when").textContent;
+        rows[1].click();
+        rows[1].click();
+        for (let n = 0; n < 4; n++) await tick();
+        return { marks, afterOne, told, forgotten, opened: made("open_session").map((call) => call.name) };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["marks"],
+        serde_json::json!([[false, "1 h ago"], [true, "came with the folder"]])
+    );
+    assert_eq!(
+        result["afterOne"], 0,
+        "one press opened a conversation nobody here had"
+    );
+    assert_eq!(result["told"], "not yours: press again to open");
+    assert_eq!(result["forgotten"], "came with the folder");
+    assert_eq!(result["opened"], serde_json::json!(["theirs"]));
+}

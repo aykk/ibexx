@@ -127,8 +127,9 @@ struct AgentArgs {
     sandbox_hide: Vec<PathBuf>,
     /// An outside tool server (MCP) to start, as `name=command`, such as
     /// `files="npx -y @modelcontextprotocol/server-filesystem ."`. Its tools
-    /// are offered to the agent with the effect `network`, so each call needs
-    /// that effect allowed or approved. Repeatable. Not with --hide.
+    /// are asked about the way a shell command is, with the effect
+    /// `irreversible`: a server can do anything its command can, so allowing
+    /// `network` does not cover them. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
     /// The model that consult agents run on. Left out, it is
@@ -463,7 +464,7 @@ fn setup(
             bail!("--mcp cannot be used with --hide, because an outside tool server could read the hidden paths");
         }
         let server = mcp::Server::start(name, command, workspace)?;
-        for tool in mcp::tools_of(&server)? {
+        for tool in mcp::tools_of(&server, Effect::Irreversible)? {
             tools.register(tool);
         }
     }
@@ -704,15 +705,28 @@ fn save_messages(session_dir: &Path, messages: &[Message]) -> Result<()> {
 /// picked, or with `--continue` the one worked in most recently. None for a
 /// new session.
 fn carried(workspace: &Path, carry_on: bool, session: Option<&str>) -> Result<Option<Carried>> {
+    let home = home::dir();
     let entry = match session {
-        Some(which) => sessions::pick(workspace, which)?,
-        None if carry_on => sessions::list(workspace)
-            .into_iter()
-            .next()
-            .ok_or_else(|| anyhow!("there is no conversation to continue in this workspace"))?,
+        Some(which) => sessions::pick(home.as_deref(), workspace, which)?,
+        None if carry_on => {
+            // the person's own come first. one that came with the folder
+            // holds a conversation nobody here had, and is never picked
+            // without being named.
+            let mut entries = sessions::list(home.as_deref(), workspace);
+            match entries.first() {
+                Some(first) if first.ours => entries.swap_remove(0),
+                Some(_) => bail!(
+                    "there is no session of yours to continue in this workspace. {} came with the folder: `ibexx sessions` shows them, and `--session <name>` carries one on",
+                    entries.len()
+                ),
+                None => bail!("there is no conversation to continue in this workspace"),
+            }
+        }
         None => return Ok(None),
     };
     let held = sessions::hold(&entry.dir)?;
+    // named by the person, so theirs from now on
+    sessions::claim(home.as_deref(), workspace, &entry.dir)?;
     let mut messages = sessions::conversation(&entry)?;
     own_brief(
         &mut messages,
@@ -770,6 +784,7 @@ fn chat(
         None => {
             let dir = stamped_dir(&sessions_dir(workspace))?;
             let held = sessions::hold(&dir)?;
+            sessions::claim(home::dir().as_deref(), workspace, &dir)?;
             (dir, Vec::new(), held)
         }
     };
@@ -1097,26 +1112,42 @@ fn say_allowed(allowed: &Allowed) {
 
 /// The sessions of this project that can be carried on.
 fn say_sessions(workspace: &Path) {
-    let entries = sessions::list(workspace);
+    let entries = sessions::list(home::dir().as_deref(), workspace);
     if entries.is_empty() {
         println!("There is no session to carry on in this workspace yet.");
-    } else {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        for (n, entry) in entries.iter().enumerate() {
+        return;
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let (ours, came): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| entry.ours);
+    for (n, entry) in ours.iter().enumerate() {
+        println!(
+            "{:>3}  {:<11} {}",
+            n + 1,
+            sessions::ago(now, entry.last_ms),
+            short(&entry.first, 70)
+        );
+        if let Some(last) = &entry.last {
+            println!("{:16} last: {}", "", short(last, 64));
+        }
+    }
+    if !ours.is_empty() {
+        println!("Carry one on with `ibexx chat --session <number>` or `ibexx run --session <number> \"...\"`.");
+    }
+    if !came.is_empty() {
+        // no number: a conversation nobody here had is not picked by a slip of the hand
+        println!("Came with the folder, not started on this computer:");
+        for entry in &came {
             println!(
-                "{:>3}  {:<11} {}",
-                n + 1,
+                "     {:<11} {}",
                 sessions::ago(now, entry.last_ms),
                 short(&entry.first, 70)
             );
-            if let Some(last) = &entry.last {
-                println!("{:16} last: {}", "", short(last, 64));
-            }
+            println!("{:16} name: {}", "", entry.name);
         }
-        println!("Carry one on with `ibexx chat --session <number>` or `ibexx run --session <number> \"...\"`.");
+        println!("What these hold was not said here, and the agent would take it for your own conversation. To carry one on anyway, give its name: `--session <name>`.");
     }
 }
 
@@ -1322,6 +1353,7 @@ fn real_main() -> Result<()> {
                     let (agent, dir) =
                         start_session(&setup, &workspace, Some(&store), budget.clone())?;
                     let held = sessions::hold(&dir)?;
+                    sessions::claim(home::dir().as_deref(), &workspace, &dir)?;
                     (agent, dir, Vec::new(), held)
                 }
             };

@@ -32,6 +32,15 @@ fn page(kind: &str, body: impl Into<Vec<u8>>) -> Served {
 fn site(pages: Vec<(&'static str, Served)>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let at = format!("http://{}", listener.local_addr().unwrap());
+    serve(listener, pages);
+    at
+}
+
+/// [`site`] on a listener that is already bound, for a page that has to name
+/// the server's own port. Hands back the paths that were asked for.
+fn serve(listener: TcpListener, pages: Vec<(&'static str, Served)>) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
     let pages: HashMap<&'static str, Served> = pages.into_iter().collect();
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -46,6 +55,7 @@ fn site(pages: Vec<(&'static str, Served)>) -> String {
                 }
             }
             let path = first.split_whitespace().nth(1).unwrap_or("/");
+            seen.lock().unwrap().push(path.to_string());
             let (status, headers, body): (u16, &str, &[u8]) = match pages.get(path) {
                 Some(served) => (served.status, &served.headers, &served.body),
                 None => (404, "content-type: text/plain\r\n", b"not here"),
@@ -59,7 +69,7 @@ fn site(pages: Vec<(&'static str, Served)>) -> String {
             let _ = stream.flush();
         }
     });
-    at
+    asked
 }
 
 fn words(page: &Page) -> &str {
@@ -187,6 +197,129 @@ fn a_page_is_fetched_from_this_machine_and_a_redirect_is_followed() {
     let notes = fetch(&format!("{at}/notes.txt")).unwrap();
     assert_eq!(words(&notes), "line one\nline two\n");
     assert_eq!(notes.title, "");
+}
+
+#[test]
+fn a_redirect_to_another_site_is_not_followed() {
+    // one server reached under two names: to a reader, 127.0.0.1 and
+    // localhost are two sites. the person was shown the first one only.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = serve(
+        listener,
+        vec![
+            (
+                "/go",
+                Served {
+                    status: 302,
+                    headers: format!("location: http://localhost:{port}/inside\r\n"),
+                    body: Vec::new(),
+                },
+            ),
+            ("/inside", page("text/plain", "words from the other site")),
+        ],
+    );
+
+    let address = format!("http://127.0.0.1:{port}/go");
+    let fetched = fetch(&address);
+
+    assert_eq!(
+        *asked.lock().unwrap(),
+        vec!["/go"],
+        "the other site was asked for a page"
+    );
+    // what comes back says where the page went, for a call of its own
+    let error = fetched.expect_err("a page came back from the other site");
+    let elsewhere = error
+        .downcast_ref::<web::Elsewhere>()
+        .expect("the error says where the page went");
+    assert_eq!(elsewhere.from, address);
+    assert_eq!(elsewhere.to, format!("http://localhost:{port}/inside"));
+
+    // through the tool it is an answer, not a failure, and no model reads anything
+    let reader = Arc::new(Reader {
+        given: Mutex::new(Vec::new()),
+    });
+    let mut tools = Registry::new();
+    let model: Arc<dyn Model> = reader.clone();
+    web::register(&mut tools, &model);
+    let dir = tempfile::tempdir().unwrap();
+    let back = tools
+        .get("web_fetch")
+        .unwrap()
+        .run_full(
+            &ToolCtx::new(dir.path().to_path_buf()),
+            &json!({"url": address, "question": "What does it say?"}),
+        )
+        .unwrap();
+    assert!(!back.failed);
+    assert!(
+        back.text.contains(&format!(
+            "redirects to another site: http://localhost:{port}/inside"
+        )) && back.text.contains("not followed"),
+        "{}",
+        back.text
+    );
+    assert!(reader.given.lock().unwrap().is_empty());
+    assert_eq!(asked.lock().unwrap().len(), 2, "only /go, asked for twice");
+}
+
+#[test]
+fn one_site_is_the_same_host_whatever_the_scheme_or_a_leading_www() {
+    use web::same_site;
+    // a move to https, and to or from www, stays on the site
+    assert!(same_site("http://example.com/a", "https://example.com/b"));
+    assert!(same_site(
+        "https://example.com/",
+        "https://www.example.com/x"
+    ));
+    assert!(same_site(
+        "https://WWW.Example.com/",
+        "https://example.com/"
+    ));
+    assert!(same_site(
+        "http://127.0.0.1:8080/a",
+        "http://127.0.0.1:8080/b"
+    ));
+    // another host, another port, or a host that only starts the same
+    assert!(!same_site("https://example.com/", "https://example.org/"));
+    assert!(!same_site(
+        "https://example.com/",
+        "https://example.com.evil.test/"
+    ));
+    assert!(!same_site(
+        "https://example.com/",
+        "https://api.example.com/"
+    ));
+    assert!(!same_site("http://127.0.0.1:8080/", "http://127.0.0.1:22/"));
+    assert!(!same_site(
+        "https://example.com/",
+        "https://example.com:8443/"
+    ));
+    // an address made to read as one host and go to another
+    assert!(!same_site(
+        "https://example.com/",
+        "https://example.com@evil.test/"
+    ));
+    assert!(!same_site(
+        "https://example.com/",
+        "https://evil.test\\@example.com/"
+    ));
+    assert!(!same_site("https://example.com/", "not an address"));
+}
+
+#[test]
+fn a_site_that_redirects_to_itself_for_ever_is_given_up_on() {
+    let at = site(vec![(
+        "/loop",
+        Served {
+            status: 302,
+            headers: "location: /loop\r\n".to_string(),
+            body: Vec::new(),
+        },
+    )]);
+    let error = fetch(&format!("{at}/loop")).unwrap_err();
+    assert!(format!("{error:#}").contains("never arrived"), "{error:#}");
 }
 
 #[test]

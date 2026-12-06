@@ -23,6 +23,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 ureq = { version = "2", features = ["json"] }
+# the address parser ureq itself uses, so a redirect is judged the way it is followed
+url = "2"
 
 [dev-dependencies]
 tempfile = "3"

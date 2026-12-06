@@ -17,7 +17,10 @@ fn project() -> (TempDir, PathBuf, PathBuf) {
 
 fn ibexx(workspace: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
-        .env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"))
+        .env(
+            "IBEXX_HOME",
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
+        )
         .arg("--workspace")
         .arg(workspace)
         .args(args)
