@@ -95,6 +95,13 @@ pub enum Event {
         call_id: String,
         reason: String,
     },
+    /// A command the person ran themselves, with `!` before it. No model
+    /// asked for it and no gate was passed: it is their own doing.
+    Ran {
+        command: String,
+        code: Option<i32>,
+        output: String,
+    },
     SessionEnd {
         reason: String,
     },

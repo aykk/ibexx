@@ -35,6 +35,9 @@ struct Conversation {
     /// keeps the session this app's alone while it is the one on screen, so
     /// that a chat in a terminal cannot write the same one
     held: Option<fs::File>,
+    /// what the agent is told ahead of the person's next message: the
+    /// commands they ran themselves since the last one
+    aside: Vec<String>,
 }
 
 /// The conversation, taken out of the shared state for the length of one
@@ -286,6 +289,7 @@ fn turn(
     let key = api_key().ok_or_else(|| anyhow!("no Anthropic API key yet"))?;
 
     // another folder is another conversation
+    let aside;
     let (session_dir, mut taken) = {
         let mut conversation = shared.conversation.lock().expect("conversation lock");
         if conversation.workspace.as_deref() != Some(workspace.as_path()) {
@@ -303,6 +307,7 @@ fn turn(
             ibexx::sessions::claim(ibexx::home::dir().as_deref(), &workspace, &dir)?;
             conversation.session_dir = Some(dir);
         }
+        aside = std::mem::take(&mut conversation.aside);
         (
             conversation.session_dir.clone().expect("set above"),
             Taken {
@@ -450,6 +455,7 @@ fn turn(
         keep: Some(keep_in(&session_dir)),
         shorten_wait: Default::default(),
         planning: Default::default(),
+        aside: std::sync::Mutex::new(aside),
         // the person's own rules and the project's, read afresh for every message
         standing: Some(ibexx::standing::load(
             &workspace,
@@ -813,6 +819,7 @@ fn open_session(
             session_dir: Some(entry.dir),
             messages,
             held: Some(held),
+            aside: Vec::new(),
         };
         // what was allowed for one session does not pass to another
         state.allowed.lock().expect("allowed lock").clear();
@@ -956,6 +963,60 @@ fn save_key(key: String) -> Result<(), String> {
     write().map_err(|e| format!("the key could not be saved: {e:#}"))
 }
 
+/// A command of the person's own, as it ended.
+#[derive(Serialize)]
+struct OwnRun {
+    code: Option<i32>,
+    output: String,
+    timed_out: bool,
+}
+
+/// Run a command the person typed after a `!`: at once, by them and not by
+/// the model, so nothing is asked and no reply is paid for. The agent is
+/// told what it printed with their next message.
+#[tauri::command(async)]
+fn run_own(
+    state: State<'_, Arc<Shared>>,
+    workspace: String,
+    command: String,
+) -> Result<OwnRun, String> {
+    if state.busy.load(Ordering::SeqCst) {
+        return Err("Wait for the work under way to end.".to_string());
+    }
+    let run = || -> Result<OwnRun> {
+        let workspace = PathBuf::from(&workspace)
+            .canonicalize()
+            .with_context(|| format!("the folder {workspace} was not found"))?;
+        let ran = ibexx::tools::run_sh(
+            &workspace,
+            &command,
+            Duration::from_secs(ibexx::agent::OWN_COMMAND_SECONDS),
+        )?;
+        let output = ran.combined();
+        let mut conversation = state.conversation.lock().expect("conversation lock");
+        // told to the agent of this folder's conversation, and written into
+        // its log when there is one, so that it shows again when reopened
+        if conversation.workspace.as_deref().is_none_or(|at| at == workspace) {
+            conversation
+                .aside
+                .push(ibexx::agent::own_command(&command, &ran));
+            if let Some(dir) = &conversation.session_dir {
+                EventLog::open(dir.join("events.jsonl"))?.append(ibexx::eventlog::Event::Ran {
+                    command: command.clone(),
+                    code: ran.code,
+                    output: output.clone(),
+                })?;
+            }
+        }
+        Ok(OwnRun {
+            code: ran.code,
+            output,
+            timed_out: ran.timed_out,
+        })
+    };
+    run().map_err(|error| format!("{error:#}"))
+}
+
 /// A folder, a task and a model to start with, taken from the environment.
 /// For trying the app from a script: `IBEXX_APP_FOLDER`, `IBEXX_APP_TASK`
 /// and optionally `IBEXX_APP_MODEL` and `IBEXX_APP_BROWSER`.
@@ -995,6 +1056,7 @@ pub fn run() {
             save_key,
             restore,
             file_diff,
+            run_own,
             opening
         ])
         .run(tauri::generate_context!())

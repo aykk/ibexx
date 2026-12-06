@@ -260,6 +260,10 @@ async function reopen(name) {
       open(said, [], record.pictures || 0);
       began = record.ts_ms || 0;
       working = false;
+    } else if (record.type === "ran") {
+      // a command the person ran themselves, between two messages
+      close();
+      showRan(record.command, { output: record.output, code: record.code, timed_out: false });
     } else {
       if (record.type === "model_response") working = record.tool_calls.length > 0 && !(record.text && closesThePlan(record.tool_calls));
       // the turn ended there, stopped or broken off. what the person said next is a message.
@@ -650,12 +654,53 @@ async function send() {
   // a second Enter arrives while the first is still asking the engine about the key. without
   // this both went on, and one message became two turns.
   if (!text || starting) return;
+  // a line that begins with ! is a command of the person's own, not a message
+  if (text.startsWith("!")) return runOwn(text.slice(1).trim());
   starting = true;
   try {
     await begin(text);
   } finally {
     starting = false;
   }
+}
+
+// a command the person runs themselves: at once, with no model and no question. what it
+// printed is shown here, and the agent is told with their next message.
+async function runOwn(command) {
+  if (!command || starting) return;
+  if (!folder) {
+    await chooseFolder();
+    if (!folder) return;
+  }
+  starting = true;
+  $("message").value = "";
+  const shown = showRan(command, null);
+  try {
+    fillRan(shown, await invoke("run_own", { workspace: folder, command }));
+  } catch (problem) {
+    shown.out.textContent = String(problem);
+    shown.box.classList.add("failed");
+  } finally {
+    starting = false;
+  }
+  follow(true);
+}
+
+function showRan(command, ran) {
+  $("empty")?.remove();
+  const box = el("div", "ran");
+  const out = el("pre", "ran-out", "Running");
+  box.append(el("div", "ran-line", `! ${command}`), out);
+  transcript.append(box);
+  if (ran) fillRan({ box, out }, ran);
+  follow(true);
+  return { box, out };
+}
+
+function fillRan(shown, ran) {
+  shown.out.textContent = (ran.output || "").trimEnd() || "(no output)";
+  const ended = ran.timed_out ? "stopped after 120 seconds" : ran.code === 0 ? "" : `exit code ${ran.code ?? "none"}`;
+  if (ended) shown.box.append(el("div", "ran-end", ended));
 }
 
 async function begin(text) {

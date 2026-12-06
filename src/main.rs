@@ -549,6 +549,7 @@ fn session_in(
         keep: None,
         shorten_wait: Default::default(),
         planning: Default::default(),
+        aside: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),
     })
 }
@@ -807,6 +808,14 @@ fn chat(
                     Ear::Asking => {
                         let _ = answer_tx.send(line);
                     }
+                    Ear::Working if line.trim_start().starts_with('!') => {
+                        // a command of the person's own. as a note, the model
+                        // would be handed the line to make sense of.
+                        eprintln!(
+                            "ibexx: a command of your own runs between turns, so `{}` was not run. Send it when the reply is done.",
+                            line.trim()
+                        );
+                    }
                     Ear::Working if !leaving && !matches!(typed_line(&line), Typed::Words) => {
                         // a word to the harness. passed on as a note, the
                         // model would be handed "/undo" to make sense of.
@@ -985,6 +994,51 @@ fn chat(
         if matches!(line, "/exit" | "/quit") {
             break;
         }
+        if let Some(command) = line.strip_prefix('!').map(str::trim) {
+            // the person's own command: run at once, by them and not by the
+            // model, so nothing is asked and no reply is paid for. the agent
+            // hears of it with their next message.
+            if command.is_empty() {
+                println!("Put the command after the `!`, as in `!git status`.");
+                continue;
+            }
+            match ibexx::tools::run_sh(
+                workspace,
+                command,
+                Duration::from_secs(ibexx::agent::OWN_COMMAND_SECONDS),
+            ) {
+                Ok(ran) => {
+                    let output = ran.combined();
+                    print!("{output}");
+                    if !output.is_empty() && !output.ends_with('\n') {
+                        println!();
+                    }
+                    if ran.timed_out {
+                        println!(
+                            "(stopped after {} seconds)",
+                            ibexx::agent::OWN_COMMAND_SECONDS
+                        );
+                    } else if ran.code != Some(0) {
+                        println!(
+                            "(exit code {})",
+                            ran.code.map_or("none".to_string(), |code| code.to_string())
+                        );
+                    }
+                    agent.log.append(Event::Ran {
+                        command: command.to_string(),
+                        code: ran.code,
+                        output: output.clone(),
+                    })?;
+                    agent
+                        .aside
+                        .lock()
+                        .expect("aside lock poisoned")
+                        .push(ibexx::agent::own_command(command, &ran));
+                }
+                Err(error) => eprintln!("ibexx: {error:#}"),
+            }
+            continue;
+        }
         let typed = typed_line(line);
         // what goes to the agent: the line, or the go-ahead that `/go` stands for
         let mut said = line;
@@ -1161,6 +1215,8 @@ fn say_sessions(workspace: &Path) {
 const CHAT_HELP: &str = "Commands, between turns:
   /undo        put the files back as they were before your last message that changed them
   /undo all    put the files back as they were before this chat changed any
+  !command     run a command yourself, at once: no model, no question. The agent
+               is told what it printed with your next message.
   /plan        where the work stands
   /plan first  make your next messages planning turns: the agent reads and lays out
                a plan, and changes and runs nothing. Again switches it off.
@@ -2289,6 +2345,10 @@ fn describe(event: &Event) -> String {
         Event::PictureRefused { reason, .. } => {
             format!("picture   taken back out, the model's API refused it: {reason}")
         }
+        Event::Ran { command, code, .. } => format!(
+            "ran       ! {command}  ({})",
+            code.map_or("no exit code".to_string(), |code| format!("exit {code}"))
+        ),
         Event::SessionEnd { reason } => format!("end       {reason}"),
     }
 }

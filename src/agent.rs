@@ -34,6 +34,37 @@ Note a choice you made on your own as `decided` on its step.";
 const NOT_RUN: &str = "Not run: the allowance for this task is used up.";
 const STOPPED: &str = "Not run: the person stopped the work before this call.";
 
+/// How long a command of the person's own may run.
+pub const OWN_COMMAND_SECONDS: u64 = 120;
+
+/// What the agent is told about a command the person ran themselves: the
+/// line, how it ended and what it printed, the middle left out when it is
+/// long.
+pub fn own_command(command: &str, ran: &crate::tools::ShOutput) -> String {
+    const KEPT: usize = 4_000;
+    let output = ran.combined();
+    let count = output.chars().count();
+    let shown = if count > 2 * KEPT {
+        let head: String = output.chars().take(KEPT).collect();
+        let tail: String = output.chars().skip(count - KEPT).collect();
+        format!(
+            "{head}\n[... {} characters left out ...]\n{tail}",
+            count - 2 * KEPT
+        )
+    } else {
+        output
+    };
+    let ended = match (ran.timed_out, ran.code) {
+        (true, _) => format!("stopped after {OWN_COMMAND_SECONDS} seconds"),
+        (false, Some(code)) => format!("exit code {code}"),
+        (false, None) => "ended by a signal".to_string(),
+    };
+    format!(
+        "[From the harness, not typed as a message: the person ran this command themselves, in the project folder.]\n$ {command}\n[{ended}]\n{}",
+        shown.trim_end()
+    )
+}
+
 /// What the model is told after a reply that was stopped while it was written.
 pub const HALTED: &str = "[From the harness, not typed by the person: they stopped your reply to the message above while you were writing it, and none of it was kept. Do not go on with it unless they ask.]";
 
@@ -83,6 +114,10 @@ pub struct Agent {
     /// made. A session starts with them, and a conversation that is carried
     /// on is told when they have changed. None leaves them out altogether.
     pub standing: Option<Standing>,
+    /// What the agent is to be told ahead of the person's next message,
+    /// each as a message of its own: a command they ran themselves since the
+    /// last one. Taken when that message is sent.
+    pub aside: Mutex<Vec<String>>,
     /// Set for the length of a planning turn, by [`Agent::plan_with`]: the
     /// agent reads and lays out a plan, and no call that changes or runs
     /// anything goes through, whatever is allowed.
@@ -388,6 +423,11 @@ impl Agent {
         self.start_with(messages, task, Vec::new())
     }
 
+    fn tell_aside(&self, messages: &mut Vec<Message>) {
+        let told = std::mem::take(&mut *self.aside.lock().expect("aside lock poisoned"));
+        messages.extend(told.into_iter().map(Message::user));
+    }
+
     /// What a file write does here, which the tool cannot tell from its
     /// arguments. A write is allowed unasked because a save point undoes it.
     /// One that no save point holds is not undone by anything, and one that
@@ -473,6 +513,7 @@ impl Agent {
             })?;
         }
         messages.push(Message::system(brief));
+        self.tell_aside(messages);
         messages.push(Message::user_with(task, pictures));
         if self.planning.load(Ordering::SeqCst) {
             messages.push(Message::user(PLAN_FIRST));
@@ -509,6 +550,7 @@ impl Agent {
             text: text.to_string(),
             pictures: pictures.len(),
         })?;
+        self.tell_aside(messages);
         messages.push(Message::user_with(text, pictures));
         if self.planning.load(Ordering::SeqCst) {
             messages.push(Message::user(PLAN_FIRST));

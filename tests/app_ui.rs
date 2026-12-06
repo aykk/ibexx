@@ -1246,3 +1246,54 @@ fn on_windows_the_bar_carries_the_windows_own_buttons_and_elsewhere_it_does_not(
     );
     assert_eq!(result["linux"], true);
 }
+
+#[test]
+fn a_message_that_starts_with_a_bang_runs_as_the_persons_own_command() {
+    let Some(result) = page(
+        r##"
+        replies.run_own = (args) => ({ code: args.command === "false" ? 1 : 0, output: "hi from " + args.command + "\n", timed_out: false });
+        const box = document.getElementById("message");
+        box.value = "!git status";
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
+        box.value = "!false";
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
+        const blocks = [...document.querySelectorAll(".ran")].map((node) => [
+          node.querySelector(".ran-line").textContent,
+          node.querySelector(".ran-out").textContent,
+          node.querySelector(".ran-end")?.textContent || "",
+        ]);
+        // from the log, when the session is opened again
+        replies.sessions = [{ name: "s1", first: "first", last: null, ago: "1 h ago", current: false }];
+        replies.open_session = { status: null, unread: null, records: [
+          { seq: 1, ts_ms: 1000, type: "session_start", task: "first", snapshot: null },
+          { seq: 2, ts_ms: 2000, type: "model_response", text: "Done.", tool_calls: [], usage: { input_tokens: 1, output_tokens: 1 } },
+          { seq: 3, ts_ms: 2100, type: "session_end", reason: "done" },
+          { seq: 4, ts_ms: 3000, type: "ran", command: "ls", code: 0, output: "a.txt\n" },
+        ] };
+        await showSessions();
+        document.querySelector("#p-sessions li").click();
+        for (let n = 0; n < 8; n++) await tick();
+        const replayed = [...document.querySelectorAll(".ran")].map((node) => node.querySelector(".ran-line").textContent + " | " + node.querySelector(".ran-out").textContent);
+        return { blocks, sent: made("send").length, ran: made("run_own").map((call) => call.command), empty: box.value, busy, replayed };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["ran"], serde_json::json!(["git status", "false"]));
+    assert_eq!(
+        result["sent"], 0,
+        "a command of the person's own went to the model"
+    );
+    assert_eq!(
+        result["blocks"],
+        serde_json::json!([
+            ["! git status", "hi from git status", ""],
+            ["! false", "hi from false", "exit code 1"]
+        ])
+    );
+    assert_eq!(result["empty"], "");
+    assert_eq!(result["busy"], false);
+    assert_eq!(result["replayed"], serde_json::json!(["! ls | a.txt"]));
+}
