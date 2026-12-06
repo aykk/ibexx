@@ -26,8 +26,7 @@ export default function Page() {
           <Buttons />
           <Command />
           <p className="meta">
-            <span>Open source</span>
-            <span>Written in Rust</span>
+            <span>Fully open-source and written in Rust</span>
           </p>
         </section>
 
