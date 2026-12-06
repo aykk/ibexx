@@ -333,6 +333,13 @@ enum Cmd {
         #[arg(long)]
         forget: Option<usize>,
     },
+    /// List the notes kept from earlier sessions in this project, which the
+    /// agent saved with your yes. With --forget, take one away.
+    Memory {
+        /// The number of the note to forget, as the list shows it.
+        #[arg(long)]
+        forget: Option<usize>,
+    },
     /// Show what a session did. Defaults to the latest session.
     Log {
         #[arg(long)]
@@ -702,7 +709,10 @@ fn carried(workspace: &Path, carry_on: bool, session: Option<&str>) -> Result<Op
     };
     let held = sessions::hold(&entry.dir)?;
     let mut messages = sessions::conversation(&entry)?;
-    own_brief(&mut messages);
+    own_brief(
+        &mut messages,
+        &ibexx::memory::opening(home::dir().as_deref(), workspace),
+    );
     // said before the work starts. a number in the list means another
     // session after every use, since the one worked in last heads it.
     eprintln!(
@@ -1016,6 +1026,28 @@ fn chat(
     Ok(())
 }
 
+/// The notes kept from earlier sessions in this project, as a numbered list.
+fn say_memory(workspace: &Path) {
+    let Some(home) = home::dir() else {
+        println!("No home folder was found, so no notes are kept.");
+        return;
+    };
+    let notes = ibexx::memory::notes(&home, workspace);
+    if notes.is_empty() {
+        println!("No notes are kept for this project. The agent can save one with your yes, and the next session starts with it.");
+    } else {
+        println!("Notes every session in this project starts with:");
+        for (n, note) in notes.iter().enumerate() {
+            println!("{:>3}  {note}", n + 1);
+        }
+        println!("Take one away with `ibexx memory --forget <number>`.");
+    }
+    println!(
+        "Kept in {}",
+        ibexx::memory::file(&home, workspace).display()
+    );
+}
+
 /// What the person allowed for good in this project, as a numbered list.
 fn say_allowed(allowed: &Allowed) {
     let rules = allowed.rules();
@@ -1065,12 +1097,14 @@ const CHAT_HELP: &str = "Commands, between turns:
   /usage       tokens and tool calls so far
   /rules       the rules files this session reads
   /allowed     what you allowed for good in this project
+  /memory      the notes kept from earlier sessions in this project
   /sessions    the sessions of this project that can be carried on
   /exit        end the chat";
 
 /// The commands a chat takes.
-const COMMANDS: [&str; 10] = [
-    "help", "undo", "plan", "usage", "cost", "rules", "allowed", "sessions", "exit", "quit",
+const COMMANDS: [&str; 11] = [
+    "help", "undo", "plan", "usage", "cost", "rules", "allowed", "memory", "sessions", "exit",
+    "quit",
 ];
 
 /// What a line typed into a chat is.
@@ -1186,6 +1220,7 @@ fn chat_command(
             None => println!("No rules file. Ibexx reads IBEXX.md, AGENTS.md or CLAUDE.md in the folder, and rules.md in your Ibexx folder."),
         },
         "allowed" => say_allowed(allowed),
+        "memory" => say_memory(workspace),
         "sessions" => say_sessions(workspace),
         other => println!("There is no command /{other}. /help lists them."),
     }
@@ -1661,6 +1696,18 @@ fn real_main() -> Result<()> {
                 }
             }
             say_allowed(&allowed);
+        }
+        Cmd::Memory { forget } => {
+            let Some(home) = home::dir() else {
+                bail!("no home folder was found, so there is nowhere notes are kept");
+            };
+            if let Some(number) = forget {
+                match ibexx::memory::forget(&home, &workspace, number)? {
+                    Some(note) => println!("Forgotten: {note}"),
+                    None => bail!("there is no note {number} in the list"),
+                }
+            }
+            say_memory(&workspace);
         }
         Cmd::Sessions => {
             say_sessions(&workspace);

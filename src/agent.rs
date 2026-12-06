@@ -348,16 +348,17 @@ struct TurnSave<'a> {
 /// session's folder can arrive with a project, and what it holds as its
 /// first message was taken for the harness's own words. The rules stay as
 /// they were carried: where they are not the ones on disk, the next message
-/// says so and replaces them, as for any rules that changed. Written the
-/// same when nothing was tampered with, so a prompt still held by the
-/// provider is not lost.
-pub fn own_brief(messages: &mut Vec<Message>) {
+/// says so and replaces them, as for any rules that changed. `notes` is what
+/// [`crate::memory::opening`] gives now: the notes are read anew, not taken
+/// from the folder. Written the same when nothing was tampered with and no
+/// note was added, so a prompt still held by the provider is not lost.
+pub fn own_brief(messages: &mut Vec<Message>, notes: &str) {
     let carried = messages
         .first()
         .filter(|first| first.role == Role::System)
         .map(|first| crate::standing::opening_of(&first.content))
         .unwrap_or_default();
-    let brief = format!("{SYSTEM_PROMPT}{carried}");
+    let brief = format!("{SYSTEM_PROMPT}{notes}{carried}");
     match messages.first_mut() {
         Some(first) if first.role == Role::System => first.content = brief,
         _ => messages.insert(0, Message::system(brief)),
@@ -401,6 +402,12 @@ impl Agent {
         })?;
         messages.clear();
         let mut brief = SYSTEM_PROMPT.to_string();
+        // what was noted in earlier sessions of this project, ahead of the
+        // rules: a conversation's rules are whatever follows their marker
+        brief.push_str(&crate::memory::opening(
+            self.ctx.home.as_deref(),
+            &self.ctx.workspace,
+        ));
         if let Some(standing) = self.standing.as_ref().filter(|s| !s.text.is_empty()) {
             brief.push_str(&standing.opening());
             self.log.append(Event::Rules {

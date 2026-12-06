@@ -154,6 +154,7 @@ fn detail_of(tool: &str, args: &Value) -> String {
         "read_file" | "write_file" | "edit_file" | "list_dir" => "path",
         "search" => "pattern",
         "consult" => "task",
+        "remember" => "note",
         _ => "",
     };
     let text = match args.get(key).and_then(Value::as_str) {
@@ -692,7 +693,10 @@ fn open_session(
         let held = ibexx::sessions::hold(&entry.dir)?;
         let mut messages = ibexx::sessions::conversation(&entry)?;
         // the harness's own first message, whatever the folder came with
-        own_brief(&mut messages);
+        own_brief(
+            &mut messages,
+            &ibexx::memory::opening(ibexx::home::dir().as_deref(), &workspace),
+        );
         let records = EventLog::read(&entry.dir.join("events.jsonl"))?;
         let unread = take_note(&entry.dir.join("inbox"))?;
         // where the work stood when it was left, for the plan in the side panel

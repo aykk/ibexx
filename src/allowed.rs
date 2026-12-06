@@ -372,15 +372,17 @@ fn key(workspace: &Path) -> String {
         .collect()
 }
 
+/// Where the person's Ibexx folder keeps what belongs to one project: what
+/// they allowed there for good, and the notes kept from session to session.
+pub fn project_dir(home: &Path, workspace: &Path) -> PathBuf {
+    home.join("projects").join(key(workspace))
+}
+
 impl Allowed {
     /// The rules kept for `workspace` under the person's Ibexx folder. With
     /// no such folder there are none, and none can be added.
     pub fn for_workspace(home: Option<&Path>, workspace: &Path) -> Result<Allowed> {
-        let file = home.map(|home| {
-            home.join("projects")
-                .join(key(workspace))
-                .join("allowed.json")
-        });
+        let file = home.map(|home| project_dir(home, workspace).join("allowed.json"));
         if let Some(file) = &file {
             // said at the start, not at the first question
             read(file)?;
