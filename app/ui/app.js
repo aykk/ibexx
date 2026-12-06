@@ -173,6 +173,8 @@ function showFolder() {
 }
 
 // the folder's earlier sessions, the one worked in most recently first. a click reopens one.
+// one that came with the folder holds a conversation nobody here had: it is marked, listed
+// below the person's own, and opens on a second press, which the first one explains.
 async function showSessions() {
   const list = $("p-sessions");
   let past = [];
@@ -184,10 +186,30 @@ async function showSessions() {
   list.replaceChildren();
   if (!past || !past.length) list.append(el("li", "none", "None yet"));
   for (const session of past || []) {
+    const came = session.ours === false;
     const row = el("li", session.current ? "chosen" : "");
     row.title = session.last ? `${session.first}\nLast said: ${session.last}` : session.first;
-    row.append(el("span", "what", session.first), el("span", "when", session.ago));
-    row.onclick = () => reopen(session.name);
+    // its date is the folder's word too, so the mark stands where the date would
+    const when = el("span", "when", came ? "came with the folder" : session.ago);
+    row.append(el("span", "what", session.first), when);
+    if (came) {
+      row.classList.add("came");
+      row.title = `Not started on this computer. What it holds was not said here, and the agent would take it for your own conversation.\n${row.title}`;
+    }
+    row.onclick = () => {
+      if (came && !row.classList.contains("sure")) {
+        row.classList.add("sure");
+        when.textContent = "not yours: press again to open";
+        return;
+      }
+      reopen(session.name);
+    };
+    // a press that was not meant does not stay half made
+    row.onmouseleave = () => {
+      if (!row.classList.contains("sure")) return;
+      row.classList.remove("sure");
+      when.textContent = "came with the folder";
+    };
     list.append(row);
   }
 }

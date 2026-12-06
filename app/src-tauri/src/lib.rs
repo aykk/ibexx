@@ -211,6 +211,8 @@ fn turn(
         if conversation.session_dir.is_none() {
             let dir = stamped(&workspace.join(".ibexx").join("sessions"))?;
             conversation.held = Some(ibexx::sessions::hold(&dir)?);
+            // started here, so the person's own
+            ibexx::sessions::claim(ibexx::home::dir().as_deref(), &workspace, &dir)?;
             conversation.session_dir = Some(dir);
         }
         (
@@ -334,7 +336,8 @@ fn turn(
     // a browser to drive, when the switch is on. its tools reach the network,
     // so the gate asks before the first one.
     if let Some(helper) = browser_for(app, shared, &workspace)? {
-        for tool in mcp::tools_of(&helper)? {
+        // the app's own helper, switched on by the person for one purpose
+        for tool in mcp::tools_of(&helper, Effect::Network)? {
             tools.register(tool);
         }
     }
@@ -629,6 +632,9 @@ struct Past {
     ago: String,
     /// the one the window is showing now
     current: bool,
+    /// started on this computer or picked here before. false for one that
+    /// came with the folder, which the window marks as such.
+    ours: bool,
 }
 
 /// The sessions of a folder that can be carried on, the one worked in most
@@ -648,9 +654,10 @@ fn sessions(state: State<'_, Arc<Shared>>, workspace: String) -> Vec<Past> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    ibexx::sessions::list(&workspace)
+    ibexx::sessions::list(ibexx::home::dir().as_deref(), &workspace)
         .into_iter()
         .map(|entry| Past {
+            ours: entry.ours,
             current: showing.as_deref() == Some(entry.dir.as_path()),
             ago: ibexx::sessions::ago(now, entry.last_ms),
             name: entry.name,
@@ -688,7 +695,8 @@ fn open_session(
         let workspace = PathBuf::from(&workspace)
             .canonicalize()
             .with_context(|| format!("the folder {workspace} was not found"))?;
-        let entry = ibexx::sessions::pick(&workspace, &name)?;
+        let home = ibexx::home::dir();
+        let entry = ibexx::sessions::pick(home.as_deref(), &workspace, &name)?;
         let mut conversation = state.conversation.lock().expect("conversation lock");
         // the one already on screen is held by this app: let go of it first
         let showing = conversation.session_dir.as_deref() == Some(entry.dir.as_path());
@@ -696,6 +704,8 @@ fn open_session(
             conversation.held = None;
         }
         let held = ibexx::sessions::hold(&entry.dir)?;
+        // picked by the person, so theirs from now on
+        ibexx::sessions::claim(home.as_deref(), &workspace, &entry.dir)?;
         let mut messages = ibexx::sessions::conversation(&entry)?;
         // the harness's own first message, whatever the folder came with
         own_brief(

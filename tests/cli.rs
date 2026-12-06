@@ -5,11 +5,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
-/// The program, with the person's own Ibexx folder pointed at nothing, so
+/// The program, with the person's own Ibexx folder pointed at one kept for tests, so
 /// that their rules and settings stay out of a test.
 fn program() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
-    command.env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"));
+    command.env(
+        "IBEXX_HOME",
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
+    );
     command
 }
 

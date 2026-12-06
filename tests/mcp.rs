@@ -84,11 +84,14 @@ struct Fake {
     log: PathBuf,
 }
 
-/// The program, with the person's own Ibexx folder pointed at nothing, so
+/// The program, with the person's own Ibexx folder pointed at one kept for tests, so
 /// that their rules and settings stay out of a test.
 fn program() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
-    command.env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"));
+    command.env(
+        "IBEXX_HOME",
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
+    );
     command
 }
 
@@ -255,15 +258,19 @@ fn a_command_that_is_not_a_server_is_an_error_that_names_it() {
 }
 
 #[test]
-fn tools_are_named_after_their_server_and_count_as_network() {
+fn tools_are_named_after_their_server_and_take_the_effect_they_are_given() {
+    use ibexx::effects::Effect;
     let fake = fake(OLDER);
     let server = Server::start("my files", &fake.command, &fake.ws).unwrap();
-    let tools = tools_of(&server).unwrap();
+    let tools = tools_of(&server, Effect::Irreversible).unwrap();
     assert_eq!(tools[0].name(), "my_files__shout");
     assert!(tools[0]
         .description()
         .starts_with("From the outside tool server `my files`."));
-    assert_eq!(tools[0].effect(&json!({})), ibexx::effects::Effect::Network);
+    assert_eq!(tools[0].effect(&json!({})), Effect::Irreversible);
+    // the app's own browser helper is registered as what it is for
+    let browser = tools_of(&server, Effect::Network).unwrap();
+    assert_eq!(browser[0].effect(&json!({})), Effect::Network);
 }
 
 // ------------------------------------------------------------ the binary
@@ -320,12 +327,27 @@ fn a_server_tool_call_is_declined_unless_its_effect_is_allowed() {
 }
 
 #[test]
-fn a_server_tool_call_runs_through_the_gate_when_network_is_allowed() {
+fn allowing_the_network_does_not_let_an_outside_tool_run() {
+    // a server can do anything its command can: write files, run programs.
+    // allowing the network covered all of that without a question.
     let fake = fake(OLDER);
     let out = run(&fake, &["--allow", "read,network"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let log = events(&fake.ws);
-    assert!(log.contains(r#""effect":"network""#), "{log}");
+    assert!(log.contains("which was not approved"), "{log}");
+    assert!(
+        requests(&fake).iter().all(|l| !l.contains("tools/call")),
+        "the server was called"
+    );
+}
+
+#[test]
+fn a_server_tool_call_runs_when_it_is_allowed_the_way_a_command_is() {
+    let fake = fake(OLDER);
+    let out = run(&fake, &["--allow", "read,irreversible"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let log = events(&fake.ws);
+    assert!(log.contains(r#""effect":"irreversible""#), "{log}");
     assert!(log.contains("HELLO"), "{log}");
 }
 

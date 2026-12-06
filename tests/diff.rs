@@ -173,7 +173,10 @@ fn ibexx(ws: &Path, args: &[&str]) -> Output {
         .arg("--workspace")
         .arg(ws)
         .args(args)
-        .env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"))
+        .env(
+            "IBEXX_HOME",
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
+        )
         .stdin(Stdio::null())
         .output()
         .expect("ibexx should start")
