@@ -99,12 +99,58 @@ function mark(cls) {
 }
 
 // plain text, with `code` set apart. nothing from a model is ever put in as markup.
-// `code` and **bold** inside a line. everything else stays as written.
+// `code`, **bold** and web addresses inside a line. everything else stays as written.
+// an address is a link only when it is http or https: a reply is the model's text, and what a
+// click opens is opened on the person's machine. every run is bounded, so a long line of
+// brackets cannot take time that grows with the square of its length.
+const PARTS = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]{1,300}\]\(https?:\/\/[^\s)]{1,2000}\)|https?:\/\/[^\s<>"'`]{1,2000})/;
 function inline(node, text) {
-  text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).forEach((part) => {
+  text.split(PARTS).forEach((part) => {
+    if (!part) return;
     if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) node.append(el("code", "", part.slice(1, -1)));
     else if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) inline(node.appendChild(el("strong")), part.slice(2, -2));
-    else if (part) node.append(document.createTextNode(part));
+    else if (part.startsWith("[") && /\]\(https?:\/\/[^\s)]+\)$/.test(part)) {
+      // [words](address)
+      const cut = part.lastIndexOf("](");
+      node.append(link(part.slice(cut + 2, -1), part.slice(1, cut)));
+    } else if (/^https?:\/\//.test(part)) {
+      const address = bare(part);
+      node.append(link(address, address));
+      if (address.length < part.length) node.append(document.createTextNode(part.slice(address.length)));
+    } else node.append(document.createTextNode(part));
+  });
+}
+
+// a bare address ends where the sentence around it goes on: the full stop or comma after it,
+// or a bracket it did not open, is not part of it
+function bare(raw) {
+  let address = raw;
+  while (address.length > 8) {
+    const last = address.at(-1);
+    const opened = { ")": "(", "]": "[", "}": "{" }[last];
+    if (".,;:!?*_'\"".includes(last)) address = address.slice(0, -1);
+    else if (opened && address.split(last).length > address.split(opened).length) address = address.slice(0, -1);
+    else break;
+  }
+  return address;
+}
+
+// an address in a reply. a click hands it to the app, which opens it in the person's own
+// browser. the window itself never leaves its page.
+function link(address, words) {
+  const a = el("a", "link", words);
+  a.href = address;
+  a.title = address;
+  a.onclick = (event) => {
+    event.preventDefault();
+    invoke("open_link", { url: address }).catch((problem) => ($("state").textContent = String(problem)));
+  };
+  return a;
+}
+// no click of any kind takes the window to another page: not a middle click, not one with a key held
+for (const kind of ["click", "auxclick"]) {
+  document.addEventListener(kind, (event) => {
+    if (event.target instanceof Element && event.target.closest("a[href]")) event.preventDefault();
   });
 }
 
@@ -783,17 +829,160 @@ async function begin(text) {
   }
 }
 
+// the system's own picker, opened where the work is and not wherever it was last used
 async function chooseFolder() {
   if (busy) return;
-  const picked = await pick({ directory: true, multiple: false, title: "Project folder" });
-  if (typeof picked === "string" && picked && picked !== folder) {
-    folder = picked;
-    localStorage.setItem("folder", folder);
-    showFolder();
-    // another folder is another conversation
-    await invoke("new_conversation");
-    resetConversation();
+  const picked = await pick({ directory: true, multiple: false, title: "Project folder", defaultPath: folder || undefined });
+  if (typeof picked === "string" && picked) await useFolder(picked);
+}
+
+// the folders worked in before, the latest first, kept by the window: the way back to one is a click
+const KEPT_FOLDERS = 6;
+function recentFolders() {
+  try {
+    const kept = JSON.parse(localStorage.getItem("folders") || "[]");
+    return Array.isArray(kept) ? kept.filter((one) => typeof one === "string" && one) : [];
+  } catch {
+    return [];
   }
+}
+function keepFolders(list) {
+  localStorage.setItem("folders", JSON.stringify(list.slice(0, KEPT_FOLDERS)));
+}
+
+async function useFolder(picked) {
+  if (busy || !picked) return;
+  // a folder on the list may have been moved or deleted since. the engine is asked; an engine
+  // that cannot say leaves the folder to be tried.
+  const there = await invoke("is_folder", { path: picked }).catch(() => undefined);
+  if (there === false) {
+    keepFolders(recentFolders().filter((one) => one !== picked));
+    $("state").textContent = `${leaf(picked)} is gone. It is off the list`;
+    return;
+  }
+  keepFolders([picked, ...recentFolders().filter((one) => one !== picked)]);
+  if (picked === folder) return;
+  folder = picked;
+  localStorage.setItem("folder", folder);
+  showFolder();
+  // another folder is another conversation
+  await invoke("new_conversation");
+  resetConversation();
+}
+
+// ------------------------------------------------------------ menus
+
+// a menu of the app's own on the button that opens it. one is open at a time. a choice, Esc or
+// a click anywhere else closes it.
+let openMenu = null;
+function closeMenu() {
+  if (!openMenu) return;
+  openMenu.menu.hidden = true;
+  openMenu.button.setAttribute("aria-expanded", "false");
+  openMenu = null;
+}
+// items: { glyph, words, sub, current, off, title, act }, or null for a rule between two groups
+function showMenu(button, menu, items) {
+  const again = openMenu !== null && openMenu.menu === menu;
+  closeMenu();
+  // a second click on the button puts the menu away
+  if (again) return;
+  menu.replaceChildren();
+  for (const item of items) {
+    if (item === null) {
+      menu.append(el("div", "menu-rule"));
+      continue;
+    }
+    const row = el("button", item.current ? "menu-item current" : "menu-item");
+    row.setAttribute("role", "menuitem");
+    row.disabled = Boolean(item.off);
+    if (item.title) row.title = item.title;
+    row.append(icon(item.glyph), el("span", "words", item.words));
+    if (item.sub) row.append(el("span", "sub", item.sub));
+    row.onclick = () => {
+      closeMenu();
+      item.act();
+    };
+    menu.append(row);
+  }
+  menu.hidden = false;
+  button.setAttribute("aria-expanded", "true");
+  openMenu = { button, menu };
+  (menu.querySelector(".menu-item.current:not(:disabled)") || menu.querySelector(".menu-item:not(:disabled)"))?.focus();
+}
+document.addEventListener("click", (event) => {
+  if (openMenu && event.target instanceof Node && !openMenu.menu.contains(event.target) && !openMenu.button.contains(event.target)) closeMenu();
+});
+// taken before any other key handler: Esc is also the key that declines a question, and with a
+// menu open it closes the menu and nothing else
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (!openMenu) return;
+    const rows = [...openMenu.menu.querySelectorAll(".menu-item:not(:disabled)")];
+    if (event.key === "Escape") {
+      const button = openMenu.button;
+      closeMenu();
+      button.focus();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const at = rows.indexOf(document.activeElement);
+      rows[(at + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length]?.focus();
+    } else return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  },
+  true,
+);
+
+const leaf = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
+const above = (path) => path.replace(/[\\/]+$/, "").replace(/[\\/][^\\/]*$/, "");
+// the end of a long path is what tells two folders apart, so the end is the part that is shown
+const tail = (path, most = 42) => (path.length > most ? "…" + path.slice(1 - most) : path);
+const SYSTEM = /Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "mac" : "linux";
+const SHOW_IN = { windows: "Show in Explorer", mac: "Show in Finder", linux: "Show in the file manager" }[SYSTEM];
+
+// the folder in use first, then the ones worked in before, then the two ways out: the
+// system's picker, and the folder itself in the file manager
+function folderMenu() {
+  const others = recentFolders().filter((one) => one !== folder);
+  // nothing to choose between yet: straight to the picker
+  if (!folder && !others.length) return chooseFolder();
+  const wait = busy ? "Wait for the work under way to end" : "";
+  const items = [];
+  if (folder) items.push({ glyph: "i-check", words: leaf(folder), sub: tail(above(folder)), current: true, title: folder, act: () => {} });
+  for (const one of others) items.push({ glyph: "i-folder", words: leaf(one), sub: tail(above(one)), off: busy, title: wait || one, act: () => useFolder(one) });
+  items.push(null);
+  items.push({ glyph: "i-plus", words: "Open another folder", off: busy, title: wait, act: chooseFolder });
+  if (folder) {
+    items.push({
+      glyph: "i-folder",
+      words: SHOW_IN,
+      act: () => invoke("show_folder", { path: folder }).catch((problem) => ($("state").textContent = String(problem))),
+    });
+  }
+  showMenu($("folder"), $("folder-menu"), items);
+}
+
+// the models, with the one picked marked. the choice itself is kept by the list in the page.
+function modelMenu() {
+  const select = $("model");
+  showMenu(
+    $("model-button"),
+    $("model-menu"),
+    [...select.options].map((option) => ({
+      glyph: option.value === select.value ? "i-check" : "i-model",
+      words: option.textContent,
+      current: option.value === select.value,
+      act: () => {
+        select.value = option.value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+    })),
+  );
+}
+function showModel() {
+  const select = $("model");
+  $("model-name").textContent = select.selectedOptions[0]?.textContent || select.value;
 }
 
 function onEvent(event) {
@@ -1124,7 +1313,8 @@ $("go").onclick = () => {
   if (Date.now() < sendAfter) return;
   send();
 };
-$("folder").onclick = chooseFolder;
+$("folder").onclick = folderMenu;
+$("model-button").onclick = modelMenu;
 $("fresh").onclick = async () => {
   if (busy) return;
   await invoke("new_conversation");
@@ -1266,7 +1456,11 @@ $("key-save").onclick = async () => {
   $("message").focus();
 };
 $("model").value = localStorage.getItem("model") || $("model").value;
-$("model").onchange = () => localStorage.setItem("model", $("model").value);
+$("model").onchange = () => {
+  localStorage.setItem("model", $("model").value);
+  showModel();
+};
+showModel();
 
 // the browser switch. off closes the browser; on takes effect with the next message.
 async function setBrowser(on) {
@@ -1327,6 +1521,8 @@ frameBar(/Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/
 if (localStorage.getItem("panel") === "hidden") $("panel-toggle").click();
 showFolder();
 showPanel();
+// the folder in use is on the list of folders worked in, whichever way it was first chosen
+if (folder) keepFolders([folder, ...recentFolders().filter((one) => one !== folder)]);
 if (folder) $("empty").lastElementChild.textContent = "Say what you want done";
 $("message").focus();
 
@@ -1335,8 +1531,10 @@ invoke("opening").then((opening) => {
   if (!opening) return;
   const [startFolder, task, model, withBrowser] = opening;
   folder = startFolder;
+  keepFolders([folder, ...recentFolders().filter((one) => one !== folder)]);
   showFolder();
   if (model) $("model").value = model;
+  showModel();
   $("message").value = task;
   (withBrowser === null ? Promise.resolve() : setBrowser(withBrowser)).then(send);
 });
