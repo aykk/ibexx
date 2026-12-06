@@ -58,12 +58,15 @@ impl From<String> for Returned {
 
 /// What a tool's own request to a model used. It is paid for like the
 /// agent's requests, so it is logged and charged like them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spent {
     pub usage: Usage,
     /// Web searches run. They are paid for apiece, on top of the tokens.
     #[serde(default)]
     pub searches: u64,
+    /// The model that was asked, when it was not the conversation's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// A picture as a model takes it.

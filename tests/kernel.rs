@@ -1705,8 +1705,8 @@ impl Model for Webby {
             Lookup::Search { query } => {
                 (format!("search: {query}"), "Rust 1.99.0 is the latest.", 2)
             }
-            Lookup::Read { url, question } => (
-                format!("read: {url} | {question}"),
+            Lookup::Read { page, question } => (
+                format!("read: {} | {question}", page.url),
                 "The first step is to install.",
                 0,
             ),
@@ -1721,6 +1721,7 @@ impl Model for Webby {
                 ..Usage::default()
             },
             searches,
+            model: Some("a-small-model".to_string()),
         }))
     }
 }
@@ -1789,7 +1790,6 @@ fn an_approved_lookup_brings_back_the_answer_and_what_it_used_is_logged_and_char
     let (_guard, ws) = workspace();
     let model = webby(json!([
         {"tool_calls": [{"name": "web_search", "args": {"query": "latest rust"}}]},
-        {"tool_calls": [{"name": "web_fetch", "args": {"url": "https://example.com/a", "question": "What is the first step?"}}]},
         {"text": "Done."}
     ]));
     let rig = rig(
@@ -1804,10 +1804,7 @@ fn an_approved_lookup_brings_back_the_answer_and_what_it_used_is_logged_and_char
 
     assert_eq!(
         *model.asked.lock().unwrap(),
-        vec![
-            "search: latest rust".to_string(),
-            "read: https://example.com/a | What is the first step?".to_string()
-        ]
+        vec!["search: latest rust".to_string()]
     );
     // the agent gets the answer and the pages it rests on
     let answers: Vec<&str> = messages
@@ -1817,34 +1814,34 @@ fn an_approved_lookup_brings_back_the_answer_and_what_it_used_is_logged_and_char
         .collect();
     assert_eq!(
         answers,
-        vec![
-            "Rust 1.99.0 is the latest.\n\nSources:\n- A page: https://example.com/a",
-            "The first step is to install.\n\nSources:\n- A page: https://example.com/a"
-        ]
+        vec!["Rust 1.99.0 is the latest.\n\nSources:\n- A page: https://example.com/a"]
     );
-    // each lookup's own request is in the log, so it can be priced
+    // the lookup's own request is in the log with the model that did it, so it can be priced
     let logged = EventLog::read(&rig.log_path).unwrap();
-    let spent: Vec<(String, u64, u64)> = logged
+    let spent: Vec<(String, u64, u64, Option<String>)> = logged
         .iter()
         .filter_map(|r| match &r.event {
             Event::ToolSpent {
                 tool,
                 usage,
                 searches,
+                model,
                 ..
-            } => Some((tool.clone(), usage.total(), *searches)),
+            } => Some((tool.clone(), usage.total(), *searches, model.clone())),
             _ => None,
         })
         .collect();
     assert_eq!(
         spent,
-        vec![
-            ("web_search".to_string(), 1000, 2),
-            ("web_fetch".to_string(), 1000, 0)
-        ]
+        vec![(
+            "web_search".to_string(),
+            1000,
+            2,
+            Some("a-small-model".to_string())
+        )]
     );
     // and it counts against the allowance like a reply
-    assert_eq!(rig.agent.budget.tokens_used(), 2000);
+    assert_eq!(rig.agent.budget.tokens_used(), 1000);
 }
 
 #[test]

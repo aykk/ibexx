@@ -69,6 +69,10 @@ pub enum Event {
         /// web searches run, which are paid for apiece
         #[serde(default)]
         searches: u64,
+        /// the model that was asked, when it was not the conversation's, so
+        /// that the request is priced at that model's rate
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     /// The model's API refused a picture that a tool had handed over. The
     /// picture was taken back out of the conversation and the model was told.

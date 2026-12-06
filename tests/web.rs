@@ -1,0 +1,333 @@
+//! Reading a web page: the fetch from this machine, the page made into text,
+//! and the tool that hands it to a model. A local server stands in for the
+//! web, so these tests need no network.
+
+use ibexx::model::{Completion, Found, Lookup, Message, Model, Page, PageBody, ToolSpec, Usage};
+use ibexx::tools::{base64, Registry, ToolCtx};
+use ibexx::web::{self, fetch, html_to_text, MAX_PAGE_CHARS};
+use serde_json::json;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+/// What the stand-in server answers for one path.
+struct Served {
+    status: u16,
+    headers: String,
+    body: Vec<u8>,
+}
+
+fn page(kind: &str, body: impl Into<Vec<u8>>) -> Served {
+    Served {
+        status: 200,
+        headers: format!("content-type: {kind}\r\n"),
+        body: body.into(),
+    }
+}
+
+/// A web server on this machine that answers each path as told, any number
+/// of times, and 404 for the rest. Returns its address.
+fn site(pages: Vec<(&'static str, Served)>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let pages: HashMap<&'static str, Served> = pages.into_iter().collect();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let path = first.split_whitespace().nth(1).unwrap_or("/");
+            let (status, headers, body): (u16, &str, &[u8]) = match pages.get(path) {
+                Some(served) => (served.status, &served.headers, &served.body),
+                None => (404, "content-type: text/plain\r\n", b"not here"),
+            };
+            let head = format!(
+                "HTTP/1.1 {status} Stub\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+            let _ = stream.flush();
+        }
+    });
+    at
+}
+
+fn words(page: &Page) -> &str {
+    match &page.body {
+        PageBody::Text(text) => text,
+        PageBody::Pdf(_) => panic!("a PDF where text was expected"),
+    }
+}
+
+// ----------------------------------------------------------- a page as text
+
+#[test]
+fn a_web_page_becomes_its_words_with_headings_lists_rows_and_link_targets() {
+    let html = r##"<!doctype html>
+<html><head><title>  Release  notes &amp; downloads </title>
+<style>body { color: red }</style><script>var hidden = "<p>not words</p>";</script></head>
+<body>
+<nav><a href="/">Home</a> <a href="/about">About</a></nav>
+<!-- a note for editors -->
+<h1>Version 2.4</h1>
+<p>Released on   12&nbsp;March.   See the
+<a href="/notes/2.4">notes</a> or <a href='https://other.example/x?a=1&amp;b=2'>the mirror</a>.</p>
+<ul><li>Faster start</li><li>Fixes &lt;tab&gt; &#8212; again &#x2014; and &unknown; stays</li></ul>
+<table><tr><th>File</th><th>Size</th></tr><tr><td>app.zip</td><td>4 MB</td></tr></table>
+<p><a href="#top">Back to top</a> <a href="javascript:void(0)">Menu</a> <a href="notes.html"><img src="i.png"></a></p>
+<svg><text>drawing</text></svg><noscript>Turn on scripts</noscript>
+</body></html>"##;
+
+    let (title, text) = html_to_text(html, "https://example.com/downloads/index.html");
+
+    assert_eq!(title, "Release notes & downloads");
+    assert_eq!(
+        text,
+        "# Version 2.4\n\
+         \n\
+         Released on 12 March. See the [notes](https://example.com/notes/2.4) or [the mirror](https://other.example/x?a=1&b=2).\n\
+         \n\
+         - Faster start\n\
+         - Fixes <tab> \u{2014} again \u{2014} and &unknown; stays\n\
+         \n\
+         File | Size |\n\
+         app.zip | 4 MB |\n\
+         \n\
+         Back to top Menu"
+    );
+    // what is not the page's words is gone
+    for gone in [
+        "color: red",
+        "not words",
+        "Home",
+        "About",
+        "editors",
+        "drawing",
+        "Turn on scripts",
+    ] {
+        assert!(!text.contains(gone), "{gone} is still there:\n{text}");
+    }
+}
+
+#[test]
+fn line_breaks_come_from_the_tags_and_code_keeps_its_lines_and_indentation() {
+    // laid out the way most pages are written: one tag to a line, indented
+    let html = "<ul>\n  <li>one</li>\n  <li>two\n      goes on</li>\n</ul>\n<table>\n  <tr>\n    <td>a</td>\n    <td>b</td>\n  </tr>\n  <tr>\n    <td>c</td>\n    <td>d</td>\n  </tr>\n</table>\n<pre><code>fn main() {\n    let x = 1;\n\tprintln!(\"{x}\");\n}</code></pre>\n<p>after</p>";
+
+    let (_, text) = html_to_text(html, "https://example.com/");
+
+    assert_eq!(
+        text,
+        "- one\n- two goes on\n\na | b |\nc | d |\n\nfn main() {\n    let x = 1;\n\tprintln!(\"{x}\");\n}\n\nafter"
+    );
+}
+
+#[test]
+fn a_link_is_written_out_in_full_from_where_the_page_lives() {
+    let at = |href: &str| {
+        let html = format!(r#"<p><a href="{href}">go</a></p>"#);
+        html_to_text(
+            &html,
+            "https://example.com/docs/guide/intro.html?lang=en#top",
+        )
+        .1
+    };
+    assert_eq!(at("https://a.example/b"), "[go](https://a.example/b)");
+    assert_eq!(at("//cdn.example/b"), "[go](https://cdn.example/b)");
+    assert_eq!(at("/root/b"), "[go](https://example.com/root/b)");
+    assert_eq!(
+        at("next.html"),
+        "[go](https://example.com/docs/guide/next.html)"
+    );
+    // not addresses to read: only the words stay
+    assert_eq!(at("#section"), "go");
+    assert_eq!(at("mailto:someone@example.com"), "go");
+}
+
+// ------------------------------------------------------------------ fetching
+
+#[test]
+fn a_page_is_fetched_from_this_machine_and_a_redirect_is_followed() {
+    let at = site(vec![
+        (
+            "/latest",
+            Served {
+                status: 302,
+                headers: "location: /releases/v2.4\r\n".to_string(),
+                body: Vec::new(),
+            },
+        ),
+        (
+            "/releases/v2.4",
+            page(
+                "text/html; charset=utf-8",
+                "<html><head><title>Release v2.4</title></head><body><h1>v2.4</h1><p>Out now.</p></body></html>",
+            ),
+        ),
+        ("/notes.txt", page("text/plain", "line one\nline two\n")),
+    ]);
+
+    let fetched = fetch(&format!("{at}/latest")).unwrap();
+    // where it ended up, not where it was asked for
+    assert_eq!(fetched.url, format!("{at}/releases/v2.4"));
+    assert_eq!(fetched.title, "Release v2.4");
+    assert_eq!(words(&fetched), "# v2.4\n\nOut now.");
+
+    // a text file is given as it is
+    let notes = fetch(&format!("{at}/notes.txt")).unwrap();
+    assert_eq!(words(&notes), "line one\nline two\n");
+    assert_eq!(notes.title, "");
+}
+
+#[test]
+fn what_cannot_be_read_is_an_error_that_says_why() {
+    let at = site(vec![
+        ("/picture", page("image/png", vec![0x89, b'P', b'N', b'G', 0, 1, 2, 0xFF])),
+        (
+            "/app",
+            page(
+                "text/html",
+                "<html><head><title>App</title><script>render()</script></head><body><div id=\"root\"></div></body></html>",
+            ),
+        ),
+    ]);
+
+    let missing = fetch(&format!("{at}/nothing")).unwrap_err();
+    assert!(
+        format!("{missing:#}").contains("answered HTTP 404"),
+        "{missing:#}"
+    );
+    let picture = fetch(&format!("{at}/picture")).unwrap_err();
+    assert!(format!("{picture:#}").contains("image/png"), "{picture:#}");
+    // a page that only has scripts to draw it
+    let empty = fetch(&format!("{at}/app")).unwrap_err();
+    assert!(format!("{empty:#}").contains("no text"), "{empty:#}");
+    let nowhere = fetch("http://127.0.0.1:9/x").unwrap_err();
+    assert!(
+        format!("{nowhere:#}").contains("could not reach"),
+        "{nowhere:#}"
+    );
+}
+
+#[test]
+fn a_pdf_is_kept_whole_and_a_very_long_page_is_cut_with_a_note() {
+    let pdf = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n".to_vec();
+    let long = "word ".repeat(MAX_PAGE_CHARS / 5 + 2_000);
+    let at = site(vec![
+        ("/paper.pdf", page("application/pdf", pdf.clone())),
+        ("/long.txt", page("text/plain", long.clone())),
+    ]);
+
+    let paper = fetch(&format!("{at}/paper.pdf")).unwrap();
+    assert_eq!(paper.body, PageBody::Pdf(base64(&pdf)));
+
+    let cut = fetch(&format!("{at}/long.txt")).unwrap();
+    let text = words(&cut);
+    assert!(text.starts_with("word word "));
+    assert!(
+        text.ends_with(&format!(
+            "[The page goes on. It was cut here, after {MAX_PAGE_CHARS} of its {} characters.]",
+            long.chars().count()
+        )),
+        "{}",
+        &text[text.len() - 120..]
+    );
+}
+
+// ------------------------------------------------------------------ the tool
+
+/// A model that reads a page it is handed and keeps what it was handed.
+struct Reader {
+    given: Mutex<Vec<(Page, String)>>,
+}
+
+impl Model for Reader {
+    fn complete(&self, _messages: &[Message], _tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        anyhow::bail!("not asked in these tests")
+    }
+    fn can_look_up(&self) -> bool {
+        true
+    }
+    fn look_up(&self, lookup: Lookup<'_>) -> anyhow::Result<Option<Found>> {
+        let Lookup::Read { page, question } = lookup else {
+            anyhow::bail!("only pages are read in these tests")
+        };
+        self.given
+            .lock()
+            .unwrap()
+            .push((page.clone(), question.to_string()));
+        Ok(Some(Found {
+            text: "The code word is heron.".to_string(),
+            sources: vec![(page.url.clone(), page.title.clone())],
+            usage: Usage {
+                input_tokens: 700,
+                output_tokens: 20,
+                ..Usage::default()
+            },
+            searches: 0,
+            model: None,
+        }))
+    }
+}
+
+#[test]
+fn the_tool_fetches_the_page_here_and_hands_its_words_to_the_model() {
+    let at = site(vec![(
+        "/notes.html",
+        page(
+            "text/html",
+            "<html><head><title>Notes</title></head><body><p>The code word is <b>heron</b>.</p></body></html>",
+        ),
+    )]);
+    let reader = Arc::new(Reader {
+        given: Mutex::new(Vec::new()),
+    });
+    let mut tools = Registry::new();
+    let model: Arc<dyn Model> = reader.clone();
+    web::register(&mut tools, &model);
+    let fetch_tool = tools.get("web_fetch").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ToolCtx::new(dir.path().to_path_buf());
+    let address = format!("{at}/notes.html");
+
+    let back = fetch_tool
+        .run_full(
+            &ctx,
+            &json!({"url": address, "question": "What is the code word?"}),
+        )
+        .unwrap();
+
+    // the model was given the page's words, from an address on this machine
+    let given = reader.given.lock().unwrap();
+    assert_eq!(given.len(), 1);
+    assert_eq!(given[0].0.url, address);
+    assert_eq!(given[0].0.title, "Notes");
+    assert_eq!(words(&given[0].0), "The code word is heron.");
+    assert_eq!(given[0].1, "What is the code word?");
+    // the agent gets the answer and where it came from, and the cost is passed on
+    assert_eq!(
+        back.text,
+        format!("The code word is heron.\n\nSources:\n- Notes: {address}")
+    );
+    assert_eq!(back.spent.unwrap().usage.total(), 720);
+
+    // a page that is not there never reaches the model
+    let error = fetch_tool
+        .run_full(
+            &ctx,
+            &json!({"url": format!("{at}/gone"), "question": "Anything?"}),
+        )
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("HTTP 404"), "{error:#}");
+    assert_eq!(given.len(), 1);
+}

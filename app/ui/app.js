@@ -497,7 +497,8 @@ function onEvent(event) {
     all.input += used.input_tokens || 0;
     all.output += used.output_tokens || 0;
     all.read += read;
-    const tokens = cost(turn.model, used);
+    // a lookup may be done by another model than the conversation's, at that model's price
+    const tokens = cost(event.model || turn.model, used);
     if (tokens === null) all.priced = false;
     else {
       const dollars = tokens + (event.searches || 0) * SEARCH_PRICE;

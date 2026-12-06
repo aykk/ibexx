@@ -121,9 +121,9 @@ struct AgentArgs {
     /// that effect allowed or approved. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
-    /// The model that does web searches and reads pages, when it should not
-    /// be the conversation's own, such as a cheaper one. With --provider
-    /// anthropic only.
+    /// The model that does web searches and reads pages. Left out, it is
+    /// claude-haiku-5-5, which did lookups as well as a larger model in our
+    /// tests at a quarter of the cost. With --provider anthropic only.
     #[arg(long)]
     web_model: Option<String>,
 }
@@ -286,7 +286,12 @@ fn setup(
             );
             // for checking the harness itself, see `Anthropic::strict_history`
             model.strict_history = std::env::var_os("IBEXX_STRICT_HISTORY").is_some();
-            model.web_model = args.web_model.clone();
+            // lookups go to the small model unless another is named. only
+            // against Anthropic's own address, where that model is known to exist.
+            model.web_model = args.web_model.clone().or_else(|| {
+                (url.is_none() && name != Anthropic::LOOKUP_MODEL)
+                    .then(|| Anthropic::LOOKUP_MODEL.to_string())
+            });
             Arc::new(model)
         }
         (None, _, Some(url), Some(name)) => Arc::new(OpenAiCompat::new(

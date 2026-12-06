@@ -739,6 +739,7 @@ impl Agent {
                 tool: call.name.clone(),
                 usage: spent.usage,
                 searches: spent.searches,
+                model: spent.model,
             })?;
             // counted against the allowance like a reply. if this goes over,
             // the turn ends when the next reply is charged.
