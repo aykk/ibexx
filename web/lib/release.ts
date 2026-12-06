@@ -31,9 +31,9 @@ export const measured = [
   },
   {
     what: "A save point of 20,000 files",
-    figure: "0.06 s",
+    figure: "0.08 s",
     beside: "Taken before every step that changes a file, so any step can be undone.",
-    how: "Nothing changed since the last one. Windows 11, one PC. 6 Dec 2026.",
+    how: "Median of five with nothing changed. The first save points of a new folder read every file and take far longer. Windows 11, one PC. 6 Dec 2026.",
   },
   {
     what: "The command line",
