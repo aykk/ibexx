@@ -1,0 +1,57 @@
+name: release
+
+# builds the Windows installer and the command line from a version tag and
+# puts them on a draft release. a person reads the draft over and publishes it.
+on:
+  push:
+    tags: ["v*"]
+  # a trial build from any branch: the files stay with the run, no release is made
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      # to create the draft release
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag names the version in the code
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          app=$(grep -m1 '"version"' app/src-tauri/tauri.conf.json | cut -d'"' -f4)
+          echo "tag $GITHUB_REF_NAME, command line $version, app $app"
+          test "v$version" = "$GITHUB_REF_NAME"
+          test "$app" = "$version"
+      - name: Build the command line
+        run: cargo build --release --locked
+      - name: Build the app and its installer
+        working-directory: app
+        # the Tauri command line, pinned to the version of the library the app is built on
+        run: npx --yes @tauri-apps/cli@2.13.0 build --bundles nsis -- --locked
+      - name: Collect the files
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          mkdir out
+          cp app/src-tauri/target/release/bundle/nsis/*-setup.exe "out/Ibexx-$version-windows-x64-setup.exe"
+          cp target/release/ibexx.exe "out/ibexx-$version-windows-x64.exe"
+          cd out
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibexx-windows
+          path: out/
+      - name: Draft the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --draft --title "Ibexx ${GITHUB_REF_NAME#v}" --notes ""
