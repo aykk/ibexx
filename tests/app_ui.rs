@@ -835,3 +835,60 @@ fn a_pasted_screenshot_goes_with_the_message_and_can_be_taken_off_first() {
     assert_eq!(result["note"], serde_json::json!([{ "text": "a note" }]));
     assert_eq!(result["waiting"], 1);
 }
+
+#[test]
+fn a_click_on_a_changed_file_shows_what_changed_in_it() {
+    let Some(result) = page(
+        r##"
+        replies.file_diff = {
+          path: "src/calc.txt", state: "changed", binary: false, added: 1, removed: 1,
+          hunks: [{ before_start: 3, after_start: 3, lines: [
+            { kind: "same", text: "def total(a, b):" },
+            { kind: "removed", text: "    return a - b" },
+            { kind: "added", text: "    return a + b" },
+            { kind: "same", text: "" },
+          ] }],
+        };
+        await begin("fix the sign");
+        emit("ibexx-event", { type: "snapshot", id: "abcdef0123456789", label: "start" });
+        emit("ibexx-event", { type: "model_response", text: null,
+          tool_calls: [{ id: "c1", name: "edit_file", args: { path: "src/calc.txt", old: "a - b", new: "a + b" } }],
+          usage: { input_tokens: 10, output_tokens: 5 } });
+        emit("ibexx-event", { type: "tool_result", call_id: "c1", tool: "edit_file", ok: true, output: "ok", ms: 2 });
+        await tick();
+        const row = document.querySelector("#p-files li.file");
+        const hidden = document.getElementById("diff").hidden;
+        row.click();
+        for (let n = 0; n < 4; n++) await tick();
+        const lines = [...document.querySelectorAll("#diff-body .line")].map((line) => [line.className.replace("line ", ""), line.querySelector(".n").textContent, line.querySelector(".text").textContent]);
+        const shown = {
+          open: !document.getElementById("diff").hidden,
+          path: document.getElementById("diff-path").textContent,
+          count: document.getElementById("diff-count").textContent,
+        };
+        press(document.body, "Escape");
+        await tick();
+        return { hidden, asked: made("file_diff"), lines, shown, closed: document.getElementById("diff").hidden };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["hidden"], true);
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{ "workspace": "C:/work", "id": "abcdef0123456789", "path": "src/calc.txt" }])
+    );
+    assert_eq!(result["shown"]["open"], true);
+    assert_eq!(result["shown"]["path"], "src/calc.txt");
+    assert_eq!(result["shown"]["count"], "+1 \u{2212}1");
+    assert_eq!(
+        result["lines"],
+        serde_json::json!([
+            ["same", "3", "  def total(a, b):"],
+            ["removed", "4", "\u{2212}     return a - b"],
+            ["added", "4", "+     return a + b"],
+            ["same", "5", "  "],
+        ])
+    );
+    assert_eq!(result["closed"], true, "Esc goes back to the conversation");
+}

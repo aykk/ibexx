@@ -16,6 +16,7 @@ pub mod allowed;
 pub mod budget;
 pub mod climb;
 pub mod consult;
+pub mod diff;
 pub mod effects;
 pub mod eventlog;
 pub mod home;

@@ -803,6 +803,21 @@ fn restore(
     put_back().map_err(|e| format!("{e:#}"))
 }
 
+/// One file as it is now, held against what it was at a save point: the
+/// lines that were added and removed, for the window to show.
+#[tauri::command]
+fn file_diff(
+    workspace: String,
+    id: String,
+    path: String,
+) -> Result<ibexx::snapshot::FileChange, String> {
+    let compare = || -> Result<ibexx::snapshot::FileChange> {
+        let workspace = PathBuf::from(&workspace).canonicalize()?;
+        Store::for_workspace(&workspace)?.file_change(&id, &workspace, &path)
+    };
+    compare().map_err(|error| format!("{error:#}"))
+}
+
 #[tauri::command]
 fn has_key() -> bool {
     api_key().is_some()
@@ -875,6 +890,7 @@ pub fn run() {
             open_session,
             save_key,
             restore,
+            file_diff,
             opening
         ])
         .run(tauri::generate_context!())
