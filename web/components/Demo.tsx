@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import figures from "@/demo/figures.json";
 
-// the app's own page, 1280 by 860 as its window opens, replaying a recorded session. it is
-// drawn at its real size and scaled to the room there is, so nothing in it is laid out anew.
+// the app's own page, 1280 by 860 as its window opens, playing a recorded session. it is drawn
+// at its real size and scaled to the room there is, so nothing in it is laid out anew.
 const WIDE = 1280;
 const HIGH = 860;
 
@@ -15,14 +15,33 @@ const MODELS: Record<string, string> = {
   "claude-fable-5-2": "Fable 5.2",
 };
 
+// what the buttons above the app make it show. each is something the recording holds.
+const SHOWS = [
+  { id: "watch", name: "Watch it work", line: "A real session, played from its own log" },
+  { id: "ask", name: "It asks first", line: "A command waits for your yes. Answer it in the app" },
+  { id: "changes", name: "See every change", line: "Each changed file, line by line" },
+  { id: "undo", name: "Undo any step", line: "A save point before every change. One more press puts the folder back" },
+];
+
 export function Demo() {
   const room = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+  const loaded = useRef(false);
+  const seen = useRef(false);
+  const begun = useRef(false);
   const [scale, setScale] = useState(1);
   const [live, setLive] = useState(false);
-  const [showing, setShowing] = useState("conversation");
+  const [showing, setShowing] = useState("watch");
 
   useEffect(() => {
+    const tell = (what: string) => frame.current?.contentWindow?.postMessage({ ibexxShow: what }, "*");
+    // the session starts to play once the app has loaded and is in view, so it is seen from
+    // its first step
+    const begin = () => {
+      if (!loaded.current || !seen.current || begun.current) return;
+      begun.current = true;
+      tell("watch");
+    };
     const fit = () => {
       const width = room.current?.clientWidth || WIDE;
       // below this the app's page cannot be read, and a picture of it stands in
@@ -30,85 +49,98 @@ export function Demo() {
       setScale(Math.min(1, width / WIDE));
     };
     fit();
-    const watch = new ResizeObserver(fit);
-    if (room.current) watch.observe(room.current);
-    return () => watch.disconnect();
+    const size = new ResizeObserver(fit);
+    const view = new IntersectionObserver(
+      ([entry]) => {
+        seen.current = entry.isIntersecting;
+        begin();
+      },
+      { threshold: 0.45 },
+    );
+    if (room.current) {
+      size.observe(room.current);
+      view.observe(room.current);
+    }
+    const ready = (event: MessageEvent) => {
+      if (event.data && event.data.ibexxDemo === "ready") {
+        loaded.current = true;
+        begin();
+      }
+    };
+    window.addEventListener("message", ready);
+    return () => {
+      size.disconnect();
+      view.disconnect();
+      window.removeEventListener("message", ready);
+    };
   }, []);
 
   const show = (what: string) => {
+    begun.current = true;
     setShowing(what);
     frame.current?.contentWindow?.postMessage({ ibexxShow: what }, "*");
   };
 
   const shown = figures.shown;
+  const now = SHOWS.find((one) => one.id === showing) || SHOWS[0];
   return (
-    <section className="demo" aria-label="A recorded session">
+    <section className="demo" id="demo" aria-label="The app, playing a recorded session">
+      {live && (
+        <div className="shows">
+          <div className="tabs" role="tablist">
+            {SHOWS.map((one) => (
+              <button key={one.id} role="tab" aria-selected={showing === one.id} onClick={() => show(one.id)}>
+                {one.name}
+              </button>
+            ))}
+          </div>
+          <span className="line">{now.line}</span>
+        </div>
+      )}
       <div className="demo-room" ref={room}>
         {live ? (
           <div className="demo-window" style={{ height: HIGH * scale }}>
             <iframe
               ref={frame}
               src="/demo/index.html"
-              title="The Ibexx desktop app, replaying a recorded session"
+              title="The Ibexx desktop app, playing a recorded session"
               width={WIDE}
               height={HIGH}
               style={{ transform: `scale(${scale})` }}
             />
           </div>
         ) : (
-          <>
-            <div className="demo-picture" tabIndex={0}>
-              <img src="/session.png" alt="The Ibexx desktop app after a session: the task, 22 tool calls, the changed files and the save points" width={2560} height={1720} />
-            </div>
-            <p className="swipe">Move the picture sideways to see the rest of the window.</p>
-          </>
-        )}
-      </div>
-      <div className="demo-foot">
-        <p>
-          {live ? "This is the app itself, replaying a real session from its log. Click around in it." : "A real session, as the app showed it."}{" "}
-          The task: <q>{figures.task}</q>
-        </p>
-        <dl className="figures">
-          <div>
-            <dt>Model</dt>
-            <dd>{MODELS[figures.model] || figures.model}</dd>
-          </div>
-          <div>
-            <dt>Working time</dt>
-            <dd>{shown.time}</dd>
-          </div>
-          <div>
-            <dt>Tool calls</dt>
-            <dd>{figures.tools}</dd>
-          </div>
-          <div>
-            <dt>Tokens</dt>
-            <dd>{shown.tokens}</dd>
-          </div>
-          <div>
-            <dt>From cache</dt>
-            <dd>{shown.cache}</dd>
-          </div>
-          <div>
-            <dt>Cost</dt>
-            <dd>{shown.cost}</dd>
-          </div>
-        </dl>
-        {live && (
-          <div className="demo-show">
-            <span>Show</span>
-            <button aria-pressed={showing === "conversation"} onClick={() => show("conversation")}>
-              The conversation
-            </button>
-            {figures.files.map((file) => (
-              <button key={file} aria-pressed={showing === file} onClick={() => show(file)}>
-                What changed in <code>{file}</code>
-              </button>
-            ))}
+          <div className="demo-picture" tabIndex={0}>
+            <img src="/session.png" alt="The Ibexx desktop app after a session: the task, 22 tool calls, the changed files and the save points" width={2560} height={1720} />
           </div>
         )}
       </div>
+      <dl className="figures">
+        <div>
+          <dt>Model</dt>
+          <dd>{MODELS[figures.model] || figures.model}</dd>
+        </div>
+        <div>
+          <dt>Tool calls</dt>
+          <dd>{figures.tools}</dd>
+        </div>
+        <div>
+          <dt>Working time</dt>
+          <dd>{shown.time}</dd>
+        </div>
+        <div>
+          <dt>Tokens</dt>
+          <dd>{shown.tokens}</dd>
+        </div>
+        <div>
+          <dt>From cache</dt>
+          <dd>{shown.cache}</dd>
+        </div>
+        <div>
+          <dt>Cost</dt>
+          <dd>{shown.cost}</dd>
+        </div>
+      </dl>
     </section>
   );
 }

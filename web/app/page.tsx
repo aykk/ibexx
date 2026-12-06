@@ -1,100 +1,76 @@
+import { Benchmarks } from "@/components/Benchmarks";
+import { Climb } from "@/components/Climb";
 import { Demo } from "@/components/Demo";
-import { Download } from "@/components/Download";
-import { Mark } from "@/components/Mark";
-import { measured, release } from "@/lib/release";
-
-// what it does, in the words its owner uses for it. each line is something the recording
-// above shows, or a command that is in the release.
-const does = [
-  {
-    what: "You see the work",
-    how: "One line for every tool call, the plan as the agent keeps it, and time, tokens, the cached share and cost while it runs.",
-  },
-  {
-    what: "You can steer it",
-    how: "A note typed while it works is read at its next step. Stop cuts off a reply and ends a running command at once.",
-  },
-  {
-    what: "Every step can be undone",
-    how: "A save point is taken before each change. Undo puts the folder back and keeps what was there, so an undo can be undone too.",
-  },
-  {
-    what: "It asks before it acts",
-    how: "Commands, the network and writes that no save point holds wait for your yes: for once, for the session, or for good in that project.",
-  },
-  {
-    what: "It can climb",
-    how: "Give ibexx climb a command that prints a score. It keeps a change only if the score improves, checked on tests the agent never sees.",
-  },
-];
+import { Buttons, Command } from "@/components/Download";
+import { Foot } from "@/components/Foot";
+import { Mark } from "@/components/Icons";
+import { Nav, StarButton } from "@/components/Nav";
+import { Route } from "@/components/Route";
+import { Summit } from "@/components/Summit";
+import { climb, release } from "@/lib/release";
 
 export default function Page() {
   return (
     <>
-      <header className="frame top">
-        <a className="brand" href="/" aria-label="Ibexx">
-          <Mark />
-          <span className="name">ibexx</span>
-        </a>
-        <span className="spacer" />
-        <nav>
-          <a href={release.repo}>GitHub</a>
-          <a href={release.x}>X</a>
-          <a href="#get">Download</a>
-        </nav>
-      </header>
+      <Nav />
 
       <main>
-        <section className="hero" id="get">
-          <h1>the coding harness i always wished i had</h1>
-          <p className="lede">
-            Ibexx is an open-source agent harness written in Rust, with a command line and a desktop app. You see what
-            the agent is doing, you can steer or stop it in the middle of a task, and every step it took can be undone.
+        <section className="hero">
+          {/* the mark stands on the top of the summit, and the route comes up to it */}
+          <div className="peak">
+            <Summit />
+            <Route />
+            <Mark size={124} />
+          </div>
+          <h1>ibexx</h1>
+          <p className="tagline">A coding agent harness built for hill-climbing</p>
+          <Buttons />
+          <Command />
+          <p className="meta">
+            <span>Version {release.version}</span>
+            <span>Open source</span>
+            <span>Written in Rust</span>
           </p>
-          <Download />
         </section>
 
         <Demo />
 
-        <section className="does">
-          <h2>What it does</h2>
-          <dl>
-            {does.map((line) => (
-              <div key={line.what}>
-                <dt>{line.what}</dt>
-                <dd>{line.how}</dd>
-              </div>
-            ))}
-          </dl>
+        <section className="band" id="climb">
+          <div className="band-text">
+            <h2>Give it a score to climb</h2>
+            <p>A change is kept only if the score goes up. The check it never sees says whether the gain is real.</p>
+            <pre className="well">{climb.command.replace(/ --/g, " \\\n  --")}</pre>
+            <p className="how">A real run: Haiku 5.5, six attempts, 6 Dec 2026.</p>
+          </div>
+          <Climb />
         </section>
 
-        <section className="measured">
-          <h2>What I measured</h2>
-          <table>
-            <tbody>
-              {measured.map((row) => (
-                <tr key={row.what}>
-                  <th scope="row">{row.what}</th>
-                  <td className="figure">{row.figure}</td>
-                  <td>
-                    {row.beside}
-                    <span className="how">{row.how}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <section className="band stacked" id="benchmarks">
+          <div className="band-text">
+            <h2>Benchmarks</h2>
+            <p>The same model in three tools. Every run is counted, wins and losses.</p>
+          </div>
+          <Benchmarks />
+        </section>
+
+        <section className="get" id="download">
+          <div className="peak">
+            <Summit />
+            <Mark size={64} />
+          </div>
+          <h2>Get Ibexx</h2>
+          <Buttons />
+          <Command />
+          <p className="meta">
+            <a href={release.windowsCli}>Command line for Windows</a>
+            <a href={release.macCli}>Command line for Mac</a>
+            <a href={release.notes}>Release notes</a>
+          </p>
+          <StarButton large />
         </section>
       </main>
 
-      <footer className="frame bottom">
-        <span>Ibexx {release.version}</span>
-        <span>MIT or Apache-2.0</span>
-        <span className="spacer" />
-        <a href={release.notes}>Release notes</a>
-        <a href={release.repo}>GitHub</a>
-        <a href={release.x}>@4aykk</a>
-      </footer>
+      <Foot />
     </>
   );
 }
