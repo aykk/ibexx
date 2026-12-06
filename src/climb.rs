@@ -58,6 +58,14 @@ impl Goal {
             Goal::Min => "lower",
         }
     }
+
+    /// What the agent is asked to do to the score.
+    fn verb(self) -> &'static str {
+        match self {
+            Goal::Max => "raise",
+            Goal::Min => "lower",
+        }
+    }
 }
 
 impl FromStr for Goal {
@@ -1526,11 +1534,15 @@ impl Climb<'_> {
             text.push('\n');
         }
 
-        text.push_str(
-            "\nNow edit the files with your tools to raise the score as much as you can in this \
+        // which way the score has to go. this said "raise" for every climb, so
+        // one towards a lower score told the agent two opposite things.
+        let _ = write!(
+            text,
+            "\nNow edit the files with your tools to {} the score as much as you can in this \
              attempt. A change you only describe is not made: an attempt that edits no file \
              counts as nothing. Do not repeat a change that was already thrown away. When you \
              are done, reply with one or two sentences saying what you changed and why.",
+            self.goal.verb()
         );
         text
     }

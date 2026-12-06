@@ -1379,3 +1379,26 @@ fn the_file_tools_do_not_write_into_git_s_own_folder() {
     // an ordinary file next to it is written as before
     run_tool(&ctx, "write_file", json!({"path": "a.txt", "content": "b"})).unwrap();
 }
+
+#[test]
+fn a_climb_towards_a_lower_score_asks_the_agent_to_lower_it() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    write(&ws, "score.sh", "cat value.txt\n");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "sh score.sh");
+    c.task = "Make it faster.".to_string();
+    c.goal = Goal::Min;
+
+    let prompt = c.prompt(1, 5.0, 5.0, "", &[]);
+    // one sentence said the change is kept if the score comes out lower, and
+    // the last one told the agent to raise it
+    assert!(prompt.contains("comes out lower"), "{prompt}");
+    assert!(!prompt.contains("raise the score"), "{prompt}");
+    assert!(prompt.contains("lower the score"), "{prompt}");
+
+    // a climb towards a higher score reads as before
+    c.goal = Goal::Max;
+    assert!(c.prompt(1, 5.0, 5.0, "", &[]).contains("raise the score"));
+}
