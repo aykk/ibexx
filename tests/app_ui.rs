@@ -792,12 +792,16 @@ fn a_pasted_screenshot_goes_with_the_message_and_can_be_taken_off_first() {
           for (const item of items) data.items.add(item);
           return box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
         };
-        const wait = () => new Promise((done) => setTimeout(done, 100));
+        // a picture is read off the clipboard in its own time: wait for it to show, not for a clock
+        const pictures = () => document.querySelectorAll("#pasted .picture").length;
+        const until = async (count) => {
+          for (let n = 0; n < 400 && pictures() !== count; n++) await new Promise((done) => setTimeout(done, 10));
+        };
         // words pasted as words are left to the box
         const words = paste([]);
         paste([new File([bytes], "shot.png", { type: "image/png" })]);
         paste([new File([bytes], "other.png", { type: "image/png" })]);
-        await wait();
+        await until(2);
         const shown = document.querySelectorAll("#pasted .picture").length;
         // one is taken off again before it is sent
         document.querySelector("#pasted .picture button").click();
@@ -807,7 +811,7 @@ fn a_pasted_screenshot_goes_with_the_message_and_can_be_taken_off_first() {
         const sent = made("send")[0];
         // while it works, a picture waits for the next message and a note goes without it
         paste([new File([bytes], "later.png", { type: "image/png" })]);
-        await wait();
+        await until(1);
         box.value = "a note";
         press(box, "Enter");
         for (let n = 0; n < 4; n++) await tick();
