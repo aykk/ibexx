@@ -21,6 +21,7 @@ pub mod home;
 pub mod mcp;
 pub mod model;
 pub mod sandbox;
+pub mod settings;
 pub mod snapshot;
 pub mod standing;
 pub mod status;

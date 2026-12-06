@@ -12,6 +12,7 @@ use ibexx::home;
 use ibexx::mcp;
 use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel, Usage};
 use ibexx::sandbox::Sandbox;
+use ibexx::settings::{self, Settings};
 use ibexx::snapshot::{Store, STORE_DIR};
 use ibexx::standing;
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
@@ -85,8 +86,8 @@ struct AgentArgs {
     /// latest turns stay word for word. It makes a long session much
     /// cheaper, and in one test run of two the agent kept the person's rules
     /// worse after it, so it is off unless asked for: 0 never shortens.
-    #[arg(long, default_value_t = 0)]
-    shorten_at: u64,
+    #[arg(long)]
+    shorten_at: Option<u64>,
     /// A path the agent may not read or change. Repeatable. Switches the
     /// shell tool off, because a shell command could read it anyway.
     #[arg(long)]
@@ -136,6 +137,45 @@ struct AgentArgs {
     /// tests at a quarter of the cost. With --provider anthropic only.
     #[arg(long)]
     web_model: Option<String>,
+}
+
+impl AgentArgs {
+    /// Fill in from the person's settings what no flag said.
+    fn settle(&mut self, set: &Settings) {
+        if self.allow.is_none() {
+            self.allow = set.allow.clone();
+        }
+        if self.shorten_at.is_none() {
+            self.shorten_at = set.shorten_at;
+        }
+        // a script, or another agent's command, brings its own model and tools
+        if self.script.is_some() || self.agent_cmd.is_some() {
+            return;
+        }
+        // which API to speak and where it lives belong together, and so does
+        // the key that is sent there. they come from the file only when the
+        // command line names neither: a flag for one must never be paired
+        // with the file's other.
+        if self.provider.is_none() && self.base_url.is_none() {
+            self.provider = set.provider.clone();
+            self.base_url = set.base_url.clone();
+            if self.model.is_none() {
+                self.model = set.model.clone();
+            }
+            if self.api_key_env.is_none() {
+                self.api_key_env = set.api_key_env.clone();
+            }
+        }
+        if self.web_model.is_none() {
+            self.web_model = set.web_model.clone();
+        }
+        if self.consult_model.is_none() {
+            self.consult_model = set.consult_model.clone();
+        }
+        if self.mcp.is_empty() {
+            self.mcp = set.mcp.clone();
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -236,6 +276,8 @@ enum Cmd {
         #[arg(long)]
         last: bool,
     },
+    /// Show the settings file: where it is and what it sets.
+    Settings,
     /// Show what a session did. Defaults to the latest session.
     Log {
         #[arg(long)]
@@ -385,7 +427,7 @@ fn setup(
         tools,
         rules,
         max_turns: args.max_turns,
-        shorten_at: (args.shorten_at > 0).then_some(args.shorten_at),
+        shorten_at: args.shorten_at.filter(|at| *at > 0),
     })
 }
 
@@ -806,7 +848,13 @@ fn chat(
 }
 
 fn real_main() -> Result<()> {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    // what the person set once, for whatever no flag says this time
+    if let Cmd::Chat { agent, .. } | Cmd::Run { agent, .. } | Cmd::Climb { agent, .. } =
+        &mut cli.command
+    {
+        agent.settle(&settings::load(home::dir().as_deref())?);
+    }
     let workspace = cli
         .workspace
         .canonicalize()
@@ -1244,6 +1292,31 @@ fn real_main() -> Result<()> {
                 &id[..12],
                 dest.display()
             );
+        }
+        Cmd::Settings => {
+            let home = home::dir();
+            match settings::file(home.as_deref()) {
+                None => println!("No home folder was found, so there is no settings file."),
+                Some(path) => {
+                    let set = settings::load(home.as_deref())?;
+                    if path.exists() {
+                        println!("Settings file: {}", path.display());
+                        println!("{}", serde_json::to_string_pretty(&set)?);
+                    } else {
+                        println!("Settings file: {} (not there yet)", path.display());
+                        println!("Put in it what you would otherwise pass as flags, such as:");
+                        // written out from the real thing, so the example is always valid
+                        let example = Settings {
+                            provider: Some("anthropic".to_string()),
+                            model: Some("claude-opus-5-5".to_string()),
+                            allow: Some(vec!["read".to_string(), "write".to_string()]),
+                            ..Settings::default()
+                        };
+                        println!("{}", serde_json::to_string_pretty(&example)?);
+                    }
+                    println!("A flag on the command line wins over the file.");
+                }
+            }
         }
         Cmd::Undo { last } => {
             let store = Store::for_workspace(&workspace)?;

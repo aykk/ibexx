@@ -1,0 +1,73 @@
+//! The person's settings: what a command would otherwise be told with flags,
+//! every time.
+//!
+//! One file, `settings.json` in the person's Ibexx folder. A flag given on
+//! the command line wins over it. There is no settings file inside a
+//! project, on purpose: what is set here decides which server the key is
+//! sent to and what runs without asking, and a project cloned from somewhere
+//! must not be able to decide that.
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const FILE: &str = "settings.json";
+
+/// Every field is optional. A key this does not know is an error, so that a
+/// misspelt one is not taken in silence and then found to do nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// `anthropic`, or left out for a chat-completions endpoint at `base_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// The environment variable that holds the API key. The key itself is
+    /// never kept here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key_env: Option<String>,
+    /// Effects that run without asking: read, write, network, irreversible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow: Option<Vec<String>>,
+    /// The model that does web lookups.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_model: Option<String>,
+    /// The model that consult agents run on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consult_model: Option<String>,
+    /// Summarise the older turns once a prompt has passed this many tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shorten_at: Option<u64>,
+    /// Outside tool servers to start, each as `name=command`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
+}
+
+/// Where the settings file is, whether or not it exists yet.
+pub fn file(home: Option<&Path>) -> Option<PathBuf> {
+    home.map(|home| home.join(FILE))
+}
+
+/// Read the settings. No file is no settings. A file that cannot be read as
+/// settings is an error that names it: going on without it would run with
+/// other defaults than the person set.
+pub fn load(home: Option<&Path>) -> Result<Settings> {
+    let Some(path) = file(home) else {
+        return Ok(Settings::default());
+    };
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Settings::default())
+        }
+        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    };
+    if text.trim().is_empty() {
+        return Ok(Settings::default());
+    }
+    serde_json::from_str(&text).with_context(|| format!("{} is not valid settings", path.display()))
+}
