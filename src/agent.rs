@@ -60,6 +60,36 @@ pub struct Agent {
     /// request carries the whole conversation, so without this a long
     /// session costs more with each message. None never shortens.
     pub shorten_at: Option<u64>,
+    /// Handed the conversation each time it is whole: before every request
+    /// to the model, when no call is waiting for its answer. Whoever keeps
+    /// the conversation writes it down here, so that a run that is killed
+    /// can be carried on from its last finished step.
+    pub keep: Option<Keep>,
+}
+
+/// Takes the conversation as it stands, to keep it.
+pub type Keep = Arc<dyn Fn(&[Message]) + Send + Sync>;
+
+/// The file in a session's folder that holds its conversation.
+pub const CONVERSATION: &str = "messages.json";
+
+/// Write a conversation into its session's folder. Written under another
+/// name first, so a crash cannot leave half a file.
+pub fn save_conversation(session_dir: &Path, messages: &[Message]) -> Result<()> {
+    let tmp = session_dir.join("messages.json.tmp");
+    fs::write(&tmp, serde_json::to_vec(messages)?)?;
+    fs::rename(&tmp, session_dir.join(CONVERSATION))?;
+    Ok(())
+}
+
+/// A [`Keep`] that writes the conversation into a session's folder. A write
+/// that fails here does not end the turn: it is tried again at the next
+/// step, and the turn's end writes it once more and reports a failure.
+pub fn keep_in(session_dir: &Path) -> Keep {
+    let dir = session_dir.to_path_buf();
+    Arc::new(move |messages: &[Message]| {
+        let _ = save_conversation(&dir, messages);
+    })
 }
 
 /// Where the pieces of a reply go while it is being written.
@@ -393,6 +423,10 @@ impl Agent {
                     Shortened::Not => shorten_at = Some(size + size / 5),
                     Shortened::Over(exceeded) => break self.over_budget(exceeded)?,
                 }
+            }
+
+            if let Some(keep) = &self.keep {
+                keep(messages);
             }
 
             let completion = match self.ask(messages, &specs) {

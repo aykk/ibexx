@@ -101,6 +101,7 @@ fn agent(ws: &Path, model: Arc<Routed>, ctx: ToolCtx) -> (Agent, PathBuf) {
         stop: None,
         on_text: None,
         shorten_at: None,
+        keep: None,
     };
     (agent, log_path)
 }

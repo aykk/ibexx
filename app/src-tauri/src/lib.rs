@@ -6,7 +6,7 @@
 //! it is written.
 
 use anyhow::{Context, Result, anyhow};
-use ibexx::agent::{Agent, Stop, leave_note, take_note};
+use ibexx::agent::{Agent, Stop, keep_in, leave_note, save_conversation, take_note};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
@@ -260,6 +260,9 @@ fn turn(
         // off for now: shortening makes a long session much cheaper, and in
         // one test run of two the agent kept the person's rules worse after it
         shorten_at: None,
+        // written down at every step, so a turn cut short by closing the window
+        // can be carried on
+        keep: Some(keep_in(&session_dir)),
         deadline: None,
         stop: Some(shared.stop.clone()),
         // the reply shows on screen while it is written
@@ -278,15 +281,15 @@ fn turn(
     } else {
         agent.follow_up(&mut messages, text)
     };
-    // what was said stays, even when the turn ended in an error
-    let saved = serde_json::to_vec(&messages)?;
+    // what was said stays, even when the turn ended in an error. the same
+    // file the command line keeps, so `ibexx run --continue` can carry this on
+    let saved = save_conversation(&session_dir, &messages);
     shared
         .conversation
         .lock()
         .expect("conversation lock")
         .messages = messages;
-    // the same file the command line keeps, so `ibexx run --continue` can carry this on
-    fs::write(session_dir.join("messages.json"), saved)?;
+    saved?;
     let outcome = outcome?;
     Ok(Finished {
         text: outcome.text,

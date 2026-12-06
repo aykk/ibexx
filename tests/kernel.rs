@@ -63,6 +63,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         stop: None,
         on_text: None,
         shorten_at: None,
+        keep: None,
     };
     Rig {
         agent,

@@ -1,6 +1,8 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
-use ibexx::agent::{leave_note, take_note, Agent, Stop, SAVE_POINT, START_POINT};
+use ibexx::agent::{
+    keep_in, leave_note, save_conversation, take_note, Agent, Stop, SAVE_POINT, START_POINT,
+};
 use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::consult;
@@ -428,6 +430,7 @@ fn session_in(
         stop: None,
         on_text: None,
         shorten_at: setup.shorten_at,
+        keep: None,
     })
 }
 
@@ -569,14 +572,10 @@ fn run_outside_agent(
 }
 
 /// The file in a session directory that holds the conversation so far.
-const MESSAGES: &str = "messages.json";
+const MESSAGES: &str = ibexx::agent::CONVERSATION;
 
 fn save_messages(session_dir: &Path, messages: &[Message]) -> Result<()> {
-    // Written under another name first, so a crash cannot leave half a file.
-    let tmp = session_dir.join("messages.json.tmp");
-    fs::write(&tmp, serde_json::to_vec(messages)?)?;
-    fs::rename(&tmp, session_dir.join(MESSAGES))?;
-    Ok(())
+    save_conversation(session_dir, messages)
 }
 
 /// The latest session that holds a conversation, and what was said in it.
@@ -681,7 +680,10 @@ fn chat(
             }));
     }
 
-    let agent = session_in(&setup, workspace, Some(&store), budget, &session_dir)?;
+    let mut agent = session_in(&setup, workspace, Some(&store), budget, &session_dir)?;
+    // written down at every step, so a chat whose window is closed mid-turn
+    // can be carried on
+    agent.keep = Some(keep_in(&session_dir));
     // What the person just sent, so the screen can tell it from a note that
     // came in while the agent was working.
     let sent = Arc::new(Mutex::new(String::new()));
@@ -829,7 +831,7 @@ fn real_main() -> Result<()> {
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::FiveMinutes)?;
             let store = Arc::new(Store::for_workspace(&workspace)?);
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
-            let (agent, session_dir, mut messages) = if carry_on {
+            let (mut agent, session_dir, mut messages) = if carry_on {
                 let (dir, messages) = latest_conversation(&workspace)?;
                 let agent = session_in(&setup, &workspace, Some(&store), budget.clone(), &dir)?;
                 (agent, dir, messages)
@@ -837,6 +839,10 @@ fn real_main() -> Result<()> {
                 let (agent, dir) = start_session(&setup, &workspace, Some(&store), budget.clone())?;
                 (agent, dir, Vec::new())
             };
+            // written down at every step, not only at the end: a run that is
+            // killed mid-turn left nothing, and `--continue` then carried on
+            // an older conversation without a word
+            agent.keep = Some(keep_in(&session_dir));
             let from_cache = Arc::new(AtomicU64::new(0));
             agent.log.observe({
                 let from_cache = from_cache.clone();
@@ -1234,7 +1240,7 @@ fn real_main() -> Result<()> {
         }
         Cmd::Undo { last } => {
             let store = Store::for_workspace(&workspace)?;
-            let session = latest_dir(&sessions_dir(&workspace), "sessions")?;
+            let session = active_session(&workspace)?;
             let records = EventLog::read(&session.join("events.jsonl"))?;
             let wanted = if last { SAVE_POINT } else { START_POINT };
             let mut matching = records.iter().filter_map(|r| match &r.event {
@@ -1268,7 +1274,7 @@ fn real_main() -> Result<()> {
             }
             let dir = match session {
                 Some(name) => sessions_dir(&workspace).join(name),
-                None => latest_dir(&sessions_dir(&workspace), "sessions")?,
+                None => active_session(&workspace)?,
             };
             let records = EventLog::read(&dir.join("events.jsonl"))?;
             if plan {
@@ -1347,6 +1353,52 @@ fn latest_dir(root: &Path, what: &str) -> Result<PathBuf> {
     names.sort();
     let last = names.pop().ok_or_else(|| anyhow!("no {what} yet"))?;
     Ok(root.join(last))
+}
+
+/// The session that was worked in last: the one whose log has the newest
+/// entry. That is not always the one made last. A conversation that is
+/// carried on is older than a session started after it, and `undo` and `log`
+/// are about what was just done: a run ends by saying that `ibexx undo`
+/// reverts it.
+fn active_session(workspace: &Path) -> Result<PathBuf> {
+    let root = sessions_dir(workspace);
+    let mut sessions: Vec<(u64, PathBuf)> = fs::read_dir(&root)
+        .with_context(|| format!("no sessions yet in {}", root.display()))?
+        .filter_map(|d| d.ok())
+        .map(|d| d.path())
+        .filter(|path| path.is_dir())
+        .map(|path| (last_entry_ms(&path.join("events.jsonl")), path))
+        .collect();
+    // between two with the same moment the name decides, which sorts by time
+    sessions.sort();
+    sessions
+        .pop()
+        .map(|(_, path)| path)
+        .ok_or_else(|| anyhow!("no sessions yet"))
+}
+
+/// When a log's last entry was written, in milliseconds. Zero for a log
+/// that is missing or holds nothing readable.
+fn last_entry_ms(log: &Path) -> u64 {
+    use std::io::{Read, Seek, SeekFrom};
+    let stamp = |text: &str| {
+        text.lines().rev().find_map(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .and_then(|entry| entry.get("ts_ms").and_then(|ms| ms.as_u64()))
+        })
+    };
+    // the end of the file is enough, unless one entry is longer than this
+    const TAIL: u64 = 256 * 1024;
+    let tail = fs::File::open(log).ok().and_then(|mut file| {
+        let size = file.metadata().ok()?.len();
+        file.seek(SeekFrom::Start(size.saturating_sub(TAIL))).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        stamp(&String::from_utf8_lossy(&bytes))
+    });
+    tail.or_else(|| fs::read_to_string(log).ok().and_then(|text| stamp(&text)))
+        .unwrap_or(0)
 }
 
 fn short(text: &str, max: usize) -> String {
