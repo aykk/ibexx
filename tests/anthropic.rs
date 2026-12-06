@@ -871,11 +871,9 @@ fn a_summary_is_asked_for_with_the_older_turns_and_goes_back_exactly_as_it_came(
     assert_eq!(sent[1]["content"][0], reasoning("sig-1"));
 
     // what comes back is kept whole: it is signed
-    assert_eq!(done.message.raw, Some(json!([summary_block()])));
-    assert!(done
-        .message
-        .content
-        .starts_with("The person is building kit."));
+    let summary = done.message.clone().expect("a summary came");
+    assert_eq!(summary.raw, Some(json!([summary_block()])));
+    assert!(summary.content.starts_with("The person is building kit."));
     assert_eq!(
         (done.usage.input_tokens, done.usage.output_tokens),
         (144, 276)
@@ -889,7 +887,7 @@ fn a_summary_is_asked_for_with_the_older_turns_and_goes_back_exactly_as_it_came(
     };
     let conversation = vec![
         Message::system("Be brief."),
-        done.message.clone(),
+        summary,
         kept,
         Message::user("And b.txt?"),
     ];
@@ -930,8 +928,11 @@ fn no_summary_is_reported_as_none_and_the_strict_check_rides_along() {
     model.strict_history = true;
     let done = model
         .compact(&older_turns(), &tools(), "Keep the rules.")
-        .unwrap();
-    assert!(done.is_none());
+        .unwrap()
+        .expect("the request was made");
+    assert!(done.message.is_none());
+    // paid for all the same, so it is handed back to be counted
+    assert_eq!(done.usage.input_tokens, 1320);
     let (head, body) = next(&received);
     assert!(
         head.contains("anthropic-beta: thinking-binding-controls-2026-08-01,compact-2026-09-04"),

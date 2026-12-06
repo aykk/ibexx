@@ -629,12 +629,26 @@ impl Agent {
             .iter()
             .take_while(|m| m.role == Role::System)
             .count();
+        let Some(summary) = done.message else {
+            // asked and paid for, and no summary came. the request is logged
+            // and charged like any other: left out, the session's cost read
+            // too low and an allowance could be passed without a word.
+            self.log.append(Event::Compacted {
+                summarized: 0,
+                kept: messages.len() - lead,
+                usage: done.usage,
+            })?;
+            return match self.budget.charge_tokens(done.usage.total()) {
+                Ok(()) => Ok(Shortened::Not),
+                Err(exceeded) => Ok(Shortened::Over(exceeded)),
+            };
+        };
         self.log.append(Event::Compacted {
             summarized: cut - lead,
             kept: messages.len() - cut,
             usage: done.usage,
         })?;
-        messages.splice(lead..cut, [done.message]);
+        messages.splice(lead..cut, [summary]);
         match self.budget.charge_tokens(done.usage.total()) {
             Ok(()) => Ok(Shortened::Done),
             Err(exceeded) => Ok(Shortened::Over(exceeded)),

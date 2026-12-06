@@ -149,9 +149,11 @@ pub enum Live<'a> {
 #[derive(Debug, Clone)]
 pub struct Compaction {
     /// Goes first in the conversation, after the system prompt, in place of
-    /// the turns it summarises.
-    pub message: Message,
-    /// What writing it used.
+    /// the turns it summarises. None when the provider was asked and no
+    /// summary came: cut off, declined, or a tool called in its place.
+    pub message: Option<Message>,
+    /// What the request used. It is paid for whether or not a summary came,
+    /// so it is counted either way.
     pub usage: Usage,
 }
 
@@ -560,16 +562,19 @@ impl Model for OpenAiCompat {
         let mut ask = older.to_vec();
         ask.push(Message::user(instructions));
         let done = self.complete(&ask, &[])?;
-        Ok(done
+        let message = done
             .text
             .filter(|text| !text.trim().is_empty())
-            .map(|text| Compaction {
-                message: Message::user(format!(
+            .map(|text| {
+                Message::user(format!(
                     "[The conversation up to here grew long and was put into this summary.]\n\n{}",
                     text.trim()
-                )),
-                usage: done.usage,
-            }))
+                ))
+            });
+        Ok(Some(Compaction {
+            message,
+            usage: done.usage,
+        }))
     }
 
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
@@ -1465,24 +1470,30 @@ impl Model for Anthropic {
                     };
                     // the answer is 200 even when no summary was written:
                     // cut off, declined, or a tool called in its place
+                    let usage = summary_usage(message.get("usage").unwrap_or(&Value::Null));
+                    // asked and paid for, with nothing to show for it
+                    let nothing = Compaction {
+                        message: None,
+                        usage,
+                    };
                     if message.get("stop_reason").and_then(Value::as_str) != Some("compaction") {
-                        return Ok(None);
+                        return Ok(Some(nothing));
                     }
                     let Some(block) = message
                         .get("content")
                         .and_then(Value::as_array)
                         .and_then(|blocks| blocks.iter().find(|b| b["type"] == "compaction"))
                     else {
-                        return Ok(None);
+                        return Ok(Some(nothing));
                     };
                     let text = block.get("content").and_then(Value::as_str).unwrap_or("");
                     return Ok(Some(Compaction {
-                        message: Message {
+                        message: Some(Message {
                             // sent back exactly as it came: it is signed
                             raw: Some(json!([block])),
                             ..Message::assistant(Some(text.to_string()), Vec::new())
-                        },
-                        usage: summary_usage(message.get("usage").unwrap_or(&Value::Null)),
+                        }),
+                        usage,
                     }));
                 }
                 Err(ureq::Error::Status(code, response)) => {

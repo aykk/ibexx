@@ -561,8 +561,9 @@ function onEvent(event) {
   if (event.type === "compacted" && turn) {
     // the older turns are now a summary. said in the open, because a summary can drop a detail.
     const line = el("li", "step noted read");
-    const words = el("span", "target", `${event.summarized} earlier messages are now a summary`);
-    line.append(icon("i-fold"), el("span", "verb", "Shortened"), words, el("span", "took", ""));
+    // a summary that was asked for and did not come is said too: it was paid for
+    const words = el("span", "target", event.summarized ? `${event.summarized} earlier messages are now a summary` : "no summary came, the session goes on whole");
+    line.append(icon("i-fold"), el("span", "verb", event.summarized ? "Shortened" : "Tried to shorten"), words, el("span", "took", ""));
     line.title = "The session had grown long. The latest turns are kept word for word, and the full record stays on disk.";
     turn.steps.append(line);
     // writing the summary is a request like any other, and is counted like one

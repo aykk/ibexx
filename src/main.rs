@@ -1787,6 +1787,14 @@ fn describe(event: &Event) -> String {
         Event::Snapshot { id, label } => format!("snapshot  {} ({label})", &id[..12.min(id.len())]),
         Event::BudgetExceeded { reason } => format!("budget    {reason}"),
         Event::Compacted {
+            summarized: 0,
+            usage,
+            ..
+        } => format!(
+            "shorten   a summary was asked for and none came, {} tokens",
+            usage.total()
+        ),
+        Event::Compacted {
             summarized,
             kept,
             usage,

@@ -1249,8 +1249,11 @@ impl Model for Summarising {
             "the summary is told to quote the person's rules and to yield to what comes later"
         );
         self.asked.lock().unwrap().push(older.len());
-        Ok(self.summary.map(|text| Compaction {
-            message: Message::assistant(Some(text.to_string()), Vec::new()),
+        // asked either way, and paid for either way
+        Ok(Some(Compaction {
+            message: self
+                .summary
+                .map(|text| Message::assistant(Some(text.to_string()), Vec::new())),
             usage: Usage {
                 input_tokens: 40,
                 output_tokens: 10,
@@ -1354,10 +1357,29 @@ fn a_provider_with_no_summary_leaves_the_conversation_whole_and_is_not_asked_eve
     assert_eq!(messages.len(), 2 + 24 + 1);
     // one attempt, then not again until the conversation has grown by a fifth
     assert_eq!(model.asked.lock().unwrap().len(), 1);
+    // the attempt was paid for, so it is in the log and counted against the
+    // allowance, though no turn was put into a summary
     let logged = EventLog::read(&silent.log_path).unwrap();
-    assert!(!logged
+    let attempts: Vec<u64> = logged
         .iter()
-        .any(|r| matches!(r.event, Event::Compacted { .. })));
+        .filter_map(|r| match &r.event {
+            Event::Compacted {
+                summarized: 0,
+                usage,
+                ..
+            } => Some(usage.total()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attempts, vec![50]);
+    let replies: u64 = logged
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::ModelResponse { usage, .. } => Some(usage.total()),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(silent.agent.budget.tokens_used(), replies + 50);
 
     // and with shortening off nobody is asked at all
     let (_guard, ws) = workspace();
