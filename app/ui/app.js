@@ -947,7 +947,9 @@ function onFinished(finished) {
     $("key-input").focus();
   }
   // a plan was asked for and came: one press starts the work on it
-  if (turn.planned && !finished.error && finished.stop === "done" && !finished.next) {
+  // only when one was laid out. a message that needed no work was simply answered, and a
+  // button to start it would start nothing.
+  if (turn.planned && turn.laidOut && !finished.error && finished.stop === "done" && !finished.next) {
     const go = el("button", "go-ahead", "Start the work");
     go.title = "Go ahead with this plan. To change it, say what to change instead.";
     go.onclick = async () => {
@@ -1008,7 +1010,11 @@ function onText(piece) {
 
 listen("ibexx-event", (message) => onEvent(message.payload));
 listen("ibexx-text", (message) => onText(message.payload));
-listen("ibexx-status", (message) => onStatus(message.payload));
+listen("ibexx-status", (message) => {
+  // a plan was laid out in this turn: after a planning turn that is what "Start the work" starts
+  if (turn && message.payload?.steps?.length) turn.laidOut = true;
+  onStatus(message.payload);
+});
 listen("ibexx-text-restart", () => {
   turn?.live?.remove();
   if (turn) turn.live = null;

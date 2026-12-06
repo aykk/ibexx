@@ -90,7 +90,7 @@ pub struct Agent {
 }
 
 /// What the agent is told in a planning turn, after the person's words.
-pub const PLAN_FIRST: &str = "[From the harness, not typed by the person: this is a planning turn. Find out what you need by reading. Then lay out the plan with set_plan, and say in a few lines what you will do and what you are unsure of. Change nothing and run no command: such calls are declined in this turn. The person will say when to start.]";
+pub const PLAN_FIRST: &str = "[From the harness, not typed by the person: this is a planning turn. If the message asks for nothing to be changed or run (a question, a greeting, a word to reply with), answer it now, with no plan and no tools. Otherwise find out what you need by reading, lay out the plan with set_plan, and say in a few lines what you will do and what you are unsure of. Change nothing and run no command: such calls are declined in this turn. The person will say when to start.]";
 
 const PLANNING: &str = "Declined: this is a planning turn. Nothing is changed or run until the person says to start. Lay out the plan instead.";
 
@@ -761,6 +761,9 @@ impl Agent {
 
         self.log.append(Event::SessionEnd {
             reason: match &stop {
+                // a plan was laid out and none of it done: the panel that
+                // reads the log must not take its steps for finished
+                Stop::Done if self.planning.load(Ordering::SeqCst) => "planned".to_string(),
                 Stop::Done => "done".to_string(),
                 Stop::MaxTurns => "max_turns".to_string(),
                 Stop::Budget(reason) => format!("budget: {reason}"),

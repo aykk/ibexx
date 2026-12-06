@@ -910,6 +910,7 @@ fn plan_first_sends_a_planning_turn_and_one_press_starts_the_work() {
         document.getElementById("plan-first").click();
         await begin("rename the module");
         const planned = made("send")[0];
+        emit("ibexx-status", { goal: "Rename the module", steps: [{ text: "Rename three files", state: "todo", ms: 0 }], behind: 0, finished: false });
         emit("ibexx-event", { type: "model_response", text: "I would rename three files.", tool_calls: [], usage: { input_tokens: 10, output_tokens: 5 } });
         emit("ibexx-finished", { text: "I would rename three files.", stop: "done", error: null, next: null, unread: null });
         await tick();
@@ -1126,6 +1127,7 @@ fn two_presses_of_start_the_work_start_it_once_and_enter_mid_composition_sends_n
 
         document.getElementById("plan-first").click();
         await begin("rename the module");
+        emit("ibexx-status", { goal: "Rename", steps: [{ text: "Rename three files", state: "todo", ms: 0 }], behind: 0, finished: false });
         emit("ibexx-finished", { text: "A plan.", stop: "done", error: null, next: null, unread: null });
         await tick();
         // the engine answers about the key a moment late, and the button is pressed twice
@@ -1180,4 +1182,22 @@ fn a_question_that_is_asked_each_time_offers_no_yes_for_the_session() {
     );
     assert_eq!(result["afterTwo"], 0);
     assert_eq!(result["answers"][0]["allow"], false);
+}
+
+#[test]
+fn a_planning_turn_that_only_answered_offers_nothing_to_start() {
+    let Some(result) = page(
+        r##"
+        document.getElementById("plan-first").click();
+        await begin("Reply with exactly the word pong.");
+        // no plan was laid out: the message needed no work
+        emit("ibexx-event", { type: "model_response", text: "pong", tool_calls: [], usage: { input_tokens: 10, output_tokens: 1 } });
+        emit("ibexx-finished", { text: "pong", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        return { offered: document.querySelectorAll(".go-ahead").length };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["offered"], 0, "a button to start work that was never planned");
 }
