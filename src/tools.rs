@@ -511,16 +511,56 @@ mod tree {
 /// but does not hold the caller up.
 #[cfg(not(windows))]
 mod tree {
-    use std::process::Child;
+    use std::process::{Child, Command, Stdio};
 
-    pub struct Tree;
+    /// A command and whatever it started, found by who started whom.
+    ///
+    /// The command stays in the terminal's own process group, so that a
+    /// ctrl-c still reaches it. That is why the group is not what is ended
+    /// here: the processes are looked up one by one.
+    pub struct Tree {
+        root: u32,
+    }
 
     impl Tree {
-        pub fn of(_child: &Child) -> Option<Tree> {
-            None
+        pub fn of(child: &Child) -> Option<Tree> {
+            Some(Tree { root: child.id() })
         }
 
-        pub fn kill(&self) {}
+        /// End the command and everything it started. Before this only the
+        /// shell itself was ended, and a test runner or server it had
+        /// started ran on after the time limit.
+        pub fn kill(&self) {
+            // all of them are found before any is ended: once a process is
+            // gone, what it started can no longer be traced to it
+            let mut found = vec![self.root];
+            let mut at = 0;
+            while at < found.len() {
+                let started = Command::new("pgrep")
+                    .args(["-P", &found[at].to_string()])
+                    .stderr(Stdio::null())
+                    .output();
+                if let Ok(started) = started {
+                    for pid in String::from_utf8_lossy(&started.stdout)
+                        .lines()
+                        .filter_map(|line| line.trim().parse::<u32>().ok())
+                    {
+                        if !found.contains(&pid) {
+                            found.push(pid);
+                        }
+                    }
+                }
+                at += 1;
+            }
+            // the youngest first, so that none is left to start another
+            for pid in found.iter().rev() {
+                let _ = Command::new("kill")
+                    .args(["-KILL", &pid.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
     }
 }
 

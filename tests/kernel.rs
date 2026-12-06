@@ -2296,3 +2296,33 @@ fn a_summary_that_did_not_come_is_not_asked_for_again_with_every_message() {
         "asked again with a new message"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_runs_out_of_time_takes_down_what_it_started() {
+    let (_guard, ws) = workspace();
+    // the command starts a second process and waits for it
+    let out = ibexx::tools::run_sh(
+        &ws,
+        "sleep 30 & echo $! > child.pid; wait",
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    assert!(out.timed_out);
+    let pid = fs::read_to_string(ws.join("child.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    std::thread::sleep(Duration::from_millis(300));
+    // a process that is gone cannot be signalled
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(
+        !alive,
+        "the process the command started outlived its time limit"
+    );
+}
