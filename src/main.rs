@@ -13,6 +13,7 @@ use ibexx::home;
 use ibexx::mcp;
 use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel, Usage};
 use ibexx::sandbox::Sandbox;
+use ibexx::sessions;
 use ibexx::settings::{self, Settings};
 use ibexx::snapshot::{Store, STORE_DIR};
 use ibexx::standing;
@@ -189,6 +190,9 @@ enum Cmd {
         /// sent as its next message, with everything said so far still in view.
         #[arg(long = "continue")]
         carry_on: bool,
+        /// Carry on a session you pick: its number in `ibexx sessions`, or its name.
+        #[arg(long)]
+        session: Option<String>,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -199,6 +203,9 @@ enum Cmd {
         /// Pick up the latest conversation in this workspace.
         #[arg(long = "continue")]
         carry_on: bool,
+        /// Pick up a session you choose: its number in `ibexx sessions`, or its name.
+        #[arg(long)]
+        session: Option<String>,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -278,6 +285,9 @@ enum Cmd {
         #[arg(long)]
         last: bool,
     },
+    /// List the sessions in this workspace that can be carried on, the one
+    /// worked in most recently first.
+    Sessions,
     /// Show the settings file: where it is and what it sets.
     Settings,
     /// List what you allowed for good in this project, by answering "always"
@@ -631,26 +641,28 @@ fn run_outside_agent(
 }
 
 /// The file in a session directory that holds the conversation so far.
-const MESSAGES: &str = ibexx::agent::CONVERSATION;
-
 fn save_messages(session_dir: &Path, messages: &[Message]) -> Result<()> {
     save_conversation(session_dir, messages)
 }
 
-/// The latest session that holds a conversation, and what was said in it.
-fn latest_conversation(workspace: &Path) -> Result<(PathBuf, Vec<Message>)> {
-    let nothing = || anyhow!("there is no conversation to continue in this workspace");
-    let mut dirs: Vec<PathBuf> = fs::read_dir(sessions_dir(workspace))
-        .map_err(|_| nothing())?
-        .filter_map(|d| d.ok())
-        .map(|d| d.path())
-        .filter(|p| p.join(MESSAGES).exists())
-        .collect();
-    dirs.sort();
-    let dir = dirs.pop().ok_or_else(nothing)?;
-    let messages = serde_json::from_slice(&fs::read(dir.join(MESSAGES))?)
-        .context("reading the saved conversation")?;
-    Ok((dir, messages))
+/// The session to carry on and what was said in it: the one the person
+/// picked, or with `--continue` the one worked in most recently. None for a
+/// new session.
+fn carried(
+    workspace: &Path,
+    carry_on: bool,
+    session: Option<&str>,
+) -> Result<Option<(PathBuf, Vec<Message>)>> {
+    let entry = match session {
+        Some(which) => sessions::pick(workspace, which)?,
+        None if carry_on => sessions::list(workspace)
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("there is no conversation to continue in this workspace"))?,
+        None => return Ok(None),
+    };
+    let messages = sessions::conversation(&entry)?;
+    Ok(Some((entry.dir, messages)))
 }
 
 /// Where a line typed into a chat goes.
@@ -669,7 +681,7 @@ enum Ear {
 fn chat(
     mut setup: Setup,
     workspace: &Path,
-    carry_on: bool,
+    carried: Option<(PathBuf, Vec<Message>)>,
     ask_approval: bool,
     budget: Budget,
 ) -> Result<()> {
@@ -678,10 +690,9 @@ fn chat(
     // hang forever when the input is a pipe.
     let at_terminal = io::stdin().is_terminal();
     let store = Arc::new(Store::for_workspace(workspace)?);
-    let (session_dir, mut messages) = if carry_on {
-        latest_conversation(workspace)?
-    } else {
-        (stamped_dir(&sessions_dir(workspace))?, Vec::new())
+    let (session_dir, mut messages) = match carried {
+        Some(carried) => carried,
+        None => (stamped_dir(&sessions_dir(workspace))?, Vec::new()),
     };
     let inbox = session_dir.join("inbox");
     let ear = Arc::new(Mutex::new(Ear::Idle));
@@ -878,35 +889,46 @@ fn real_main() -> Result<()> {
     match cli.command {
         Cmd::Chat {
             carry_on,
+            session,
             agent: args,
         } => {
             if args.agent_cmd.is_some() {
                 bail!("--agent works with run and climb only");
             }
             no_sandbox_here(&args)?;
+            let carried = carried(&workspace, carry_on, session.as_deref())?;
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::OneHour)?;
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
-            chat(setup, &workspace, carry_on, !args.yes, budget)?;
+            chat(setup, &workspace, carried, !args.yes, budget)?;
         }
         Cmd::Run {
             task,
             carry_on,
+            session,
             agent: args,
         } => {
             if let Some(command) = &args.agent_cmd {
+                if session.is_some() {
+                    bail!("--session picks one of Ibexx's own conversations, and an outside agent keeps its own. Use --continue with --agent");
+                }
                 return run_outside_agent(&workspace, &args, command, &task, carry_on);
             }
+            let carried = carried(&workspace, carry_on, session.as_deref())?;
+            let carry_on = carried.is_some();
             no_sandbox_here(&args)?;
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::FiveMinutes)?;
             let store = Arc::new(Store::for_workspace(&workspace)?);
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
-            let (mut agent, session_dir, mut messages) = if carry_on {
-                let (dir, messages) = latest_conversation(&workspace)?;
-                let agent = session_in(&setup, &workspace, Some(&store), budget.clone(), &dir)?;
-                (agent, dir, messages)
-            } else {
-                let (agent, dir) = start_session(&setup, &workspace, Some(&store), budget.clone())?;
-                (agent, dir, Vec::new())
+            let (mut agent, session_dir, mut messages) = match carried {
+                Some((dir, messages)) => {
+                    let agent = session_in(&setup, &workspace, Some(&store), budget.clone(), &dir)?;
+                    (agent, dir, messages)
+                }
+                None => {
+                    let (agent, dir) =
+                        start_session(&setup, &workspace, Some(&store), budget.clone())?;
+                    (agent, dir, Vec::new())
+                }
             };
             // written down at every step, not only at the end: a run that is
             // killed mid-turn left nothing, and `--continue` then carried on
@@ -1329,6 +1351,29 @@ fn real_main() -> Result<()> {
             }
             if let Some(file) = allowed.file() {
                 println!("Kept in {}", file.display());
+            }
+        }
+        Cmd::Sessions => {
+            let entries = sessions::list(&workspace);
+            if entries.is_empty() {
+                println!("There is no session to carry on in this workspace yet.");
+            } else {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                for (n, entry) in entries.iter().enumerate() {
+                    println!(
+                        "{:>3}  {:<11} {}",
+                        n + 1,
+                        sessions::ago(now, entry.last_ms),
+                        short(&entry.first, 70)
+                    );
+                    if let Some(last) = &entry.last {
+                        println!("{:16} last: {}", "", short(last, 64));
+                    }
+                }
+                println!("Carry one on with `ibexx chat --session <number>` or `ibexx run --session <number> \"...\"`.");
             }
         }
         Cmd::Settings => {
