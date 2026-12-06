@@ -639,7 +639,7 @@ struct Past {
 
 /// The sessions of a folder that can be carried on, the one worked in most
 /// recently first.
-#[tauri::command]
+#[tauri::command(async)]
 fn sessions(state: State<'_, Arc<Shared>>, workspace: String) -> Vec<Past> {
     let Ok(workspace) = PathBuf::from(&workspace).canonicalize() else {
         return Vec::new();
@@ -682,7 +682,7 @@ struct Opened {
 
 /// Make an earlier session the one the window works in, and hand back its
 /// log so the window can show what was said and done in it.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_session(
     state: State<'_, Arc<Shared>>,
     workspace: String,
@@ -777,7 +777,7 @@ fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
 /// Put the folder back as it was at a save point. What it holds now is kept
 /// as a save point of its own first, and the agent is told what was put
 /// back. Says what that changed.
-#[tauri::command]
+#[tauri::command(async)]
 fn restore(
     app: AppHandle,
     state: State<'_, Arc<Shared>>,
@@ -824,7 +824,7 @@ fn restore(
 
 /// One file as it is now, held against what it was at a save point: the
 /// lines that were added and removed, for the window to show.
-#[tauri::command]
+#[tauri::command(async)]
 fn file_diff(
     workspace: String,
     id: String,
@@ -844,7 +844,7 @@ fn has_key() -> bool {
 
 /// The rules files a session in this folder starts with: the person's own
 /// and the project's.
-#[tauri::command]
+#[tauri::command(async)]
 fn rules(workspace: String) -> Vec<String> {
     ibexx::standing::load(Path::new(&workspace), ibexx::home::dir().as_deref()).from
 }
