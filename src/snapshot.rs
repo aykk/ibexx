@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -545,7 +545,6 @@ impl Store {
         meta: Option<&fs::Metadata>,
         seen: &HashMap<String, Seen>,
         store_objects: bool,
-        now: u64,
     ) -> Result<Option<Scanned>> {
         let look = meta.map(look);
         if let (Some(look), Some(was)) = (&look, seen.get(key)) {
@@ -563,6 +562,11 @@ impl Store {
                 return Ok(Some((key.to_string(), entry, Some(was.clone()), true)));
             }
         }
+        // when this file is read, taken before the read. it was the moment
+        // the whole scan began: a scan of new files takes many seconds, and a
+        // file made just before it was read long after it was made, yet was
+        // held too fresh to trust and read again by the next save point.
+        let at = now_ns();
         // listed a moment ago and gone now: a temporary file of an editor,
         // a build or a watcher. it is not in the folder, so it is not in the
         // save point. failing here failed the person's whole message.
@@ -604,7 +608,7 @@ impl Store {
                     size,
                     modified,
                     changed: look.changed,
-                    at: now,
+                    at,
                     hash: hash.clone(),
                 })
             }
@@ -709,27 +713,37 @@ impl Store {
     pub fn scan(&self, workspace: &Path, store_objects: bool) -> Result<Manifest> {
         let files = walk(workspace, self.track_ignored)?;
         let seen = self.remembered(workspace);
-        let now = now_ns();
         // on several threads: opening a file is most of what a scan costs,
         // and the first save point of a project stores every file in it
         let threads = thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(2)
-            .min(8);
-        let part = files.len().div_ceil(threads).max(32);
+            .min(8)
+            .min(files.len().div_ceil(32))
+            .max(1);
+        // every thread takes the next file off one list. each had a run of
+        // the listing to itself before: the files to read are often side by
+        // side in it (one folder a build wrote, the newest of a checkout),
+        // and one or two threads then did all the reading.
+        let next_file = AtomicUsize::new(0);
         let scanned: Vec<Result<Vec<Scanned>>> = thread::scope(|scope| {
             let seen = &seen;
-            let handles: Vec<_> = files
-                .chunks(part)
-                .map(|files| {
+            let files = &files;
+            let next_file = &next_file;
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
                     scope.spawn(move || {
-                        files
-                            .iter()
-                            .filter_map(|(key, path, meta)| {
-                                self.scanned(key, path, meta.as_ref(), seen, store_objects, now)
-                                    .transpose()
-                            })
-                            .collect()
+                        let mut found = Vec::new();
+                        while let Some((key, path, meta)) =
+                            files.get(next_file.fetch_add(1, Ordering::Relaxed))
+                        {
+                            if let Some(one) =
+                                self.scanned(key, path, meta.as_ref(), seen, store_objects)?
+                            {
+                                found.push(one);
+                            }
+                        }
+                        Ok(found)
                     })
                 })
                 .collect();
@@ -1203,7 +1217,6 @@ mod tests {
                 None,
                 &HashMap::new(),
                 true,
-                now_ns(),
             )
             .expect("a vanished file failed the whole save point");
         assert!(found.is_none());
