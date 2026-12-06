@@ -190,6 +190,7 @@ fn turn(
     text: &str,
     model: &str,
     pictures: Vec<Image>,
+    planning: bool,
 ) -> Result<Finished> {
     let workspace = PathBuf::from(workspace)
         .canonicalize()
@@ -354,6 +355,7 @@ fn turn(
         // can be carried on
         keep: Some(keep_in(&session_dir)),
         shorten_wait: Default::default(),
+        planning: Default::default(),
         // the person's own rules and the project's, read afresh for every message
         standing: Some(ibexx::standing::load(
             &workspace,
@@ -372,7 +374,10 @@ fn turn(
             }
         })),
     };
-    let outcome = if taken.messages.is_empty() {
+    let outcome = if planning {
+        // answered with a plan: the agent reads, and changes and runs nothing
+        agent.plan_with(&mut taken.messages, text, pictures)
+    } else if taken.messages.is_empty() {
         agent.start_with(&mut taken.messages, text, pictures)
     } else {
         agent.follow_up_with(&mut taken.messages, text, pictures)
@@ -446,7 +451,9 @@ fn send(
     text: String,
     model: String,
     pictures: Option<Vec<String>>,
+    plan_first: Option<bool>,
 ) -> Result<(), String> {
+    let planning = plan_first.unwrap_or(false);
     // checked before anything starts: a picture that cannot go is said at once
     let pictures = pictures.unwrap_or_default();
     if pictures.len() > MAX_PICTURES {
@@ -470,16 +477,14 @@ fn send(
             // the pictures go with the message they were pasted beside, not
             // with a note that is carried on as the next one
             let with = std::mem::take(&mut pictures);
-            let mut finished =
-                turn(&app, &shared, &workspace, &text, &model, with).unwrap_or_else(|error| {
-                    Finished {
-                        text: None,
-                        stop: "error".to_string(),
-                        turns: 0,
-                        error: Some(format!("{error:#}")),
-                        next: None,
-                        unread: None,
-                    }
+            let mut finished = turn(&app, &shared, &workspace, &text, &model, with, planning)
+                .unwrap_or_else(|error| Finished {
+                    text: None,
+                    stop: "error".to_string(),
+                    turns: 0,
+                    error: Some(format!("{error:#}")),
+                    next: None,
+                    unread: None,
                 });
             let (left, unread) = leftover(inbox_of(&shared).as_deref(), &finished);
             finished.unread = unread;

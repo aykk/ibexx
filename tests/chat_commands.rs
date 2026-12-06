@@ -414,3 +414,34 @@ fn a_message_that_begins_with_a_path_reaches_the_agent() {
     chat.end();
     assert!(conversation(&ws).contains("/usr/bin/x is broken, why?"));
 }
+
+#[test]
+fn plan_first_in_a_chat_changes_nothing_until_go() {
+    let (_guard, ws) = workspace();
+    let mut chat = chat(
+        &ws,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "made.txt", "content": "too early"}}]},
+          {"text": "Here is the plan."},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "made.txt", "content": "made"}}]},
+          {"text": "Done."}
+        ]"#,
+    );
+    chat.say("/go");
+    wait_for(&chat.said, "Nothing is waiting for a go-ahead");
+    chat.say("/plan first");
+    wait_for(&chat.said, "Plan first is on");
+    chat.say("make the file");
+    wait_for(&chat.said, "Here is the plan.");
+    assert!(
+        !ws.join("made.txt").exists(),
+        "a planning turn wrote a file"
+    );
+    chat.say("/go");
+    wait_for(&chat.said, "Done.");
+    assert_eq!(fs::read_to_string(ws.join("made.txt")).unwrap(), "made");
+    chat.end();
+    let saved = conversation(&ws);
+    assert!(saved.contains("this is a planning turn"), "{saved}");
+    assert!(saved.contains("Go ahead with the plan."), "{saved}");
+}

@@ -123,6 +123,7 @@ impl Tool for Consult {
             shorten_at: None,
             keep: None,
             shorten_wait: Default::default(),
+            planning: Default::default(),
             standing: None,
         };
         let mut messages = vec![Message::system(CONSULT_BRIEF)];
