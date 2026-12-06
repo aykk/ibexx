@@ -60,6 +60,7 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
         stop: None,
         on_text: None,
         shorten_at: None,
+        keep: None,
     };
     (agent, log_path, inbox)
 }

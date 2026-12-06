@@ -6,7 +6,7 @@
 //! it is written.
 
 use anyhow::{Context, Result, anyhow};
-use ibexx::agent::{Agent, Stop, leave_note, take_note};
+use ibexx::agent::{Agent, Stop, keep_in, leave_note, save_conversation, take_note};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
@@ -31,6 +31,24 @@ struct Conversation {
     workspace: Option<PathBuf>,
     session_dir: Option<PathBuf>,
     messages: Vec<Message>,
+}
+
+/// The conversation, taken out of the shared state for the length of one
+/// turn. It goes back when the turn is over, however it ends. Before this a
+/// turn that failed while it was being set up, with the browser helper not
+/// starting or the log not opening, left the shared state empty: the next
+/// message began a new conversation and was saved over the old one.
+struct Taken<'a> {
+    home: &'a Mutex<Conversation>,
+    messages: Vec<Message>,
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut conversation) = self.home.lock() {
+            conversation.messages = std::mem::take(&mut self.messages);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -79,6 +97,9 @@ struct Finished {
     error: Option<String>,
     /// a note that came in just as the work ended, which the app goes on with as the next message
     next: Option<String>,
+    /// a note the agent never read, because the work was stopped or broke
+    /// off. handed back to the person, and never sent on by itself.
+    unread: Option<String>,
 }
 
 fn key_file() -> Option<PathBuf> {
@@ -133,7 +154,7 @@ fn turn(
     let key = api_key().ok_or_else(|| anyhow!("no Anthropic API key yet"))?;
 
     // another folder is another conversation
-    let (session_dir, mut messages) = {
+    let (session_dir, mut taken) = {
         let mut conversation = shared.conversation.lock().expect("conversation lock");
         if conversation.workspace.as_deref() != Some(workspace.as_path()) {
             *conversation = Conversation {
@@ -148,7 +169,10 @@ fn turn(
         }
         (
             conversation.session_dir.clone().expect("set above"),
-            std::mem::take(&mut conversation.messages),
+            Taken {
+                home: &shared.conversation,
+                messages: std::mem::take(&mut conversation.messages),
+            },
         )
     };
 
@@ -253,13 +277,16 @@ fn turn(
         policy,
         log,
         budget: Budget::unlimited(),
-        ctx: ToolCtx::new(&workspace),
+        ctx: ToolCtx::new(&workspace).with_stop(shared.stop.clone()),
         store: Some(Arc::new(Store::for_workspace(&workspace)?)),
         inbox: Some(inbox),
         max_turns: 200,
         // off for now: shortening makes a long session much cheaper, and in
         // one test run of two the agent kept the person's rules worse after it
         shorten_at: None,
+        // written down at every step, so a turn cut short by closing the window
+        // can be carried on
+        keep: Some(keep_in(&session_dir)),
         deadline: None,
         stop: Some(shared.stop.clone()),
         // the reply shows on screen while it is written
@@ -273,20 +300,16 @@ fn turn(
             }
         })),
     };
-    let outcome = if messages.is_empty() {
-        agent.start(&mut messages, text)
+    let outcome = if taken.messages.is_empty() {
+        agent.start(&mut taken.messages, text)
     } else {
-        agent.follow_up(&mut messages, text)
+        agent.follow_up(&mut taken.messages, text)
     };
-    // what was said stays, even when the turn ended in an error
-    let saved = serde_json::to_vec(&messages)?;
-    shared
-        .conversation
-        .lock()
-        .expect("conversation lock")
-        .messages = messages;
-    // the same file the command line keeps, so `ibexx run --continue` can carry this on
-    fs::write(session_dir.join("messages.json"), saved)?;
+    // what was said stays, even when the turn ended in an error. the same
+    // file the command line keeps, so `ibexx run --continue` can carry this on
+    let saved = save_conversation(&session_dir, &taken.messages);
+    drop(taken);
+    saved?;
     let outcome = outcome?;
     Ok(Finished {
         text: outcome.text,
@@ -299,6 +322,7 @@ fn turn(
         turns: outcome.turns,
         error: None,
         next: None,
+        unread: None,
     })
 }
 
@@ -364,14 +388,10 @@ fn send(
                     turns: 0,
                     error: Some(format!("{error:#}")),
                     next: None,
+                    unread: None,
                 });
-            // a note that came in just as the work ended was read by nobody.
-            // it is not dropped: it is the next message.
-            let left = if finished.error.is_none() && finished.stop == "done" {
-                inbox_of(&shared).and_then(|inbox| take_note(&inbox).ok().flatten())
-            } else {
-                None
-            };
+            let (left, unread) = leftover(inbox_of(&shared).as_deref(), &finished);
+            finished.unread = unread;
             let Some(next) = left else {
                 shared.busy.store(false, Ordering::SeqCst);
                 let _ = app.emit("ibexx-finished", finished);
@@ -385,13 +405,30 @@ fn send(
     Ok(())
 }
 
+/// What becomes of a note that nobody read when a turn ends: the message to
+/// go on with, and the note to hand back to the person.
+fn leftover(inbox: Option<&Path>, finished: &Finished) -> (Option<String>, Option<String>) {
+    let note = inbox.and_then(|inbox| take_note(inbox).ok().flatten());
+    if finished.error.is_none() && finished.stop == "done" {
+        // a note that came in just as the work ended was read by nobody.
+        // it is not dropped: it is the next message.
+        (note, None)
+    } else {
+        // the person stopped the work, or it broke off. going on with the
+        // note would start work they did not ask for. and left in the inbox
+        // it rode along with their next message, as if they had just said
+        // it. so it comes out, and goes back to them.
+        (None, note)
+    }
+}
+
 /// A note for the agent while it works. It reads it at its next step.
 #[tauri::command]
 fn note(state: State<'_, Arc<Shared>>, text: String) -> Result<(), String> {
     if !state.busy.load(Ordering::SeqCst) {
         return Err("Nothing is running to take a note.".to_string());
     }
-    let inbox = inbox_of(&state).ok_or("The conversation has not started yet.")?;
+    let inbox = inbox_of(&state).ok_or("The session has not started yet.")?;
     leave_note(&inbox, text.trim()).map_err(|e| e.to_string())
 }
 
@@ -540,4 +577,66 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Ibexx app");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_that_ends_early_puts_the_conversation_back() {
+        let shared = Shared::default();
+        shared.conversation.lock().unwrap().messages =
+            vec![Message::user("first"), Message::user("second")];
+
+        // a turn that fails while it is being set up, before the agent is asked anything
+        let turn = || -> Result<()> {
+            let taken = Taken {
+                home: &shared.conversation,
+                messages: std::mem::take(&mut shared.conversation.lock().unwrap().messages),
+            };
+            assert_eq!(taken.messages.len(), 2);
+            assert!(shared.conversation.lock().unwrap().messages.is_empty());
+            Err(anyhow!("the browser could not be started"))
+        };
+        assert!(turn().is_err());
+
+        // nothing of what was said is lost to the next message
+        assert_eq!(shared.conversation.lock().unwrap().messages.len(), 2);
+    }
+
+    fn ended(stop: &str) -> Finished {
+        Finished {
+            text: None,
+            stop: stop.to_string(),
+            turns: 1,
+            error: None,
+            next: None,
+            unread: None,
+        }
+    }
+
+    #[test]
+    fn a_note_nobody_read_goes_back_to_the_person_when_they_stopped_the_work() {
+        let dir = std::env::temp_dir().join(format!("ibexx-app-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let inbox = dir.join("inbox");
+
+        // the person wrote a note, then pressed Stop before the agent read it
+        leave_note(&inbox, "also delete the old files").unwrap();
+        let (next, unread) = leftover(Some(&inbox), &ended("stopped"));
+        assert_eq!(next, None, "a stopped turn starts nothing by itself");
+        assert_eq!(unread.as_deref(), Some("also delete the old files"));
+        // it is out of the inbox. left there, it would ride along with whatever
+        // the person says next, as if they had just asked for it.
+        assert_eq!(take_note(&inbox).unwrap(), None);
+
+        // a turn that ended by itself: the note is the next message, as before
+        leave_note(&inbox, "and run the tests").unwrap();
+        assert_eq!(
+            leftover(Some(&inbox), &ended("done")),
+            (Some("and run the tests".to_string()), None)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

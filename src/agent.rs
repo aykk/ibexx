@@ -29,6 +29,9 @@ the plan changes, always sent along with your other tool calls. When the work is
 the final plan, every step done, together with your closing words. A small job needs no plan. \
 Note a choice you made on your own as `decided` on its step.";
 
+/// What a call is answered with when the allowance ran out before it ran.
+const NOT_RUN: &str = "Not run: the allowance for this task is used up.";
+
 /// Label of the snapshot taken before the first change in a turn.
 pub const SAVE_POINT: &str = "savepoint";
 /// Label of the snapshot taken when a session starts.
@@ -60,6 +63,36 @@ pub struct Agent {
     /// request carries the whole conversation, so without this a long
     /// session costs more with each message. None never shortens.
     pub shorten_at: Option<u64>,
+    /// Handed the conversation each time it is whole: before every request
+    /// to the model, when no call is waiting for its answer. Whoever keeps
+    /// the conversation writes it down here, so that a run that is killed
+    /// can be carried on from its last finished step.
+    pub keep: Option<Keep>,
+}
+
+/// Takes the conversation as it stands, to keep it.
+pub type Keep = Arc<dyn Fn(&[Message]) + Send + Sync>;
+
+/// The file in a session's folder that holds its conversation.
+pub const CONVERSATION: &str = "messages.json";
+
+/// Write a conversation into its session's folder. Written under another
+/// name first, so a crash cannot leave half a file.
+pub fn save_conversation(session_dir: &Path, messages: &[Message]) -> Result<()> {
+    let tmp = session_dir.join("messages.json.tmp");
+    fs::write(&tmp, serde_json::to_vec(messages)?)?;
+    fs::rename(&tmp, session_dir.join(CONVERSATION))?;
+    Ok(())
+}
+
+/// A [`Keep`] that writes the conversation into a session's folder. A write
+/// that fails here does not end the turn: it is tried again at the next
+/// step, and the turn's end writes it once more and reports a failure.
+pub fn keep_in(session_dir: &Path) -> Keep {
+    let dir = session_dir.to_path_buf();
+    Arc::new(move |messages: &[Message]| {
+        let _ = save_conversation(&dir, messages);
+    })
 }
 
 /// Where the pieces of a reply go while it is being written.
@@ -395,6 +428,10 @@ impl Agent {
                 }
             }
 
+            if let Some(keep) = &self.keep {
+                keep(messages);
+            }
+
             let completion = match self.ask(messages, &specs) {
                 Ok(completion) => completion,
                 Err(error) => {
@@ -431,6 +468,17 @@ impl Agent {
                 shorten_at = self.shorten_at.map(|at| at.max(size + size / 2));
             }
             if let Err(exceeded) = self.budget.charge_tokens(completion.usage.total()) {
+                // the reply that used up the allowance was paid for and is
+                // shown to the person, so it stays in the conversation: when
+                // that is carried on, the model has to know what it said.
+                // its calls are not run, and each gets that as its answer.
+                if completion.text.is_some() || !completion.tool_calls.is_empty() {
+                    messages.push(Message::reply(&completion));
+                }
+                for call in &completion.tool_calls {
+                    let stopped = self.not_run(call)?;
+                    messages.push(Message::tool(call.id.clone(), stopped.content));
+                }
                 break self.over_budget(exceeded)?;
             }
             if completion.tool_calls.is_empty() {
@@ -453,7 +501,28 @@ impl Agent {
             // measured, that turn cost about a third of a session of small jobs.
             let closing = completion.text.is_some() && closes_the_plan(&completion.tool_calls);
             messages.push(Message::reply(&completion));
-            let (mut outputs, exceeded) = self.execute(&completion.tool_calls, &mut save_points)?;
+            let (mut outputs, exceeded) = match self
+                .execute(&completion.tool_calls, &mut save_points)
+            {
+                Ok(done) => done,
+                Err(error) => {
+                    // the harness itself failed: a save point that could
+                    // not be taken, a log that could not be written. the
+                    // calls get an answer all the same. a call left
+                    // without one makes every later request fail, and
+                    // what is saved of the conversation could never be
+                    // carried on.
+                    for call in &completion.tool_calls {
+                        messages.push(Message::tool(
+                                call.id.clone(),
+                                format!(
+                                    "The harness failed while this turn's calls were running, so it is not known whether this one ran: {error:#}"
+                                ),
+                            ));
+                    }
+                    return Err(error);
+                }
+            };
             // a plan the agent last sent some steps ago is behind the work,
             // and the person is looking at it. say so where the agent reads.
             let behind = plan_behind(messages).filter(|steps| *steps >= PLAN_NUDGE_AFTER);
@@ -606,6 +675,13 @@ impl Agent {
         }
     }
 
+    /// The answer to a call that the allowance stopped before it ran. Logged
+    /// like any other answer, so that a screen which shows the call can also
+    /// show what became of it.
+    fn not_run(&self, call: &ToolCall) -> Result<ToolOutput> {
+        self.finish(call, false, NOT_RUN.to_string(), 0)
+    }
+
     /// Run one turn's tool calls. Returns one output per call, in order, and
     /// the allowance error if one stopped the turn early.
     fn execute(
@@ -622,11 +698,7 @@ impl Agent {
         let mut i = 0;
         while i < calls.len() {
             if exceeded.is_some() {
-                outputs.push(ToolOutput {
-                    ok: false,
-                    content: "Not run: the allowance for this task is used up.".to_string(),
-                    image: None,
-                });
+                outputs.push(self.not_run(&calls[i])?);
                 i += 1;
                 continue;
             }
@@ -658,11 +730,9 @@ impl Agent {
                 match result? {
                     Ok(output) => outputs.push(output),
                     Err(e) => {
-                        outputs.push(ToolOutput {
-                            ok: false,
-                            content: "Not run: the allowance for this task is used up.".to_string(),
-                            image: None,
-                        });
+                        // one output per call, in order: this is the call's place
+                        let stopped = self.not_run(&calls[outputs.len()])?;
+                        outputs.push(stopped);
                         exceeded.get_or_insert(e);
                     }
                 }

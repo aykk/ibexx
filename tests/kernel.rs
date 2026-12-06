@@ -63,6 +63,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         stop: None,
         on_text: None,
         shorten_at: None,
+        keep: None,
     };
     Rig {
         agent,
@@ -1873,4 +1874,233 @@ fn a_lookup_with_nothing_to_look_up_is_refused_before_it_goes_out() {
         "{error:#}"
     );
     assert!(model.asked.lock().unwrap().is_empty());
+}
+
+// ------------------------------------------- found in the bug hunt
+
+#[test]
+fn a_command_that_leaves_something_running_does_not_outlast_its_time_limit() {
+    let (_guard, ws) = workspace();
+    // the shell is done at once, but what it started holds the output open
+    let started = Instant::now();
+    let out = ibexx::tools::run_sh(&ws, "sleep 6 & echo started", Duration::from_secs(1)).unwrap();
+    let took = started.elapsed();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("started"));
+    assert!(took < Duration::from_secs(4), "the call took {took:?}");
+}
+
+/// A scripted model that breaks the store of save points once the run has
+/// started, so that the save point before the first write cannot be taken.
+struct StoreBreaks {
+    inner: ScriptedModel,
+    store_dir: PathBuf,
+}
+
+impl Model for StoreBreaks {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        let snapshots = self.store_dir.join("snapshots");
+        if snapshots.is_dir() {
+            fs::remove_dir_all(&snapshots).unwrap();
+            fs::write(&snapshots, "not a folder").unwrap();
+        }
+        self.inner.complete(messages, tools)
+    }
+}
+
+#[test]
+fn a_harness_failure_while_tools_run_leaves_no_call_without_an_answer() {
+    let (_guard, ws) = workspace();
+    let steps = json!([
+        {"tool_calls": [{"name": "write_file", "args": {"path": "a.txt", "content": "x"}}]},
+        {"text": "Written."}
+    ]);
+    let model = Arc::new(StoreBreaks {
+        inner: ScriptedModel::from_json(&steps.to_string()).unwrap(),
+        store_dir: ws.join(".ibexx"),
+    });
+    let rig = rig(
+        &ws,
+        model,
+        Policy::allowing([Effect::Read, Effect::Write]),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    let error = rig.agent.start(&mut messages, "Write the file.");
+    assert!(
+        error.is_err(),
+        "the save point could not be taken, so the turn fails"
+    );
+
+    // what is left of the conversation can still be sent to a model: every
+    // call the model made has its answer, or is not there at all
+    let asked: Vec<&str> = messages
+        .iter()
+        .flat_map(|m| m.tool_calls.iter().map(|c| c.id.as_str()))
+        .collect();
+    let answered: Vec<&str> = messages
+        .iter()
+        .filter_map(|m| m.tool_call_id.as_deref())
+        .collect();
+    assert_eq!(asked, answered, "a call was left without an answer");
+}
+
+#[test]
+fn a_log_with_a_torn_last_line_can_still_be_read_and_added_to() {
+    let (_guard, ws) = workspace();
+    let path = ws.join("events.jsonl");
+    {
+        let log = EventLog::open(&path).unwrap();
+        log.append(Event::UserMessage { text: "one".into() })
+            .unwrap();
+        log.append(Event::UserMessage { text: "two".into() })
+            .unwrap();
+    }
+    // the process was killed in the middle of writing a line
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(b"{\"seq\":2,\"ts_ms\":1,\"type\":\"user_mess")
+        .unwrap();
+    drop(file);
+
+    assert_eq!(EventLog::read(&path).unwrap().len(), 2);
+    let log = EventLog::open(&path).unwrap();
+    log.append(Event::UserMessage {
+        text: "three".into(),
+    })
+    .unwrap();
+    let records = EventLog::read(&path).unwrap();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[2].seq, 2);
+}
+
+// ------------------------------------------------ the allowance, at its edge
+
+#[test]
+fn a_reply_that_uses_up_the_allowance_stays_in_the_conversation() {
+    let (_guard, ws) = workspace();
+    // the reply itself is what crosses the token limit
+    let steps = json!([
+        {"text": "Here is the answer.", "usage": {"input_tokens": 900, "output_tokens": 200}}
+    ]);
+    let rig = rig(
+        &ws,
+        script(steps),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::new(Some(1000), None),
+    );
+    let mut messages = Vec::new();
+    let outcome = rig.agent.start(&mut messages, "Answer.").unwrap();
+    assert!(
+        matches!(outcome.stop, Stop::Budget(_)),
+        "{:?}",
+        outcome.stop
+    );
+    assert_eq!(outcome.text.as_deref(), Some("Here is the answer."));
+    // the person was shown this reply and paid for it. when the conversation
+    // is carried on, the model has to know what it said.
+    let last = messages.last().unwrap();
+    assert!(
+        last.tool_call_id.is_none() && last.content == "Here is the answer.",
+        "{last:?}"
+    );
+}
+
+#[test]
+fn calls_that_the_allowance_stopped_are_answered_and_logged_as_not_run() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha\n");
+    let steps = json!([
+        {"text": "Reading both.",
+         "tool_calls": [
+            {"name": "read_file", "args": {"path": "a.txt"}},
+            {"name": "read_file", "args": {"path": "a.txt"}}],
+         "usage": {"input_tokens": 900, "output_tokens": 200}}
+    ]);
+    let rig = rig(
+        &ws,
+        script(steps),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::new(Some(1000), None),
+    );
+    let mut messages = Vec::new();
+    let outcome = rig.agent.start(&mut messages, "Read a.txt twice.").unwrap();
+    assert!(
+        matches!(outcome.stop, Stop::Budget(_)),
+        "{:?}",
+        outcome.stop
+    );
+
+    // the reply is kept, and each call it made has its answer: a call left
+    // without one makes every later request fail
+    let asked: Vec<&Message> = messages
+        .iter()
+        .filter(|m| !m.tool_calls.is_empty())
+        .collect();
+    assert_eq!(
+        asked.len(),
+        1,
+        "the reply with its two calls is in the conversation"
+    );
+    let answers: Vec<&str> = messages
+        .iter()
+        .filter(|m| m.tool_call_id.is_some())
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(answers.len(), 2);
+    assert!(answers.iter().all(|a| a.contains("Not run")), "{answers:?}");
+    // and the log says so, where a screen reads what became of each call
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    let not_run = logged
+        .iter()
+        .filter(|r| matches!(&r.event, Event::ToolResult { ok: false, output, .. } if output.contains("Not run")))
+        .count();
+    assert_eq!(not_run, 2);
+}
+
+// ------------------------------------------------------- line endings
+
+#[test]
+fn an_edit_keeps_the_line_endings_the_file_has() {
+    let (_guard, ws) = workspace();
+    // a file as Windows editors write it
+    fs::write(ws.join("win.txt"), "one\r\ntwo\r\nthree\r\n").unwrap();
+    let ctx = ToolCtx::new(ws.clone());
+    let edit = Registry::builtin().get("edit_file").unwrap();
+
+    // a model writes line breaks as \n. added lines must not come out
+    // different from the lines around them.
+    edit.run(
+        &ctx,
+        &json!({"path": "win.txt", "old": "two", "new": "two\ntwo and a half"}),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join("win.txt")).unwrap(),
+        "one\r\ntwo\r\ntwo and a half\r\nthree\r\n"
+    );
+
+    // and text that spans lines is found, though the model quotes it with \n
+    edit.run(
+        &ctx,
+        &json!({"path": "win.txt", "old": "one\ntwo", "new": "ONE\ntwo"}),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join("win.txt")).unwrap(),
+        "ONE\r\ntwo\r\ntwo and a half\r\nthree\r\n"
+    );
+
+    // a file with plain \n endings is left as it is
+    fs::write(ws.join("unix.txt"), "one\ntwo\n").unwrap();
+    edit.run(
+        &ctx,
+        &json!({"path": "unix.txt", "old": "two", "new": "two\nthree"}),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join("unix.txt")).unwrap(),
+        "one\ntwo\nthree\n"
+    );
 }

@@ -26,21 +26,21 @@
 <div class="frame tabs">
   <div id="tab" class="tab">
     <svg class="icon" id="tab-icon"><use href="#i-dot"/></svg>
-    <span id="tab-title">New conversation</span>
+    <span id="tab-title">New session</span>
   </div>
-  <button id="fresh" class="icon-button" title="New conversation">
+  <button id="fresh" class="icon-button" title="New session">
     <svg class="icon"><use href="#i-plus"/></svg>
   </button>
   <span class="spacer"></span>
-  <span class="figure" title="How full the model's memory of this conversation is">
+  <span class="figure" title="How full the model's memory of this session is">
     <span class="label">Context</span>
     <span class="meter"><span id="context-bar"></span></span>
     <span id="context">0%</span>
   </span>
-  <span class="figure" title="Tokens sent to the model in this conversation">
+  <span class="figure" title="Tokens sent to the model in this session">
     <svg class="icon small dim"><use href="#i-up"/></svg><span id="tokens-in">0</span>
   </span>
-  <span class="figure" title="Tokens the model wrote in this conversation">
+  <span class="figure" title="Tokens the model wrote in this session">
     <svg class="icon small dim"><use href="#i-downarrow"/></svg><span id="tokens-out">0</span>
   </span>
 </div>
@@ -75,6 +75,7 @@
         <button id="browser" class="toggle" aria-pressed="false" title="Let the agent open pages, click and type in a browser">
           <svg class="icon"><use href="#i-globe"/></svg><span>Browser</span>
         </button>
+        <span id="browser-note" class="hint" hidden></span>
         <span class="spacer"></span>
         <button id="go" class="send" title="Send (Enter)">
           <svg class="icon"><use id="go-icon" href="#i-send"/></svg><span id="go-text">Send</span>

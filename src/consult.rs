@@ -109,9 +109,11 @@ impl Tool for Consult {
             inbox: None,
             max_turns: MAX_TURNS,
             deadline: None,
-            stop: None,
+            // the person's stop reaches the consult agent too: it ends at its next step
+            stop: ctx.stop.clone(),
             on_text: None,
             shorten_at: None,
+            keep: None,
         };
         let mut messages = vec![Message::system(CONSULT_BRIEF)];
         let outcome = agent.follow_up(&mut messages, task)?;
@@ -130,6 +132,7 @@ impl Tool for Consult {
         let text = match outcome.stop {
             Stop::Done if !said.trim().is_empty() => said,
             Stop::Done => "The consult agent came back with no answer.".to_string(),
+            Stop::Stopped => "The consult agent was stopped before it had an answer.".to_string(),
             _ => format!(
                 "The consult agent ran out of turns before it had an answer. What it had last said: {}",
                 if said.trim().is_empty() {

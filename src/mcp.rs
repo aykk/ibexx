@@ -11,7 +11,7 @@
 //! way first and falls back to the older one, as the newer revision says to.
 
 use crate::effects::Effect;
-use crate::tools::{Tool, ToolCtx};
+use crate::tools::{Image, Returned, Tool, ToolCtx, MAX_IMAGE_BYTES};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -276,6 +276,13 @@ impl Server {
     /// Run one tool. A tool that reports failure comes back as an error
     /// holding what it said, so the model sees why.
     pub fn call(&self, tool: &str, args: &Value) -> Result<String> {
+        self.call_full(tool, args).map(|(text, _)| text)
+    }
+
+    /// As [`Server::call`], with the first picture the tool handed back, when
+    /// it is one a model can take: a browser's screenshot, say. Without this
+    /// an agent that drives a browser could not see the page.
+    pub fn call_full(&self, tool: &str, args: &Value) -> Result<(String, Option<Image>)> {
         let args = if args.is_object() {
             args.clone()
         } else {
@@ -283,9 +290,36 @@ impl Server {
         };
         let result = self.ask("tools/call", json!({"name": tool, "arguments": args}))?;
         let mut parts = Vec::new();
+        let mut image = None;
         for item in result["content"].as_array().into_iter().flatten() {
             match item["type"].as_str() {
                 Some("text") => parts.push(item["text"].as_str().unwrap_or_default().to_string()),
+                Some("image") => {
+                    let media_type = match item["mimeType"].as_str() {
+                        Some("image/png") => Some("image/png"),
+                        Some("image/jpeg") => Some("image/jpeg"),
+                        Some("image/gif") => Some("image/gif"),
+                        Some("image/webp") => Some("image/webp"),
+                        _ => None,
+                    };
+                    let data = item["data"].as_str().unwrap_or_default();
+                    // in base64 a file is a third larger than it is on disk
+                    let fits = !data.is_empty() && data.len() <= MAX_IMAGE_BYTES / 3 * 4;
+                    match media_type {
+                        // one picture a result: the first
+                        Some(media_type) if image.is_none() && fits => {
+                            image = Some(Image {
+                                media_type,
+                                data: data.to_string(),
+                            });
+                            parts.push(
+                                "[A picture came with this. It is shown to you beside this line, if you can see pictures.]"
+                                    .to_string(),
+                            );
+                        }
+                        _ => parts.push("[image content left out]".to_string()),
+                    }
+                }
                 Some("resource") => parts.push(
                     item["resource"]["text"]
                         .as_str()
@@ -316,7 +350,7 @@ impl Server {
                 }
             );
         }
-        Ok(text)
+        Ok((text, image))
     }
 }
 
@@ -367,6 +401,14 @@ impl Tool for McpTool {
     }
     fn run(&self, _ctx: &ToolCtx, args: &Value) -> Result<String> {
         self.server.call(&self.remote, args)
+    }
+    fn run_full(&self, _ctx: &ToolCtx, args: &Value) -> Result<Returned> {
+        let (text, image) = self.server.call_full(&self.remote, args)?;
+        Ok(Returned {
+            text,
+            image,
+            spent: None,
+        })
     }
 }
 

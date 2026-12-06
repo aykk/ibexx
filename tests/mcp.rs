@@ -24,6 +24,9 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":"p1","method":"ping"}\n'
       IFS= read -r pong; printf '%s\n' "$pong" >> "$LOG"
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"after the ping"}]}}\n' "$id" ;;
+    *'"method":"tools/call"'*'"name":"snap"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"The page as it looks now."},{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"},{"type":"image","data":"R0lGODlh","mimeType":"image/gif"},{"type":"image","data":"AAAA","mimeType":"image/tiff"}]}}
+' "$id" ;;
     *'"method":"tools/call"'*'"name":"fail"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"the disk is full"}],"isError":true}}\n' "$id" ;;
     *'"method":"tools/call"'*)
@@ -329,4 +332,24 @@ fn a_server_is_refused_when_paths_are_hidden() {
         "{}",
         text(&out.stderr)
     );
+}
+
+#[test]
+fn a_picture_a_tool_hands_back_reaches_the_model_as_a_picture() {
+    let fake = fake(OLDER);
+    let server = Server::start("fake", &fake.command, &fake.ws).unwrap();
+
+    let (text, image) = server.call_full("snap", &json!({})).unwrap();
+
+    // the first picture goes along as a picture, in the form a model takes
+    let image = image.expect("the picture");
+    assert_eq!(image.media_type, "image/png");
+    assert_eq!(image.data, "iVBORw0KGgo=");
+    // the words say so, and say what was left out: a second picture, and a kind no model takes
+    assert_eq!(
+        text,
+        "The page as it looks now.\n[A picture came with this. It is shown to you beside this line, if you can see pictures.]\n[image content left out]\n[image content left out]"
+    );
+    // asked for words only, the same call gives the words
+    assert_eq!(server.call("snap", &json!({})).unwrap(), text);
 }

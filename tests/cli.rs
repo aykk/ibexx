@@ -657,3 +657,202 @@ fn climb_can_try_several_changes_at_once() {
     assert!(!none.status.success());
     assert!(text(&none.stderr).contains("--parallel needs at least 1"));
 }
+
+#[test]
+fn a_run_that_fails_keeps_what_was_said_so_it_can_be_carried_on() {
+    let (_guard, ws, script) = project();
+    // nothing listens at this address, so the first request to the model fails
+    let failed = ibexx(
+        &ws,
+        &[
+            "run",
+            "fix the sign",
+            "--base-url",
+            "http://127.0.0.1:9/v1",
+            "--model",
+            "none",
+        ],
+    );
+    assert!(!failed.status.success());
+
+    // the task was said, and is not lost with the failure: the conversation can be carried on
+    let again = ibexx(
+        &ws,
+        &[
+            "run",
+            "--continue",
+            "try again",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    let sessions: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+        .unwrap()
+        .map(|d| d.unwrap().path())
+        .collect();
+    assert_eq!(sessions.len(), 1, "carried on in the same session");
+    let saved = fs::read_to_string(sessions[0].join("messages.json")).unwrap();
+    assert!(
+        saved.contains("fix the sign") && saved.contains("try again"),
+        "{saved}"
+    );
+}
+
+#[test]
+fn a_run_that_is_killed_mid_turn_can_still_be_carried_on() {
+    let (_guard, ws, _) = project();
+    let root = ws.parent().unwrap();
+    let long = root.join("long.json");
+    fs::write(
+        &long,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "one.txt", "content": "1"}}]},
+          {"tool_calls": [{"name": "shell", "args": {"command": "sleep 20"}}]},
+          {"text": "never reached"}
+        ]"#,
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["run", "write one and wait", "--script"])
+        .arg(&long)
+        .args(["--allow", "read,write,irreversible"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // the first turn's file shows that the second turn, the long command, has begun
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !ws.join("one.txt").exists() {
+        assert!(
+            std::time::Instant::now() < until,
+            "the run never wrote its file"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    // the window is closed, the machine sleeps, the person presses ctrl-c
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    let next = root.join("next.json");
+    fs::write(&next, r#"[{"text": "Carried on."}]"#).unwrap();
+    let again = ibexx(
+        &ws,
+        &[
+            "run",
+            "--continue",
+            "and now?",
+            "--script",
+            next.to_str().unwrap(),
+        ],
+    );
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    assert_eq!(text(&again.stdout).trim(), "Carried on.");
+    // what it carried on is the run that was killed, up to its last finished step
+    let sessions: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+        .unwrap()
+        .map(|d| d.unwrap().path())
+        .collect();
+    assert_eq!(sessions.len(), 1, "carried on in the same session");
+    let saved = fs::read_to_string(sessions[0].join("messages.json")).unwrap();
+    assert!(
+        saved.contains("write one and wait")
+            && saved.contains("one.txt")
+            && saved.contains("and now?"),
+        "{saved}"
+    );
+    // the command that never finished is not left as a call without an answer
+    assert!(!saved.contains("sleep 20"), "{saved}");
+}
+
+#[test]
+fn undo_and_log_act_on_the_session_that_was_worked_in_last() {
+    let (_guard, ws, _) = project();
+    let root = ws.parent().unwrap();
+    let write = |name: &str, file: &str| {
+        let path = root.join(name);
+        fs::write(
+            &path,
+            format!(
+                r#"[{{"tool_calls": [{{"name": "write_file", "args": {{"path": "{file}", "content": "x"}}}}]}}, {{"text": "Wrote {file}."}}]"#
+            ),
+        )
+        .unwrap();
+        path
+    };
+    let (first, more) = (write("first.json", "a.txt"), write("more.json", "c.txt"));
+
+    // a conversation, then a newer session of another kind, then the conversation carried on
+    let one = ibexx(
+        &ws,
+        &[
+            "run",
+            "write a",
+            "--script",
+            first.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(one.status.success(), "{}", text(&one.stderr));
+    let two = ibexx(&ws, &["run", "write b", "--agent", "echo x > b.txt"]);
+    assert!(two.status.success(), "{}", text(&two.stderr));
+    let three = ibexx(
+        &ws,
+        &[
+            "run",
+            "--continue",
+            "write c",
+            "--script",
+            more.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(three.status.success(), "{}", text(&three.stderr));
+    // the run itself says what undo will do
+    assert!(text(&three.stderr).contains("`ibexx undo --last` reverts only its last changing turn"));
+    assert!(ws.join("a.txt").exists() && ws.join("b.txt").exists() && ws.join("c.txt").exists());
+
+    // the log shown by default is the one of the session just worked in
+    let log = text(&ibexx(&ws, &["log"]).stdout);
+    assert!(log.contains("write c") && log.contains("c.txt"), "{log}");
+
+    // and its last changing turn is what `undo --last` takes back
+    let undo = ibexx(&ws, &["undo", "--last"]);
+    assert!(undo.status.success(), "{}", text(&undo.stderr));
+    assert!(!ws.join("c.txt").exists(), "the last turn's file is gone");
+    assert!(ws.join("a.txt").exists() && ws.join("b.txt").exists());
+}
+
+#[test]
+fn a_sandbox_flag_that_would_do_nothing_is_refused_not_ignored() {
+    let (_guard, ws, script) = project();
+    let script = script.to_str().unwrap();
+    // with the built-in agent there is no scoring command and no outside agent
+    // for the sandbox to hold. taking the flag in silence would let a person
+    // believe the shell tool runs inside it.
+    for args in [
+        vec!["run", "fix the sign", "--script", script, "--sandbox"],
+        vec!["chat", "--script", script, "--sandbox"],
+    ] {
+        let out = ibexx(&ws, &args);
+        assert!(!out.status.success(), "{args:?} was accepted");
+        let said = text(&out.stderr);
+        assert!(
+            said.contains("--sandbox") && said.contains("shell tool"),
+            "{args:?}: {said}"
+        );
+    }
+    // nothing ran
+    assert_eq!(
+        fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
+        "total = a - b\n"
+    );
+}

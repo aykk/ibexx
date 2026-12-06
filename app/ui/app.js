@@ -172,13 +172,16 @@ function setBusy(now, state) {
   $("tab-icon").firstElementChild.setAttribute("href", now ? "#i-working" : any ? "#i-check" : "#i-dot");
 }
 
-function cost(model, usage) {
+// `summed` is for a tool's own requests, which the log gives as one total. the higher price for
+// a long prompt goes by the size of a single request, and ten requests of 20,000 tokens are not
+// one of 200,000: priced as one, a helper's cost read five times too high.
+function cost(model, usage, summed = false) {
   const price = PRICES[model];
   if (!price) return null;
   const read = usage.cache_read_tokens || 0;
   const written = usage.cache_write_tokens || 0;
   const rest = usage.input_tokens - read - written;
-  const times = price.long && usage.input_tokens > price.long ? 5 : 1;
+  const times = !summed && price.long && usage.input_tokens > price.long ? 5 : 1;
   return (times * (rest * price.prompt + read * price.prompt * price.read + written * price.prompt * WRITE_FOR_AN_HOUR + usage.output_tokens * price.output)) / 1e6;
 }
 
@@ -311,7 +314,7 @@ function resetConversation() {
   $("tokens-in").textContent = "0";
   $("tokens-out").textContent = "0";
   $("session").textContent = "No save point yet";
-  $("tab-title").textContent = "New conversation";
+  $("tab-title").textContent = "New session";
   $("g-network").textContent = "Ask";
   $("g-irreversible").textContent = "Ask";
   $("restore-note").textContent = "";
@@ -405,6 +408,9 @@ async function halt() {
   await invoke("stop");
 }
 
+// a message is on its way to the engine: between the Enter and the turn that shows it
+let starting = false;
+
 async function send() {
   const text = $("message").value.trim();
   if (busy) {
@@ -412,7 +418,18 @@ async function send() {
     if (text && turn) await steer(text);
     return;
   }
-  if (!text) return;
+  // a second Enter arrives while the first is still asking the engine about the key. without
+  // this both went on, and one message became two turns.
+  if (!text || starting) return;
+  starting = true;
+  try {
+    await begin(text);
+  } finally {
+    starting = false;
+  }
+}
+
+async function begin(text) {
   if (!folder) {
     await chooseFolder();
     if (!folder) return;
@@ -467,7 +484,7 @@ function onEvent(event) {
     const line = el("li", "step noted read");
     const words = el("span", "target", `${event.summarized} earlier messages are now a summary`);
     line.append(icon("i-fold"), el("span", "verb", "Shortened"), words, el("span", "took", ""));
-    line.title = "The conversation had grown long. The latest turns are kept word for word, and the full record stays on disk.";
+    line.title = "The session had grown long. The latest turns are kept word for word, and the full record stays on disk.";
     turn.steps.append(line);
     // writing the summary is a request like any other, and is counted like one
     const used = event.usage || {};
@@ -499,7 +516,7 @@ function onEvent(event) {
     all.output += used.output_tokens || 0;
     all.read += read;
     // a lookup may be done by another model than the conversation's, at that model's price
-    const tokens = cost(event.model || turn.model, used);
+    const tokens = cost(event.model || turn.model, used, true);
     if (tokens === null) all.priced = false;
     else {
       const dollars = tokens + (event.searches || 0) * SEARCH_PRICE;
@@ -533,7 +550,10 @@ function onEvent(event) {
     // the whole reply is here now, so what was shown while it was written goes
     turn.live?.remove();
     turn.live = null;
-    if (event.text && event.tool_calls.length) {
+    // closing words sent together with the final plan end the turn, as the engine has it. they
+    // are the answer, and were drawn as a remark among the steps.
+    const closing = event.text && closesThePlan(event.tool_calls);
+    if (event.text && event.tool_calls.length && !closing) {
       // a remark made on the way, before more steps
       const note = el("li", "note");
       prose(note, event.text);
@@ -563,7 +583,7 @@ function onEvent(event) {
       turn.facts.push({ verb, glyph, target: target.textContent });
     }
     if (turn.tools) turn.count.textContent = turn.tools === 1 ? "1 tool" : `${turn.tools} tools`;
-    if (event.text && !event.tool_calls.length) {
+    if (event.text && (!event.tool_calls.length || closing)) {
       turn.reply?.remove();
       turn.reply = el("div", "reply");
       prose(turn.reply, event.text);
@@ -604,6 +624,14 @@ function closeAsk() {
   asked = null;
 }
 
+// whether a reply's calls are only the plan with every step done, which is how the engine knows
+// closing words from a remark on the way
+function closesThePlan(calls) {
+  if (!calls.length || !calls.every((call) => call.name === "set_plan")) return false;
+  const steps = calls[calls.length - 1].args?.steps;
+  return Array.isArray(steps) && steps.length > 0 && steps.every((step) => step && step.state === "done");
+}
+
 function onAsk(ask) {
   if (!turn) return;
   closeAsk();
@@ -621,13 +649,16 @@ function onAsk(ask) {
     return button;
   };
   const first = choice(1, "Allow", "enter", true, false);
-  choice(2, `Allow ${kind} for this conversation`, "", true, true);
+  choice(2, `Allow ${kind} for this session`, "", true, true);
   choice(3, "Deny", "esc", false, false);
   turn.steps.append(box);
   asked = { box, effect: ask.effect };
   $("state").textContent = "Waiting for you";
   follow();
-  first.focus();
+  // the keyboard goes to the question, unless a note is being written: with the focus moved to
+  // "Allow", the Enter meant to send the note would allow the call instead
+  const writing = document.activeElement === $("message") && $("message").value.trim() !== "";
+  if (!writing) first.focus();
 }
 
 function onFinished(finished) {
@@ -639,6 +670,16 @@ function onFinished(finished) {
   tally();
   if (finished.error && /API key/.test(finished.error)) $("key").hidden = false;
   turn = null;
+  // a note the agent never read, because the work was stopped or broke off. it is not sent on by
+  // itself: it goes back into the message box, for the person to send again or to drop.
+  if (finished.unread) {
+    for (const [text, line] of queued) {
+      line.lastChild.textContent = "Not read";
+      line.classList.add("failed");
+      queued.delete(text);
+    }
+    if (!$("message").value.trim()) $("message").value = finished.unread;
+  }
   // a note that came in just as the work ended goes on as the next message, and the engine is already on it
   if (finished.next) {
     queued.delete(finished.next);
@@ -705,6 +746,9 @@ $("message").addEventListener("keydown", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   if (!asked) return;
+  // a key pressed in a text box is text, never an answer. a note such as "use port 2" allowed the
+  // network for the whole conversation, because its 2 was taken as the second choice.
+  if (event.target instanceof Element && event.target.closest("textarea, input, select, [contenteditable]")) return;
   if (event.key === "Escape") invoke("answer", { allow: false, always: false, effect: asked.effect });
   if (event.key === "1" || event.key === "2" || event.key === "3") asked.box.children[Number(event.key) - 1]?.click();
 });
@@ -725,10 +769,13 @@ async function setBrowser(on) {
   try {
     await invoke("browser", { on });
   } catch (problem) {
-    // said where the state of the app is said, and the switch stays as it was
-    $("state").textContent = String(problem);
+    // said beside the switch, which stays as it was. the line in the corner of the window is
+    // written over by the next thing the app does, and this has to stay readable.
+    $("browser-note").textContent = String(problem);
+    $("browser-note").hidden = false;
     return;
   }
+  $("browser-note").hidden = true;
   button.setAttribute("aria-pressed", String(on));
   localStorage.setItem("browser", on ? "on" : "off");
 }

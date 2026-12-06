@@ -114,6 +114,7 @@ impl EventLog {
             fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
         let next_seq = if path.exists() {
+            Self::mend(&path)?;
             Self::read(&path)?.last().map(|r| r.seq + 1).unwrap_or(0)
         } else {
             0
@@ -162,19 +163,54 @@ impl EventLog {
         Ok(seq)
     }
 
-    /// Read every record from a log file, in order.
+    /// Read every record from a log file, in order. A last line that is not
+    /// a whole record is left out: a process killed while writing leaves
+    /// half a line, and that must not make the session before it unreadable.
     pub fn read(path: &Path) -> Result<Vec<Record>> {
         let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let lines: Vec<String> = BufReader::new(file)
+            .lines()
+            .collect::<std::io::Result<_>>()?;
+        let last = lines.iter().rposition(|line| !line.trim().is_empty());
         let mut out = Vec::new();
-        for (n, line) in BufReader::new(file).lines().enumerate() {
-            let line = line?;
+        for (n, line) in lines.iter().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
-            let record: Record = serde_json::from_str(&line)
-                .with_context(|| format!("{}:{}: not a valid event", path.display(), n + 1))?;
-            out.push(record);
+            match serde_json::from_str::<Record>(line) {
+                Ok(record) => out.push(record),
+                Err(_) if Some(n) == last => break,
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("{}:{}: not a valid event", path.display(), n + 1)
+                    })
+                }
+            }
         }
         Ok(out)
+    }
+
+    /// Cut a torn last line off a log, so that the next record starts on a
+    /// line of its own and is not run into the fragment.
+    fn mend(path: &Path) -> Result<()> {
+        let bytes = fs::read(path)?;
+        let text = String::from_utf8_lossy(&bytes);
+        let Some(last) = text.lines().rev().find(|line| !line.trim().is_empty()) else {
+            return Ok(());
+        };
+        if serde_json::from_str::<Record>(last).is_ok() {
+            if !bytes.ends_with(b"\n") {
+                // whole, but its line break was never written
+                OpenOptions::new()
+                    .append(true)
+                    .open(path)?
+                    .write_all(b"\n")?;
+            }
+            return Ok(());
+        }
+        let keep = text.rfind(last).unwrap_or(text.len());
+        let file = OpenOptions::new().write(true).open(path)?;
+        file.set_len(keep as u64)?;
+        Ok(())
     }
 }
