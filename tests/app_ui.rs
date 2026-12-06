@@ -1297,3 +1297,45 @@ fn a_message_that_starts_with_a_bang_runs_as_the_persons_own_command() {
     assert_eq!(result["busy"], false);
     assert_eq!(result["replayed"], serde_json::json!(["! ls | a.txt"]));
 }
+
+#[test]
+fn changed_files_is_what_the_folder_says_changed_not_only_what_the_file_tools_touched() {
+    let Some(result) = page(
+        r##"
+        const names = () => [...document.querySelectorAll("#p-files li")].map((row) => row.innerText.trim());
+        await begin("build it");
+        emit("ibexx-event", { type: "snapshot", id: "abc1234", label: "start", ts_ms: 1 });
+        // the agent edited one file with a file tool, and a command it ran made another
+        emit("ibexx-event", { type: "model_response", text: null, tool_calls: [{ id: "c1", name: "write_file", args: { path: "a.txt", content: "x" } }], usage: { input_tokens: 1, output_tokens: 1 } });
+        emit("ibexx-event", { type: "tool_result", call_id: "c1", tool: "write_file", ok: true, output: "Wrote a.txt", ms: 1 });
+        const during = names();
+        replies.changed_files = ["a.txt", "out/made-by-a-command.txt"];
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
+        for (let n = 0; n < 6; n++) await tick();
+        const after = names();
+        const asked = made("changed_files")[0];
+        // a restore puts the folder back: nothing is changed any more
+        replies.changed_files = [];
+        replies.restore = "2 files put back";
+        document.querySelector("#p-saves li").click();
+        document.getElementById("restore").click();
+        document.getElementById("restore").click();
+        for (let n = 0; n < 8; n++) await tick();
+        return { during, after, asked, restored: names() };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["during"], serde_json::json!(["a.txt"]));
+    assert_eq!(
+        result["after"],
+        serde_json::json!(["a.txt", "out/made-by-a-command.txt"]),
+        "a file a command made is not in the list"
+    );
+    assert_eq!(result["asked"]["id"], "abc1234");
+    assert_eq!(
+        result["restored"],
+        serde_json::json!(["None yet"]),
+        "the list still names files after the folder was put back"
+    );
+}

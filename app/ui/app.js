@@ -429,6 +429,24 @@ function showPanel() {
   $("restore").disabled = !chosen || busy;
 }
 
+// the files that are not as they were at the session's first save point, asked of the folder
+// itself. while the agent works the list holds what the file tools touched; a file a command
+// made is not among those, and after a restore the list named files that were back as before.
+async function refreshFiles() {
+  const since = all.saves[0]?.id;
+  if (!since || !folder || replaying) return;
+  let now;
+  try {
+    now = await invoke("changed_files", { workspace: folder, id: since });
+  } catch {
+    return;
+  }
+  if (!Array.isArray(now)) return;
+  all.files.clear();
+  for (const path of now) all.files.add(path);
+  showPanel();
+}
+
 // what changed in one file since the session's first save point, shown over the conversation.
 // `diffOf` is the file on show.
 let diffOf = null;
@@ -1036,6 +1054,7 @@ function onFinished(finished) {
   $("message").focus();
   // the session just worked in now heads the list
   if (!replaying) showSessions();
+  refreshFiles();
 }
 
 // the reply while it is being written, a piece at a time
@@ -1103,6 +1122,8 @@ $("restore").onclick = async () => {
   } catch (problem) {
     $("restore-note").textContent = String(problem);
   }
+  // the folder was put back: what counts as changed is not what it was
+  refreshFiles();
 };
 $("diff-close").onclick = closeDiff;
 document.addEventListener("keydown", (event) => {

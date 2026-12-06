@@ -914,6 +914,28 @@ fn restore(
     put_back().map_err(|e| format!("{e:#}"))
 }
 
+/// The files that are not as they were at a save point: changed, new or
+/// gone. Asked for when a turn ends and after a restore, because the list
+/// the window keeps while the agent works holds only what the file tools
+/// touched: a file a command made was missing from it, and after a restore
+/// it still named files that were back as they began.
+#[tauri::command(async)]
+fn changed_files(workspace: String, id: String) -> Result<Vec<String>, String> {
+    let list = || -> Result<Vec<String>> {
+        let workspace = PathBuf::from(&workspace).canonicalize()?;
+        let diff = Store::for_workspace(&workspace)?.changed_since(&id, &workspace)?;
+        let mut files: Vec<String> = diff
+            .changed
+            .into_iter()
+            .chain(diff.added)
+            .chain(diff.removed)
+            .collect();
+        files.sort();
+        Ok(files)
+    };
+    list().map_err(|error| format!("{error:#}"))
+}
+
 /// One file as it is now, held against what it was at a save point: the
 /// lines that were added and removed, for the window to show.
 #[tauri::command(async)]
@@ -1074,6 +1096,7 @@ pub fn run() {
             save_key,
             restore,
             file_diff,
+            changed_files,
             run_own,
             opening
         ])
