@@ -2400,6 +2400,7 @@ fn describe(event: &Event) -> String {
         Event::PictureRefused { reason, .. } => {
             format!("picture   taken back out, the model's API refused it: {reason}")
         }
+        Event::Model { name } => format!("model     {name}"),
         Event::Ran { command, code, .. } => format!(
             "ran       ! {command}  ({})",
             code.map_or("no exit code".to_string(), |code| format!("exit {code}"))

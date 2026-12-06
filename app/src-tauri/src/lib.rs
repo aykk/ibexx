@@ -332,6 +332,10 @@ fn turn(
             }
         }
     });
+    // which model this turn runs on, for whoever prices the session later
+    log.append(ibexx::eventlog::Event::Model {
+        name: model.to_string(),
+    })?;
     let inbox = session_dir.join("inbox");
     fs::OpenOptions::new()
         .create(true)
