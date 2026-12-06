@@ -592,6 +592,7 @@ fn run_outside_agent(
     log.append(Event::SessionStart {
         task: task.to_string(),
         snapshot: Some(start.clone()),
+        pictures: 0,
     })?;
     fs::write(session_dir.join("prompt.txt"), task)?;
 
@@ -903,7 +904,7 @@ fn chat(
                     output,
                     ..
                 } => println!("  {tool} failed: {}", short(output, 80)),
-                Event::UserMessage { text }
+                Event::UserMessage { text, .. }
                     if *text != *sent.lock().expect("sent lock poisoned") =>
                 {
                     println!("  got your note: {}", short(text, 80));
@@ -1976,7 +1977,7 @@ fn short(text: &str, max: usize) -> String {
 fn describe(event: &Event) -> String {
     match event {
         Event::SessionStart { task, .. } => format!("start     {}", short(task, 90)),
-        Event::UserMessage { text } => format!("user      {}", short(text, 90)),
+        Event::UserMessage { text, .. } => format!("user      {}", short(text, 90)),
         Event::ModelResponse {
             text,
             tool_calls,

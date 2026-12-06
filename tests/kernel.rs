@@ -469,6 +469,7 @@ fn the_event_log_round_trips_and_continues_numbering_after_reopen() {
     let first = Event::SessionStart {
         task: "do it".into(),
         snapshot: Some("abc".into()),
+        pictures: 0,
     };
     let second = Event::GateDecision {
         call_id: "c1".into(),
@@ -850,7 +851,7 @@ fn a_note_in_the_inbox_reaches_the_model_and_the_inbox_is_cleared() {
     );
     assert!(events(&rig.log_path).iter().any(|e| matches!(
         e,
-        Event::UserMessage { text } if text == "Only touch the docs folder."
+        Event::UserMessage { text, .. } if text == "Only touch the docs folder."
     )));
 }
 
@@ -1979,10 +1980,16 @@ fn a_log_with_a_torn_last_line_can_still_be_read_and_added_to() {
     let path = ws.join("events.jsonl");
     {
         let log = EventLog::open(&path).unwrap();
-        log.append(Event::UserMessage { text: "one".into() })
-            .unwrap();
-        log.append(Event::UserMessage { text: "two".into() })
-            .unwrap();
+        log.append(Event::UserMessage {
+            text: "one".into(),
+            pictures: 0,
+        })
+        .unwrap();
+        log.append(Event::UserMessage {
+            text: "two".into(),
+            pictures: 0,
+        })
+        .unwrap();
     }
     // the process was killed in the middle of writing a line
     let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
@@ -1994,6 +2001,7 @@ fn a_log_with_a_torn_last_line_can_still_be_read_and_added_to() {
     let log = EventLog::open(&path).unwrap();
     log.append(Event::UserMessage {
         text: "three".into(),
+        pictures: 0,
     })
     .unwrap();
     let records = EventLog::read(&path).unwrap();
@@ -2438,4 +2446,129 @@ fn a_stop_ends_the_calls_of_the_reply_under_way_not_only_the_next_reply() {
     assert_eq!(answers.len(), 3, "{answers:?}");
     assert!(answers[1].contains("stopped"), "{answers:?}");
     assert!(answers[2].contains("stopped"), "{answers:?}");
+}
+
+fn pixel() -> ibexx::tools::Image {
+    ibexx::tools::Image {
+        media_type: "image/png",
+        data: PIXEL_PNG_BASE64.to_string(),
+    }
+}
+
+#[test]
+fn a_picture_sent_with_a_message_is_in_the_conversation_and_not_in_the_log() {
+    let (_guard, ws) = workspace();
+    let rig = rig(
+        &ws,
+        script(json!([{"text": "One grey pixel."}, {"text": "Still grey."}])),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    rig.agent
+        .start_with(&mut messages, "What is this?", vec![pixel()])
+        .unwrap();
+    assert_eq!(messages[1].content, "What is this?");
+    assert_eq!(
+        messages[1].raw,
+        Some(json!([
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PIXEL_PNG_BASE64}}
+        ]))
+    );
+    // and with a later message of the same conversation
+    rig.agent
+        .follow_up_with(&mut messages, "And this one?", vec![pixel(), pixel()])
+        .unwrap();
+    let last = messages
+        .iter()
+        .rfind(|m| m.content == "And this one?")
+        .unwrap();
+    assert_eq!(last.raw.as_ref().unwrap().as_array().unwrap().len(), 2);
+    // the log says that pictures came with the words, and holds none of their bytes
+    let logged = fs::read_to_string(&rig.log_path).unwrap();
+    assert!(!logged.contains(PIXEL_PNG_BASE64));
+    let said: Vec<(String, usize)> = events(&rig.log_path)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::SessionStart { task, pictures, .. } => Some((task, pictures)),
+            Event::UserMessage { text, pictures } => Some((text, pictures)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        vec![
+            ("What is this?".to_string(), 1),
+            ("And this one?".to_string(), 2)
+        ]
+    );
+}
+
+/// A model that sees pictures the person sent, and refuses a request that holds one.
+struct RefusesSent {
+    inner: ScriptedModel,
+    pictured: Mutex<Vec<bool>>,
+}
+
+impl Model for RefusesSent {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        let pictured = messages.iter().any(|m| m.raw.is_some());
+        self.pictured.lock().unwrap().push(pictured);
+        if pictured {
+            anyhow::bail!(
+                r#"Anthropic returned HTTP 400: {{"type":"error","error":{{"type":"invalid_request_error","message":"messages.1.content.0.image.source.base64.data: Could not process image"}}}}"#
+            );
+        }
+        self.inner.complete(messages, tools)
+    }
+}
+
+#[test]
+fn a_picture_the_person_sent_that_the_api_refuses_is_taken_back_and_the_work_goes_on() {
+    let (_guard, ws) = workspace();
+    let model = Arc::new(RefusesSent {
+        inner: ScriptedModel::from_json(&json!([{"text": "I could not see it."}]).to_string())
+            .unwrap(),
+        pictured: Mutex::new(Vec::new()),
+    });
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .start_with(&mut messages, "What is this?", vec![pixel()])
+        .unwrap();
+    assert_eq!(outcome.text.as_deref(), Some("I could not see it."));
+    assert_eq!(*model.pictured.lock().unwrap(), vec![true, false]);
+    // the model is told it did not see the picture, and so is the log
+    assert!(messages[1].content.contains("could not be shown after all"));
+    assert!(messages.iter().all(|m| m.raw.is_none()));
+    assert!(events(&rig.log_path)
+        .iter()
+        .any(|event| matches!(event, Event::PictureRefused { .. })));
+}
+
+#[test]
+fn a_picture_from_a_page_is_checked_by_how_it_begins_and_by_its_size() {
+    let picture = ibexx::tools::picture_from_base64(PIXEL_PNG_BASE64.to_string()).unwrap();
+    assert_eq!(picture.media_type, "image/png");
+    assert_eq!(picture.data, PIXEL_PNG_BASE64);
+    assert_eq!(ibexx::tools::unbase64(PIXEL_PNG_BASE64).unwrap(), PIXEL_PNG);
+    // words called a picture, and something that is not base64 at all
+    let words = base64(b"this is text with a picture's name");
+    assert!(ibexx::tools::picture_from_base64(words).is_err());
+    assert!(ibexx::tools::picture_from_base64("<svg onload=x>".to_string()).is_err());
+    // too large for a model
+    let mut large = PIXEL_PNG_BASE64.to_string();
+    large.push_str(&"A".repeat(MAX_IMAGE_BYTES * 4 / 3 + 8));
+    let error = ibexx::tools::picture_from_base64(large)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("7 MB"), "{error}");
 }

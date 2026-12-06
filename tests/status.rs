@@ -258,6 +258,7 @@ fn the_clock_of_a_step_stands_while_nobody_works_and_runs_on_with_the_next_messa
     tracker.take(
         &Event::UserMessage {
             text: "go on".into(),
+            pictures: 0,
         },
         3_603_000,
     );
@@ -409,6 +410,7 @@ fn a_terminal_gets_the_same_status_as_lines_of_text() {
 fn a_finished_plan_is_put_away_when_the_next_message_comes() {
     let next = Event::UserMessage {
         text: "now the docs".into(),
+        pictures: 0,
     };
     let done = Event::SessionEnd {
         reason: "done".into(),
@@ -747,6 +749,7 @@ fn a_step_the_agent_never_spoke_of_again_is_not_reported_once_it_has_finished() 
     tracker.take(
         &Event::UserMessage {
             text: "go on".into(),
+            pictures: 0,
         },
         20_000,
     );

@@ -56,6 +56,40 @@ impl Message {
         Self::plain(Role::User, text)
     }
 
+    /// A message from the person with pictures: a screenshot pasted beside
+    /// their words. The pictures ride in the form a model takes them, as a
+    /// tool's picture does.
+    pub fn user_with(text: impl Into<String>, pictures: Vec<crate::tools::Image>) -> Self {
+        let mut message = Self::user(text);
+        if !pictures.is_empty() {
+            message.raw = Some(Value::Array(
+                pictures
+                    .into_iter()
+                    .map(|picture| {
+                        json!({"type": "image", "source": {
+                            "type": "base64",
+                            "media_type": picture.media_type,
+                            "data": picture.data,
+                        }})
+                    })
+                    .collect(),
+            ));
+        }
+        message
+    }
+
+    /// The pictures the person sent with this message.
+    fn sent_pictures(&self) -> &[Value] {
+        match (&self.role, &self.raw) {
+            (Role::User, Some(Value::Array(blocks)))
+                if blocks.iter().all(|block| block["type"] == "image") =>
+            {
+                blocks
+            }
+            _ => &[],
+        }
+    }
+
     pub fn assistant(text: Option<String>, tool_calls: Vec<ToolCall>) -> Self {
         Message {
             role: Role::Assistant,
@@ -518,6 +552,16 @@ fn extract_text_tool_calls(text: &str, tools: &[ToolSpec]) -> Vec<ToolCall> {
 fn wire_message(message: &Message) -> Value {
     match message.role {
         Role::System => json!({"role": "system", "content": message.content}),
+        // this wire form is spoken to models of every kind, most of which
+        // take no picture. the model is told one was sent, not left to guess.
+        Role::User if !message.sent_pictures().is_empty() => json!({
+            "role": "user",
+            "content": format!(
+                "{}\n\n[{} picture(s) came with this message. The connection to this model does not pass pictures on, so you cannot see them. Say so.]",
+                message.content,
+                message.sent_pictures().len()
+            ),
+        }),
         Role::User => json!({"role": "user", "content": message.content}),
         Role::Tool => json!({
             "role": "tool",
@@ -1386,14 +1430,14 @@ fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
             ),
             // a system message after the start is rare, and not every model
             // takes one there. as a user turn it works everywhere.
-            Role::User | Role::System => (
-                "user",
-                if message.content.trim().is_empty() {
-                    Vec::new()
-                } else {
-                    vec![json!({"type": "text", "text": message.content})]
-                },
-            ),
+            Role::User | Role::System => ("user", {
+                // pictures the person sent come before their words about them
+                let mut blocks = message.sent_pictures().to_vec();
+                if !message.content.trim().is_empty() {
+                    blocks.push(json!({"type": "text", "text": message.content}));
+                }
+                blocks
+            }),
         };
         if blocks.is_empty() {
             continue;

@@ -98,6 +98,53 @@ pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The bytes a piece of base64 stands for. None when it is not base64.
+pub fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut held) = (0u32, 0u8);
+    for byte in text.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        bits = bits << 6 | value as u32;
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            out.push((bits >> held) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// A picture as a page hands it over, in base64, checked the way a picture
+/// read from disk is: by how it begins, not by what it is called, and by
+/// its size.
+pub fn picture_from_base64(data: String) -> Result<Image> {
+    let size = data.len() / 4 * 3;
+    if size > MAX_IMAGE_BYTES {
+        bail!(
+            "the picture is {} MB. A model takes pictures up to {} MB",
+            size / 1_000_000,
+            MAX_IMAGE_BYTES / 1_000_000
+        );
+    }
+    let whole = data
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='));
+    let head: String = data.chars().take(24).collect();
+    let kind = unbase64(&head).and_then(|bytes| image_kind(&bytes));
+    match (whole, kind) {
+        (true, Some(media_type)) => Ok(Image { media_type, data }),
+        _ => bail!("that is not a picture a model takes. It takes PNG, JPEG, GIF and WebP"),
+    }
+}
+
 /// Bytes as base64. Written out here to keep the dependencies few.
 pub fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

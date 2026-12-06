@@ -154,9 +154,9 @@ fn a_note_that_arrives_during_the_closing_reply_is_answered_not_lost() {
     );
     assert_eq!(fs::read_to_string(&inbox).unwrap(), "");
     let logged = EventLog::read(&log_path).unwrap();
-    assert!(logged
-        .iter()
-        .any(|r| matches!(&r.event, Event::UserMessage { text } if text == "Use Rust instead.")));
+    assert!(logged.iter().any(
+        |r| matches!(&r.event, Event::UserMessage { text, .. } if text == "Use Rust instead.")
+    ));
 }
 
 #[test]

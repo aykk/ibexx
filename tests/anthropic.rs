@@ -1449,3 +1449,30 @@ fn calls_in_a_reply_that_filled_the_models_memory_are_not_run() {
         "{text}"
     );
 }
+
+#[test]
+fn a_picture_the_person_sent_goes_with_their_words_before_them() {
+    let (url, received) = stub(vec![ok(reply(
+        json!([{"type": "text", "text": "A grey pixel."}]),
+        "end_turn",
+    ))]);
+    let picture = ibexx::tools::Image {
+        media_type: "image/png",
+        data: "aGk=".to_string(),
+    };
+    let conversation = vec![Message::user_with("What is wrong here?", vec![picture])];
+    model(&url).complete(&conversation, &tools()).unwrap();
+    let (_, body) = next(&received);
+    assert_eq!(
+        body["messages"][0]["content"],
+        json!([
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGk="}},
+            {"type": "text", "text": "What is wrong here?"}
+        ])
+    );
+    // with no picture a message is as it always was
+    assert_eq!(
+        Message::user_with("plain", Vec::new()),
+        Message::user("plain")
+    );
+}

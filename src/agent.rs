@@ -10,7 +10,7 @@ use crate::eventlog::{Event, EventLog};
 use crate::model::{Completion, Live, Message, Model, Role, ToolSpec};
 use crate::snapshot::Store;
 use crate::standing::Standing;
-use crate::tools::{truncate, Registry, ToolCall, ToolCtx, ToolOutput};
+use crate::tools::{truncate, Image, Registry, ToolCall, ToolCtx, ToolOutput};
 use anyhow::Result;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -264,7 +264,7 @@ fn plan_behind(messages: &[Message]) -> Option<u32> {
 
 /// Whether a tool's answer has a picture riding beside its words.
 fn holds_picture(message: &Message) -> bool {
-    message.role == Role::Tool
+    matches!(message.role, Role::Tool | Role::User)
         && matches!(&message.raw, Some(serde_json::Value::Array(blocks))
             if blocks.iter().any(|block| block["type"] == "image"))
 }
@@ -372,6 +372,17 @@ impl Agent {
     /// Run a task and leave the whole exchange in `messages`, so that
     /// [`Agent::follow_up`] can carry the conversation on.
     pub fn start(&self, messages: &mut Vec<Message>, task: &str) -> Result<Outcome> {
+        self.start_with(messages, task, Vec::new())
+    }
+
+    /// [`Agent::start`], with pictures the person sent along: a screenshot
+    /// pasted beside the words.
+    pub fn start_with(
+        &self,
+        messages: &mut Vec<Message>,
+        task: &str,
+        pictures: Vec<Image>,
+    ) -> Result<Outcome> {
         let start_point = match &self.store {
             Some(store) => {
                 let id = store.snapshot(&self.ctx.workspace)?;
@@ -386,6 +397,7 @@ impl Agent {
         self.log.append(Event::SessionStart {
             task: task.to_string(),
             snapshot: start_point.clone(),
+            pictures: pictures.len(),
         })?;
         messages.clear();
         let mut brief = SYSTEM_PROMPT.to_string();
@@ -398,13 +410,23 @@ impl Agent {
             })?;
         }
         messages.push(Message::system(brief));
-        messages.push(Message::user(task));
+        messages.push(Message::user_with(task, pictures));
         self.work(messages, start_point)
     }
 
     /// Carry a conversation on with another message from the person.
     /// `messages` is what [`Agent::start`] or an earlier follow-up left.
     pub fn follow_up(&self, messages: &mut Vec<Message>, text: &str) -> Result<Outcome> {
+        self.follow_up_with(messages, text, Vec::new())
+    }
+
+    /// [`Agent::follow_up`], with pictures the person sent along.
+    pub fn follow_up_with(
+        &self,
+        messages: &mut Vec<Message>,
+        text: &str,
+        pictures: Vec<Image>,
+    ) -> Result<Outcome> {
         // the rules on disk are not what this conversation carries: the
         // person edited their file. the new wording goes in as a message of
         // its own, before theirs. what was already said is left as it is.
@@ -419,8 +441,9 @@ impl Agent {
         }
         self.log.append(Event::UserMessage {
             text: text.to_string(),
+            pictures: pictures.len(),
         })?;
-        messages.push(Message::user(text));
+        messages.push(Message::user_with(text, pictures));
         self.work(messages, None)
     }
 
@@ -486,7 +509,10 @@ impl Agent {
             turns += 1;
 
             if let Some(text) = self.take_inbox()? {
-                self.log.append(Event::UserMessage { text: text.clone() })?;
+                self.log.append(Event::UserMessage {
+                    text: text.clone(),
+                    pictures: 0,
+                })?;
                 messages.push(Message::user(text));
             }
 
@@ -567,7 +593,10 @@ impl Agent {
                 // A note that arrived while the model was writing its closing
                 // reply would otherwise be lost: the run would end unread.
                 if let Some(text) = self.take_inbox()? {
-                    self.log.append(Event::UserMessage { text: text.clone() })?;
+                    self.log.append(Event::UserMessage {
+                        text: text.clone(),
+                        pictures: 0,
+                    })?;
                     messages.push(Message::user(text));
                     continue;
                 }
@@ -634,7 +663,10 @@ impl Agent {
             }
             if closing {
                 if let Some(text) = self.take_inbox()? {
-                    self.log.append(Event::UserMessage { text: text.clone() })?;
+                    self.log.append(Event::UserMessage {
+                        text: text.clone(),
+                        pictures: 0,
+                    })?;
                     messages.push(Message::user(text));
                     continue;
                 }
