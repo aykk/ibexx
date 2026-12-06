@@ -1972,3 +1972,89 @@ fn a_log_with_a_torn_last_line_can_still_be_read_and_added_to() {
     assert_eq!(records.len(), 3);
     assert_eq!(records[2].seq, 2);
 }
+
+// ------------------------------------------------ the allowance, at its edge
+
+#[test]
+fn a_reply_that_uses_up_the_allowance_stays_in_the_conversation() {
+    let (_guard, ws) = workspace();
+    // the reply itself is what crosses the token limit
+    let steps = json!([
+        {"text": "Here is the answer.", "usage": {"input_tokens": 900, "output_tokens": 200}}
+    ]);
+    let rig = rig(
+        &ws,
+        script(steps),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::new(Some(1000), None),
+    );
+    let mut messages = Vec::new();
+    let outcome = rig.agent.start(&mut messages, "Answer.").unwrap();
+    assert!(
+        matches!(outcome.stop, Stop::Budget(_)),
+        "{:?}",
+        outcome.stop
+    );
+    assert_eq!(outcome.text.as_deref(), Some("Here is the answer."));
+    // the person was shown this reply and paid for it. when the conversation
+    // is carried on, the model has to know what it said.
+    let last = messages.last().unwrap();
+    assert!(
+        last.tool_call_id.is_none() && last.content == "Here is the answer.",
+        "{last:?}"
+    );
+}
+
+#[test]
+fn calls_that_the_allowance_stopped_are_answered_and_logged_as_not_run() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha\n");
+    let steps = json!([
+        {"text": "Reading both.",
+         "tool_calls": [
+            {"name": "read_file", "args": {"path": "a.txt"}},
+            {"name": "read_file", "args": {"path": "a.txt"}}],
+         "usage": {"input_tokens": 900, "output_tokens": 200}}
+    ]);
+    let rig = rig(
+        &ws,
+        script(steps),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::new(Some(1000), None),
+    );
+    let mut messages = Vec::new();
+    let outcome = rig.agent.start(&mut messages, "Read a.txt twice.").unwrap();
+    assert!(
+        matches!(outcome.stop, Stop::Budget(_)),
+        "{:?}",
+        outcome.stop
+    );
+
+    // the reply is kept, and each call it made has its answer: a call left
+    // without one makes every later request fail
+    let asked: Vec<&Message> = messages
+        .iter()
+        .filter(|m| !m.tool_calls.is_empty())
+        .collect();
+    assert_eq!(
+        asked.len(),
+        1,
+        "the reply with its two calls is in the conversation"
+    );
+    let answers: Vec<&str> = messages
+        .iter()
+        .filter(|m| m.tool_call_id.is_some())
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(answers.len(), 2);
+    assert!(answers.iter().all(|a| a.contains("Not run")), "{answers:?}");
+    // and the log says so, where a screen reads what became of each call
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    let not_run = logged
+        .iter()
+        .filter(|r| matches!(&r.event, Event::ToolResult { ok: false, output, .. } if output.contains("Not run")))
+        .count();
+    assert_eq!(not_run, 2);
+}

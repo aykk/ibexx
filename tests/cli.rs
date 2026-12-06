@@ -830,3 +830,29 @@ fn undo_and_log_act_on_the_session_that_was_worked_in_last() {
     assert!(!ws.join("c.txt").exists(), "the last turn's file is gone");
     assert!(ws.join("a.txt").exists() && ws.join("b.txt").exists());
 }
+
+#[test]
+fn a_sandbox_flag_that_would_do_nothing_is_refused_not_ignored() {
+    let (_guard, ws, script) = project();
+    let script = script.to_str().unwrap();
+    // with the built-in agent there is no scoring command and no outside agent
+    // for the sandbox to hold. taking the flag in silence would let a person
+    // believe the shell tool runs inside it.
+    for args in [
+        vec!["run", "fix the sign", "--script", script, "--sandbox"],
+        vec!["chat", "--script", script, "--sandbox"],
+    ] {
+        let out = ibexx(&ws, &args);
+        assert!(!out.status.success(), "{args:?} was accepted");
+        let said = text(&out.stderr);
+        assert!(
+            said.contains("--sandbox") && said.contains("shell tool"),
+            "{args:?}: {said}"
+        );
+    }
+    // nothing ran
+    assert_eq!(
+        fs::read_to_string(ws.join("src/calc.txt")).unwrap(),
+        "total = a - b\n"
+    );
+}

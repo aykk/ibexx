@@ -29,6 +29,9 @@ the plan changes, always sent along with your other tool calls. When the work is
 the final plan, every step done, together with your closing words. A small job needs no plan. \
 Note a choice you made on your own as `decided` on its step.";
 
+/// What a call is answered with when the allowance ran out before it ran.
+const NOT_RUN: &str = "Not run: the allowance for this task is used up.";
+
 /// Label of the snapshot taken before the first change in a turn.
 pub const SAVE_POINT: &str = "savepoint";
 /// Label of the snapshot taken when a session starts.
@@ -465,6 +468,17 @@ impl Agent {
                 shorten_at = self.shorten_at.map(|at| at.max(size + size / 2));
             }
             if let Err(exceeded) = self.budget.charge_tokens(completion.usage.total()) {
+                // the reply that used up the allowance was paid for and is
+                // shown to the person, so it stays in the conversation: when
+                // that is carried on, the model has to know what it said.
+                // its calls are not run, and each gets that as its answer.
+                if completion.text.is_some() || !completion.tool_calls.is_empty() {
+                    messages.push(Message::reply(&completion));
+                }
+                for call in &completion.tool_calls {
+                    let stopped = self.not_run(call)?;
+                    messages.push(Message::tool(call.id.clone(), stopped.content));
+                }
                 break self.over_budget(exceeded)?;
             }
             if completion.tool_calls.is_empty() {
@@ -661,6 +675,13 @@ impl Agent {
         }
     }
 
+    /// The answer to a call that the allowance stopped before it ran. Logged
+    /// like any other answer, so that a screen which shows the call can also
+    /// show what became of it.
+    fn not_run(&self, call: &ToolCall) -> Result<ToolOutput> {
+        self.finish(call, false, NOT_RUN.to_string(), 0)
+    }
+
     /// Run one turn's tool calls. Returns one output per call, in order, and
     /// the allowance error if one stopped the turn early.
     fn execute(
@@ -677,11 +698,7 @@ impl Agent {
         let mut i = 0;
         while i < calls.len() {
             if exceeded.is_some() {
-                outputs.push(ToolOutput {
-                    ok: false,
-                    content: "Not run: the allowance for this task is used up.".to_string(),
-                    image: None,
-                });
+                outputs.push(self.not_run(&calls[i])?);
                 i += 1;
                 continue;
             }
@@ -713,11 +730,9 @@ impl Agent {
                 match result? {
                     Ok(output) => outputs.push(output),
                     Err(e) => {
-                        outputs.push(ToolOutput {
-                            ok: false,
-                            content: "Not run: the allowance for this task is used up.".to_string(),
-                            image: None,
-                        });
+                        // one output per call, in order: this is the call's place
+                        let stopped = self.not_run(&calls[outputs.len()])?;
+                        outputs.push(stopped);
                         exceeded.get_or_insert(e);
                     }
                 }

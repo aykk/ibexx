@@ -816,6 +816,7 @@ fn real_main() -> Result<()> {
             if args.agent_cmd.is_some() {
                 bail!("--agent works with run and climb only");
             }
+            no_sandbox_here(&args)?;
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::OneHour)?;
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
             chat(setup, &workspace, carry_on, !args.yes, budget)?;
@@ -828,6 +829,7 @@ fn real_main() -> Result<()> {
             if let Some(command) = &args.agent_cmd {
                 return run_outside_agent(&workspace, &args, command, &task, carry_on);
             }
+            no_sandbox_here(&args)?;
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::FiveMinutes)?;
             let store = Arc::new(Store::for_workspace(&workspace)?);
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
@@ -1353,6 +1355,16 @@ fn latest_dir(root: &Path, what: &str) -> Result<PathBuf> {
     names.sort();
     let last = names.pop().ok_or_else(|| anyhow!("no {what} yet"))?;
     Ok(root.join(last))
+}
+
+/// `--sandbox` holds scoring commands and an external agent. With the built-in
+/// agent alone there is nothing for it to hold. Taking the flag in silence
+/// would let a person believe the shell tool runs inside it, so it is refused.
+fn no_sandbox_here(args: &AgentArgs) -> Result<()> {
+    if args.sandbox || !args.sandbox_hide.is_empty() {
+        bail!("--sandbox would do nothing here: it holds scoring commands and an external agent (--agent), and the built-in agent's shell tool does not run inside it. Drop the flag. To keep paths away from the built-in agent use --hide and --protect");
+    }
+    Ok(())
 }
 
 /// The session that was worked in last: the one whose log has the newest
