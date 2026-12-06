@@ -232,6 +232,17 @@ fn to_hex(bytes: &[u8]) -> String {
     s
 }
 
+/// Whether an error says another program has the file and will not share it.
+fn held_elsewhere(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            // 32 and 33: the sharing and lock violations of Windows
+            io.kind() == std::io::ErrorKind::PermissionDenied
+                || (cfg!(windows) && matches!(io.raw_os_error(), Some(32) | Some(33)))
+        })
+    })
+}
+
 /// Whether an error says the file is not there.
 fn gone(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
@@ -555,12 +566,26 @@ impl Store {
         // listed a moment ago and gone now: a temporary file of an editor,
         // a build or a watcher. it is not in the folder, so it is not in the
         // save point. failing here failed the person's whole message.
-        let stored = hash_file(path).and_then(|(hash, size)| {
-            if store_objects {
-                self.keep_object(path, &hash)?;
+        let read = || {
+            hash_file(path).and_then(|(hash, size)| {
+                if store_objects {
+                    self.keep_object(path, &hash)?;
+                }
+                Ok((hash, size))
+            })
+        };
+        // another program may hold a file for a moment: a virus scanner, an
+        // editor that is saving, a build. it is asked for again a few times
+        // before the save point is given up on, which fails the person's
+        // whole message.
+        let mut stored = read();
+        for _ in 0..8 {
+            if !stored.as_ref().is_err_and(held_elsewhere) {
+                break;
             }
-            Ok((hash, size))
-        });
+            thread::sleep(std::time::Duration::from_millis(60));
+            stored = read();
+        }
         let (hash, size) = match stored {
             Ok(found) => found,
             Err(error) if gone(&error) => return Ok(None),

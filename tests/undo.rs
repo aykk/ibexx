@@ -704,3 +704,29 @@ fn a_store_that_was_removed_and_made_anew_is_not_taken_to_hold_what_the_old_one_
         .expect("the new store was taken to hold what the removed one held");
     assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "one");
 }
+
+#[cfg(windows)]
+#[test]
+fn a_file_another_program_holds_for_a_moment_does_not_fail_the_save_point() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_guard, _root, ws) = project();
+    fs::write(ws.join("a.txt"), "one").unwrap();
+    fs::write(ws.join("busy.txt"), "held").unwrap();
+    // opened so that nobody else may read it, as a virus scanner or an editor
+    // that is saving does, and let go a moment later
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(ws.join("busy.txt"))
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(held);
+    });
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store
+        .snapshot(&ws)
+        .expect("a file held for a moment failed the whole save point");
+    release.join().unwrap();
+    assert!(store.manifest(&id).unwrap().files.contains_key("busy.txt"));
+}

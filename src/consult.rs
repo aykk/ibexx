@@ -123,6 +123,7 @@ impl Tool for Consult {
             shorten_at: None,
             keep: None,
             shorten_wait: Default::default(),
+            last_size: Default::default(),
             planning: Default::default(),
             aside: Default::default(),
             standing: None,

@@ -553,6 +553,7 @@ fn session_in(
         shorten_at: setup.shorten_at,
         keep: None,
         shorten_wait: Default::default(),
+        last_size: Default::default(),
         planning: Default::default(),
         aside: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),

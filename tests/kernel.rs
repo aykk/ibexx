@@ -66,6 +66,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         shorten_at: None,
         keep: None,
         shorten_wait: Default::default(),
+        last_size: Default::default(),
         planning: Default::default(),
         aside: Default::default(),
         standing: None,
@@ -3043,4 +3044,41 @@ fn a_very_large_file_and_a_command_that_prints_without_end_are_not_held_whole() 
     let ran = ibexx::tools::run_sh(&ws, "yes | head -c 20000000", Duration::from_secs(60)).unwrap();
     assert_eq!(ran.code, Some(0));
     assert_eq!(ran.stdout.len(), ibexx::tools::MAX_KEPT_OUTPUT);
+}
+
+#[test]
+fn a_conversation_of_short_exchanges_is_shortened_too() {
+    let (_guard, ws) = workspace();
+    // every message is answered in one reply, with no tool call in between
+    let big = json!({"input_tokens": 1000, "output_tokens": 0});
+    let steps: Vec<Value> = (0..12)
+        .map(|n| json!({"text": format!("Answer {n}."), "usage": big}))
+        .collect();
+    let model = Arc::new(Summarising {
+        inner: ScriptedModel::from_json(&Value::Array(steps).to_string()).unwrap(),
+        summary: Some("SUMMARY"),
+        asked: Mutex::new(Vec::new()),
+        last_seen: Mutex::new(Vec::new()),
+    });
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(500);
+    let mut messages = Vec::new();
+    rig.agent.start(&mut messages, "Question 0?").unwrap();
+    for n in 1..12 {
+        rig.agent
+            .follow_up(&mut messages, &format!("Question {n}?"))
+            .unwrap();
+    }
+    // the size of a request was only looked at within one message's work, so
+    // a chat of single replies grew until the model refused it for length
+    assert!(
+        !model.asked.lock().unwrap().is_empty(),
+        "twelve requests of twice the limit, and no summary was asked for"
+    );
 }
