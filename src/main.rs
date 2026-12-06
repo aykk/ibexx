@@ -1927,6 +1927,10 @@ fn real_main() -> Result<()> {
                 removed += change.removed;
                 if change.binary {
                     println!("{file}: {}, not text or too long to show", change.state);
+                } else if change.hunks.is_empty() && change.state == "changed" {
+                    // every line reads the same and the file is not the same:
+                    // listed with nothing under it, it looked like a mistake
+                    println!("{file}: only its line endings or its last line break changed");
                 } else {
                     print!("{}", ibexx::diff::unified(file, &change.hunks));
                 }

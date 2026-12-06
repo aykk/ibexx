@@ -205,9 +205,19 @@ pub fn unified(path: &str, hunks: &[Hunk]) -> String {
             .iter()
             .filter(|line| !matches!(line, Line::Removed(_)))
             .count();
+        // a side with no lines is given by the line before it, as `diff -u`
+        // writes it: a new file starts at 0, not at 1
+        let start = |start: usize, count: usize| {
+            if count == 0 {
+                start.saturating_sub(1)
+            } else {
+                start
+            }
+        };
         out.push_str(&format!(
             "@@ -{},{before} +{},{after} @@\n",
-            hunk.before_start, hunk.after_start
+            start(hunk.before_start, before),
+            start(hunk.after_start, after)
         ));
         for line in &hunk.lines {
             let (mark, text) = match line {

@@ -491,6 +491,7 @@ async function showDiff(path) {
   else if (change.state === "same") say("This file is as it was when the session began.");
   else if (change.binary) say(`This file was ${change.state}. It is not text, or too long to show line by line.`);
   else if (change.state === "removed") say("This file was removed. What it held:");
+  else if (change.state === "changed" && !change.hunks.length) say("Only the line endings or the last line break of this file changed. Every line reads as it did.");
   for (const hunk of change.hunks) {
     const part = el("div", "hunk");
     let [before, after] = [hunk.before_start, hunk.after_start];
