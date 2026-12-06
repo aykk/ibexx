@@ -599,8 +599,10 @@ function resetConversation() {
   $("tokens-out").textContent = "0";
   $("session").textContent = "No save point yet";
   $("tab-title").textContent = "New session";
-  $("g-network").textContent = "Ask";
-  $("g-irreversible").textContent = "Ask";
+  // what was allowed for one session does not pass to the next, and the engine starts over too
+  showGate("write", true);
+  showGate("network", false);
+  showGate("shell", false);
   $("restore-note").textContent = "";
   setBusy(false);
   showPanel();
@@ -1144,6 +1146,38 @@ function onEvent(event) {
   follow();
 }
 
+// ------------------------------------------------------------ the gate's switches
+
+// the rows of the gate the person can change: what each says open and shut, and what a click
+// would do. the state is the engine's. the row shows what the engine answers, never the click.
+const GATE = {
+  write: { id: "g-write", open: "Auto", shut: "Ask", toOpen: "File changes ask first. Click to let them run on their own", toShut: "File changes run on their own, behind a save point. Click to be asked before each one" },
+  network: { id: "g-network", open: "Allowed", shut: "Ask", toOpen: "Web lookups and the browser ask first. Click to allow them for this session", toShut: "Web lookups and the browser run without asking, for this session. Click to be asked again" },
+  shell: { id: "g-irreversible", open: "Allowed", shut: "Ask", toOpen: "Commands ask first. Click to allow them for this session", toShut: "Commands run without asking, for this session. Click to be asked again" },
+};
+function showGate(row, open) {
+  const words = GATE[row];
+  const value = $(words.id);
+  const button = value.closest("button");
+  value.textContent = open ? words.open : words.shut;
+  button.setAttribute("aria-pressed", String(open));
+  button.title = open ? words.toShut : words.toOpen;
+}
+for (const button of document.querySelectorAll(".gate-switch")) {
+  const row = button.dataset.row;
+  showGate(row, button.getAttribute("aria-pressed") === "true");
+  button.onclick = async () => {
+    const open = button.getAttribute("aria-pressed") !== "true";
+    try {
+      const now = await invoke("set_gate", { row, open });
+      // every row, as the engine holds it now
+      for (const name of Object.keys(GATE)) if (now && typeof now[name] === "boolean") showGate(name, now[name]);
+    } catch (problem) {
+      $("state").textContent = String(problem);
+    }
+  };
+}
+
 function closeAsk() {
   asked?.box.remove();
   asked = null;
@@ -1187,7 +1221,7 @@ function onAsk(ask) {
     if (key) button.append(el("kbd", "", key));
     button.onclick = () => {
       if (!answerable() || asked.box !== box) return;
-      if (allow && always) $(ask.effect === "network" ? "g-network" : "g-irreversible").textContent = "Allowed";
+      if (allow && always) showGate(ask.effect === "network" ? "network" : "shell", true);
       invoke("answer", { id: ask.id, allow, always, effect: ask.effect, forever });
     };
     box.append(button);
@@ -1478,7 +1512,7 @@ async function setBrowser(on) {
   button.setAttribute("aria-pressed", String(on));
   localStorage.setItem("browser", on ? "on" : "off");
   // a yes to the network was given before there was a browser to drive. the engine asks again.
-  if (on) $("g-network").textContent = "Ask";
+  if (on) showGate("network", false);
 }
 $("browser").onclick = () => setBrowser($("browser").getAttribute("aria-pressed") !== "true");
 // plan first: while it is on, a message is answered with a plan and nothing is changed

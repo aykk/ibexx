@@ -1772,3 +1772,101 @@ fn escape_closes_an_open_menu_and_leaves_a_question_unanswered() {
     );
     assert_eq!(result["asking"], true);
 }
+
+#[test]
+fn the_gate_rows_are_switches_and_a_click_asks_the_engine_to_change_one() {
+    // the side panel only said "Auto, Auto, Ask, Ask". the rows the person
+    // may change are switches now; reading is not one of them.
+    let Some(result) = page(
+        r#"
+        // the engine's side: it holds the gate, changes the row asked for and answers with all of it
+        const held = { write: true, network: false, shell: false };
+        window.replies.set_gate = (asked) => {
+          held[asked.row] = asked.open;
+          return { ...held };
+        };
+        const text = (id) => document.getElementById(id).textContent;
+        const row = (id) => document.getElementById(id).closest("button");
+        const before = {
+          write: text("g-write"), network: text("g-network"), shell: text("g-irreversible"),
+          read: document.querySelector(".gate dt.read + dd").textContent,
+          readIsSwitch: document.querySelector(".gate dt.read + dd button") !== null,
+        };
+        row("g-write").click();
+        await tick();
+        row("g-irreversible").click();
+        await tick();
+        return {
+          before,
+          asked: made("set_gate"),
+          write: text("g-write"), shell: text("g-irreversible"), network: text("g-network"),
+          pressed: [row("g-write").getAttribute("aria-pressed"), row("g-irreversible").getAttribute("aria-pressed"), row("g-network").getAttribute("aria-pressed")],
+        };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["before"],
+        serde_json::json!({ "write": "Auto", "network": "Ask", "shell": "Ask", "read": "Auto", "readIsSwitch": false })
+    );
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{ "row": "write", "open": false }, { "row": "shell", "open": true }])
+    );
+    assert_eq!(result["write"], "Ask");
+    assert_eq!(result["shell"], "Allowed");
+    assert_eq!(result["network"], "Ask");
+    assert_eq!(
+        result["pressed"],
+        serde_json::json!(["false", "true", "false"])
+    );
+}
+
+#[test]
+fn a_yes_for_the_session_shows_on_its_row_and_a_click_takes_it_back() {
+    // "Allow commands for this session" could not be taken back: the row
+    // said Allowed until the session ended.
+    let Some(result) = page(
+        r#"
+        window.replies.set_gate = (asked) => ({ write: true, network: false, shell: asked.open });
+        const text = (id) => document.getElementById(id).textContent;
+        await begin("run it");
+        document.activeElement.blur();
+        emit("ibexx-ask", { id: 1, effect: "irreversible", tool: "shell", detail: "ls" });
+        await settle();
+        [...document.querySelectorAll(".ask button")].find((button) => button.textContent.includes("for this session")).click();
+        await tick();
+        const after = text("g-irreversible");
+        document.getElementById("g-irreversible").closest("button").click();
+        await tick();
+        return { after, back: text("g-irreversible"), asked: made("set_gate") };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["after"], "Allowed");
+    assert_eq!(result["back"], "Ask");
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{ "row": "shell", "open": false }])
+    );
+}
+
+#[test]
+fn a_gate_row_shows_what_the_engine_holds_not_what_was_clicked() {
+    // the switch is the engine's state. if the engine does not take the
+    // change, the row must not say that it did.
+    let Some(result) = page(
+        r#"
+        window.replies.set_gate = () => Promise.reject("The gate could not be changed.");
+        document.getElementById("g-write").closest("button").click();
+        for (let n = 0; n < 3; n++) await tick();
+        return { write: document.getElementById("g-write").textContent, said: document.getElementById("state").textContent };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["write"], "Auto");
+    assert_eq!(result["said"], "The gate could not be changed.");
+}

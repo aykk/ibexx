@@ -278,6 +278,12 @@ body.no-panel #panel { display: none; }
 .gate dt.network { color: var(--blue); }
 .gate dt.irreversible { color: var(--red); }
 .gate dd { font-family: var(--sans); font-size: 14px; }
+/* a row the person can change: its word, and a small switch that shows which way it stands */
+.gate-switch { display: inline-flex; align-items: center; gap: 8px; margin: -3px -6px; padding: 3px 6px; border-radius: 6px; font: inherit; color: inherit; cursor: pointer; }
+.gate-switch:hover, .gate-switch:focus-visible { background: var(--hover); outline: none; }
+.gate-switch i { position: relative; flex: none; width: 22px; height: 12px; border-radius: 6px; background: var(--line-strong); }
+.gate-switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--label); transition: transform 0.12s; }
+.gate-switch[aria-pressed="true"] i::after { transform: translateX(10px); background: var(--peach); }
 
 /* the plan: the agent's own words in the reading face, what it did beneath in the small fixed face */
 #plan-goal { margin: 0 0 10px; font-size: 14.5px; line-height: 20px; color: var(--bright); }

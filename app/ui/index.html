@@ -133,12 +133,16 @@
       <ul id="p-files" class="list"><li class="none">None yet</li></ul>
     </section>
     <section>
-      <h2>Gate</h2>
+      <h2 title="What runs without asking you first. Only you can change it: the agent has no way to.">Gate</h2>
+      <!-- three rows are switches. reading changes nothing, so it never asks and has none. -->
       <dl class="gate">
-        <dt class="read">Read</dt><dd>Auto</dd>
-        <dt class="write">Write</dt><dd>Auto</dd>
-        <dt class="network">Network</dt><dd id="g-network">Ask</dd>
-        <dt class="irreversible">Shell</dt><dd id="g-irreversible">Ask</dd>
+        <dt class="read">Read</dt><dd title="Reading changes nothing, so it never asks">Auto</dd>
+        <dt class="write">Write</dt>
+        <dd><button class="gate-switch" data-row="write" aria-pressed="true"><span id="g-write">Auto</span><i></i></button></dd>
+        <dt class="network">Network</dt>
+        <dd><button class="gate-switch" data-row="network" aria-pressed="false"><span id="g-network">Ask</span><i></i></button></dd>
+        <dt class="irreversible">Shell</dt>
+        <dd><button class="gate-switch" data-row="shell" aria-pressed="false"><span id="g-irreversible">Ask</span><i></i></button></dd>
       </dl>
     </section>
     <section>

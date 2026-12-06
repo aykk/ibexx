@@ -87,10 +87,16 @@ impl Decision {
 /// arguments and the effect; returns whether to proceed.
 pub type Approver = Arc<dyn Fn(&str, &Value, Effect) -> bool + Send + Sync>;
 
+/// Says at the moment of a call whether an effect runs without asking: a
+/// gate the person can change while the agent works.
+pub type Live = Arc<dyn Fn(Effect) -> bool + Send + Sync>;
+
 /// Which effects run without asking, and who to ask about the rest.
 #[derive(Clone)]
 pub struct Policy {
     auto_allow: BTreeSet<Effect>,
+    /// asked in place of the fixed set, when there is one
+    live: Option<Live>,
     approver: Option<Approver>,
     /// what the person allowed for good in this project
     allowed: Option<Arc<Allowed>>,
@@ -106,9 +112,19 @@ impl Policy {
     pub fn allowing(effects: impl IntoIterator<Item = Effect>) -> Self {
         Policy {
             auto_allow: effects.into_iter().collect(),
+            live: None,
             approver: None,
             allowed: None,
         }
+    }
+
+    /// Ask this at every call which effects run without asking, in place
+    /// of the fixed set. A fixed set is read once, when a turn begins: a
+    /// switch the person flipped mid-turn then only counted from their next
+    /// message on.
+    pub fn with_live(mut self, live: Live) -> Self {
+        self.live = Some(live);
+        self
     }
 
     /// Look in what the person allowed for good before asking them again.
@@ -123,7 +139,10 @@ impl Policy {
     }
 
     pub fn auto_allows(&self, effect: Effect) -> bool {
-        self.auto_allow.contains(&effect)
+        match &self.live {
+            Some(live) => live(effect),
+            None => self.auto_allow.contains(&effect),
+        }
     }
 
     pub fn decide(&self, tool: &str, args: &Value, effect: Effect) -> Decision {
