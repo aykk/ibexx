@@ -129,7 +129,9 @@ struct AgentArgs {
     /// `files="npx -y @modelcontextprotocol/server-filesystem ."`. Its tools
     /// are asked about the way a shell command is, with the effect
     /// `irreversible`: a server can do anything its command can, so allowing
-    /// `network` does not cover them. Repeatable. Not with --hide.
+    /// `network` does not cover them. The command is started in the project
+    /// folder, like one typed there, and reads what settings that folder
+    /// holds for it. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
     /// The model that consult agents run on. Left out, it is
@@ -1728,13 +1730,35 @@ fn real_main() -> Result<()> {
             let report = if parallel > 1 {
                 // each attempt of a round works in a copy of the folder. the
                 // same rules apply there, and its log goes beside the others.
+                // each attempt works in a copy of the folder. a guarded path
+                // given in full names the folder itself, which the copy is
+                // not: every attempt failed with "outside the workspace".
+                // so such a path is taken from the top of the folder.
+                let from_the_top = |paths: &[String]| -> Vec<String> {
+                    paths
+                        .iter()
+                        .map(|given| {
+                            let path = Path::new(given);
+                            path.is_absolute()
+                                .then(|| path.canonicalize().ok())
+                                .flatten()
+                                .and_then(|real| {
+                                    real.strip_prefix(&workspace)
+                                        .ok()
+                                        .map(|below| below.to_string_lossy().replace('\\', "/"))
+                                })
+                                .unwrap_or_else(|| given.clone())
+                        })
+                        .collect()
+                };
+                let (hidden, protected) = (from_the_top(&args.hide), from_the_top(&args.protect));
                 let in_copy = |_attempt: usize, prompt: &str, dir: &Path| -> Result<AttemptRun> {
                     let budget = total.child(args.max_tokens, args.max_tool_calls);
                     let place = Setup {
                         model: setup.model.clone(),
                         policy: setup.policy.clone(),
                         tools: setup.tools.clone(),
-                        rules: PathRules::new(dir, &args.hide, &args.protect)?,
+                        rules: PathRules::new(dir, &hidden, &protected)?,
                         max_turns: setup.max_turns,
                         shorten_at: setup.shorten_at,
                         allowed: setup.allowed.clone(),

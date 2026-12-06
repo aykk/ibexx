@@ -1093,3 +1093,45 @@ fn parallel_attempts_are_refused_with_an_outside_tool_server() {
         "{said}"
     );
 }
+
+#[test]
+fn parallel_attempts_keep_a_path_that_was_given_in_full() {
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "8"}}]},
+          {"text": "Raised the number."},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "8"}}]},
+          {"text": "Raised the number."},
+          {"text": "Raised the number."},
+          {"text": "Raised the number."}
+        ]"#,
+    );
+    fs::write(ws.join("locked.txt"), "do not touch").unwrap();
+    // the whole path, as a person copies it from a file browser. each attempt
+    // works in a copy of the folder, where that path is somewhere else.
+    let protected = ws.join("locked.txt");
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number in value.txt.",
+            "--score",
+            "cat value.txt",
+            "--attempts",
+            "2",
+            "--parallel",
+            "2",
+            "--protect",
+            protected.to_str().unwrap(),
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        text(&out.stderr),
+        text(&out.stdout)
+    );
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "8");
+}
