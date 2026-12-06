@@ -49,6 +49,17 @@ pub enum Event {
     BudgetExceeded {
         reason: String,
     },
+    /// The older turns of the conversation were put into a summary, to keep
+    /// what every later request has to carry small.
+    Compacted {
+        /// messages the summary stands for
+        summarized: usize,
+        /// messages kept word for word after it
+        kept: usize,
+        /// what writing the summary used, split as for a reply, so that
+        /// it can be priced
+        usage: Usage,
+    },
     SessionEnd {
         reason: String,
     },

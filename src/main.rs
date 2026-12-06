@@ -74,6 +74,13 @@ struct AgentArgs {
     max_tool_calls: Option<u64>,
     #[arg(long, default_value_t = 50)]
     max_turns: usize,
+    /// Put the older turns of a long conversation into a summary once a
+    /// request's prompt has passed this many tokens, such as 100000. The
+    /// latest turns stay word for word. It makes a long session much
+    /// cheaper, and in one test run of two the agent kept the person's rules
+    /// worse after it, so it is off unless asked for: 0 never shortens.
+    #[arg(long, default_value_t = 0)]
+    shorten_at: u64,
     /// A path the agent may not read or change. Repeatable. Switches the
     /// shell tool off, because a shell command could read it anyway.
     #[arg(long)]
@@ -234,6 +241,7 @@ struct Setup {
     tools: Registry,
     rules: PathRules,
     max_turns: usize,
+    shorten_at: Option<u64>,
 }
 
 fn setup(
@@ -321,6 +329,7 @@ fn setup(
         tools,
         rules,
         max_turns: args.max_turns,
+        shorten_at: (args.shorten_at > 0).then_some(args.shorten_at),
     })
 }
 
@@ -366,6 +375,7 @@ fn session_in(
         deadline: None,
         stop: None,
         on_text: None,
+        shorten_at: setup.shorten_at,
     })
 }
 
@@ -1293,6 +1303,14 @@ fn describe(event: &Event) -> String {
         ),
         Event::Snapshot { id, label } => format!("snapshot  {} ({label})", &id[..12.min(id.len())]),
         Event::BudgetExceeded { reason } => format!("budget    {reason}"),
+        Event::Compacted {
+            summarized,
+            kept,
+            usage,
+        } => format!(
+            "shorten   {summarized} message(s) put into a summary, {kept} kept, {} tokens",
+            usage.total()
+        ),
         Event::SessionEnd { reason } => format!("end       {reason}"),
     }
 }

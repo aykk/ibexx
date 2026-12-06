@@ -458,6 +458,31 @@ function onEvent(event) {
       queued.delete(text);
     }
   }
+  if (event.type === "compacted" && turn) {
+    // the older turns are now a summary. said in the open, because a summary can drop a detail.
+    const line = el("li", "step noted read");
+    const words = el("span", "target", `${event.summarized} earlier messages are now a summary`);
+    line.append(icon("i-fold"), el("span", "verb", "Shortened"), words, el("span", "took", ""));
+    line.title = "The conversation had grown long. The latest turns are kept word for word, and the full record stays on disk.";
+    turn.steps.append(line);
+    // writing the summary is a request like any other, and is counted like one
+    const used = event.usage || {};
+    const read = used.cache_read_tokens || 0;
+    turn.input += used.input_tokens || 0;
+    turn.output += used.output_tokens || 0;
+    turn.read += read;
+    all.input += used.input_tokens || 0;
+    all.output += used.output_tokens || 0;
+    all.read += read;
+    const dollars = used.input_tokens ? cost(turn.model, used) : 0;
+    if (dollars === null) all.priced = false;
+    else {
+      turn.dollars += dollars;
+      all.dollars += dollars;
+    }
+    showPanel();
+    follow();
+  }
   if (!turn) return;
   if (event.type === "model_response") {
     turn.replyStart = turn.facts.length;

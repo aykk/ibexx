@@ -1,8 +1,10 @@
-use ibexx::agent::{Agent, Stop};
+use ibexx::agent::{cut_point, Agent, Stop};
 use ibexx::budget::Budget;
 use ibexx::effects::{Decision, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
-use ibexx::model::{Completion, Message, Model, OpenAiCompat, ScriptedModel, ToolSpec};
+use ibexx::model::{
+    Compaction, Completion, Message, Model, OpenAiCompat, ScriptedModel, ToolSpec, Usage,
+};
 use ibexx::snapshot::Store;
 use ibexx::tools::{resolve_path, Registry, Tool, ToolCall, ToolCtx};
 use serde_json::{json, Value};
@@ -11,7 +13,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -56,6 +58,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         deadline: None,
         stop: None,
         on_text: None,
+        shorten_at: None,
     };
     Rig {
         agent,
@@ -1208,4 +1211,253 @@ fn the_agent_is_told_when_its_plan_has_fallen_behind_the_work() {
         13
     ))
     .is_empty());
+}
+
+// ------------------------------------------------- long conversations
+
+/// A scripted model that can also summarise, and keeps what it was asked.
+struct Summarising {
+    inner: ScriptedModel,
+    summary: Option<&'static str>,
+    /// how many messages each request for a summary was given
+    asked: Mutex<Vec<usize>>,
+    /// what the latest turn was sent
+    last_seen: Mutex<Vec<Message>>,
+}
+
+impl Model for Summarising {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        *self.last_seen.lock().unwrap() = messages.to_vec();
+        self.inner.complete(messages, tools)
+    }
+
+    fn compact(
+        &self,
+        older: &[Message],
+        _tools: &[ToolSpec],
+        instructions: &str,
+    ) -> anyhow::Result<Option<Compaction>> {
+        assert!(
+            instructions.contains("word for word") && instructions.contains("overrides"),
+            "the summary is told to quote the person's rules and to yield to what comes later"
+        );
+        self.asked.lock().unwrap().push(older.len());
+        Ok(self.summary.map(|text| Compaction {
+            message: Message::assistant(Some(text.to_string()), Vec::new()),
+            usage: Usage {
+                input_tokens: 40,
+                output_tokens: 10,
+                ..Usage::default()
+            },
+        }))
+    }
+}
+
+/// `reads` turns that each read a file and report a large prompt, then a closing reply.
+fn long_script(reads: usize, summary: Option<&'static str>) -> Arc<Summarising> {
+    let big = json!({"input_tokens": 1000, "output_tokens": 0});
+    let mut steps: Vec<Value> = (0..reads)
+        .map(|_| json!({"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}], "usage": big}))
+        .collect();
+    steps.push(json!({"text": "Done.", "usage": big}));
+    Arc::new(Summarising {
+        inner: ScriptedModel::from_json(&Value::Array(steps).to_string()).unwrap(),
+        summary,
+        asked: Mutex::default(),
+        last_seen: Mutex::default(),
+    })
+}
+
+#[test]
+fn a_long_conversation_is_shortened_and_the_latest_turns_stay_word_for_word() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let model = long_script(8, Some("SUMMARY"));
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(500);
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    assert_eq!(outcome.text.as_deref(), Some("Done."));
+
+    // asked once, when there was enough behind the six latest replies to be
+    // worth it: the system prompt, the task and two turns with their results
+    assert_eq!(*model.asked.lock().unwrap(), [6]);
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    let shortened: Vec<_> = logged
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::Compacted {
+                summarized,
+                kept,
+                usage,
+            } => Some((*summarized, *kept, usage.total())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shortened, [(5, 12, 50)]);
+
+    // the summary stands where the older turns were, right after the system prompt
+    assert_eq!(messages.len(), 15);
+    assert_eq!(messages[1].content, "SUMMARY");
+    // and the six latest replies follow it untouched, each with its result
+    for pair in messages[2..14].chunks(2) {
+        assert_eq!(pair[0].tool_calls.len(), 1);
+        assert_eq!(
+            pair[1].tool_call_id.as_ref(),
+            Some(&pair[0].tool_calls[0].id)
+        );
+        assert_eq!(pair[1].content, "alpha");
+    }
+    // the next request the model got was already the short one
+    let seen = model.last_seen.lock().unwrap();
+    assert_eq!(seen.len(), 14);
+    assert_eq!(seen[1].content, "SUMMARY");
+}
+
+#[test]
+fn a_provider_with_no_summary_leaves_the_conversation_whole_and_is_not_asked_every_turn() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let model = long_script(12, None);
+    let mut silent = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    silent.agent.shorten_at = Some(500);
+    let mut messages = Vec::new();
+    let outcome = silent
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    // nothing was lost: the task, twelve turns with their results, the closing reply
+    assert_eq!(messages.len(), 2 + 24 + 1);
+    // one attempt, then not again until the conversation has grown by a fifth
+    assert_eq!(model.asked.lock().unwrap().len(), 1);
+    let logged = EventLog::read(&silent.log_path).unwrap();
+    assert!(!logged
+        .iter()
+        .any(|r| matches!(r.event, Event::Compacted { .. })));
+
+    // and with shortening off nobody is asked at all
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let model = long_script(12, Some("SUMMARY"));
+    let whole = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    whole
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert!(model.asked.lock().unwrap().is_empty());
+    assert_eq!(messages.len(), 27);
+}
+
+#[test]
+fn the_cut_never_parts_a_call_from_its_result_and_always_falls_before_a_reply() {
+    let call = |id: &str| {
+        Message::assistant(
+            None,
+            vec![ToolCall {
+                id: id.into(),
+                name: "read_file".into(),
+                args: json!({"path": "a.txt"}),
+            }],
+        )
+    };
+    let said = |text: &str| Message::assistant(Some(text.into()), Vec::new());
+    let messages = vec![
+        Message::system("system"),
+        Message::user("first job"),
+        call("c1"),
+        Message::tool("c1", "alpha"),
+        call("c2"),
+        Message::tool("c2", "alpha"),
+        said("done with the first"),
+        Message::user("second job"),
+        call("c3"),
+        Message::tool("c3", "alpha"),
+        said("done with the second"),
+    ];
+    // keeping two replies: the cut falls before the second job's first reply
+    assert_eq!(cut_point(&messages, 2), Some(8));
+    // keeping three: before the closing reply of the first job, after a result
+    assert_eq!(cut_point(&messages, 3), Some(6));
+    // keeping four would leave a turn or two to summarise, which saves nothing
+    assert_eq!(cut_point(&messages, 4), None);
+    // and with fewer replies than are to be kept there is nothing to cut
+    assert_eq!(cut_point(&messages, 5), None);
+    assert_eq!(cut_point(&messages, 9), None);
+    for keep in 1..6 {
+        if let Some(cut) = cut_point(&messages, keep) {
+            assert!(messages[cut].tool_call_id.is_none());
+            assert!(messages[cut].tool_calls.len() + messages[cut].content.len() > 0);
+            assert!(
+                messages[cut - 1].tool_calls.is_empty(),
+                "no call is left open before the cut"
+            );
+        }
+    }
+
+    // right after an earlier summary there is nothing new to summarise
+    let after = vec![
+        Message::system("system"),
+        said("SUMMARY"),
+        call("c1"),
+        Message::tool("c1", "alpha"),
+        call("c2"),
+        Message::tool("c2", "alpha"),
+    ];
+    assert_eq!(cut_point(&after, 2), None);
+}
+
+#[test]
+fn after_a_summary_the_next_one_waits_until_the_conversation_has_grown_by_half() {
+    // the model here reports the same large prompt at every turn, as when
+    // the turns kept after a summary are themselves over the limit. without
+    // the wait a summary would be asked for again every other turn.
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let model = long_script(30, Some("SUMMARY"));
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.max_turns = 40;
+    rig.agent.shorten_at = Some(500);
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    assert_eq!(
+        model.asked.lock().unwrap().len(),
+        1,
+        "one summary, not one every other turn"
+    );
+    // everything since that summary is still there word for word
+    assert_eq!(messages.len(), 1 + 1 + (30 - 2) * 2 + 1);
 }

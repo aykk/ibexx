@@ -764,3 +764,176 @@ fn a_reply_declined_in_the_stream_is_an_error() {
         "{problem}"
     );
 }
+
+// ---------------------------------------------------------------- summaries
+
+/// The block the API hands back in place of the turns it summarised.
+fn summary_block() -> Value {
+    json!({
+        "type": "compaction",
+        "content": "The person is building kit. Rule in force: commit summaries in lower case.",
+        "signature": "sig-summary"
+    })
+}
+
+fn summary_reply() -> Value {
+    json!({
+        "id": "msg_summary",
+        "type": "message",
+        "role": "assistant",
+        "model": "test-model",
+        "content": [summary_block()],
+        "stop_reason": "compaction",
+        // no reply was written, so the usual counts are zero
+        "usage": {"input_tokens": 0, "output_tokens": 0,
+                  "iterations": [{"type": "compaction", "input_tokens": 144, "output_tokens": 276}]}
+    })
+}
+
+fn older_turns() -> Vec<Message> {
+    vec![
+        Message::system("Be brief."),
+        Message::user("Read a.txt."),
+        Message {
+            raw: Some(json!([reasoning("sig-1"), read_call("toolu_1", "a.txt")])),
+            ..Message::assistant(
+                None,
+                vec![ToolCall {
+                    id: "toolu_1".into(),
+                    name: "read_file".into(),
+                    args: json!({"path": "a.txt"}),
+                }],
+            )
+        },
+        Message::tool("toolu_1", "alpha"),
+    ]
+}
+
+#[test]
+fn a_summary_is_asked_for_with_the_older_turns_and_goes_back_exactly_as_it_came() {
+    let (url, received) = stub(vec![
+        ok(summary_reply()),
+        ok(reply(
+            json!([{"type": "text", "text": "It says beta."}]),
+            "end_turn",
+        )),
+    ]);
+    let model = model(&url);
+    let done = model
+        .compact(&older_turns(), &tools(), "Keep the rules.")
+        .unwrap()
+        .expect("a summary");
+
+    let (head, body) = next(&received);
+    assert!(
+        head.contains("anthropic-beta: compact-2026-09-04"),
+        "{head}"
+    );
+    assert_eq!(
+        body["compaction"],
+        json!({"type": "summarize", "instructions": "Keep the rules."})
+    );
+    assert_eq!(body["max_tokens"], 16384);
+    // the same system prompt and tools as any turn, and the older turns only
+    assert_eq!(body["system"][0]["text"], "Be brief.");
+    assert_eq!(body["tools"][0]["name"], "read_file");
+    let sent = body["messages"].as_array().unwrap();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        sent[2]["content"][0]["type"], "tool_result",
+        "no call is left open"
+    );
+    // the reasoning in what is summarised goes along as it came
+    assert_eq!(sent[1]["content"][0], reasoning("sig-1"));
+
+    // what comes back is kept whole: it is signed
+    assert_eq!(done.message.raw, Some(json!([summary_block()])));
+    assert!(done
+        .message
+        .content
+        .starts_with("The person is building kit."));
+    assert_eq!(
+        (done.usage.input_tokens, done.usage.output_tokens),
+        (144, 276)
+    );
+
+    // from then on it stands first, a message of its own, and the reply kept
+    // after it follows unchanged as a second assistant message
+    let kept = Message {
+        raw: Some(json!([reasoning("sig-2"), {"type": "text", "text": "It says alpha."}])),
+        ..Message::assistant(Some("It says alpha.".into()), Vec::new())
+    };
+    let conversation = vec![
+        Message::system("Be brief."),
+        done.message.clone(),
+        kept,
+        Message::user("And b.txt?"),
+    ];
+    model.complete(&conversation, &tools()).unwrap();
+    let (head, body) = next(&received);
+    assert!(
+        head.contains("anthropic-beta: compact-2026-09-04"),
+        "{head}"
+    );
+    assert_eq!(
+        body["messages"],
+        json!([
+            {"role": "assistant", "content": [summary_block()]},
+            {"role": "assistant", "content": [reasoning("sig-2"), {"type": "text", "text": "It says alpha."}]},
+            {"role": "user", "content": [{"type": "text", "text": "And b.txt?"}]}
+        ])
+    );
+}
+
+#[test]
+fn a_conversation_without_a_summary_does_not_name_the_summary_feature() {
+    let (url, received) = stub(vec![ok(reply(
+        json!([{"type": "text", "text": "Hello."}]),
+        "end_turn",
+    ))]);
+    model(&url)
+        .complete(&[Message::user("Hi.")], &tools())
+        .unwrap();
+    let (head, _) = next(&received);
+    assert!(!head.contains("anthropic-beta"), "{head}");
+}
+
+#[test]
+fn no_summary_is_reported_as_none_and_the_strict_check_rides_along() {
+    // the API answers 200 with nothing in it when the summary was cut off
+    let (url, received) = stub(vec![ok(reply(json!([]), "max_tokens"))]);
+    let mut model = model(&url);
+    model.strict_history = true;
+    let done = model
+        .compact(&older_turns(), &tools(), "Keep the rules.")
+        .unwrap();
+    assert!(done.is_none());
+    let (head, body) = next(&received);
+    assert!(
+        head.contains("anthropic-beta: thinking-binding-controls-2026-08-01,compact-2026-09-04"),
+        "{head}"
+    );
+    assert_eq!(
+        body["thinking"]["block_binding"]["prefix_mismatch_behavior"],
+        "error"
+    );
+
+    // an overloaded API is asked again, and a refusal of the request is an error
+    let overloaded =
+        json!({"type": "error", "error": {"type": "overloaded_error", "message": "busy"}});
+    let (url, _received) = stub(vec![failure(529, overloaded), ok(summary_reply())]);
+    assert!(model_at(&url)
+        .compact(&older_turns(), &tools(), "Keep the rules.")
+        .unwrap()
+        .is_some());
+    let bad = json!({"type": "error", "error": {"type": "invalid_request_error", "message": "no"}});
+    let (url, _received) = stub(vec![failure(400, bad)]);
+    let error = model_at(&url)
+        .compact(&older_turns(), &tools(), "Keep the rules.")
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("HTTP 400"), "{error:#}");
+}
+
+fn model_at(url: &str) -> Anthropic {
+    model(url)
+}
