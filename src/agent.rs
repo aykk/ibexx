@@ -9,6 +9,7 @@ use crate::effects::{Effect, Policy};
 use crate::eventlog::{Event, EventLog};
 use crate::model::{Completion, Live, Message, Model, Role, ToolSpec};
 use crate::snapshot::Store;
+use crate::standing::Standing;
 use crate::tools::{truncate, Registry, ToolCall, ToolCtx, ToolOutput};
 use anyhow::Result;
 use std::fs::{self, OpenOptions};
@@ -68,6 +69,10 @@ pub struct Agent {
     /// the conversation writes it down here, so that a run that is killed
     /// can be carried on from its last finished step.
     pub keep: Option<Keep>,
+    /// The person's standing rules, read from their files when the agent was
+    /// made. A session starts with them, and a conversation that is carried
+    /// on is told when they have changed. None leaves them out altogether.
+    pub standing: Option<Standing>,
 }
 
 /// Takes the conversation as it stands, to keep it.
@@ -355,7 +360,16 @@ impl Agent {
             snapshot: start_point.clone(),
         })?;
         messages.clear();
-        messages.push(Message::system(SYSTEM_PROMPT));
+        let mut brief = SYSTEM_PROMPT.to_string();
+        if let Some(standing) = self.standing.as_ref().filter(|s| !s.text.is_empty()) {
+            brief.push_str(&standing.opening());
+            self.log.append(Event::Rules {
+                from: standing.from.clone(),
+                chars: standing.text.chars().count(),
+                changed: false,
+            })?;
+        }
+        messages.push(Message::system(brief));
         messages.push(Message::user(task));
         self.work(messages, start_point)
     }
@@ -363,6 +377,18 @@ impl Agent {
     /// Carry a conversation on with another message from the person.
     /// `messages` is what [`Agent::start`] or an earlier follow-up left.
     pub fn follow_up(&self, messages: &mut Vec<Message>, text: &str) -> Result<Outcome> {
+        // the rules on disk are not what this conversation carries: the
+        // person edited their file. the new wording goes in as a message of
+        // its own, before theirs. what was already said is left as it is.
+        if let Some(update) = self.standing.as_ref().and_then(|s| s.update(messages)) {
+            let standing = self.standing.as_ref().expect("checked above");
+            self.log.append(Event::Rules {
+                from: standing.from.clone(),
+                chars: standing.text.chars().count(),
+                changed: true,
+            })?;
+            messages.push(update);
+        }
         self.log.append(Event::UserMessage {
             text: text.to_string(),
         })?;

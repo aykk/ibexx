@@ -103,8 +103,7 @@ struct Finished {
 }
 
 fn key_file() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".ibexx").join("anthropic.key"))
+    Some(ibexx::home::dir()?.join("anthropic.key"))
 }
 
 /// The Anthropic key: from the environment, or the one saved from the window.
@@ -287,6 +286,11 @@ fn turn(
         // written down at every step, so a turn cut short by closing the window
         // can be carried on
         keep: Some(keep_in(&session_dir)),
+        // the person's own rules and the project's, read afresh for every message
+        standing: Some(ibexx::standing::load(
+            &workspace,
+            ibexx::home::dir().as_deref(),
+        )),
         deadline: None,
         stop: Some(shared.stop.clone()),
         // the reply shows on screen while it is written
@@ -516,6 +520,13 @@ fn has_key() -> bool {
     api_key().is_some()
 }
 
+/// The rules files a session in this folder starts with: the person's own
+/// and the project's.
+#[tauri::command]
+fn rules(workspace: String) -> Vec<String> {
+    ibexx::standing::load(Path::new(&workspace), ibexx::home::dir().as_deref()).from
+}
+
 /// Keep an API key typed into the window, in a file only its owner can read.
 #[tauri::command]
 fn save_key(key: String) -> Result<(), String> {
@@ -571,6 +582,7 @@ pub fn run() {
             new_conversation,
             browser,
             has_key,
+            rules,
             save_key,
             restore,
             opening

@@ -8,10 +8,12 @@ use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::consult;
 use ibexx::effects::{Approver, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
+use ibexx::home;
 use ibexx::mcp;
 use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel, Usage};
 use ibexx::sandbox::Sandbox;
 use ibexx::snapshot::{Store, STORE_DIR};
+use ibexx::standing;
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
 use ibexx::web;
 use std::fs;
@@ -431,6 +433,7 @@ fn session_in(
         on_text: None,
         shorten_at: setup.shorten_at,
         keep: None,
+        standing: Some(standing::load(workspace, home::dir().as_deref())),
     })
 }
 
@@ -684,6 +687,7 @@ fn chat(
     // written down at every step, so a chat whose window is closed mid-turn
     // can be carried on
     agent.keep = Some(keep_in(&session_dir));
+    say_rules(&agent);
     // What the person just sent, so the screen can tell it from a note that
     // came in while the agent was working.
     let sent = Arc::new(Mutex::new(String::new()));
@@ -845,6 +849,7 @@ fn real_main() -> Result<()> {
             // killed mid-turn left nothing, and `--continue` then carried on
             // an older conversation without a word
             agent.keep = Some(keep_in(&session_dir));
+            say_rules(&agent);
             let from_cache = Arc::new(AtomicU64::new(0));
             agent.log.observe({
                 let from_cache = from_cache.clone();
@@ -1357,6 +1362,14 @@ fn latest_dir(root: &Path, what: &str) -> Result<PathBuf> {
     Ok(root.join(last))
 }
 
+/// Say which rules files this session starts with, so the person can see
+/// that theirs were found.
+fn say_rules(agent: &Agent) {
+    if let Some(standing) = agent.standing.as_ref().filter(|s| !s.from.is_empty()) {
+        eprintln!("ibexx: rules from {}", standing.from.join(" and "));
+    }
+}
+
 /// `--sandbox` holds scoring commands and an external agent. With the built-in
 /// agent alone there is nothing for it to hold. Taking the flag in silence
 /// would let a person believe the shell tool runs inside it, so it is refused.
@@ -1477,6 +1490,23 @@ fn describe(event: &Event) -> String {
         } => format!(
             "spent     {tool} used {} tokens in a request of its own, {searches} search(es)",
             usage.total()
+        ),
+        Event::Rules {
+            from,
+            chars,
+            changed,
+        } => format!(
+            "rules     {} from {}, {chars} characters",
+            if *changed {
+                "changed, read again"
+            } else {
+                "read"
+            },
+            if from.is_empty() {
+                "no file (they were removed)".to_string()
+            } else {
+                from.join(" and ")
+            }
         ),
         Event::PictureRefused { reason, .. } => {
             format!("picture   taken back out, the model's API refused it: {reason}")

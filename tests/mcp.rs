@@ -84,6 +84,14 @@ struct Fake {
     log: PathBuf,
 }
 
+/// The program, with the person's own Ibexx folder pointed at nothing, so
+/// that their rules and settings stay out of a test.
+fn program() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    command.env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"));
+    command
+}
+
 fn fake(script: &str) -> Fake {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -275,7 +283,7 @@ fn run(fake: &Fake, extra: &[&str]) -> Output {
         .to_string(),
     )
     .unwrap();
-    Command::new(env!("CARGO_BIN_EXE_ibexx"))
+    program()
         .arg("--workspace")
         .arg(&fake.ws)
         .args(["run", "shout hello", "--script", script.to_str().unwrap()])
