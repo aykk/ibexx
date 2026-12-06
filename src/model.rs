@@ -844,6 +844,21 @@ impl Anthropic {
                 .unwrap_or("")
                 .to_string()
         };
+        // what became of the searches themselves. a search can fail on
+        // Anthropic's side, and the model can answer without running one.
+        // either way what it then writes is what it remembers, not what the
+        // web says, and must not be handed on as that.
+        let outcomes: Vec<Option<&str>> = blocks
+            .iter()
+            .filter(|b| kind(b) == "web_search_tool_result")
+            .map(|b| b.pointer("/content/error_code").and_then(Value::as_str))
+            .collect();
+        let worked = outcomes.iter().filter(|code| code.is_none()).count();
+        if worked == 0 {
+            if let Some(code) = outcomes.iter().flatten().next() {
+                bail!("the web search failed ({code}), so nothing was looked up");
+            }
+        }
         // the answer is what was written once the last result had come in.
         // before that the model only says what it is about to look for.
         let after = blocks
@@ -888,6 +903,12 @@ impl Anthropic {
                 Some(code) => bail!("the web search failed ({code}) and gave no answer"),
                 None => bail!("the web search gave no answer"),
             }
+        }
+        if worked == 0 {
+            found.text = format!(
+                "[No search was run for this. What follows is the model's own answer, not what the web says.]\n\n{}",
+                found.text
+            );
         }
         Ok(found)
     }

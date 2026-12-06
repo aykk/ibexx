@@ -1296,3 +1296,52 @@ fn a_lookup_can_be_done_by_another_model_than_the_conversations() {
     // named, so that the request can be priced at that model's rate
     assert_eq!(found.model.as_deref(), Some("a-cheaper-model"));
 }
+
+#[test]
+fn a_search_that_failed_is_not_passed_off_as_an_answer_from_the_web() {
+    // the search itself failed, and the model went on to answer from what it remembers.
+    // handed on as it is, the agent would take that for what the pages say.
+    let (url, _received) = stub(vec![ok(web_reply(
+        json!([
+            searched("srvtoolu_5", "latest version of the tool"),
+            {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_5",
+             "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}},
+            {"type": "text", "text": "I could not search just now. From memory, the latest version is 1.0."}
+        ]),
+        "end_turn",
+        0,
+    ))]);
+    let error = model(&url)
+        .look_up(Lookup::Search {
+            query: "latest version of the tool",
+        })
+        .unwrap_err();
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("unavailable") && text.contains("nothing was looked up"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_answer_given_without_any_search_says_that_it_is_not_from_the_web() {
+    // the model answered at once and never searched
+    let (url, _received) = stub(vec![ok(web_reply(
+        json!([{"type": "text", "text": "The latest version is 1.0."}]),
+        "end_turn",
+        0,
+    ))]);
+    let found = model(&url)
+        .look_up(Lookup::Search {
+            query: "latest version of the tool",
+        })
+        .unwrap()
+        .unwrap();
+    assert!(found.text.contains("No search was run"), "{}", found.text);
+    assert!(
+        found.text.contains("The latest version is 1.0."),
+        "{}",
+        found.text
+    );
+    assert_eq!(found.searches, 0);
+}
