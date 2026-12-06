@@ -161,8 +161,15 @@ function prose(node, text) {
   }
 }
 
-function follow() {
-  transcript.scrollTop = transcript.scrollHeight;
+// the view follows the work only while it is at the bottom. a person who scrolled up to read
+// an earlier step was thrown back down by every piece of text that came in.
+let pinned = true;
+transcript.addEventListener("scroll", () => {
+  pinned = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+});
+function follow(always = false) {
+  if (always) pinned = true;
+  if (pinned) transcript.scrollTop = transcript.scrollHeight;
 }
 
 function showFolder() {
@@ -253,6 +260,10 @@ async function reopen(name) {
       open(said, [], record.pictures || 0);
       began = record.ts_ms || 0;
       working = false;
+    } else if (record.type === "ran") {
+      // a command the person ran themselves, between two messages
+      close();
+      showRan(record.command, { output: record.output, code: record.code, timed_out: false });
     } else {
       if (record.type === "model_response") working = record.tool_calls.length > 0 && !(record.text && closesThePlan(record.tool_calls));
       // the turn ended there, stopped or broken off. what the person said next is a message.
@@ -285,7 +296,7 @@ function setBusy(now, state) {
   $("go-text").textContent = now ? "Stop" : "Send";
   $("go-icon").setAttribute("href", now ? "#i-stop" : "#i-send");
   $("go").classList.toggle("stop", now);
-  $("go").title = now ? "Stop after the step now under way" : "Send (Enter)";
+  $("go").title = now ? "Stop. A reply being written is cut off at once; a command already running is finished first" : "Send (Enter)";
   $("message").placeholder = now ? "Add a note for its next step" : "What should be done";
   $("state").textContent = state || (now ? "Working" : "Ready");
   $("tab").classList.toggle("working", now);
@@ -620,12 +631,13 @@ function open(text, pictures = [], logged = 0) {
   turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "" };
   setBusy(true);
   showPanel();
-  follow();
+  // a message just sent is what the person wants to see, wherever they had scrolled
+  follow(true);
   return { box, model };
 }
 
 async function halt() {
-  setBusy(true, "Stopping after this step");
+  setBusy(true, "Stopping");
   await invoke("stop");
 }
 
@@ -642,12 +654,53 @@ async function send() {
   // a second Enter arrives while the first is still asking the engine about the key. without
   // this both went on, and one message became two turns.
   if (!text || starting) return;
+  // a line that begins with ! is a command of the person's own, not a message
+  if (text.startsWith("!")) return runOwn(text.slice(1).trim());
   starting = true;
   try {
     await begin(text);
   } finally {
     starting = false;
   }
+}
+
+// a command the person runs themselves: at once, with no model and no question. what it
+// printed is shown here, and the agent is told with their next message.
+async function runOwn(command) {
+  if (!command || starting) return;
+  if (!folder) {
+    await chooseFolder();
+    if (!folder) return;
+  }
+  starting = true;
+  $("message").value = "";
+  const shown = showRan(command, null);
+  try {
+    fillRan(shown, await invoke("run_own", { workspace: folder, command }));
+  } catch (problem) {
+    shown.out.textContent = String(problem);
+    shown.box.classList.add("failed");
+  } finally {
+    starting = false;
+  }
+  follow(true);
+}
+
+function showRan(command, ran) {
+  $("empty")?.remove();
+  const box = el("div", "ran");
+  const out = el("pre", "ran-out", "Running");
+  box.append(el("div", "ran-line", `! ${command}`), out);
+  transcript.append(box);
+  if (ran) fillRan({ box, out }, ran);
+  follow(true);
+  return { box, out };
+}
+
+function fillRan(shown, ran) {
+  shown.out.textContent = (ran.output || "").trimEnd() || "(no output)";
+  const ended = ran.timed_out ? "stopped after 120 seconds" : ran.code === 0 ? "" : `exit code ${ran.code ?? "none"}`;
+  if (ended) shown.box.append(el("div", "ran-end", ended));
 }
 
 async function begin(text) {
@@ -871,14 +924,18 @@ function closesThePlan(calls) {
 const ASK_WAIT = 400;
 
 // whether the question on screen takes an answer now
+// a question takes an answer only when it can be seen: not in its first moment, and not while a
+// file's changes cover it. under the diff, Esc meant "close this" and denied a command instead,
+// and Enter or Space on the hidden button allowed one.
 function answerable() {
-  return asked !== null && Date.now() - asked.at >= ASK_WAIT;
+  return asked !== null && Date.now() - asked.at >= ASK_WAIT && $("diff").hidden;
 }
 
 function onAsk(ask) {
   if (!turn) return;
   closeAsk();
-  const kind = ask.effect === "network" ? "the network" : "commands";
+  // the question has to be seen: a file on show gives way to it
+  closeDiff();
   const box = el("div", "ask");
   // what is being asked, in full: the tool and what it will act on. the step line above shows
   // one argument, cut to the width of the window.
@@ -896,11 +953,14 @@ function onAsk(ask) {
       invoke("answer", { id: ask.id, allow, always, effect: ask.effect, forever });
     };
     box.append(button);
-    buttons.push(button);
+    // by its number, which is the key that picks it: a choice that is not offered leaves a gap
+    buttons[n - 1] = button;
     return button;
   };
   const first = choice(1, "Allow", "enter", true, false);
-  choice(2, `Allow ${kind} for this session`, "", true, true);
+  // a yes for the rest of the session, where the engine offers one: it covers the kind of tool
+  // that asked, which the engine names. a note to keep or a write to the rules is asked each time.
+  if (ask.session) choice(2, `Allow ${ask.session} for this session`, "", true, true);
   // "Deny" stays the third choice, where a hand has learned to find it. the choice that lasts
   // comes after it, and says in words what it would remember.
   choice(3, "Deny", "esc", false, false);
@@ -914,7 +974,7 @@ function onAsk(ask) {
   turn.steps.append(box);
   asked = { box, buttons, effect: ask.effect, id: ask.id, at: Date.now() };
   $("state").textContent = "Waiting for you";
-  follow();
+  follow(true);
   if (!typing) first.focus();
 }
 
@@ -925,15 +985,28 @@ function onFinished(finished) {
   else if (finished.stop !== "done") turn.box.append(el("div", "problem", finished.stop === "stopped" ? "Stopped" : `Stopped: ${finished.stop}`));
   all.ms += Date.now() - turn.started;
   tally();
-  if (finished.error && /API key/.test(finished.error)) $("key").hidden = false;
+  // no key yet, or one the provider refuses: the box to enter one comes back. a refused key
+  // was a dead end before, every message failing with nowhere to put another.
+  if (finished.error && /API key|HTTP 401|authentication_error|x-api-key/i.test(finished.error)) {
+    $("key").hidden = false;
+    $("key-input").focus();
+  }
   // a plan was asked for and came: one press starts the work on it
-  if (turn.planned && !finished.error && finished.stop === "done" && !finished.next) {
+  // only when one was laid out. a message that needed no work was simply answered, and a
+  // button to start it would start nothing.
+  if (turn.planned && turn.laidOut && !finished.error && finished.stop === "done" && !finished.next) {
     const go = el("button", "go-ahead", "Start the work");
     go.title = "Go ahead with this plan. To change it, say what to change instead.";
-    go.onclick = () => {
-      if (busy) return;
-      $("plan-first").setAttribute("aria-pressed", "false");
-      begin("Go ahead with the plan.");
+    go.onclick = async () => {
+      // one start for two quick presses, as for Enter in the message box
+      if (busy || starting) return;
+      starting = true;
+      try {
+        $("plan-first").setAttribute("aria-pressed", "false");
+        await begin("Go ahead with the plan.");
+      } finally {
+        starting = false;
+      }
     };
     turn.box.append(go);
   }
@@ -982,7 +1055,11 @@ function onText(piece) {
 
 listen("ibexx-event", (message) => onEvent(message.payload));
 listen("ibexx-text", (message) => onText(message.payload));
-listen("ibexx-status", (message) => onStatus(message.payload));
+listen("ibexx-status", (message) => {
+  // a plan was laid out in this turn: after a planning turn that is what "Start the work" starts
+  if (turn && message.payload?.steps?.length) turn.laidOut = true;
+  onStatus(message.payload);
+});
 listen("ibexx-text-restart", () => {
   turn?.live?.remove();
   if (turn) turn.live = null;
@@ -1029,8 +1106,12 @@ $("restore").onclick = async () => {
 };
 $("diff-close").onclick = closeDiff;
 document.addEventListener("keydown", (event) => {
-  // Esc closes the file on show, unless a question is waiting for that key
-  if (event.key === "Escape" && !asked) closeDiff();
+  // Esc closes the file on show, and does nothing else: a question under it is not answered
+  // by the same press
+  if (event.key === "Escape" && !$("diff").hidden) {
+    closeDiff();
+    event.stopImmediatePropagation();
+  }
 });
 // the keys that reload a page. reloaded, the page forgets the session it shows while the
 // engine keeps it, and the two no longer agree on what is on screen.
@@ -1076,6 +1157,9 @@ $("message").addEventListener("paste", (event) => {
   }
 });
 $("message").addEventListener("keydown", (event) => {
+  // a letter is being composed (Korean, Japanese, Chinese input): its Enter picks the letter,
+  // and is not the Enter that sends
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     send();
@@ -1104,7 +1188,16 @@ document.addEventListener("keydown", (event) => {
 $("key-save").onclick = async () => {
   const key = $("key-input").value.trim();
   if (!key) return;
-  await invoke("save_key", { key });
+  let note = $("key").querySelector(".problem");
+  try {
+    await invoke("save_key", { key });
+  } catch (problem) {
+    // said in the box, which stays: a key that was not kept must not look kept
+    if (!note) note = $("key").appendChild(el("div", "problem"));
+    note.textContent = `The key was not saved: ${problem}`;
+    return;
+  }
+  note?.remove();
   $("key-input").value = "";
   $("key").hidden = true;
   $("message").focus();
@@ -1141,6 +1234,31 @@ listen("ibexx-browser", (message) => {
   if (message.payload === "starting") $("state").textContent = "Starting the browser";
   else if (busy) $("state").textContent = "Working";
 });
+
+// the window's own buttons. on Windows the system draws no title bar for this window: the bar
+// with the name is the window's bar, dragged by its empty parts, and these three buttons end
+// it. on a Mac the system's buttons are drawn over the bar, and on Linux the system's bar
+// stays, so the three are left out there.
+function frameBar(system) {
+  const own = system === "windows" && !!window.__TAURI__?.window;
+  document.body.classList.toggle("mac", system === "mac");
+  document.querySelector(".frame.top").classList.toggle("own-buttons", own);
+  $("window-buttons").hidden = !own;
+  if (!own) return;
+  const appWindow = window.__TAURI__.window.getCurrentWindow();
+  $("win-min").onclick = () => appWindow.minimize();
+  $("win-max").onclick = () => appWindow.toggleMaximize();
+  $("win-close").onclick = () => appWindow.close();
+  // the middle button says what it will do: fill the screen, or go back to a window
+  const show = async () => {
+    const full = await appWindow.isMaximized();
+    $("win-max-icon").setAttribute("href", full ? "#i-win-restore" : "#i-win-max");
+    $("win-max").title = full ? "Restore" : "Maximize";
+  };
+  appWindow.onResized?.(show);
+  show();
+}
+frameBar(/Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "mac" : "linux");
 
 // the side panel is out unless it was put away
 if (localStorage.getItem("panel") === "hidden") $("panel-toggle").click();

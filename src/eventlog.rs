@@ -7,7 +7,7 @@ use crate::tools::ToolCall;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -94,6 +94,13 @@ pub enum Event {
     PictureRefused {
         call_id: String,
         reason: String,
+    },
+    /// A command the person ran themselves, with `!` before it. No model
+    /// asked for it and no gate was passed: it is their own doing.
+    Ran {
+        command: String,
+        code: Option<i32>,
+        output: String,
     },
     SessionEnd {
         reason: String,
@@ -191,10 +198,11 @@ impl EventLog {
     /// a whole record is left out: a process killed while writing leaves
     /// half a line, and that must not make the session before it unreadable.
     pub fn read(path: &Path) -> Result<Vec<Record>> {
-        let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let lines: Vec<String> = BufReader::new(file)
-            .lines()
-            .collect::<std::io::Result<_>>()?;
+        // read as bytes: a line torn in the middle of a letter is not valid
+        // text, and reading the file as text refused all of it for that
+        let bytes = fs::read(path).with_context(|| format!("opening {}", path.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = text.lines().collect();
         let last = lines.iter().rposition(|line| !line.trim().is_empty());
         let mut out = Vec::new();
         for (n, line) in lines.iter().enumerate() {

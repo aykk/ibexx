@@ -34,6 +34,40 @@ Note a choice you made on your own as `decided` on its step.";
 const NOT_RUN: &str = "Not run: the allowance for this task is used up.";
 const STOPPED: &str = "Not run: the person stopped the work before this call.";
 
+/// How long a command of the person's own may run.
+pub const OWN_COMMAND_SECONDS: u64 = 120;
+
+/// What the agent is told about a command the person ran themselves: the
+/// line, how it ended and what it printed, the middle left out when it is
+/// long.
+pub fn own_command(command: &str, ran: &crate::tools::ShOutput) -> String {
+    const KEPT: usize = 4_000;
+    let output = ran.combined();
+    let count = output.chars().count();
+    let shown = if count > 2 * KEPT {
+        let head: String = output.chars().take(KEPT).collect();
+        let tail: String = output.chars().skip(count - KEPT).collect();
+        format!(
+            "{head}\n[... {} characters left out ...]\n{tail}",
+            count - 2 * KEPT
+        )
+    } else {
+        output
+    };
+    let ended = match (ran.timed_out, ran.code) {
+        (true, _) => format!("stopped after {OWN_COMMAND_SECONDS} seconds"),
+        (false, Some(code)) => format!("exit code {code}"),
+        (false, None) => "ended by a signal".to_string(),
+    };
+    format!(
+        "[From the harness, not typed as a message: the person ran this command themselves, in the project folder.]\n$ {command}\n[{ended}]\n{}",
+        shown.trim_end()
+    )
+}
+
+/// What the model is told after a reply that was stopped while it was written.
+pub const HALTED: &str = "[From the harness, not typed by the person: they stopped your reply to the message above while you were writing it, and none of it was kept. Do not go on with it unless they ask.]";
+
 /// Label of the snapshot taken before the first change in a turn.
 pub const SAVE_POINT: &str = "savepoint";
 /// Label of the snapshot taken when a session starts.
@@ -80,6 +114,10 @@ pub struct Agent {
     /// made. A session starts with them, and a conversation that is carried
     /// on is told when they have changed. None leaves them out altogether.
     pub standing: Option<Standing>,
+    /// What the agent is to be told ahead of the person's next message,
+    /// each as a message of its own: a command they ran themselves since the
+    /// last one. Taken when that message is sent.
+    pub aside: Mutex<Vec<String>>,
     /// Set for the length of a planning turn, by [`Agent::plan_with`]: the
     /// agent reads and lays out a plan, and no call that changes or runs
     /// anything goes through, whatever is allowed.
@@ -87,7 +125,7 @@ pub struct Agent {
 }
 
 /// What the agent is told in a planning turn, after the person's words.
-pub const PLAN_FIRST: &str = "[From the harness, not typed by the person: this is a planning turn. Find out what you need by reading. Then lay out the plan with set_plan, and say in a few lines what you will do and what you are unsure of. Change nothing and run no command: such calls are declined in this turn. The person will say when to start.]";
+pub const PLAN_FIRST: &str = "[From the harness, not typed by the person: this is a planning turn. If the message asks for nothing to be changed or run (a question, a greeting, a word to reply with), answer it now, with no plan and no tools. Otherwise find out what you need by reading, lay out the plan with set_plan, and say in a few lines what you will do and what you are unsure of. Change nothing and run no command: such calls are declined in this turn. The person will say when to start.]";
 
 const PLANNING: &str = "Declined: this is a planning turn. Nothing is changed or run until the person says to start. Lay out the plan instead.";
 
@@ -385,6 +423,34 @@ impl Agent {
         self.start_with(messages, task, Vec::new())
     }
 
+    fn tell_aside(&self, messages: &mut Vec<Message>) {
+        let told = std::mem::take(&mut *self.aside.lock().expect("aside lock poisoned"));
+        messages.extend(told.into_iter().map(Message::user));
+    }
+
+    /// What a file write does here, which the tool cannot tell from its
+    /// arguments. A write is allowed unasked because a save point undoes it.
+    /// One that no save point holds is not undone by anything, and one that
+    /// changes what save points hold, or what the next session reads as the
+    /// person's rules, is more than a change to a file: each is asked about
+    /// as a command is.
+    fn effect_here(&self, effect: Effect, call: &ToolCall) -> Effect {
+        let path = call.args.get("path").and_then(serde_json::Value::as_str);
+        let (Effect::Write, Some(store), Some(path)) = (effect, &self.store, path) else {
+            return effect;
+        };
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let ignore_file = name == ".gitignore" || name == ".ignore";
+        if ignore_file
+            || !store.holds(&self.ctx.workspace, path)
+            || crate::standing::is_rules_file(&self.ctx.workspace, path)
+        {
+            Effect::Irreversible
+        } else {
+            effect
+        }
+    }
+
     /// A planning turn: the person's message is answered with a plan, and
     /// nothing is changed or run on the way to it. It starts the conversation
     /// or carries it on, whichever `messages` calls for. The message after
@@ -447,6 +513,7 @@ impl Agent {
             })?;
         }
         messages.push(Message::system(brief));
+        self.tell_aside(messages);
         messages.push(Message::user_with(task, pictures));
         if self.planning.load(Ordering::SeqCst) {
             messages.push(Message::user(PLAN_FIRST));
@@ -483,6 +550,7 @@ impl Agent {
             text: text.to_string(),
             pictures: pictures.len(),
         })?;
+        self.tell_aside(messages);
         messages.push(Message::user_with(text, pictures));
         if self.planning.load(Ordering::SeqCst) {
             messages.push(Message::user(PLAN_FIRST));
@@ -522,6 +590,10 @@ impl Agent {
         let mut save_points = Vec::new();
         let mut last_text = None;
         let mut turns = 0usize;
+        // a press of Stop is seen while a reply comes in, not only between steps
+        if let Some(stop) = &self.stop {
+            self.model.watch(stop.clone());
+        }
         // how large the next request will be, going by the last one
         let mut size = 0u64;
         let mut shorten_at = self
@@ -539,6 +611,11 @@ impl Agent {
                 .is_some_and(|flag| flag.load(Ordering::Relaxed))
             {
                 break Stop::Stopped;
+            }
+            // an allowance that is used up stays used up: every further
+            // message sent one more whole request before it was told so
+            if let Err(exceeded) = self.budget.charge_tokens(0) {
+                break self.over_budget(exceeded)?;
             }
             if self.deadline.is_some_and(|d| Instant::now() >= d) {
                 // without this a climb's time limit only held between attempts:
@@ -580,6 +657,13 @@ impl Agent {
 
             let completion = match self.ask(messages, &specs) {
                 Ok(completion) => completion,
+                // the person stopped the reply while it was being written.
+                // what had come in is not kept, and the model is told: left
+                // unsaid, it would answer that message again with the next.
+                Err(error) if error.is::<crate::model::Halted>() => {
+                    messages.push(Message::user(HALTED));
+                    break Stop::Stopped;
+                }
                 Err(error) => {
                     // a picture the model's API cannot take is refused again
                     // with every later request, and the conversation is lost
@@ -719,6 +803,9 @@ impl Agent {
 
         self.log.append(Event::SessionEnd {
             reason: match &stop {
+                // a plan was laid out and none of it done: the panel that
+                // reads the log must not take its steps for finished
+                Stop::Done if self.planning.load(Ordering::SeqCst) => "planned".to_string(),
                 Stop::Done => "done".to_string(),
                 Stop::MaxTurns => "max_turns".to_string(),
                 Stop::Budget(reason) => format!("budget: {reason}"),
@@ -941,7 +1028,7 @@ impl Agent {
             )?));
         };
 
-        let effect = tool.effect(&call.args);
+        let effect = self.effect_here(tool.effect(&call.args), call);
         // a planning turn changes nothing and runs nothing, whatever is
         // allowed, and nobody is asked: the answer would be no
         if self.planning.load(Ordering::SeqCst)

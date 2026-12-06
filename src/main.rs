@@ -512,7 +512,7 @@ fn start_session(
     store: Option<&Arc<Store>>,
     budget: Budget,
 ) -> Result<(Agent, PathBuf)> {
-    let session_dir = stamped_dir(&sessions_dir(workspace))?;
+    let session_dir = new_session(workspace)?;
     let agent = session_in(setup, workspace, store, budget, &session_dir)?;
     Ok((agent, session_dir))
 }
@@ -549,6 +549,7 @@ fn session_in(
         keep: None,
         shorten_wait: Default::default(),
         planning: Default::default(),
+        aside: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),
     })
 }
@@ -604,7 +605,7 @@ fn run_outside_agent(
     };
 
     let store = Store::for_workspace(workspace)?;
-    let session_dir = stamped_dir(&sessions_dir(workspace))?;
+    let session_dir = new_session(workspace)?;
     let log = EventLog::open(session_dir.join("events.jsonl"))?;
     let start = store.snapshot(workspace)?;
     log.append(Event::Snapshot {
@@ -782,7 +783,7 @@ fn chat(
     let (session_dir, mut messages, _held) = match carried {
         Some(carried) => carried,
         None => {
-            let dir = stamped_dir(&sessions_dir(workspace))?;
+            let dir = new_session(workspace)?;
             let held = sessions::hold(&dir)?;
             sessions::claim(home::dir().as_deref(), workspace, &dir)?;
             (dir, Vec::new(), held)
@@ -806,6 +807,14 @@ fn chat(
                 match *now {
                     Ear::Asking => {
                         let _ = answer_tx.send(line);
+                    }
+                    Ear::Working if line.trim_start().starts_with('!') => {
+                        // a command of the person's own. as a note, the model
+                        // would be handed the line to make sense of.
+                        eprintln!(
+                            "ibexx: a command of your own runs between turns, so `{}` was not run. Send it when the reply is done.",
+                            line.trim()
+                        );
                     }
                     Ear::Working if !leaving && !matches!(typed_line(&line), Typed::Words) => {
                         // a word to the harness. passed on as a note, the
@@ -887,6 +896,8 @@ fn chat(
     let mut points: Vec<String> = Vec::new();
     // set by `/plan first`: messages are answered with a plan until `/go`
     let mut plan_first = false;
+    // a planning turn ended with a plan, which `/go` starts
+    let mut planned = false;
     {
         let sent = sent.clone();
         let first_save = first_save.clone();
@@ -983,12 +994,59 @@ fn chat(
         if matches!(line, "/exit" | "/quit") {
             break;
         }
+        if let Some(command) = line.strip_prefix('!').map(str::trim) {
+            // the person's own command: run at once, by them and not by the
+            // model, so nothing is asked and no reply is paid for. the agent
+            // hears of it with their next message.
+            if command.is_empty() {
+                println!("Put the command after the `!`, as in `!git status`.");
+                continue;
+            }
+            match ibexx::tools::run_sh(
+                workspace,
+                command,
+                Duration::from_secs(ibexx::agent::OWN_COMMAND_SECONDS),
+            ) {
+                Ok(ran) => {
+                    let output = ran.combined();
+                    print!("{output}");
+                    if !output.is_empty() && !output.ends_with('\n') {
+                        println!();
+                    }
+                    if ran.timed_out {
+                        println!(
+                            "(stopped after {} seconds)",
+                            ibexx::agent::OWN_COMMAND_SECONDS
+                        );
+                    } else if ran.code != Some(0) {
+                        println!(
+                            "(exit code {})",
+                            ran.code.map_or("none".to_string(), |code| code.to_string())
+                        );
+                    }
+                    agent.log.append(Event::Ran {
+                        command: command.to_string(),
+                        code: ran.code,
+                        output: output.clone(),
+                    })?;
+                    agent
+                        .aside
+                        .lock()
+                        .expect("aside lock poisoned")
+                        .push(ibexx::agent::own_command(command, &ran));
+                }
+                Err(error) => eprintln!("ibexx: {error:#}"),
+            }
+            continue;
+        }
         let typed = typed_line(line);
         // what goes to the agent: the line, or the go-ahead that `/go` stands for
         let mut said = line;
-        let go = matches!(typed, Typed::Command("go", _)) && plan_first;
+        // only a plan that was laid out can be gone ahead with
+        let go = matches!(typed, Typed::Command("go", _)) && plan_first && planned;
         if go {
             plan_first = false;
+            planned = false;
             said = "Go ahead with the plan.";
         }
         if !go && !matches!(typed, Typed::Words) {
@@ -999,6 +1057,7 @@ fn chat(
                 ),
                 Typed::Command("plan", true) => {
                     plan_first = !plan_first;
+                    planned = false;
                     println!(
                         "{}",
                         if plan_first {
@@ -1048,6 +1107,8 @@ fn chat(
         *ear.lock().expect("ear lock poisoned") = Ear::Idle;
         // also when the turn ended in an error: what it changed is still changed
         points.extend(first_save.lock().expect("save lock poisoned").take());
+        // a planning turn that came to its end laid out a plan to go ahead with
+        planned = plan_first && matches!(&result, Ok(outcome) if outcome.stop == Stop::Done);
         match result {
             Ok(outcome) => match &outcome.stop {
                 Stop::Done => {}
@@ -1154,6 +1215,8 @@ fn say_sessions(workspace: &Path) {
 const CHAT_HELP: &str = "Commands, between turns:
   /undo        put the files back as they were before your last message that changed them
   /undo all    put the files back as they were before this chat changed any
+  !command     run a command yourself, at once: no model, no question. The agent
+               is told what it printed with your next message.
   /plan        where the work stands
   /plan first  make your next messages planning turns: the agent reads and lays out
                a plan, and changes and runs nothing. Again switches it off.
@@ -1556,7 +1619,7 @@ fn real_main() -> Result<()> {
                     .count();
                 println!(
                     "Resuming the latest climb: {done} attempt(s) on record. The workspace as it was found is saved as {}.",
-                    &found[..12]
+                    short_id(&found)
                 );
                 (dir, earlier)
             } else {
@@ -1593,7 +1656,7 @@ fn real_main() -> Result<()> {
                 // Another agent does the attempt. Ibexx gives it the prompt,
                 // waits, and then judges whatever it left in the workspace.
                 Some(command) => Box::new(|attempt: usize, prompt: &str| {
-                    let session_dir = stamped_dir(&sessions_dir(&workspace))?;
+                    let session_dir = new_session(&workspace)?;
                     fs::write(session_dir.join("prompt.txt"), prompt)?;
                     let number = attempt.to_string();
                     // never run past the end of the climb's own time limit.
@@ -1665,7 +1728,7 @@ fn real_main() -> Result<()> {
                         shorten_at: setup.shorten_at,
                         allowed: setup.allowed.clone(),
                     };
-                    let session_dir = stamped_dir(&sessions_dir(&workspace))?;
+                    let session_dir = new_session(&workspace)?;
                     let mut agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;
                     agent.deadline = deadline;
                     let outcome = agent.run(prompt)?;
@@ -1722,7 +1785,7 @@ fn real_main() -> Result<()> {
                 };
                 println!(
                     "The score improved but the held-out check got worse, so the gain may be fitted to the scoring command. The workspace holds {which}, the best version the held-out check does not speak against. The best-scoring version is kept as a save point: ibexx restore {}",
-                    &report.best_snapshot[..12]
+                    short_id(&report.best_snapshot)
                 );
             } else if report.holdout_got_worse(goal) {
                 println!(
@@ -1737,7 +1800,7 @@ fn real_main() -> Result<()> {
                 };
                 println!(
                     "The workspace holds {what}. To go back to the start: ibexx restore {}",
-                    &report.start_snapshot[..12]
+                    short_id(&report.start_snapshot)
                 );
             }
             println!("Record: {}", record.display());
@@ -1837,12 +1900,14 @@ fn real_main() -> Result<()> {
                 }
             };
             let diff = store.changed_since(&id, &workspace)?;
+            // however the path was typed: `.\src\a.rs` is `src/a.rs` to a save point
+            let only = path.as_ref().map(|path| store.key_for(&id, path));
             let mut paths: Vec<&String> = diff
                 .changed
                 .iter()
                 .chain(&diff.added)
                 .chain(&diff.removed)
-                .filter(|file| path.as_ref().is_none_or(|only| *file == only))
+                .filter(|file| only.as_ref().is_none_or(|only| *file == only))
                 .collect();
             paths.sort();
             let (mut added, mut removed) = (0, 0);
@@ -1965,7 +2030,8 @@ fn report_restore(id: &str, undone: &Undone) {
 
 /// The start of a save point's id, as it is shown and can be typed.
 fn short_id(id: &str) -> &str {
-    &id[..id.len().min(12)]
+    // by letters, not bytes: an id from a log that came with a folder need not be plain
+    id.char_indices().nth(12).map_or(id, |(at, _)| &id[..at])
 }
 
 /// The question put to the person about one call, with what "always" would
@@ -2059,6 +2125,14 @@ fn climbs_dir(workspace: &Path) -> PathBuf {
 }
 
 /// Create a new directory under `parent`, named so that names sort by time.
+/// A new session folder, counted as the person's own from the start: `undo`,
+/// `log` and `diff` look only at those.
+fn new_session(workspace: &Path) -> Result<PathBuf> {
+    let dir = stamped_dir(&sessions_dir(workspace))?;
+    sessions::claim(home::dir().as_deref(), workspace, &dir)?;
+    Ok(dir)
+}
+
 fn stamped_dir(parent: &Path) -> Result<PathBuf> {
     fs::create_dir_all(parent)?;
     let mut ms = SystemTime::now()
@@ -2113,19 +2187,46 @@ fn no_sandbox_here(args: &AgentArgs) -> Result<()> {
 /// reverts it.
 fn active_session(workspace: &Path) -> Result<PathBuf> {
     let root = sessions_dir(workspace);
-    let mut sessions: Vec<(u64, PathBuf)> = fs::read_dir(&root)
+    let home = home::dir();
+    let dirs: Vec<PathBuf> = fs::read_dir(&root)
         .with_context(|| format!("no sessions yet in {}", root.display()))?
         .filter_map(|d| d.ok())
         .map(|d| d.path())
         .filter(|path| path.is_dir())
-        .map(|path| (last_entry_ms(&path.join("events.jsonl")), path))
+        .collect();
+    // only a session of the person's own. one that came with the folder,
+    // its log dated years ahead, was taken for the one just worked in, and
+    // `ibexx undo` put the folder back to a save point nobody here made.
+    let mut sessions: Vec<(u64, PathBuf)> = dirs
+        .iter()
+        .filter(|path| {
+            path.file_name().is_some_and(|name| {
+                sessions::is_own(home.as_deref(), workspace, &name.to_string_lossy())
+            })
+        })
+        .map(|path| {
+            let log = path.join("events.jsonl");
+            // never later than the log was last written
+            let written = fs::metadata(&log)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+                .map_or(u64::MAX, |since| since.as_millis() as u64);
+            (last_entry_ms(&log).min(written), path.clone())
+        })
         .collect();
     // between two with the same moment the name decides, which sorts by time
     sessions.sort();
-    sessions
-        .pop()
-        .map(|(_, path)| path)
-        .ok_or_else(|| anyhow!("no sessions yet"))
+    sessions.pop().map(|(_, path)| path).ok_or_else(|| {
+        if dirs.is_empty() {
+            anyhow!("no sessions yet")
+        } else {
+            anyhow!(
+                "no session of yours in this workspace. {} came with the folder or were made before sessions were told apart: `ibexx sessions` shows those that can be carried on",
+                dirs.len()
+            )
+        }
+    })
 }
 
 /// When a log's last entry was written, in milliseconds. Zero for a log
@@ -2246,6 +2347,10 @@ fn describe(event: &Event) -> String {
         Event::PictureRefused { reason, .. } => {
             format!("picture   taken back out, the model's API refused it: {reason}")
         }
+        Event::Ran { command, code, .. } => format!(
+            "ran       ! {command}  ({})",
+            code.map_or("no exit code".to_string(), |code| format!("exit {code}"))
+        ),
         Event::SessionEnd { reason } => format!("end       {reason}"),
     }
 }

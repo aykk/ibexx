@@ -28,6 +28,11 @@ fn own_file(home: &Path, workspace: &Path) -> PathBuf {
     project_dir(home, workspace).join("sessions")
 }
 
+/// Whether a session folder is one of the person's own, by its name.
+pub fn is_own(home: Option<&Path>, workspace: &Path, name: &str) -> bool {
+    own(home, workspace).is_none_or(|names| names.contains(name))
+}
+
 /// The names of the sessions of a workspace that are the person's own. None
 /// when there is no folder of the person's to keep them in: then every
 /// session counts as theirs, as there is nothing to tell them apart by.
@@ -123,27 +128,26 @@ pub struct Entry {
     pub ours: bool,
 }
 
-/// As much of a log as is read from each end. A session's first entry holds
-/// what it began with, and its last ones what was said most recently.
-const END: u64 = 256 * 1024;
+/// How much of a log is read from an end, a small piece first. What a
+/// session began with is nearly always in its first lines and what was said
+/// last near its end, so the small piece answers for most sessions, and the
+/// larger ones are read only when it does not. Reading the largest from both
+/// ends of every log, and making out every line of it, took four seconds for
+/// three hundred sessions.
+const ENDS: [u64; 3] = [16 * 1024, 64 * 1024, 256 * 1024];
 
-fn ends(log: &Path) -> (String, String) {
-    let read = |from_end: bool| -> Option<String> {
-        let mut file = fs::File::open(log).ok()?;
-        let size = file.metadata().ok()?.len();
-        let mut bytes = Vec::new();
-        if from_end {
-            file.seek(SeekFrom::Start(size.saturating_sub(END))).ok()?;
-            file.read_to_end(&mut bytes).ok()?;
-        } else {
-            file.take(END).read_to_end(&mut bytes).ok()?;
-        }
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+/// A piece of a log: its first `size` bytes, or its last.
+fn piece(file: &mut fs::File, whole: u64, size: u64, from_end: bool) -> String {
+    let from = if from_end {
+        whole.saturating_sub(size)
+    } else {
+        0
     };
-    (
-        read(false).unwrap_or_default(),
-        read(true).unwrap_or_default(),
-    )
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(from)).is_ok() {
+        let _ = Read::by_ref(file).take(size).read_to_end(&mut bytes);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn one_line(text: &str) -> String {
@@ -160,44 +164,84 @@ fn said(entry: &Value) -> Option<String> {
     Some(one_line(text.as_str()?))
 }
 
+/// What the person said on a log line, if the line is one of theirs. Told
+/// by its words before it is made out: most of a log is what tools handed
+/// back, and making out each of those lines to learn that it is not the
+/// person's was most of the time a long list took.
+fn said_on(line: &str) -> Option<String> {
+    if !(line.contains("\"user_message\"") || line.contains("\"session_start\"")) {
+        return None;
+    }
+    said(&serde_json::from_str(line).ok()?)
+}
+
+/// What a session began with: the first thing the person said, looked for
+/// in the first 256 KB of its log.
+fn began_with(file: &mut fs::File, whole: u64) -> String {
+    for size in ENDS {
+        let text = piece(file, whole, size, false);
+        if let Some(found) = text.lines().find_map(said_on) {
+            return found;
+        }
+        if size >= whole {
+            break;
+        }
+    }
+    String::new()
+}
+
+/// What the person said last, looked for in the last 256 KB of a log, and
+/// when its last entry was written.
+fn ended_with(file: &mut fs::File, whole: u64) -> (Option<String>, u64) {
+    let largest = ENDS[ENDS.len() - 1];
+    let mut found = (None, 0);
+    // the whole log comes last: an entry alone can be longer than the largest
+    // piece. without it the session had no date, and was listed as decades
+    // old, below every other.
+    for size in ENDS.into_iter().chain([u64::MAX]) {
+        let text = piece(file, whole, size, true);
+        let at = text.lines().rev().find_map(|line| {
+            serde_json::from_str::<Value>(line)
+                .ok()?
+                .get("ts_ms")?
+                .as_u64()
+        });
+        found = (text.lines().rev().find_map(said_on), at.unwrap_or(0));
+        // enough when both are here, when there is no more to read, or when
+        // this is as far back as the last words are looked for
+        if (found.0.is_some() && at.is_some()) || size >= whole || (size == largest && at.is_some())
+        {
+            break;
+        }
+    }
+    found
+}
+
 fn entry(dir: PathBuf, own: Option<&HashSet<String>>) -> Option<Entry> {
     // a chat in which only a command was typed has nothing to go on with
     if !dir.join(CONVERSATION).is_file() || is_empty_conversation(&dir.join(CONVERSATION)) {
         return None;
     }
     let log = dir.join("events.jsonl");
-    let (head, tail) = ends(&log);
-    let parsed = |text: &str| -> Vec<Value> {
-        text.lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
+    // a session with no log is still listed, with no words and no date
+    let (first, last, last_ms, written) = match fs::File::open(&log) {
+        Ok(mut file) => {
+            let meta = file.metadata().ok();
+            let whole = meta.as_ref().map_or(0, |meta| meta.len());
+            let first = began_with(&mut file, whole);
+            let (last, last_ms) = ended_with(&mut file, whole);
+            let written = meta
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|since| since.as_millis() as u64);
+            (first, last, last_ms, written)
+        }
+        Err(_) => (String::new(), None, 0, None),
     };
-    let (head, mut tail) = (parsed(&head), parsed(&tail));
-    if tail.is_empty() {
-        // the last entry alone is longer than the piece read from the end.
-        // without the whole log the session had no date, and was listed as
-        // decades old, below every other.
-        tail = parsed(&fs::read_to_string(&log).unwrap_or_default());
-    }
-    let first = head.iter().find_map(said).unwrap_or_default();
-    let last = tail
-        .iter()
-        .rev()
-        .find_map(said)
-        .filter(|text| *text != first);
-    let last_ms = tail
-        .iter()
-        .rev()
-        .find_map(|entry| entry.get("ts_ms").and_then(Value::as_u64))
-        .unwrap_or(0);
+    let last = last.filter(|text| *text != first);
     // never later than the log was last written. a session folder that came
     // with a project, its log dated years ahead, headed the list for good,
     // and `--continue` picked it over the person's own.
-    let written = fs::metadata(&log)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|since| since.as_millis() as u64);
     let last_ms = written.map_or(last_ms, |written| last_ms.min(written));
     let name = dir.file_name()?.to_string_lossy().into_owned();
     Some(Entry {
@@ -237,14 +281,19 @@ pub fn pick(home: Option<&Path>, workspace: &Path, which: &str) -> Result<Entry>
     if entries.is_empty() {
         bail!("there is no session to carry on in this workspace");
     }
-    if let Some(at) = entries.iter().position(|entry| entry.name == which) {
-        return Ok(entries.swap_remove(at));
-    }
     let ours = entries.iter().filter(|entry| entry.ours).count();
-    match which.parse::<usize>() {
-        // the person's own come first in the list
-        Ok(number) if (1..=ours).contains(&number) => Ok(entries.swap_remove(number - 1)),
-        _ => Err(anyhow!(
+    // a number first: the list tells people to pick by number, and a folder
+    // named "1" that came with a project took the place of the person's own
+    // first session
+    if let Ok(number) = which.parse::<usize>() {
+        if (1..=ours).contains(&number) {
+            // the person's own come first in the list
+            return Ok(entries.swap_remove(number - 1));
+        }
+    }
+    match entries.iter().position(|entry| entry.name == which) {
+        Some(at) => Ok(entries.swap_remove(at)),
+        None => Err(anyhow!(
             "there is no session `{which}` here. `ibexx sessions` lists the {} that can be carried on",
             entries.len()
         )),

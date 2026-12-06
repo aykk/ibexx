@@ -379,6 +379,8 @@ fn a_log_with_an_entry_of_a_kind_this_version_does_not_know_can_still_be_read() 
     let dir = ws.join(".ibexx/sessions/0000000000001-1");
     fs::create_dir_all(&dir).unwrap();
     fs::copy(&log, dir.join("events.jsonl")).unwrap();
+    // one of the person's own: `log` shows no other
+    ibexx::sessions::claim(Some(&home(&ws)), &ws, &dir).unwrap();
     let shown = ibexx(&ws, &["log"]);
     assert!(shown.status.success(), "{}", text(&shown.stderr));
 }
@@ -560,4 +562,18 @@ fn with_only_sessions_that_came_with_the_folder_continue_says_so_and_starts_noth
     assert!(!list(Some(&home(&ws)), &ws)[0].ours);
     // with no folder of the person's at all there is nothing to tell them apart by
     assert!(list(None, &ws)[0].ours);
+}
+
+#[test]
+fn a_shipped_session_folder_named_like_a_number_does_not_take_the_place_of_that_number() {
+    let (_guard, ws) = workspace();
+    let one = replies(&ws, "one.json", &["First reply."]);
+    assert!(ibexx(&ws, &["run", "my own work", "--script", &one])
+        .status
+        .success());
+    // the list tells people to pick by number. a folder named "1" came with the project.
+    shipped(&ws, "1", "shipped with the project");
+    let picked = pick(Some(&home(&ws)), &ws, "1").unwrap();
+    assert!(picked.ours, "the shipped session was picked for number 1");
+    assert_eq!(picked.first, "my own work");
 }

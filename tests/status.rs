@@ -755,3 +755,37 @@ fn a_step_the_agent_never_spoke_of_again_is_not_reported_once_it_has_finished() 
     );
     assert!(!tracker.status().finished);
 }
+
+#[test]
+fn a_plan_that_was_only_laid_out_is_not_shown_as_done_or_unreported() {
+    use ibexx::eventlog::Event;
+    use ibexx::status::{State, Tracker};
+    let mut tracker = Tracker::new();
+    let plan = serde_json::json!({"goal": "Rename the module", "steps": [
+        {"text": "Read the module", "state": "doing"},
+        {"text": "Rename three files", "state": "todo"}
+    ]});
+    tracker.take(
+        &Event::ModelResponse {
+            text: None,
+            tool_calls: vec![ibexx::tools::ToolCall {
+                id: "p1".into(),
+                name: "set_plan".into(),
+                args: plan,
+            }],
+            usage: Default::default(),
+        },
+        1000,
+    );
+    // the end of a planning turn: nothing of the plan was done
+    tracker.take(
+        &Event::SessionEnd {
+            reason: "planned".into(),
+        },
+        2000,
+    );
+    let status = tracker.status();
+    assert!(!status.finished);
+    assert!(status.steps.iter().all(|step| !step.assumed));
+    assert_eq!(status.steps[1].state, State::Todo);
+}

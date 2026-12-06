@@ -8,19 +8,24 @@
 </head>
 <body>
 
-<header class="frame top">
-  <svg class="mark" viewBox="0 0 24 24" role="img" aria-label="Ibexx"><use href="#mark"/></svg>
-  <span class="name">ibexx</span>
-  <span class="rule"></span>
+<header class="frame top" data-tauri-drag-region>
+  <svg class="mark" viewBox="0 0 24 24" role="img" aria-label="Ibexx" data-tauri-drag-region><use href="#mark"/></svg>
+  <span class="name" data-tauri-drag-region>ibexx</span>
+  <span class="rule" data-tauri-drag-region></span>
   <button id="folder" class="text-button" title="Choose the project folder">
     <svg class="icon"><use href="#i-folder"/></svg>
     <span id="folder-name">Choose a folder</span>
     <svg class="icon small"><use href="#i-down"/></svg>
   </button>
-  <span class="spacer"></span>
+  <span class="spacer" data-tauri-drag-region></span>
   <button id="panel-toggle" class="icon-button" title="Hide the side panel" aria-pressed="true">
     <svg class="icon"><use href="#i-panel"/></svg>
   </button>
+  <div id="window-buttons" hidden>
+    <button id="win-min" title="Minimize" aria-label="Minimize"><svg class="icon"><use href="#i-win-min"/></svg></button>
+    <button id="win-max" title="Maximize" aria-label="Maximize"><svg class="icon"><use id="win-max-icon" href="#i-win-max"/></svg></button>
+    <button id="win-close" title="Close" aria-label="Close"><svg class="icon"><use href="#i-win-close"/></svg></button>
+  </div>
 </header>
 
 <div class="frame tabs">
@@ -163,6 +168,10 @@
     <symbol id="i-down" viewBox="0 0 16 16"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></symbol>
     <symbol id="i-panel" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></symbol>
     <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+    <symbol id="i-win-min" viewBox="0 0 16 16"><path d="M3.5 8h9"/></symbol>
+    <symbol id="i-win-max" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></symbol>
+    <symbol id="i-win-restore" viewBox="0 0 16 16"><rect x="3.5" y="5.5" width="7" height="7" rx="1"/><path d="M5.5 5.5v-2h7v7h-2"/></symbol>
+    <symbol id="i-win-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
     <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 12.5v-9M4.5 7L8 3.5 11.5 7"/></symbol>
     <symbol id="i-downarrow" viewBox="0 0 16 16"><path d="M8 3.5v9M4.5 9L8 12.5 11.5 9"/></symbol>
     <symbol id="i-dot" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/></symbol>

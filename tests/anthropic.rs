@@ -1479,3 +1479,77 @@ fn a_picture_the_person_sent_goes_with_their_words_before_them() {
         Message::user("plain")
     );
 }
+
+#[test]
+fn a_press_of_stop_gives_up_a_reply_that_is_still_being_written() {
+    use ibexx::model::Halted;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    // a reply that takes eight seconds to write: a piece every 40 ms
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                break;
+            }
+            if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = n.trim().parse().unwrap_or(0);
+            }
+        }
+        let mut body = vec![0u8; length];
+        let _ = reader.read_exact(&mut body);
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        );
+        let event = |v: Value| format!("event: {}\ndata: {v}\n\n", v["type"].as_str().unwrap());
+        let _ = stream.write_all(
+            event(json!({"type": "message_start", "message": {"id": "m", "role": "assistant", "content": [], "usage": {"input_tokens": 5, "output_tokens": 1}}})).as_bytes(),
+        );
+        let _ = stream.write_all(
+            event(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})).as_bytes(),
+        );
+        for n in 0..200 {
+            let piece = event(
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": format!("{n}\n")}}),
+            );
+            if stream.write_all(piece.as_bytes()).is_err() || stream.flush().is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+    });
+    let model = Anthropic::new(at, "claude-test", Some("k".into()), Cache::Off);
+    let stop = Arc::new(AtomicBool::new(false));
+    model.watch(stop.clone());
+    let shown = Mutex::new(String::new());
+    {
+        let stop = stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(400));
+            stop.store(true, Ordering::SeqCst);
+        });
+    }
+    let began = std::time::Instant::now();
+    let ended = model.complete_live(&[Message::user("count")], &[], &|piece| {
+        if let ibexx::model::Live::Text(text) = piece {
+            shown.lock().unwrap().push_str(text);
+        }
+    });
+    let took = began.elapsed();
+    let error = ended.expect_err("the reply was written to its end");
+    assert!(error.is::<Halted>(), "{error:#}");
+    assert!(took < Duration::from_secs(3), "stopping took {took:?}");
+    // some of it had come in, and that is all
+    let shown = shown.lock().unwrap();
+    assert!(
+        shown.starts_with("0\n") && !shown.contains("150"),
+        "{shown}"
+    );
+}
