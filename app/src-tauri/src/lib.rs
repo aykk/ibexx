@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// One conversation in one project folder.
 #[derive(Default)]
@@ -231,6 +231,8 @@ fn turn(
                 }
                 let (answer, waiting) = mpsc::channel();
                 *shared.asking.lock().expect("asking lock") = Some(answer);
+                // the work stands still until the person answers
+                nudge(&app, true);
                 let _ = app.emit(
                     "ibexx-ask",
                     Ask {
@@ -423,6 +425,7 @@ fn send(
             finished.unread = unread;
             let Some(next) = left else {
                 shared.busy.store(false, Ordering::SeqCst);
+                nudge(&app, false);
                 let _ = app.emit("ibexx-finished", finished);
                 break;
             };
@@ -432,6 +435,26 @@ fn send(
         }
     });
     Ok(())
+}
+
+/// Call for the person when the window is not the one they are looking at:
+/// the taskbar button flashes on Windows, the dock icon bounces on a Mac.
+/// `waiting` is for work that stands still until they answer, which keeps
+/// calling. Work that is done calls once.
+fn nudge(app: &AppHandle, waiting: bool) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    // in front already: nothing to call for
+    if window.is_focused().unwrap_or(true) {
+        return;
+    }
+    let how = if waiting {
+        tauri::UserAttentionType::Critical
+    } else {
+        tauri::UserAttentionType::Informational
+    };
+    let _ = window.request_user_attention(Some(how));
 }
 
 /// What becomes of a note that nobody read when a turn ends: the message to
