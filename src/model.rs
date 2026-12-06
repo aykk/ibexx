@@ -1196,11 +1196,18 @@ impl Model for Anthropic {
                 READ_BRIEF,
                 // the API only fetches an address that a user turn names
                 format!("Page: {url}\n\nQuestion: {question}"),
+                // the page as it is now. left to itself the API may hand back a
+                // copy it kept: for one file on GitHub that copy was two weeks
+                // old, and an agent that opens a page to make sure of something
+                // was misled by it. `direct` keeps the filtering in code out,
+                // which this version would otherwise switch on.
                 json!({
-                    "type": "web_fetch_20250910",
+                    "type": "web_fetch_20260309",
                     "name": "web_fetch",
                     "max_uses": WEB_READS,
                     "max_content_tokens": WEB_PAGE_TOKENS,
+                    "use_cache": false,
+                    "allowed_callers": ["direct"],
                 }),
                 "a page",
             ),

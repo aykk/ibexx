@@ -1145,9 +1145,17 @@ fn a_page_is_read_with_the_address_in_the_user_turn() {
         body["messages"],
         json!([{"role": "user", "content": "Page: https://example.com/guide\n\nQuestion: What is the first step?"}])
     );
+    // the page as it is now, not a copy the API kept, and read directly
     assert_eq!(
         body["tools"],
-        json!([{"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 3, "max_content_tokens": 50000}])
+        json!([{
+            "type": "web_fetch_20260309",
+            "name": "web_fetch",
+            "max_uses": 3,
+            "max_content_tokens": 50000,
+            "use_cache": false,
+            "allowed_callers": ["direct"]
+        }])
     );
 }
 
