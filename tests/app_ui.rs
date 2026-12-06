@@ -1199,5 +1199,50 @@ fn a_planning_turn_that_only_answered_offers_nothing_to_start() {
     ) else {
         return;
     };
-    assert_eq!(result["offered"], 0, "a button to start work that was never planned");
+    assert_eq!(
+        result["offered"], 0,
+        "a button to start work that was never planned"
+    );
+}
+
+#[test]
+fn on_windows_the_bar_carries_the_windows_own_buttons_and_elsewhere_it_does_not() {
+    let Some(result) = page(
+        r##"
+        const made = [];
+        let full = false;
+        window.__TAURI__.window = { getCurrentWindow: () => ({
+          minimize: async () => made.push("minimize"),
+          toggleMaximize: async () => { full = !full; made.push("toggle"); },
+          close: async () => made.push("close"),
+          isMaximized: async () => full,
+          onResized: async () => () => {},
+        }) };
+        frameBar("windows");
+        await tick();
+        const shown = !document.getElementById("window-buttons").hidden;
+        for (const id of ["win-min", "win-max", "win-close"]) document.getElementById(id).click();
+        await tick();
+        // the bar itself is what the window is dragged by
+        const drag = document.querySelector(".frame.top").hasAttribute("data-tauri-drag-region");
+        frameBar("mac");
+        const mac = { hidden: document.getElementById("window-buttons").hidden, room: document.body.classList.contains("mac") };
+        frameBar("linux");
+        const linux = document.getElementById("window-buttons").hidden;
+        return { shown, made, drag, mac, linux };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["shown"], true);
+    assert_eq!(
+        result["made"],
+        serde_json::json!(["minimize", "toggle", "close"])
+    );
+    assert_eq!(result["drag"], true);
+    assert_eq!(
+        result["mac"],
+        serde_json::json!({"hidden": true, "room": true})
+    );
+    assert_eq!(result["linux"], true);
 }

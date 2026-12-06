@@ -1190,6 +1190,31 @@ listen("ibexx-browser", (message) => {
   else if (busy) $("state").textContent = "Working";
 });
 
+// the window's own buttons. on Windows the system draws no title bar for this window: the bar
+// with the name is the window's bar, dragged by its empty parts, and these three buttons end
+// it. on a Mac the system's buttons are drawn over the bar, and on Linux the system's bar
+// stays, so the three are left out there.
+function frameBar(system) {
+  const own = system === "windows" && !!window.__TAURI__?.window;
+  document.body.classList.toggle("mac", system === "mac");
+  document.querySelector(".frame.top").classList.toggle("own-buttons", own);
+  $("window-buttons").hidden = !own;
+  if (!own) return;
+  const appWindow = window.__TAURI__.window.getCurrentWindow();
+  $("win-min").onclick = () => appWindow.minimize();
+  $("win-max").onclick = () => appWindow.toggleMaximize();
+  $("win-close").onclick = () => appWindow.close();
+  // the middle button says what it will do: fill the screen, or go back to a window
+  const show = async () => {
+    const full = await appWindow.isMaximized();
+    $("win-max-icon").setAttribute("href", full ? "#i-win-restore" : "#i-win-max");
+    $("win-max").title = full ? "Restore" : "Maximize";
+  };
+  appWindow.onResized?.(show);
+  show();
+}
+frameBar(/Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "mac" : "linux");
+
 // the side panel is out unless it was put away
 if (localStorage.getItem("panel") === "hidden") $("panel-toggle").click();
 showFolder();

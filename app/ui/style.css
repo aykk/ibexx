@@ -56,6 +56,17 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
   background: var(--backdrop) url(map.svg) center / cover fixed;
 }
 .frame.top { gap: 4px; min-height: 44px; padding: 0 8px 0 16px; }
+/* the app's bar is the window's bar. on Windows the system draws no bar of its own, so the
+   window's three buttons sit at the end of this one, flush with the corner as the system's do.
+   on a Mac the system's buttons are drawn over the start of the bar, which makes room for them. */
+.frame.top.own-buttons { padding-right: 0; }
+.mac .frame.top { padding-left: 86px; }
+#window-buttons { display: flex; align-self: stretch; margin-left: 6px; }
+#window-buttons[hidden] { display: none; }
+#window-buttons button { width: 46px; display: inline-flex; align-items: center; justify-content: center; color: var(--label); }
+#window-buttons button .icon { width: 15px; height: 15px; stroke-width: 1.1; }
+#window-buttons button:hover { background: var(--hover); color: var(--bright); }
+#window-buttons #win-close:hover { background: #c42b1c; color: #fff; }
 .frame.tabs { gap: 6px; min-height: 42px; padding: 0 14px; border-bottom: 1px solid var(--line); }
 .frame.bottom { gap: 8px; min-height: 28px; padding: 0 14px; border-top: 1px solid var(--line); font: 12px var(--mono); color: var(--label); }
 
