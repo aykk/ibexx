@@ -529,3 +529,53 @@ fn a_save_point_whose_record_is_not_what_its_name_says_is_refused() {
     assert_eq!(store.snapshot(&ws).unwrap(), id);
     assert!(store.manifest(&id).unwrap().files.contains_key("a.txt"));
 }
+
+#[test]
+fn the_backup_taken_before_an_undo_holds_a_file_that_is_ignored_by_now() {
+    let (_guard, _root, ws) = project();
+    fs::write(ws.join("notes.txt"), "v1").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    // since then the file was put on the ignore list, and written on
+    fs::write(ws.join(".gitignore"), "notes.txt\n").unwrap();
+    fs::write(ws.join("notes.txt"), "v2").unwrap();
+
+    let undone = store.restore_keeping(&id, &ws).unwrap();
+    assert_eq!(fs::read_to_string(ws.join("notes.txt")).unwrap(), "v1");
+    // "what was there before is kept": that has to hold for this file too
+    store.restore(&undone.kept, &ws).unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join("notes.txt")).unwrap(),
+        "v2",
+        "the undo wrote over a file that its own backup did not hold"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_restore_does_not_write_through_a_link_that_stands_where_a_folder_was() {
+    let (_guard, _root, ws) = project();
+    fs::create_dir_all(ws.join("a")).unwrap();
+    fs::create_dir_all(ws.join("b")).unwrap();
+    fs::write(ws.join("a/x.txt"), "A").unwrap();
+    fs::write(ws.join("b/x.txt"), "B").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    // a command replaced the folder by a link to the other one
+    fs::remove_dir_all(ws.join("a")).unwrap();
+    std::os::unix::fs::symlink(ws.join("b"), ws.join("a")).unwrap();
+
+    store.restore(&id, &ws).unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join("b/x.txt")).unwrap(),
+        "B",
+        "the other folder's file was written over through the link"
+    );
+    assert!(!ws
+        .join("a")
+        .symlink_metadata()
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(fs::read_to_string(ws.join("a/x.txt")).unwrap(), "A");
+}

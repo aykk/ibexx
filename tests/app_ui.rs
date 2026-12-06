@@ -1297,3 +1297,155 @@ fn a_message_that_starts_with_a_bang_runs_as_the_persons_own_command() {
     assert_eq!(result["busy"], false);
     assert_eq!(result["replayed"], serde_json::json!(["! ls | a.txt"]));
 }
+
+#[test]
+fn changed_files_is_what_the_folder_says_changed_not_only_what_the_file_tools_touched() {
+    let Some(result) = page(
+        r##"
+        const names = () => [...document.querySelectorAll("#p-files li")].map((row) => row.innerText.trim());
+        await begin("build it");
+        emit("ibexx-event", { type: "snapshot", id: "abc1234", label: "start", ts_ms: 1 });
+        // the agent edited one file with a file tool, and a command it ran made another
+        emit("ibexx-event", { type: "model_response", text: null, tool_calls: [{ id: "c1", name: "write_file", args: { path: "a.txt", content: "x" } }], usage: { input_tokens: 1, output_tokens: 1 } });
+        emit("ibexx-event", { type: "tool_result", call_id: "c1", tool: "write_file", ok: true, output: "Wrote a.txt", ms: 1 });
+        const during = names();
+        replies.changed_files = ["a.txt", "out/made-by-a-command.txt"];
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
+        for (let n = 0; n < 6; n++) await tick();
+        const after = names();
+        const asked = made("changed_files")[0];
+        // a restore puts the folder back: nothing is changed any more
+        replies.changed_files = [];
+        replies.restore = "2 files put back";
+        document.querySelector("#p-saves li").click();
+        document.getElementById("restore").click();
+        document.getElementById("restore").click();
+        for (let n = 0; n < 8; n++) await tick();
+        return { during, after, asked, restored: names() };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["during"], serde_json::json!(["a.txt"]));
+    assert_eq!(
+        result["after"],
+        serde_json::json!(["a.txt", "out/made-by-a-command.txt"]),
+        "a file a command made is not in the list"
+    );
+    assert_eq!(result["asked"]["id"], "abc1234");
+    assert_eq!(
+        result["restored"],
+        serde_json::json!(["None yet"]),
+        "the list still names files after the folder was put back"
+    );
+}
+
+#[test]
+fn a_reopened_session_shows_how_each_turn_ended_and_when_it_was_said() {
+    let Some(result) = page(
+        r##"
+        const day = 24 * 60 * 60 * 1000;
+        const then = Date.now() - 3 * day;
+        replies.sessions = [{ name: "s1", first: "first", last: null, ago: "3 d ago", current: false }];
+        replies.open_session = { status: null, unread: null, records: [
+          { seq: 1, ts_ms: then, type: "session_start", task: "first", snapshot: null },
+          { seq: 2, ts_ms: then + 1000, type: "session_end", reason: "error: Anthropic returned HTTP 529: overloaded" },
+          { seq: 3, ts_ms: then + 5000, type: "user_message", text: "again" },
+          { seq: 4, ts_ms: then + 6000, type: "model_response", text: "Half a reply", tool_calls: [], usage: { input_tokens: 1, output_tokens: 1 } },
+          { seq: 5, ts_ms: then + 7000, type: "session_end", reason: "stopped" },
+          // a turn that was cut off: a call asked for and never answered, and no end
+          { seq: 6, ts_ms: then + 9000, type: "user_message", text: "third" },
+          { seq: 7, ts_ms: then + 9500, type: "model_response", text: null, tool_calls: [{ id: "c1", name: "shell", args: { command: "npm test" } }], usage: { input_tokens: 1, output_tokens: 1 } },
+          // the next day the conversation was carried on
+          { seq: 8, ts_ms: then + day, type: "user_message", text: "carry on" },
+          { seq: 9, ts_ms: then + day + 1000, type: "model_response", text: "Done.", tool_calls: [], usage: { input_tokens: 1, output_tokens: 1 } },
+          { seq: 10, ts_ms: then + day + 2000, type: "session_end", reason: "done" },
+        ] };
+        await showSessions();
+        document.querySelector("#p-sessions li").click();
+        for (let n = 0; n < 8; n++) await tick();
+        const all = (query) => [...document.querySelectorAll(query)].map((node) => node.textContent);
+        const today = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+        return {
+          said: all(".said"),
+          problems: all(".problem"),
+          notes: document.querySelectorAll("li.noted").length,
+          keyBox: !document.getElementById("key").hidden,
+          timesAreNow: all(".turn .time").filter((time) => time === today).length,
+          times: all(".turn .time").length,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["said"],
+        serde_json::json!(["first", "again", "third", "carry on"]),
+        "a message sent after a turn that was cut off was drawn as a note inside it"
+    );
+    assert_eq!(result["notes"], 0);
+    let problems = result["problems"].to_string();
+    assert!(
+        problems.contains("HTTP 529") && problems.contains("Stopped"),
+        "{problems}"
+    );
+    assert_eq!(result["keyBox"], false, "an old error opened the key box");
+    assert_eq!(
+        result["timesAreNow"], 0,
+        "messages of three days ago are stamped with this minute"
+    );
+    assert!(result["times"].as_u64().unwrap() >= 8);
+}
+
+#[test]
+fn a_paste_takes_text_as_text_and_only_pictures_a_model_can_take() {
+    let Some(result) = page(
+        r##"
+        const box = document.getElementById("message");
+        const paste = (data) => {
+          const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+          box.dispatchEvent(event);
+          return event.defaultPrevented;
+        };
+        const png = () => new File([new Uint8Array([137, 80, 78, 71])], "a.png", { type: "image/png" });
+        // cells copied from a spreadsheet: the words, and a picture of them
+        const cells = new DataTransfer();
+        cells.setData("text/plain", "a\tb");
+        cells.items.add(png());
+        const cellsStopped = paste(cells);
+        // a kind of picture no model takes
+        const bitmap = new DataTransfer();
+        bitmap.items.add(new File([new Uint8Array([66, 77])], "a.bmp", { type: "image/bmp" }));
+        paste(bitmap);
+        for (let n = 0; n < 20 && !document.getElementById("state").textContent.includes("kind of picture"); n++) await tick();
+        const refused = document.getElementById("state").textContent;
+        const afterBitmap = document.querySelectorAll("#pasted img").length;
+        // a picture alone still goes with the message
+        const alone = new DataTransfer();
+        alone.items.add(png());
+        const aloneStopped = paste(alone);
+        for (let n = 0; n < 40 && !document.querySelector("#pasted img"); n++) await new Promise((done) => setTimeout(done, 25));
+        return { cellsStopped, refused, afterBitmap, aloneStopped, shown: document.querySelectorAll("#pasted img").length };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["cellsStopped"], false,
+        "the text on the clipboard was kept from being pasted"
+    );
+    assert_eq!(
+        result["afterBitmap"], 0,
+        "a picture no model takes was attached"
+    );
+    assert!(
+        result["refused"]
+            .as_str()
+            .unwrap()
+            .contains("kind of picture"),
+        "{}",
+        result["refused"]
+    );
+    assert_eq!(result["aloneStopped"], true);
+    assert_eq!(result["shown"], 1);
+}
