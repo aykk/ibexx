@@ -695,6 +695,7 @@ fn chat(
         None => (stamped_dir(&sessions_dir(workspace))?, Vec::new()),
     };
     let inbox = session_dir.join("inbox");
+    let allowed = setup.allowed.clone();
     let ear = Arc::new(Mutex::new(Ear::Idle));
     let (said_tx, said_rx) = mpsc::channel::<String>();
     let (answer_tx, answer_rx) = mpsc::channel::<String>();
@@ -711,6 +712,14 @@ fn chat(
                 match *now {
                     Ear::Asking => {
                         let _ = answer_tx.send(line);
+                    }
+                    Ear::Working if !leaving && line.trim_start().starts_with('/') => {
+                        // a word to the harness. passed on as a note, the
+                        // model would be handed "/undo" to make sense of.
+                        eprintln!(
+                            "ibexx: a command works between turns, so `{}` was not passed on. Send it when the reply is done.",
+                            line.trim()
+                        );
                     }
                     Ear::Working if !leaving => {
                         if !line.trim().is_empty() {
@@ -733,12 +742,16 @@ fn chat(
     if ask_approval {
         let ear = ear.clone();
         let answers = Mutex::new(answer_rx);
-        let allowed = setup.allowed.clone();
+        let allowed = allowed.clone();
         setup.policy = setup
             .policy
             .clone()
             .with_approver(Arc::new(move |tool, args, effect| {
                 *ear.lock().expect("ear lock poisoned") = Ear::Asking;
+                if at_terminal {
+                    // the bell: the work waits for an answer
+                    eprint!("\u{7}");
+                }
                 eprint!("{}", ask_line(tool, args, effect, &allowed));
                 let _ = io::stderr().flush();
                 let answer = answers
@@ -824,7 +837,7 @@ fn chat(
     }
 
     if at_terminal {
-        println!("Type a message and press enter. A line typed while it works reaches it at its next step. /exit ends the chat.");
+        println!("Type a message and press enter. A line typed while it works reaches it at its next step. /help lists the commands, /exit ends the chat.");
     }
     loop {
         // A line that came in just as the last turn ended is the next message.
@@ -846,6 +859,23 @@ fn chat(
         if matches!(line, "/exit" | "/quit") {
             break;
         }
+        if let Some(command) = line.strip_prefix('/') {
+            // a line that begins with a slash is a word to the harness, never to the model
+            if let Err(error) = chat_command(
+                command,
+                workspace,
+                &session_dir,
+                &store,
+                &agent,
+                &allowed,
+                &mut messages,
+            ) {
+                eprintln!("ibexx: {error:#}");
+            }
+            save_messages(&session_dir, &messages)?;
+            io::stdout().flush()?;
+            continue;
+        }
         *sent.lock().expect("sent lock poisoned") = line.to_string();
         *ear.lock().expect("ear lock poisoned") = Ear::Working;
         let result = if messages.is_empty() {
@@ -864,12 +894,135 @@ fn chat(
             Err(error) => eprintln!("ibexx: {error:#}"),
         }
         save_messages(&session_dir, &messages)?;
+        if at_terminal {
+            // the bell: the reply is done, for a person who looked away
+            print!("\u{7}");
+        }
         io::stdout().flush()?;
     }
     eprintln!(
         "ibexx: session {}. `ibexx chat --continue` picks it up again.",
         session_dir.display()
     );
+    Ok(())
+}
+
+/// What the person allowed for good in this project, as a numbered list.
+fn say_allowed(allowed: &Allowed) {
+    let rules = allowed.rules();
+    if rules.is_empty() {
+        println!("Nothing is allowed for good in this project. Answer `a` when asked about a call to remember it.");
+    } else {
+        println!("Allowed for good in this project, without asking:");
+        for (n, rule) in rules.iter().enumerate() {
+            println!("{:>3}  {}", n + 1, rule.label());
+        }
+        println!("Take one back with `ibexx allowed --forget <number>`.");
+    }
+    if let Some(file) = allowed.file() {
+        println!("Kept in {}", file.display());
+    }
+}
+
+/// The sessions of this project that can be carried on.
+fn say_sessions(workspace: &Path) {
+    let entries = sessions::list(workspace);
+    if entries.is_empty() {
+        println!("There is no session to carry on in this workspace yet.");
+    } else {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        for (n, entry) in entries.iter().enumerate() {
+            println!(
+                "{:>3}  {:<11} {}",
+                n + 1,
+                sessions::ago(now, entry.last_ms),
+                short(&entry.first, 70)
+            );
+            if let Some(last) = &entry.last {
+                println!("{:16} last: {}", "", short(last, 64));
+            }
+        }
+        println!("Carry one on with `ibexx chat --session <number>` or `ibexx run --session <number> \"...\"`.");
+    }
+}
+
+const CHAT_HELP: &str = "Commands, between turns:
+  /undo        put the files back as they were before the last turn that changed them
+  /undo all    put the files back as they were when this session began
+  /plan        where the work stands
+  /usage       tokens and tool calls so far
+  /rules       the rules files this session reads
+  /allowed     what you allowed for good in this project
+  /sessions    the sessions of this project that can be carried on
+  /exit        end the chat";
+
+/// A line in a chat that begins with a slash: a word to the harness. It
+/// never reaches the model as a message. When it changes the files, the
+/// conversation is told, so the agent does not go on as if they were there.
+fn chat_command(
+    line: &str,
+    workspace: &Path,
+    session_dir: &Path,
+    store: &Store,
+    agent: &Agent,
+    allowed: &Allowed,
+    messages: &mut Vec<Message>,
+) -> Result<()> {
+    let mut words = line.split_whitespace();
+    match (words.next().unwrap_or(""), words.next()) {
+        ("help", _) => println!("{CHAT_HELP}"),
+        ("undo", which) => {
+            let all = which == Some("all");
+            let wanted = if all { START_POINT } else { SAVE_POINT };
+            let records = EventLog::read(&session_dir.join("events.jsonl"))?;
+            let mut points = records.iter().filter_map(|r| match &r.event {
+                Event::Snapshot { id, label } if label == wanted => Some(id.clone()),
+                _ => None,
+            });
+            let point = if all { points.next() } else { points.next_back() };
+            let Some(id) = point else {
+                println!("Nothing in this session has changed a file yet, so there is nothing to undo.");
+                return Ok(());
+            };
+            let diff = store.restore(&id, workspace)?;
+            report_restore(&id, &diff);
+            if !messages.is_empty() {
+                messages.push(Message::user(format!(
+                    "[From the harness, not typed by the person: the person undid your changes. The files are back as they were {}. What you wrote or edited since then is no longer on disk.]",
+                    if all {
+                        "when this session began"
+                    } else {
+                        "before your last turn that changed any"
+                    }
+                )));
+            }
+        }
+        ("plan", _) => {
+            let records = EventLog::read(&session_dir.join("events.jsonl")).unwrap_or_default();
+            let lines = ibexx::status::Tracker::of(&records).lines();
+            if lines.is_empty() {
+                println!("The agent set no plan in this session.");
+            }
+            for line in lines {
+                println!("{line}");
+            }
+        }
+        ("usage" | "cost", _) => println!(
+            "{} tokens and {} tool calls in this chat so far.",
+            agent.budget.tokens_used(),
+            agent.budget.tool_calls_used()
+        ),
+        ("rules", _) => match agent.standing.as_ref().filter(|s| !s.from.is_empty()) {
+            Some(standing) => println!("Rules from {}.", standing.from.join(" and ")),
+            None => println!("No rules file. Ibexx reads IBEXX.md, AGENTS.md or CLAUDE.md in the folder, and rules.md in your Ibexx folder."),
+        },
+        ("allowed", _) => say_allowed(allowed),
+        ("sessions", _) => say_sessions(workspace),
+        (other, _) => println!("There is no command /{other}. /help lists them."),
+    }
     Ok(())
 }
 
@@ -1339,42 +1492,10 @@ fn real_main() -> Result<()> {
                     None => bail!("there is no entry {number} in the list"),
                 }
             }
-            let rules = allowed.rules();
-            if rules.is_empty() {
-                println!("Nothing is allowed for good in this project. Answer `a` when asked about a call to remember it.");
-            } else {
-                println!("Allowed for good in this project, without asking:");
-                for (n, rule) in rules.iter().enumerate() {
-                    println!("{:>3}  {}", n + 1, rule.label());
-                }
-                println!("Take one back with `ibexx allowed --forget <number>`.");
-            }
-            if let Some(file) = allowed.file() {
-                println!("Kept in {}", file.display());
-            }
+            say_allowed(&allowed);
         }
         Cmd::Sessions => {
-            let entries = sessions::list(&workspace);
-            if entries.is_empty() {
-                println!("There is no session to carry on in this workspace yet.");
-            } else {
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0);
-                for (n, entry) in entries.iter().enumerate() {
-                    println!(
-                        "{:>3}  {:<11} {}",
-                        n + 1,
-                        sessions::ago(now, entry.last_ms),
-                        short(&entry.first, 70)
-                    );
-                    if let Some(last) = &entry.last {
-                        println!("{:16} last: {}", "", short(last, 64));
-                    }
-                }
-                println!("Carry one on with `ibexx chat --session <number>` or `ibexx run --session <number> \"...\"`.");
-            }
+            say_sessions(&workspace);
         }
         Cmd::Settings => {
             let home = home::dir();
