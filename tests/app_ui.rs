@@ -54,7 +54,13 @@ window.__TAURI__ = {
   dialog: { open: async () => "C:/work" },
 };
 // what a test uses
-window.emit = (name, payload) => window.handlers[name]({ payload });
+window.emit = (name, payload) => {
+  // the engine says what a yes for the session would cover: commands for a command, web
+  // lookups for a search or a page, and nothing for a call that is asked about each time
+  if (name === "ibexx-ask" && payload.session === undefined)
+    payload.session = payload.tool === "shell" ? "commands" : /^web_/.test(payload.tool || "") ? "web lookups" : null;
+  return window.handlers[name]({ payload });
+};
 window.tick = () => new Promise((done) => setTimeout(done, 0));
 // long enough for a question to start taking answers
 window.settle = () => new Promise((done) => setTimeout(done, 600));
@@ -1142,4 +1148,36 @@ fn two_presses_of_start_the_work_start_it_once_and_enter_mid_composition_sends_n
     );
     assert_eq!(result["sends"], 2, "the planning turn and one go-ahead");
     assert_eq!(result["button"], "Stop");
+}
+
+#[test]
+fn a_question_that_is_asked_each_time_offers_no_yes_for_the_session() {
+    let Some(result) = page(
+        r##"
+        await begin("remember it");
+        document.activeElement.blur();
+        emit("ibexx-ask", { id: 1, tool: "remember", effect: "irreversible", detail: "The code word is heron.", forever: "the tool `remember`", session: null });
+        await settle();
+        const labels = [...document.querySelectorAll(".ask button .label")].map((node) => node.textContent);
+        // 2 is the key of a choice that is not there, and 3 is still Deny
+        press(document.body, "2");
+        await tick();
+        const afterTwo = made("answer").length;
+        press(document.body, "3");
+        await tick();
+        return { labels, afterTwo, answers: made("answer") };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["labels"],
+        serde_json::json!([
+            "Allow",
+            "Deny",
+            "Always allow the tool `remember` in this project"
+        ])
+    );
+    assert_eq!(result["afterTwo"], 0);
+    assert_eq!(result["answers"][0]["allow"], false);
 }

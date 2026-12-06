@@ -891,7 +891,6 @@ function onAsk(ask) {
   closeAsk();
   // the question has to be seen: a file on show gives way to it
   closeDiff();
-  const kind = ask.effect === "network" ? "the network" : "commands";
   const box = el("div", "ask");
   // what is being asked, in full: the tool and what it will act on. the step line above shows
   // one argument, cut to the width of the window.
@@ -909,11 +908,14 @@ function onAsk(ask) {
       invoke("answer", { id: ask.id, allow, always, effect: ask.effect, forever });
     };
     box.append(button);
-    buttons.push(button);
+    // by its number, which is the key that picks it: a choice that is not offered leaves a gap
+    buttons[n - 1] = button;
     return button;
   };
   const first = choice(1, "Allow", "enter", true, false);
-  choice(2, `Allow ${kind} for this session`, "", true, true);
+  // a yes for the rest of the session, where the engine offers one: it covers the kind of tool
+  // that asked, which the engine names. a note to keep or a write to the rules is asked each time.
+  if (ask.session) choice(2, `Allow ${ask.session} for this session`, "", true, true);
   // "Deny" stays the third choice, where a hand has learned to find it. the choice that lasts
   // comes after it, and says in words what it would remember.
   choice(3, "Deny", "esc", false, false);
