@@ -171,11 +171,31 @@ fn is_own_folder(name: &str) -> bool {
 /// from the root, none that climbs out with `..`, none into the harness's
 /// own folder or git's.
 fn stays_inside(word: &str, home: Option<&str>) -> bool {
+    // `@file` has a program read its arguments from a file, anywhere
+    if word.starts_with('@') {
+        return false;
+    }
+    // a letter alone before a colon is a drive: `C:x` is a folder on it,
+    // with no slash to give it away
+    let mut since = 0;
+    for (at, c) in word.char_indices() {
+        if c == ':' && at - since == 1 && word.as_bytes()[since].is_ascii_alphabetic() {
+            return false;
+        }
+        if matches!(c, '=' | ':' | ',') {
+            since = at + 1;
+        }
+    }
     let mut pieces = word.split(['=', ':', ',']);
     if word.starts_with('-') {
-        // a flag. with a path stuck straight onto it, as in `-o/tmp/x`, only
-        // the program knows where the path begins.
-        if pieces.next().is_some_and(|flag| flag.contains('/')) {
+        // a flag. with a path stuck straight onto it, as in `-o/tmp/x` or
+        // `-C..`, only the program knows where the path begins. the same for
+        // a colon: `-pC:x` may end in a drive.
+        if word.contains(':')
+            || pieces
+                .next()
+                .is_some_and(|flag| flag.contains('/') || flag.contains(".."))
+        {
             return false;
         }
     }

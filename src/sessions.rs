@@ -28,6 +28,11 @@ fn own_file(home: &Path, workspace: &Path) -> PathBuf {
     project_dir(home, workspace).join("sessions")
 }
 
+/// Whether a session folder is one of the person's own, by its name.
+pub fn is_own(home: Option<&Path>, workspace: &Path, name: &str) -> bool {
+    own(home, workspace).is_none_or(|names| names.contains(name))
+}
+
 /// The names of the sessions of a workspace that are the person's own. None
 /// when there is no folder of the person's to keep them in: then every
 /// session counts as theirs, as there is nothing to tell them apart by.
@@ -276,14 +281,19 @@ pub fn pick(home: Option<&Path>, workspace: &Path, which: &str) -> Result<Entry>
     if entries.is_empty() {
         bail!("there is no session to carry on in this workspace");
     }
-    if let Some(at) = entries.iter().position(|entry| entry.name == which) {
-        return Ok(entries.swap_remove(at));
-    }
     let ours = entries.iter().filter(|entry| entry.ours).count();
-    match which.parse::<usize>() {
-        // the person's own come first in the list
-        Ok(number) if (1..=ours).contains(&number) => Ok(entries.swap_remove(number - 1)),
-        _ => Err(anyhow!(
+    // a number first: the list tells people to pick by number, and a folder
+    // named "1" that came with a project took the place of the person's own
+    // first session
+    if let Ok(number) = which.parse::<usize>() {
+        if (1..=ours).contains(&number) {
+            // the person's own come first in the list
+            return Ok(entries.swap_remove(number - 1));
+        }
+    }
+    match entries.iter().position(|entry| entry.name == which) {
+        Some(at) => Ok(entries.swap_remove(at)),
+        None => Err(anyhow!(
             "there is no session `{which}` here. `ibexx sessions` lists the {} that can be carried on",
             entries.len()
         )),

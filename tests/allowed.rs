@@ -721,3 +721,33 @@ fn the_file_tools_cannot_write_into_the_persons_own_folder_even_inside_the_works
         "{log}"
     );
 }
+
+#[test]
+fn a_path_stuck_onto_a_flag_or_a_sign_is_not_covered_by_how_a_line_starts() {
+    for line in [
+        // runs the parent folder's Makefile
+        "make test -C..",
+        "cargo test -I..",
+        // an argument file, read from anywhere
+        "cargo test @/tmp/x",
+        "cargo test @../x",
+        // a drive of its own, with no slash after the colon
+        "cargo test --manifest-path C:x/Cargo.toml",
+        "cargo test -pC:x",
+    ] {
+        let start = line.split(' ').take(2).collect::<Vec<_>>().join(" ");
+        assert!(
+            !starts(&start).covers("shell", &shell(line)),
+            "`{start}` covers `{line}`"
+        );
+    }
+    // ordinary lines are still covered
+    for line in [
+        "cargo test --release",
+        "cargo test -p ibexx name::of_a_test",
+        "make test -j4",
+    ] {
+        let start = line.split(' ').take(2).collect::<Vec<_>>().join(" ");
+        assert!(starts(&start).covers("shell", &shell(line)), "{line}");
+    }
+}

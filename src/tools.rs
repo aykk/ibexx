@@ -453,6 +453,14 @@ fn resolved_through(path: &Path, links: usize) -> PathBuf {
                 };
                 resolved_through(&target, links + 1)
             }),
+            // more links in a row than are followed here, and the system
+            // follows more: where a write would land is not known, so it
+            // lands nowhere. taken for a plain name, the seventeenth link
+            // of a chain led a write out of the project.
+            Err(_) if fs::read_link(&at).is_ok() => {
+                let top = at.ancestors().last().unwrap_or(Path::new("/"));
+                return top.join("too-many-links");
+            }
             Err(_) => None,
         };
         if let Some(mut out) = found {

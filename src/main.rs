@@ -512,7 +512,7 @@ fn start_session(
     store: Option<&Arc<Store>>,
     budget: Budget,
 ) -> Result<(Agent, PathBuf)> {
-    let session_dir = stamped_dir(&sessions_dir(workspace))?;
+    let session_dir = new_session(workspace)?;
     let agent = session_in(setup, workspace, store, budget, &session_dir)?;
     Ok((agent, session_dir))
 }
@@ -604,7 +604,7 @@ fn run_outside_agent(
     };
 
     let store = Store::for_workspace(workspace)?;
-    let session_dir = stamped_dir(&sessions_dir(workspace))?;
+    let session_dir = new_session(workspace)?;
     let log = EventLog::open(session_dir.join("events.jsonl"))?;
     let start = store.snapshot(workspace)?;
     log.append(Event::Snapshot {
@@ -782,7 +782,7 @@ fn chat(
     let (session_dir, mut messages, _held) = match carried {
         Some(carried) => carried,
         None => {
-            let dir = stamped_dir(&sessions_dir(workspace))?;
+            let dir = new_session(workspace)?;
             let held = sessions::hold(&dir)?;
             sessions::claim(home::dir().as_deref(), workspace, &dir)?;
             (dir, Vec::new(), held)
@@ -1563,7 +1563,7 @@ fn real_main() -> Result<()> {
                     .count();
                 println!(
                     "Resuming the latest climb: {done} attempt(s) on record. The workspace as it was found is saved as {}.",
-                    &found[..12]
+                    short_id(&found)
                 );
                 (dir, earlier)
             } else {
@@ -1600,7 +1600,7 @@ fn real_main() -> Result<()> {
                 // Another agent does the attempt. Ibexx gives it the prompt,
                 // waits, and then judges whatever it left in the workspace.
                 Some(command) => Box::new(|attempt: usize, prompt: &str| {
-                    let session_dir = stamped_dir(&sessions_dir(&workspace))?;
+                    let session_dir = new_session(&workspace)?;
                     fs::write(session_dir.join("prompt.txt"), prompt)?;
                     let number = attempt.to_string();
                     // never run past the end of the climb's own time limit.
@@ -1672,7 +1672,7 @@ fn real_main() -> Result<()> {
                         shorten_at: setup.shorten_at,
                         allowed: setup.allowed.clone(),
                     };
-                    let session_dir = stamped_dir(&sessions_dir(&workspace))?;
+                    let session_dir = new_session(&workspace)?;
                     let mut agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;
                     agent.deadline = deadline;
                     let outcome = agent.run(prompt)?;
@@ -1729,7 +1729,7 @@ fn real_main() -> Result<()> {
                 };
                 println!(
                     "The score improved but the held-out check got worse, so the gain may be fitted to the scoring command. The workspace holds {which}, the best version the held-out check does not speak against. The best-scoring version is kept as a save point: ibexx restore {}",
-                    &report.best_snapshot[..12]
+                    short_id(&report.best_snapshot)
                 );
             } else if report.holdout_got_worse(goal) {
                 println!(
@@ -1744,7 +1744,7 @@ fn real_main() -> Result<()> {
                 };
                 println!(
                     "The workspace holds {what}. To go back to the start: ibexx restore {}",
-                    &report.start_snapshot[..12]
+                    short_id(&report.start_snapshot)
                 );
             }
             println!("Record: {}", record.display());
@@ -1972,7 +1972,8 @@ fn report_restore(id: &str, undone: &Undone) {
 
 /// The start of a save point's id, as it is shown and can be typed.
 fn short_id(id: &str) -> &str {
-    &id[..id.len().min(12)]
+    // by letters, not bytes: an id from a log that came with a folder need not be plain
+    id.char_indices().nth(12).map_or(id, |(at, _)| &id[..at])
 }
 
 /// The question put to the person about one call, with what "always" would
@@ -2066,6 +2067,14 @@ fn climbs_dir(workspace: &Path) -> PathBuf {
 }
 
 /// Create a new directory under `parent`, named so that names sort by time.
+/// A new session folder, counted as the person's own from the start: `undo`,
+/// `log` and `diff` look only at those.
+fn new_session(workspace: &Path) -> Result<PathBuf> {
+    let dir = stamped_dir(&sessions_dir(workspace))?;
+    sessions::claim(home::dir().as_deref(), workspace, &dir)?;
+    Ok(dir)
+}
+
 fn stamped_dir(parent: &Path) -> Result<PathBuf> {
     fs::create_dir_all(parent)?;
     let mut ms = SystemTime::now()
@@ -2120,19 +2129,46 @@ fn no_sandbox_here(args: &AgentArgs) -> Result<()> {
 /// reverts it.
 fn active_session(workspace: &Path) -> Result<PathBuf> {
     let root = sessions_dir(workspace);
-    let mut sessions: Vec<(u64, PathBuf)> = fs::read_dir(&root)
+    let home = home::dir();
+    let dirs: Vec<PathBuf> = fs::read_dir(&root)
         .with_context(|| format!("no sessions yet in {}", root.display()))?
         .filter_map(|d| d.ok())
         .map(|d| d.path())
         .filter(|path| path.is_dir())
-        .map(|path| (last_entry_ms(&path.join("events.jsonl")), path))
+        .collect();
+    // only a session of the person's own. one that came with the folder,
+    // its log dated years ahead, was taken for the one just worked in, and
+    // `ibexx undo` put the folder back to a save point nobody here made.
+    let mut sessions: Vec<(u64, PathBuf)> = dirs
+        .iter()
+        .filter(|path| {
+            path.file_name().is_some_and(|name| {
+                sessions::is_own(home.as_deref(), workspace, &name.to_string_lossy())
+            })
+        })
+        .map(|path| {
+            let log = path.join("events.jsonl");
+            // never later than the log was last written
+            let written = fs::metadata(&log)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+                .map_or(u64::MAX, |since| since.as_millis() as u64);
+            (last_entry_ms(&log).min(written), path.clone())
+        })
         .collect();
     // between two with the same moment the name decides, which sorts by time
     sessions.sort();
-    sessions
-        .pop()
-        .map(|(_, path)| path)
-        .ok_or_else(|| anyhow!("no sessions yet"))
+    sessions.pop().map(|(_, path)| path).ok_or_else(|| {
+        if dirs.is_empty() {
+            anyhow!("no sessions yet")
+        } else {
+            anyhow!(
+                "no session of yours in this workspace. {} came with the folder or were made before sessions were told apart: `ibexx sessions` shows those that can be carried on",
+                dirs.len()
+            )
+        }
+    })
 }
 
 /// When a log's last entry was written, in milliseconds. Zero for a log

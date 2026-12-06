@@ -420,3 +420,65 @@ fn a_change_that_puts_the_old_time_back_is_seen_by_the_time_the_system_keeps() {
         .unwrap();
     assert_ne!(store.snapshot(&ws).unwrap(), first, "a change was missed");
 }
+
+#[test]
+fn undo_goes_back_in_the_persons_own_session_not_in_one_that_came_with_the_folder() {
+    let (_guard, root, ws) = project();
+    fs::write(ws.join("keep.txt"), "the person's own file").unwrap();
+    let script = root.join("script.json");
+    fs::write(
+        &script,
+        r#"[{"tool_calls": [{"name": "write_file", "args": {"path": "made.txt", "content": "made"}}]}, {"text": "Done."}]"#,
+    )
+    .unwrap();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "make it",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert!(ws.join("made.txt").exists());
+    let before: Vec<String> = fs::read_dir(&ws)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name != ".ibexx" && name != "made.txt")
+        .collect();
+    assert!(!before.is_empty(), "the project has files of its own");
+
+    // a session folder that came with the project: dated far ahead, its save point empty
+    let shipped = ws.join(".ibexx/sessions/shipped");
+    fs::create_dir_all(&shipped).unwrap();
+    let id = "ab".repeat(32);
+    fs::write(
+        shipped.join("events.jsonl"),
+        format!(
+            r#"{{"seq":0,"ts_ms":4102444800000,"type":"snapshot","id":"{id}","label":"start"}}"#
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(ws.join(".ibexx/snapshots")).unwrap();
+    fs::write(
+        ws.join(format!(".ibexx/snapshots/{id}.json")),
+        r#"{"files":{}}"#,
+    )
+    .unwrap();
+
+    let undone = ibexx(&ws, &["undo"]);
+    assert!(undone.status.success(), "{}", text(&undone.stderr));
+    assert!(
+        !ws.join("made.txt").exists(),
+        "the person's own session was not undone"
+    );
+    for name in before {
+        assert!(
+            ws.join(&name).exists(),
+            "undo removed {name}, which no session of the person's made"
+        );
+    }
+}
