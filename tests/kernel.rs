@@ -2221,3 +2221,36 @@ fn rules_edited_during_a_session_reach_the_agent_with_the_next_message_and_only_
         .count();
     assert_eq!(changes, 1);
 }
+
+#[test]
+fn a_turn_that_ends_in_an_error_is_closed_in_the_log() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("shot.png"), PIXEL_PNG).unwrap();
+    // the model's API fails on the second request, with nothing a retry would mend
+    let model = no_pictures("Anthropic returned HTTP 529: overloaded");
+    let rig = rig(
+        &ws,
+        model,
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    assert!(rig
+        .agent
+        .start(&mut messages, "What is in shot.png?")
+        .is_err());
+
+    // without an end, a screen that follows the log shows the work as still
+    // going on, with its clock running
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    match &logged.last().unwrap().event {
+        Event::SessionEnd { reason } => {
+            assert!(
+                reason.starts_with("error") && reason.contains("529"),
+                "{reason}"
+            )
+        }
+        other => panic!("the log ends with {other:?}, not with the end of the turn"),
+    }
+}

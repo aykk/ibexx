@@ -396,9 +396,26 @@ impl Agent {
         self.work(messages, None)
     }
 
+    /// One turn of work, closed in the log however it ends. A turn that
+    /// broke off with an error left no end there, and a screen that follows
+    /// the log went on showing the work as under way, its clock running.
+    fn work(&self, messages: &mut Vec<Message>, start_point: Option<String>) -> Result<Outcome> {
+        let outcome = self.work_through(messages, start_point);
+        if let Err(error) = &outcome {
+            let _ = self.log.append(Event::SessionEnd {
+                reason: format!("error: {error:#}"),
+            });
+        }
+        outcome
+    }
+
     /// The loop: ask the model, run what it asks for, until it answers
     /// without asking for tools.
-    fn work(&self, messages: &mut Vec<Message>, start_point: Option<String>) -> Result<Outcome> {
+    fn work_through(
+        &self,
+        messages: &mut Vec<Message>,
+        start_point: Option<String>,
+    ) -> Result<Outcome> {
         let specs: Vec<ToolSpec> = self
             .tools
             .iter()
