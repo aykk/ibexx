@@ -343,6 +343,7 @@ impl Registry {
         registry.register(Arc::new(EditFile));
         registry.register(Arc::new(Shell));
         registry.register(Arc::new(SetPlan));
+        registry.register(Arc::new(crate::memory::Remember));
         registry
     }
 

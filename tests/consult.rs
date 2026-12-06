@@ -109,6 +109,7 @@ fn agent(ws: &Path, model: Arc<Routed>, ctx: ToolCtx) -> (Agent, PathBuf) {
         shorten_at: None,
         keep: None,
         shorten_wait: Default::default(),
+        planning: Default::default(),
         standing: None,
     };
     (agent, log_path)

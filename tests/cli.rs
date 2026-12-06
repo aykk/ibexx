@@ -935,3 +935,64 @@ fn a_run_reads_the_persons_rules_files_and_the_log_names_them() {
         "{log}"
     );
 }
+
+#[test]
+fn a_run_that_plans_first_changes_nothing_and_the_next_run_does_the_work() {
+    let (_guard, ws, _) = project();
+    let plan = ws.parent().unwrap().join("plan.json");
+    fs::write(
+        &plan,
+        r#"[
+          {"tool_calls": [
+            {"name": "read_file", "args": {"path": "src/calc.txt"}},
+            {"name": "write_file", "args": {"path": "made.txt", "content": "too early"}},
+            {"name": "shell", "args": {"command": "echo y > shell.txt"}}]},
+          {"text": "I would write made.txt."}
+        ]"#,
+    )
+    .unwrap();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "make the file",
+            "--plan-first",
+            "--script",
+            plan.to_str().unwrap(),
+            "--allow",
+            "read,write,irreversible",
+        ],
+    );
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert!(text(&run.stdout).contains("I would write made.txt."));
+    assert!(
+        text(&run.stderr).contains("planned only"),
+        "{}",
+        text(&run.stderr)
+    );
+    assert!(!ws.join("made.txt").exists() && !ws.join("shell.txt").exists());
+
+    let work = ws.parent().unwrap().join("work.json");
+    fs::write(
+        &work,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "made.txt", "content": "made"}}]},
+          {"text": "Done."}
+        ]"#,
+    )
+    .unwrap();
+    let go = ibexx(
+        &ws,
+        &[
+            "run",
+            "go ahead",
+            "--continue",
+            "--script",
+            work.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(go.status.success(), "{}", text(&go.stderr));
+    assert_eq!(fs::read_to_string(ws.join("made.txt")).unwrap(), "made");
+}

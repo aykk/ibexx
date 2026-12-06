@@ -80,7 +80,16 @@ pub struct Agent {
     /// made. A session starts with them, and a conversation that is carried
     /// on is told when they have changed. None leaves them out altogether.
     pub standing: Option<Standing>,
+    /// Set for the length of a planning turn, by [`Agent::plan_with`]: the
+    /// agent reads and lays out a plan, and no call that changes or runs
+    /// anything goes through, whatever is allowed.
+    pub planning: AtomicBool,
 }
+
+/// What the agent is told in a planning turn, after the person's words.
+pub const PLAN_FIRST: &str = "[From the harness, not typed by the person: this is a planning turn. Find out what you need by reading. Then lay out the plan with set_plan, and say in a few lines what you will do and what you are unsure of. Change nothing and run no command: such calls are declined in this turn. The person will say when to start.]";
+
+const PLANNING: &str = "Declined: this is a planning turn. Nothing is changed or run until the person says to start. Lay out the plan instead.";
 
 /// Takes the conversation as it stands, to keep it.
 pub type Keep = Arc<dyn Fn(&[Message]) + Send + Sync>;
@@ -348,16 +357,17 @@ struct TurnSave<'a> {
 /// session's folder can arrive with a project, and what it holds as its
 /// first message was taken for the harness's own words. The rules stay as
 /// they were carried: where they are not the ones on disk, the next message
-/// says so and replaces them, as for any rules that changed. Written the
-/// same when nothing was tampered with, so a prompt still held by the
-/// provider is not lost.
-pub fn own_brief(messages: &mut Vec<Message>) {
+/// says so and replaces them, as for any rules that changed. `notes` is what
+/// [`crate::memory::opening`] gives now: the notes are read anew, not taken
+/// from the folder. Written the same when nothing was tampered with and no
+/// note was added, so a prompt still held by the provider is not lost.
+pub fn own_brief(messages: &mut Vec<Message>, notes: &str) {
     let carried = messages
         .first()
         .filter(|first| first.role == Role::System)
         .map(|first| crate::standing::opening_of(&first.content))
         .unwrap_or_default();
-    let brief = format!("{SYSTEM_PROMPT}{carried}");
+    let brief = format!("{SYSTEM_PROMPT}{notes}{carried}");
     match messages.first_mut() {
         Some(first) if first.role == Role::System => first.content = brief,
         _ => messages.insert(0, Message::system(brief)),
@@ -373,6 +383,27 @@ impl Agent {
     /// [`Agent::follow_up`] can carry the conversation on.
     pub fn start(&self, messages: &mut Vec<Message>, task: &str) -> Result<Outcome> {
         self.start_with(messages, task, Vec::new())
+    }
+
+    /// A planning turn: the person's message is answered with a plan, and
+    /// nothing is changed or run on the way to it. It starts the conversation
+    /// or carries it on, whichever `messages` calls for. The message after
+    /// it, sent the ordinary way, is the person's go-ahead or their change
+    /// to the plan.
+    pub fn plan_with(
+        &self,
+        messages: &mut Vec<Message>,
+        text: &str,
+        pictures: Vec<Image>,
+    ) -> Result<Outcome> {
+        self.planning.store(true, Ordering::SeqCst);
+        let outcome = if messages.is_empty() {
+            self.start_with(messages, text, pictures)
+        } else {
+            self.follow_up_with(messages, text, pictures)
+        };
+        self.planning.store(false, Ordering::SeqCst);
+        outcome
     }
 
     /// [`Agent::start`], with pictures the person sent along: a screenshot
@@ -401,6 +432,12 @@ impl Agent {
         })?;
         messages.clear();
         let mut brief = SYSTEM_PROMPT.to_string();
+        // what was noted in earlier sessions of this project, ahead of the
+        // rules: a conversation's rules are whatever follows their marker
+        brief.push_str(&crate::memory::opening(
+            self.ctx.home.as_deref(),
+            &self.ctx.workspace,
+        ));
         if let Some(standing) = self.standing.as_ref().filter(|s| !s.text.is_empty()) {
             brief.push_str(&standing.opening());
             self.log.append(Event::Rules {
@@ -411,6 +448,9 @@ impl Agent {
         }
         messages.push(Message::system(brief));
         messages.push(Message::user_with(task, pictures));
+        if self.planning.load(Ordering::SeqCst) {
+            messages.push(Message::user(PLAN_FIRST));
+        }
         self.work(messages, start_point)
     }
 
@@ -444,6 +484,9 @@ impl Agent {
             pictures: pictures.len(),
         })?;
         messages.push(Message::user_with(text, pictures));
+        if self.planning.load(Ordering::SeqCst) {
+            messages.push(Message::user(PLAN_FIRST));
+        }
         self.work(messages, None)
     }
 
@@ -899,6 +942,19 @@ impl Agent {
         };
 
         let effect = tool.effect(&call.args);
+        // a planning turn changes nothing and runs nothing, whatever is
+        // allowed, and nobody is asked: the answer would be no
+        if self.planning.load(Ordering::SeqCst)
+            && matches!(effect, Effect::Write | Effect::Irreversible)
+        {
+            self.log.append(Event::GateDecision {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                effect,
+                decision: crate::effects::Decision::Denied,
+            })?;
+            return Ok(Ok(self.finish(call, false, PLANNING.to_string(), 0)?));
+        }
         let decision = self.policy.decide(&call.name, &call.args, effect);
         self.log.append(Event::GateDecision {
             call_id: call.id.clone(),

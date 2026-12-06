@@ -642,9 +642,13 @@ async function begin(text) {
   const pictures = pasted;
   pasted = [];
   showPasted();
+  // a button from an earlier plan would start work on a plan that is no longer the last word
+  transcript.querySelectorAll(".go-ahead").forEach((button) => button.remove());
+  const planFirst = $("plan-first").getAttribute("aria-pressed") === "true";
   const { box, model } = open(text, pictures);
+  turn.planned = planFirst;
   try {
-    await invoke("send", { workspace: folder, text, model, pictures: pictures.map((picture) => picture.data) });
+    await invoke("send", { workspace: folder, text, model, pictures: pictures.map((picture) => picture.data), planFirst });
   } catch (problem) {
     box.append(el("div", "problem", String(problem)));
     turn = null;
@@ -900,6 +904,17 @@ function onFinished(finished) {
   all.ms += Date.now() - turn.started;
   tally();
   if (finished.error && /API key/.test(finished.error)) $("key").hidden = false;
+  // a plan was asked for and came: one press starts the work on it
+  if (turn.planned && !finished.error && finished.stop === "done" && !finished.next) {
+    const go = el("button", "go-ahead", "Start the work");
+    go.title = "Go ahead with this plan. To change it, say what to change instead.";
+    go.onclick = () => {
+      if (busy) return;
+      $("plan-first").setAttribute("aria-pressed", "false");
+      begin("Go ahead with the plan.");
+    };
+    turn.box.append(go);
+  }
   turn = null;
   // a note the agent never read, because the work was stopped or broke off. it is not sent on by
   // itself: it goes back into the message box, for the person to send again or to drop.
@@ -1094,6 +1109,11 @@ async function setBrowser(on) {
   if (on) $("g-network").textContent = "Ask";
 }
 $("browser").onclick = () => setBrowser($("browser").getAttribute("aria-pressed") !== "true");
+// plan first: while it is on, a message is answered with a plan and nothing is changed
+$("plan-first").onclick = () => {
+  const button = $("plan-first");
+  button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+};
 if (localStorage.getItem("browser") === "on") setBrowser(true);
 listen("ibexx-browser", (message) => {
   if (message.payload === "starting") $("state").textContent = "Starting the browser";

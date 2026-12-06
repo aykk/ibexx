@@ -896,3 +896,40 @@ fn a_click_on_a_changed_file_shows_what_changed_in_it() {
     );
     assert_eq!(result["closed"], true, "Esc goes back to the conversation");
 }
+
+#[test]
+fn plan_first_sends_a_planning_turn_and_one_press_starts_the_work() {
+    let Some(result) = page(
+        r##"
+        document.getElementById("plan-first").click();
+        await begin("rename the module");
+        const planned = made("send")[0];
+        emit("ibexx-event", { type: "model_response", text: "I would rename three files.", tool_calls: [], usage: { input_tokens: 10, output_tokens: 5 } });
+        emit("ibexx-finished", { text: "I would rename three files.", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        const offered = document.querySelectorAll(".go-ahead").length;
+        document.querySelector(".go-ahead").click();
+        for (let n = 0; n < 6; n++) await tick();
+        const go = made("send")[1];
+        return {
+          planned: planned.planFirst, offered,
+          go: [go.text, go.planFirst],
+          pressed: document.getElementById("plan-first").getAttribute("aria-pressed"),
+          left: document.querySelectorAll(".go-ahead").length,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["planned"], true);
+    assert_eq!(result["offered"], 1);
+    assert_eq!(
+        result["go"],
+        serde_json::json!(["Go ahead with the plan.", false])
+    );
+    assert_eq!(
+        result["pressed"], "false",
+        "the work is not planned a second time"
+    );
+    assert_eq!(result["left"], 0, "the button is gone once it was used");
+}

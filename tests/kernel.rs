@@ -66,6 +66,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         shorten_at: None,
         keep: None,
         shorten_wait: Default::default(),
+        planning: Default::default(),
         standing: None,
     };
     Rig {
@@ -2571,4 +2572,94 @@ fn a_picture_from_a_page_is_checked_by_how_it_begins_and_by_its_size() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("7 MB"), "{error}");
+}
+
+#[test]
+fn in_a_planning_turn_nothing_is_changed_or_run_and_nobody_is_asked() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let asked = Arc::new(AtomicUsize::new(0));
+    // everything allowed, and somebody there to say yes to the rest
+    let policy = Policy::allowing([
+        Effect::Read,
+        Effect::Write,
+        Effect::Network,
+        Effect::Irreversible,
+    ])
+    .with_approver(Arc::new({
+        let asked = asked.clone();
+        move |_tool, _args, _effect| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }));
+    let rig = rig(
+        &ws,
+        script(json!([
+            {"tool_calls": [
+                {"name": "read_file", "args": {"path": "a.txt"}},
+                {"name": "write_file", "args": {"path": "made.txt", "content": "x"}},
+                {"name": "shell", "args": {"command": "echo y > shell.txt"}},
+                {"name": "set_plan", "args": {"goal": "Rename alpha", "steps": [{"text": "Edit a.txt", "state": "todo"}]}}]},
+            {"text": "Here is the plan."},
+            {"tool_calls": [{"name": "write_file", "args": {"path": "made.txt", "content": "x"}}]},
+            {"text": "Done."}
+        ])),
+        policy,
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .plan_with(&mut messages, "Rename alpha to beta.", Vec::new())
+        .unwrap();
+    assert_eq!(outcome.text.as_deref(), Some("Here is the plan."));
+    assert!(
+        !ws.join("made.txt").exists(),
+        "a planning turn wrote a file"
+    );
+    assert!(
+        !ws.join("shell.txt").exists(),
+        "a planning turn ran a command"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+
+    // the agent is told it is planning, after the person's words and not as theirs
+    assert_eq!(messages[1].content, "Rename alpha to beta.");
+    assert!(messages[2].content.contains("this is a planning turn"));
+    assert!(messages[2]
+        .content
+        .starts_with("[From the harness, not typed by the person"));
+    let logged = events(&rig.log_path);
+    assert!(logged.iter().any(
+        |event| matches!(event, Event::SessionStart { task, .. } if task == "Rename alpha to beta.")
+    ));
+    // reading went through, the two others were declined and said why
+    let answers: Vec<(String, bool, String)> = logged
+        .iter()
+        .filter_map(|event| match event {
+            Event::ToolResult {
+                tool, ok, output, ..
+            } => Some((tool.clone(), *ok, output.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        answers[0],
+        ("read_file".to_string(), true, "alpha".to_string())
+    );
+    assert!(
+        !answers[1].1 && answers[1].2.contains("planning turn"),
+        "{answers:?}"
+    );
+    assert!(
+        !answers[2].1 && answers[2].2.contains("planning turn"),
+        "{answers:?}"
+    );
+    assert!(answers[3].1, "the plan itself is set: {answers:?}");
+
+    // the person says go: the next turn is an ordinary one
+    rig.agent.follow_up(&mut messages, "Go ahead.").unwrap();
+    assert!(ws.join("made.txt").exists());
 }

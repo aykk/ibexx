@@ -220,6 +220,10 @@ enum Cmd {
         /// Carry on a session you pick: its number in `ibexx sessions`, or its name.
         #[arg(long)]
         session: Option<String>,
+        /// Plan only: the agent reads, lays out what it would do, and changes
+        /// and runs nothing. `ibexx run --continue "go ahead"` starts the work.
+        #[arg(long)]
+        plan_first: bool,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -330,6 +334,13 @@ enum Cmd {
     /// when asked. With --forget, take one back.
     Allowed {
         /// The number of the entry to forget, as the list shows it.
+        #[arg(long)]
+        forget: Option<usize>,
+    },
+    /// List the notes kept from earlier sessions in this project, which the
+    /// agent saved with your yes. With --forget, take one away.
+    Memory {
+        /// The number of the note to forget, as the list shows it.
         #[arg(long)]
         forget: Option<usize>,
     },
@@ -536,6 +547,7 @@ fn session_in(
         shorten_at: setup.shorten_at,
         keep: None,
         shorten_wait: Default::default(),
+        planning: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),
     })
 }
@@ -702,7 +714,10 @@ fn carried(workspace: &Path, carry_on: bool, session: Option<&str>) -> Result<Op
     };
     let held = sessions::hold(&entry.dir)?;
     let mut messages = sessions::conversation(&entry)?;
-    own_brief(&mut messages);
+    own_brief(
+        &mut messages,
+        &ibexx::memory::opening(home::dir().as_deref(), workspace),
+    );
     // said before the work starts. a number in the list means another
     // session after every use, since the one worked in last heads it.
     eprintln!(
@@ -855,6 +870,8 @@ fn chat(
     // goes back through these, one message at a time.
     let first_save = Arc::new(Mutex::new(None::<String>));
     let mut points: Vec<String> = Vec::new();
+    // set by `/plan first`: messages are answered with a plan until `/go`
+    let mut plan_first = false;
     {
         let sent = sent.clone();
         let first_save = first_save.clone();
@@ -952,9 +969,30 @@ fn chat(
             break;
         }
         let typed = typed_line(line);
-        if !matches!(typed, Typed::Words) {
+        // what goes to the agent: the line, or the go-ahead that `/go` stands for
+        let mut said = line;
+        let go = matches!(typed, Typed::Command("go", _)) && plan_first;
+        if go {
+            plan_first = false;
+            said = "Go ahead with the plan.";
+        }
+        if !go && !matches!(typed, Typed::Words) {
             // a word to the harness, never to the model
             match typed {
+                Typed::Command("go", _) => println!(
+                    "Nothing is waiting for a go-ahead. `/plan first` makes your next message a planning turn."
+                ),
+                Typed::Command("plan", true) => {
+                    plan_first = !plan_first;
+                    println!(
+                        "{}",
+                        if plan_first {
+                            "Plan first is on. Your next message is answered with a plan, and nothing is changed or run. /go starts the work."
+                        } else {
+                            "Plan first is off."
+                        }
+                    );
+                }
                 Typed::Command(name, all) => {
                     if let Err(error) = chat_command(
                         name,
@@ -979,16 +1017,18 @@ fn chat(
             io::stdout().flush()?;
             continue;
         }
-        *sent.lock().expect("sent lock poisoned") = line.to_string();
+        *sent.lock().expect("sent lock poisoned") = said.to_string();
         *ear.lock().expect("ear lock poisoned") = Ear::Working;
         *first_save.lock().expect("save lock poisoned") = None;
         // read anew for every message, as the app does: a chat is open for
         // hours, and a rule written down meanwhile was never seen by it
         agent.standing = Some(standing::load(workspace, home::dir().as_deref()));
-        let result = if messages.is_empty() {
-            agent.start(&mut messages, line)
+        let result = if plan_first {
+            agent.plan_with(&mut messages, said, Vec::new())
+        } else if messages.is_empty() {
+            agent.start(&mut messages, said)
         } else {
-            agent.follow_up(&mut messages, line)
+            agent.follow_up(&mut messages, said)
         };
         *ear.lock().expect("ear lock poisoned") = Ear::Idle;
         // also when the turn ended in an error: what it changed is still changed
@@ -1014,6 +1054,28 @@ fn chat(
         session_dir.display()
     );
     Ok(())
+}
+
+/// The notes kept from earlier sessions in this project, as a numbered list.
+fn say_memory(workspace: &Path) {
+    let Some(home) = home::dir() else {
+        println!("No home folder was found, so no notes are kept.");
+        return;
+    };
+    let notes = ibexx::memory::notes(&home, workspace);
+    if notes.is_empty() {
+        println!("No notes are kept for this project. The agent can save one with your yes, and the next session starts with it.");
+    } else {
+        println!("Notes every session in this project starts with:");
+        for (n, note) in notes.iter().enumerate() {
+            println!("{:>3}  {note}", n + 1);
+        }
+        println!("Take one away with `ibexx memory --forget <number>`.");
+    }
+    println!(
+        "Kept in {}",
+        ibexx::memory::file(&home, workspace).display()
+    );
 }
 
 /// What the person allowed for good in this project, as a numbered list.
@@ -1062,20 +1124,26 @@ const CHAT_HELP: &str = "Commands, between turns:
   /undo        put the files back as they were before your last message that changed them
   /undo all    put the files back as they were before this chat changed any
   /plan        where the work stands
+  /plan first  make your next messages planning turns: the agent reads and lays out
+               a plan, and changes and runs nothing. Again switches it off.
+  /go          start the work that was planned
   /usage       tokens and tool calls so far
   /rules       the rules files this session reads
   /allowed     what you allowed for good in this project
+  /memory      the notes kept from earlier sessions in this project
   /sessions    the sessions of this project that can be carried on
   /exit        end the chat";
 
 /// The commands a chat takes.
-const COMMANDS: [&str; 10] = [
-    "help", "undo", "plan", "usage", "cost", "rules", "allowed", "sessions", "exit", "quit",
+const COMMANDS: [&str; 12] = [
+    "help", "undo", "plan", "go", "usage", "cost", "rules", "allowed", "memory", "sessions",
+    "exit", "quit",
 ];
 
 /// What a line typed into a chat is.
 enum Typed<'a> {
-    /// A command and nothing else: its name, and whether `all` followed `/undo`.
+    /// A command and nothing else: its name, and whether its one extra word
+    /// followed it: `all` after `/undo`, `first` after `/plan`.
     Command(&'a str, bool),
     /// Begins like a command and goes on. Nothing is done with it. Read as
     /// the command, "/undo all the formatting changes" took back everything.
@@ -1106,6 +1174,7 @@ fn typed_line(line: &str) -> Typed<'_> {
     match more.as_slice() {
         [] => Typed::Command(name, false),
         ["all"] if name == "undo" => Typed::Command(name, true),
+        ["first"] if name == "plan" => Typed::Command(name, true),
         _ => Typed::NotQuite(name),
     }
 }
@@ -1186,6 +1255,7 @@ fn chat_command(
             None => println!("No rules file. Ibexx reads IBEXX.md, AGENTS.md or CLAUDE.md in the folder, and rules.md in your Ibexx folder."),
         },
         "allowed" => say_allowed(allowed),
+        "memory" => say_memory(workspace),
         "sessions" => say_sessions(workspace),
         other => println!("There is no command /{other}. /help lists them."),
     }
@@ -1225,8 +1295,12 @@ fn real_main() -> Result<()> {
             task,
             carry_on,
             session,
+            plan_first,
             agent: args,
         } => {
+            if plan_first && args.agent_cmd.is_some() {
+                bail!("--plan-first works with Ibexx's own agent, which it can hold to reading. An outside agent is not bound by it");
+            }
             if let Some(command) = &args.agent_cmd {
                 if session.is_some() {
                     bail!("--session picks one of Ibexx's own conversations, and an outside agent keeps its own. Use --continue with --agent");
@@ -1265,7 +1339,9 @@ fn real_main() -> Result<()> {
                     }
                 }
             });
-            let outcome = if carry_on {
+            let outcome = if plan_first {
+                agent.plan_with(&mut messages, &task, Vec::new())
+            } else if carry_on {
                 agent.follow_up(&mut messages, &task)
             } else {
                 agent.start(&mut messages, &task)
@@ -1278,6 +1354,11 @@ fn real_main() -> Result<()> {
             let outcome = outcome?;
             if let Some(text) = &outcome.text {
                 println!("{text}");
+            }
+            if plan_first {
+                eprintln!(
+                    "ibexx: planned only, nothing was changed or run. `ibexx run --continue \"go ahead\"` starts the work, or say there what to change in the plan."
+                );
             }
             let why = match &outcome.stop {
                 Stop::Done => "done".to_string(),
@@ -1661,6 +1742,18 @@ fn real_main() -> Result<()> {
                 }
             }
             say_allowed(&allowed);
+        }
+        Cmd::Memory { forget } => {
+            let Some(home) = home::dir() else {
+                bail!("no home folder was found, so there is nowhere notes are kept");
+            };
+            if let Some(number) = forget {
+                match ibexx::memory::forget(&home, &workspace, number)? {
+                    Some(note) => println!("Forgotten: {note}"),
+                    None => bail!("there is no note {number} in the list"),
+                }
+            }
+            say_memory(&workspace);
         }
         Cmd::Sessions => {
             say_sessions(&workspace);
