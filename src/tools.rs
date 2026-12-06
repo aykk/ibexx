@@ -1,6 +1,7 @@
 //! Tools: the things an agent can do, each declaring its effect.
 
 use crate::effects::Effect;
+use crate::model::Usage;
 use crate::sandbox::Sandbox;
 use crate::snapshot::STORE_DIR;
 use anyhow::{anyhow, bail, Context, Result};
@@ -34,6 +35,38 @@ pub struct ToolOutput {
     /// A picture the tool hands over beside its words, for a model that can
     /// see pictures.
     pub image: Option<Image>,
+}
+
+/// What a tool hands back to the agent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Returned {
+    pub text: String,
+    /// A picture beside the words, for a model that can see pictures.
+    pub image: Option<Image>,
+    /// What the tool's own request to a model used, when it made one.
+    pub spent: Option<Spent>,
+}
+
+impl From<String> for Returned {
+    fn from(text: String) -> Self {
+        Returned {
+            text,
+            ..Returned::default()
+        }
+    }
+}
+
+/// What a tool's own request to a model used. It is paid for like the
+/// agent's requests, so it is logged and charged like them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spent {
+    pub usage: Usage,
+    /// Web searches run. They are paid for apiece, on top of the tokens.
+    #[serde(default)]
+    pub searches: u64,
+    /// The model that was asked, when it was not the conversation's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// A picture as a model takes it.
@@ -216,10 +249,10 @@ pub trait Tool: Send + Sync {
     /// What this call can do. May depend on the arguments.
     fn effect(&self, args: &Value) -> Effect;
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String>;
-    /// As [`Tool::run`], for a tool that can hand over a picture beside its
-    /// words. The agent calls this one.
-    fn run_seen(&self, ctx: &ToolCtx, args: &Value) -> Result<(String, Option<Image>)> {
-        self.run(ctx, args).map(|text| (text, None))
+    /// As [`Tool::run`], for a tool that hands back more than words: a
+    /// picture, or what a request of its own used. The agent calls this one.
+    fn run_full(&self, ctx: &ToolCtx, args: &Value) -> Result<Returned> {
+        self.run(ctx, args).map(Returned::from)
     }
 }
 
@@ -676,9 +709,9 @@ impl Tool for ReadFile {
         Effect::Read
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
-        self.run_seen(ctx, args).map(|(text, _)| text)
+        self.run_full(ctx, args).map(|returned| returned.text)
     }
-    fn run_seen(&self, ctx: &ToolCtx, args: &Value) -> Result<(String, Option<Image>)> {
+    fn run_full(&self, ctx: &ToolCtx, args: &Value) -> Result<Returned> {
         let rel = str_arg(args, "path")?;
         let path = resolve_read(ctx, rel)?;
         let bytes = fs::read(&path).with_context(|| format!("reading {rel}"))?;
@@ -694,15 +727,16 @@ impl Tool for ReadFile {
                 "{rel} is a picture ({media_type}, {} KB). It is shown to you beside this line, if you can see pictures.",
                 bytes.len().div_ceil(1000)
             );
-            return Ok((
-                said,
-                Some(Image {
+            return Ok(Returned {
+                text: said,
+                image: Some(Image {
                     media_type,
                     data: base64(&bytes),
                 }),
-            ));
+                spent: None,
+            });
         }
-        self.text(&bytes, args).map(|text| (text, None))
+        self.text(&bytes, args).map(Returned::from)
     }
 }
 

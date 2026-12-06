@@ -22,3 +22,4 @@ pub mod sandbox;
 pub mod snapshot;
 pub mod status;
 pub mod tools;
+pub mod web;

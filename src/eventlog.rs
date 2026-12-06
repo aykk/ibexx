@@ -60,6 +60,20 @@ pub enum Event {
         /// it can be priced
         usage: Usage,
     },
+    /// A tool made a request to a model of its own, as a web lookup does.
+    /// Kept apart from the tool's result so that it can be priced.
+    ToolSpent {
+        call_id: String,
+        tool: String,
+        usage: Usage,
+        /// web searches run, which are paid for apiece
+        #[serde(default)]
+        searches: u64,
+        /// the model that was asked, when it was not the conversation's, so
+        /// that the request is priced at that model's rate
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
     /// The model's API refused a picture that a tool had handed over. The
     /// picture was taken back out of the conversation and the model was told.
     PictureRefused {

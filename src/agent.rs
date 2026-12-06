@@ -722,12 +722,29 @@ impl Agent {
         }
 
         let started = Instant::now();
-        let (ok, content, image) = match tool.run_seen(&self.ctx, &call.args) {
-            Ok((text, image)) => (true, truncate(text), image),
-            Err(error) => (false, truncate(format!("Error: {error:#}")), None),
+        let (ok, content, image, spent) = match tool.run_full(&self.ctx, &call.args) {
+            Ok(returned) => (
+                true,
+                truncate(returned.text),
+                returned.image,
+                returned.spent,
+            ),
+            Err(error) => (false, truncate(format!("Error: {error:#}")), None, None),
         };
         let ms = started.elapsed().as_millis() as u64;
         let mut output = self.finish(call, ok, content, ms)?;
+        if let Some(spent) = spent {
+            self.log.append(Event::ToolSpent {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                usage: spent.usage,
+                searches: spent.searches,
+                model: spent.model,
+            })?;
+            // counted against the allowance like a reply. if this goes over,
+            // the turn ends when the next reply is charged.
+            let _ = self.budget.charge_tokens(spent.usage.total());
+        }
         // the log keeps the tool's words, not the picture's bytes
         output.image = image;
         Ok(Ok(output))

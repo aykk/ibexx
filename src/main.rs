@@ -10,6 +10,7 @@ use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel
 use ibexx::sandbox::Sandbox;
 use ibexx::snapshot::{Store, STORE_DIR};
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
+use ibexx::web;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -120,6 +121,11 @@ struct AgentArgs {
     /// that effect allowed or approved. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
+    /// The model that does web searches and reads pages. Left out, it is
+    /// claude-haiku-5-5, which did lookups as well as a larger model in our
+    /// tests at a quarter of the cost. With --provider anthropic only.
+    #[arg(long)]
+    web_model: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -257,6 +263,9 @@ fn setup(
     if args.cache.is_some() && provider != Some("anthropic") {
         bail!("--cache works with --provider anthropic only");
     }
+    if args.web_model.is_some() && provider != Some("anthropic") {
+        bail!("--web-model works with --provider anthropic only");
+    }
     let key = |default: &str| std::env::var(args.api_key_env.as_deref().unwrap_or(default)).ok();
     let model: Arc<dyn Model> = match (&args.script, provider, &args.base_url, &args.model) {
         // an external agent brings its own model; this one is never called.
@@ -277,6 +286,12 @@ fn setup(
             );
             // for checking the harness itself, see `Anthropic::strict_history`
             model.strict_history = std::env::var_os("IBEXX_STRICT_HISTORY").is_some();
+            // lookups go to the small model unless another is named. only
+            // against Anthropic's own address, where that model is known to exist.
+            model.web_model = args.web_model.clone().or_else(|| {
+                (url.is_none() && name != Anthropic::LOOKUP_MODEL)
+                    .then(|| Anthropic::LOOKUP_MODEL.to_string())
+            });
             Arc::new(model)
         }
         (None, _, Some(url), Some(name)) => Arc::new(OpenAiCompat::new(
@@ -323,6 +338,8 @@ fn setup(
             tools.register(tool);
         }
     }
+    // searching the web and reading a page, where the model's provider can
+    web::register(&mut tools, &model);
     Ok(Setup {
         model,
         policy,
@@ -1304,6 +1321,15 @@ fn describe(event: &Event) -> String {
             usage,
         } => format!(
             "shorten   {summarized} message(s) put into a summary, {kept} kept, {} tokens",
+            usage.total()
+        ),
+        Event::ToolSpent {
+            tool,
+            usage,
+            searches,
+            ..
+        } => format!(
+            "spent     {tool} used {} tokens in a request of its own, {searches} search(es)",
             usage.total()
         ),
         Event::PictureRefused { reason, .. } => {
