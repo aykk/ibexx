@@ -60,6 +60,12 @@ pub enum Event {
         /// it can be priced
         usage: Usage,
     },
+    /// The model's API refused a picture that a tool had handed over. The
+    /// picture was taken back out of the conversation and the model was told.
+    PictureRefused {
+        call_id: String,
+        reason: String,
+    },
     SessionEnd {
         reason: String,
     },

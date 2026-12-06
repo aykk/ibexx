@@ -1556,17 +1556,128 @@ fn a_picture_the_agent_reads_goes_into_the_conversation_and_not_into_the_log() {
         .unwrap();
     assert_eq!(outcome.text.as_deref(), Some("One grey pixel."));
 
-    // the tool's answer carries the picture in the form a model takes it
+    // the picture rides beside the tool's words, in the form a model takes it
     let answer = messages.iter().find(|m| m.tool_call_id.is_some()).unwrap();
-    let blocks = answer.raw.as_ref().unwrap().as_array().unwrap();
-    assert_eq!(blocks[0]["type"], "text");
-    assert_eq!(blocks[0]["text"], answer.content);
+    assert!(answer.content.contains("shot.png is a picture"));
     assert_eq!(
-        blocks[1],
-        json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PIXEL_PNG_BASE64}})
+        answer.raw,
+        Some(json!([
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PIXEL_PNG_BASE64}}
+        ]))
     );
     // the log has the words. a picture's bytes would bury everything else in it.
     let logged = fs::read_to_string(&rig.log_path).unwrap();
     assert!(logged.contains("shot.png is a picture"));
     assert!(!logged.contains(PIXEL_PNG_BASE64));
+}
+
+/// A model whose API refuses a request with a picture in it, as the real one
+/// refuses a picture it cannot read, and otherwise follows its script.
+struct NoPictures {
+    inner: ScriptedModel,
+    /// the error the API answers a pictured request with
+    refusal: &'static str,
+    /// whether each request carried a picture, and the tool's words in it
+    asked: Mutex<Vec<(bool, String)>>,
+}
+
+impl Model for NoPictures {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        let answers: Vec<&Message> = messages
+            .iter()
+            .filter(|m| m.tool_call_id.is_some())
+            .collect();
+        let pictured = answers.iter().any(|m| m.raw.is_some());
+        let said = answers
+            .last()
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        self.asked.lock().unwrap().push((pictured, said));
+        if pictured {
+            anyhow::bail!("{}", self.refusal);
+        }
+        self.inner.complete(messages, tools)
+    }
+}
+
+fn no_pictures(refusal: &'static str) -> Arc<NoPictures> {
+    let steps = json!([
+        {"tool_calls": [{"name": "read_file", "args": {"path": "shot.png"}}]},
+        {"text": "I could not see it."}
+    ]);
+    Arc::new(NoPictures {
+        inner: ScriptedModel::from_json(&steps.to_string()).unwrap(),
+        refusal,
+        asked: Mutex::new(Vec::new()),
+    })
+}
+
+#[test]
+fn a_picture_the_api_refuses_is_taken_back_out_and_the_work_goes_on() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("shot.png"), PIXEL_PNG).unwrap();
+    // the error as the Anthropic adapter words it
+    let model = no_pictures(
+        r#"Anthropic returned HTTP 400: {"type":"error","error":{"type":"invalid_request_error","message":"messages.2.content.0.image.source.base64.data: Could not process image"}}"#,
+    );
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .start(&mut messages, "What is in shot.png?")
+        .unwrap();
+    assert_eq!(outcome.text.as_deref(), Some("I could not see it."));
+
+    // asked once at the start, once with the picture (refused), once without
+    let asked = model.asked.lock().unwrap();
+    let pictured: Vec<bool> = asked.iter().map(|(pictured, _)| *pictured).collect();
+    assert_eq!(pictured, vec![false, true, false]);
+    // the model is told that it did not see the picture, and why
+    assert!(
+        asked[2].1.contains("shot.png is a picture"),
+        "{}",
+        asked[2].1
+    );
+    assert!(
+        asked[2].1.contains("could not be shown after all")
+            && asked[2].1.contains("Could not process image"),
+        "{}",
+        asked[2].1
+    );
+    // nothing of the picture is left to be refused again
+    assert!(messages.iter().all(|m| m.raw.is_none()));
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    assert!(logged.iter().any(|r| matches!(
+        &r.event,
+        Event::PictureRefused { reason, .. } if reason.contains("Could not process image")
+    )));
+}
+
+#[test]
+fn a_failure_that_is_not_about_a_picture_is_not_swallowed() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("shot.png"), PIXEL_PNG).unwrap();
+    let model = no_pictures("Anthropic returned HTTP 529: overloaded");
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    let error = rig
+        .agent
+        .start(&mut messages, "What is in shot.png?")
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("HTTP 529"), "{error:#}");
+    // not asked a third time, and the picture is still in the conversation
+    assert_eq!(model.asked.lock().unwrap().len(), 2);
+    assert!(messages.iter().any(|m| m.raw.is_some()));
 }

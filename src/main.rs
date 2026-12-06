@@ -1311,6 +1311,9 @@ fn describe(event: &Event) -> String {
             "shorten   {summarized} message(s) put into a summary, {kept} kept, {} tokens",
             usage.total()
         ),
+        Event::PictureRefused { reason, .. } => {
+            format!("picture   taken back out, the model's API refused it: {reason}")
+        }
         Event::SessionEnd { reason } => format!("end       {reason}"),
     }
 }

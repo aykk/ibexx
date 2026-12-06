@@ -958,7 +958,7 @@ fn a_picture_a_tool_returned_is_sent_inside_its_result() {
             }],
         ),
         Message {
-            raw: Some(json!([{"type": "text", "text": "shot.png is a picture."}, picture])),
+            raw: Some(json!([picture])),
             ..Message::tool("toolu_1", "shot.png is a picture.")
         },
     ];
@@ -982,4 +982,22 @@ fn a_picture_a_tool_returned_is_sent_inside_its_result() {
     model(&url).complete(&plain, &tools()).unwrap();
     let (_, body) = next(&received);
     assert_eq!(body["messages"][2]["content"][0]["content"], "alpha");
+}
+
+#[test]
+fn a_refused_picture_is_reported_with_the_status_and_the_apis_own_words() {
+    // the agent goes by this wording to take a refused picture back out
+    let bad = json!({"type": "error", "error": {
+        "type": "invalid_request_error",
+        "message": "messages.2.content.0.image.source.base64.data: Could not process image"
+    }});
+    let (url, _received) = stub(vec![failure(400, bad)]);
+    let error = model(&url)
+        .complete(&[Message::user("What is in shot.png?")], &tools())
+        .unwrap_err();
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("HTTP 400") && text.contains("Could not process image"),
+        "{text}"
+    );
 }
