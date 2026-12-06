@@ -7,7 +7,7 @@
 use crate::budget::{Budget, Exceeded};
 use crate::effects::{Effect, Policy};
 use crate::eventlog::{Event, EventLog};
-use crate::model::{Live, Message, Model, Role, ToolSpec};
+use crate::model::{Completion, Live, Message, Model, Role, ToolSpec};
 use crate::snapshot::Store;
 use crate::tools::{truncate, Registry, ToolCall, ToolCtx, ToolOutput};
 use anyhow::Result;
@@ -217,6 +217,34 @@ fn plan_behind(messages: &[Message]) -> Option<u32> {
     None
 }
 
+/// Whether a tool's answer has a picture riding beside its words.
+fn holds_picture(message: &Message) -> bool {
+    message.role == Role::Tool
+        && matches!(&message.raw, Some(serde_json::Value::Array(blocks))
+            if blocks.iter().any(|block| block["type"] == "image"))
+}
+
+/// What the model's API said, when it refused a request over a picture.
+/// A refusal has no code that names the cause for every case (too large, not
+/// readable, too many), so this goes by the status and the word.
+fn picture_refusal(error: &anyhow::Error) -> Option<String> {
+    let text = format!("{error:#}");
+    if !text.contains("HTTP 400") || !text.to_ascii_lowercase().contains("image") {
+        return None;
+    }
+    // the API's own sentence, when the error carries its JSON
+    let said = text
+        .find('{')
+        .and_then(|at| serde_json::from_str::<serde_json::Value>(&text[at..]).ok())
+        .and_then(|body| {
+            body.pointer("/error/message")
+                .and_then(|message| message.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or(text);
+    Some(said.chars().take(300).collect())
+}
+
 /// One writer or reader of a note file at a time. A writer that had opened
 /// the file just before a reader moved it aside wrote its line into a file
 /// that was then deleted: one line of forty typed in a burst, on a Mac.
@@ -367,11 +395,22 @@ impl Agent {
                 }
             }
 
-            let completion = match &self.on_text {
-                Some(sink) => self
-                    .model
-                    .complete_live(messages, &specs, &|piece| sink(piece))?,
-                None => self.model.complete(messages, &specs)?,
+            let completion = match self.ask(messages, &specs) {
+                Ok(completion) => completion,
+                Err(error) => {
+                    // a picture the model's API cannot take is refused again
+                    // with every later request, and the conversation is lost
+                    // with it. so the pictures that came in since the last
+                    // reply are taken back out, the model is told why, and
+                    // the request is sent once more.
+                    let Some(reason) = picture_refusal(&error) else {
+                        return Err(error);
+                    };
+                    if !self.take_back_pictures(messages, &reason)? {
+                        return Err(error);
+                    }
+                    self.ask(messages, &specs)?
+                }
             };
             self.log.append(Event::ModelResponse {
                 text: completion.text.clone(),
@@ -424,7 +463,23 @@ impl Agent {
                 ));
             }
             for (call, output) in completion.tool_calls.iter().zip(outputs) {
-                messages.push(Message::tool(call.id.clone(), output.content));
+                let said = Message::tool(call.id.clone(), output.content);
+                messages.push(match output.image {
+                    // the picture rides beside the tool's words, in the form
+                    // a model takes it. only an adapter that can send
+                    // pictures looks at this.
+                    Some(image) => Message {
+                        raw: Some(serde_json::json!([
+                            {"type": "image", "source": {
+                                "type": "base64",
+                                "media_type": image.media_type,
+                                "data": image.data,
+                            }},
+                        ])),
+                        ..said
+                    },
+                    None => said,
+                });
             }
             if let Some(exceeded) = exceeded {
                 break self.over_budget(exceeded)?;
@@ -491,6 +546,40 @@ impl Agent {
         }
     }
 
+    fn ask(&self, messages: &[Message], specs: &[ToolSpec]) -> Result<Completion> {
+        match &self.on_text {
+            Some(sink) => self
+                .model
+                .complete_live(messages, specs, &|piece| sink(piece)),
+            None => self.model.complete(messages, specs),
+        }
+    }
+
+    /// Take out the pictures that tools handed over since the model's last
+    /// reply, and say so in each tool's words. Whether there was one.
+    fn take_back_pictures(&self, messages: &mut [Message], reason: &str) -> Result<bool> {
+        let from = messages
+            .iter()
+            .rposition(|m| m.role == Role::Assistant)
+            .map_or(0, |at| at + 1);
+        let mut any = false;
+        for message in &mut messages[from..] {
+            if !holds_picture(message) {
+                continue;
+            }
+            message.raw = None;
+            message.content.push_str(&format!(
+                "\n\n[The picture could not be shown after all. The model's API refused it: {reason}]"
+            ));
+            self.log.append(Event::PictureRefused {
+                call_id: message.tool_call_id.clone().unwrap_or_default(),
+                reason: reason.to_string(),
+            })?;
+            any = true;
+        }
+        Ok(any)
+    }
+
     fn over_budget(&self, exceeded: Exceeded) -> Result<Stop> {
         let reason = exceeded.to_string();
         self.log.append(Event::BudgetExceeded {
@@ -536,6 +625,7 @@ impl Agent {
                 outputs.push(ToolOutput {
                     ok: false,
                     content: "Not run: the allowance for this task is used up.".to_string(),
+                    image: None,
                 });
                 i += 1;
                 continue;
@@ -571,6 +661,7 @@ impl Agent {
                         outputs.push(ToolOutput {
                             ok: false,
                             content: "Not run: the allowance for this task is used up.".to_string(),
+                            image: None,
                         });
                         exceeded.get_or_insert(e);
                     }
@@ -631,12 +722,15 @@ impl Agent {
         }
 
         let started = Instant::now();
-        let (ok, content) = match tool.run(&self.ctx, &call.args) {
-            Ok(text) => (true, truncate(text)),
-            Err(error) => (false, truncate(format!("Error: {error:#}"))),
+        let (ok, content, image) = match tool.run_seen(&self.ctx, &call.args) {
+            Ok((text, image)) => (true, truncate(text), image),
+            Err(error) => (false, truncate(format!("Error: {error:#}")), None),
         };
         let ms = started.elapsed().as_millis() as u64;
-        Ok(Ok(self.finish(call, ok, content, ms)?))
+        let mut output = self.finish(call, ok, content, ms)?;
+        // the log keeps the tool's words, not the picture's bytes
+        output.image = image;
+        Ok(Ok(output))
     }
 
     fn finish(&self, call: &ToolCall, ok: bool, content: String, ms: u64) -> Result<ToolOutput> {
@@ -647,6 +741,10 @@ impl Agent {
             output: content.clone(),
             ms,
         })?;
-        Ok(ToolOutput { ok, content })
+        Ok(ToolOutput {
+            ok,
+            content,
+            image: None,
+        })
     }
 }

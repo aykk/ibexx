@@ -1013,10 +1013,20 @@ fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
                 vec![json!({
                     "type": "tool_result",
                     "tool_use_id": message.tool_call_id.clone().unwrap_or_default(),
-                    "content": if message.content.trim().is_empty() {
-                        "(no output)"
-                    } else {
-                        message.content.as_str()
+                    "content": match (&message.raw, message.content.trim().is_empty()) {
+                        // the tool's words, then the pictures it handed over
+                        (Some(Value::Array(pictures)), nothing_said) if !pictures.is_empty() => {
+                            let said = if nothing_said {
+                                "(no output)"
+                            } else {
+                                message.content.as_str()
+                            };
+                            let mut blocks = vec![json!({"type": "text", "text": said})];
+                            blocks.extend(pictures.iter().cloned());
+                            json!(blocks)
+                        }
+                        (_, true) => json!("(no output)"),
+                        (_, false) => json!(message.content),
                     },
                 })],
             ),
