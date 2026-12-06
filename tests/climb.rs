@@ -1402,3 +1402,51 @@ fn a_climb_towards_a_lower_score_asks_the_agent_to_lower_it() {
     c.goal = Goal::Max;
     assert!(c.prompt(1, 5.0, 5.0, "", &[]).contains("raise the score"));
 }
+
+#[test]
+fn a_resumed_climb_in_rounds_counts_its_misses_by_rounds_as_the_first_run_did() {
+    let (guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let record = guard.path().join("climb.jsonl");
+    let first = Climb {
+        attempts: 9,
+        patience: Some(2),
+        log: Some(record.clone()),
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    // round one: its first attempt wins, the other two do not. a round that
+    // kept a change is no miss, so the climb goes on. round two is cut off.
+    let cut = |n: usize, _prompt: &str, dir: &Path| {
+        if n > 3 {
+            return Err(anyhow!("cut off"));
+        }
+        write(dir, "value.txt", ["8", "6", "7"][n - 1]);
+        Ok(done())
+    };
+    first.run_rounds(3, &cut, &mut |_| {}).unwrap_err();
+    assert_eq!(read(&ws, "value.txt"), "8");
+
+    let again = Climb {
+        attempts: 9,
+        patience: Some(2),
+        log: Some(record.clone()),
+        resume: read_unfinished(&record).unwrap(),
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    let ran: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    let runner = |n: usize, _prompt: &str, _dir: &Path| {
+        ran.lock().unwrap().push(n);
+        Ok(done())
+    };
+    again.run_rounds(3, &runner, &mut |_| {}).unwrap();
+    let mut ran = ran.into_inner().unwrap();
+    ran.sort();
+    // counted one attempt at a time, the two that lost in round one were two
+    // misses, and the resumed climb ended before it ran anything
+    assert!(
+        ran.starts_with(&[4, 5, 6]),
+        "the resumed climb did not go on with round two: it ran {ran:?}"
+    );
+}
