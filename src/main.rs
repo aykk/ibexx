@@ -204,6 +204,13 @@ enum Cmd {
         /// held-out check: that it got worse. Needs --holdout.
         #[arg(long)]
         holdout_gate: bool,
+        /// Try this many changes at the same time in each round. Every one
+        /// starts from the best version so far, in a copy of the folder of
+        /// its own; they are then scored one at a time and the best that
+        /// beats the best score is kept. Sooner done, for the same number of
+        /// attempts, but a round keeps one change at most.
+        #[arg(long, default_value_t = 1)]
+        parallel: usize,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -884,10 +891,20 @@ fn real_main() -> Result<()> {
             climb_max_seconds,
             resume,
             holdout_gate,
+            parallel,
             agent: args,
         } => {
             if holdout_gate && holdout.is_none() {
                 bail!("--holdout-gate needs --holdout");
+            }
+            if parallel == 0 {
+                bail!("--parallel needs at least 1");
+            }
+            if parallel > 1 && args.agent_cmd.is_some() {
+                bail!("--parallel works with the built-in agent only, not with --agent");
+            }
+            if parallel > 1 && args.sandbox {
+                bail!("--parallel cannot be used with --sandbox yet");
             }
             let deadline = climb_max_seconds.map(|s| Instant::now() + Duration::from_secs(s));
             let goal: Goal = goal.parse().map_err(|e: String| anyhow!(e))?;
@@ -1069,7 +1086,39 @@ fn real_main() -> Result<()> {
                 }),
             };
             let mut show = |event: &climb::ClimbEvent| println!("{}", climb::describe(event));
-            let report = climb.run(&mut *runner, &mut show)?;
+            let report = if parallel > 1 {
+                // each attempt of a round works in a copy of the folder. the
+                // same rules apply there, and its log goes beside the others.
+                let in_copy = |_attempt: usize, prompt: &str, dir: &Path| -> Result<AttemptRun> {
+                    let budget = total.child(args.max_tokens, args.max_tool_calls);
+                    let place = Setup {
+                        model: setup.model.clone(),
+                        policy: setup.policy.clone(),
+                        tools: setup.tools.clone(),
+                        rules: PathRules::new(dir, &args.hide, &args.protect)?,
+                        max_turns: setup.max_turns,
+                        shorten_at: setup.shorten_at,
+                    };
+                    let session_dir = stamped_dir(&sessions_dir(&workspace))?;
+                    let mut agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;
+                    agent.deadline = deadline;
+                    let outcome = agent.run(prompt)?;
+                    Ok(AttemptRun {
+                        text: outcome.text,
+                        stop: outcome.stop,
+                        tokens: budget.tokens_used(),
+                        tool_calls: budget.tool_calls_used(),
+                        session: session_dir
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned()),
+                        climb_allowance_used_up: total.used_up(),
+                    })
+                };
+                drop(runner);
+                climb.run_rounds(parallel, &in_copy, &mut show)?
+            } else {
+                climb.run(&mut *runner, &mut show)?
+            };
 
             println!();
             match report.best_attempt {
