@@ -292,7 +292,7 @@ function setBusy(now, state) {
   $("go-text").textContent = now ? "Stop" : "Send";
   $("go-icon").setAttribute("href", now ? "#i-stop" : "#i-send");
   $("go").classList.toggle("stop", now);
-  $("go").title = now ? "Stop after the step now under way" : "Send (Enter)";
+  $("go").title = now ? "Stop. A reply being written is cut off at once; a command already running is finished first" : "Send (Enter)";
   $("message").placeholder = now ? "Add a note for its next step" : "What should be done";
   $("state").textContent = state || (now ? "Working" : "Ready");
   $("tab").classList.toggle("working", now);
@@ -633,7 +633,7 @@ function open(text, pictures = [], logged = 0) {
 }
 
 async function halt() {
-  setBusy(true, "Stopping after this step");
+  setBusy(true, "Stopping");
   await invoke("stop");
 }
 

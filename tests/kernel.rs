@@ -2819,3 +2819,76 @@ fn a_write_that_no_save_point_would_hold_is_asked_about_first() {
             && *decision == Decision::Denied));
     assert_eq!(asked[4].1, Effect::Write);
 }
+
+/// A model that writes a long reply, and gives it up when it is told to stop.
+struct Writing {
+    stop: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
+    asked: AtomicUsize,
+}
+
+impl Model for Writing {
+    fn complete(&self, _messages: &[Message], _tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        for _ in 0..400 {
+            let stopped = self
+                .stop
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::SeqCst));
+            if stopped {
+                return Err(anyhow::Error::new(ibexx::model::Halted));
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(Completion {
+            text: Some("the whole long reply".into()),
+            ..Completion::default()
+        })
+    }
+    fn watch(&self, stop: Arc<std::sync::atomic::AtomicBool>) {
+        *self.stop.lock().unwrap() = Some(stop);
+    }
+}
+
+#[test]
+fn stop_ends_a_turn_while_the_reply_is_being_written_and_the_model_is_told() {
+    let (_guard, ws) = workspace();
+    let model = Arc::new(Writing {
+        stop: Mutex::new(None),
+        asked: AtomicUsize::new(0),
+    });
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    rig.agent.stop = Some(stop.clone());
+    {
+        let stop = stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            stop.store(true, Ordering::SeqCst);
+        });
+    }
+    let began = Instant::now();
+    let mut messages = Vec::new();
+    let outcome = rig.agent.start(&mut messages, "count to 400").unwrap();
+    assert!(matches!(outcome.stop, Stop::Stopped));
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(model.asked.load(Ordering::SeqCst), 1);
+    // nothing of the reply is kept, and the model is told so
+    let last = messages.last().unwrap();
+    assert_eq!(last.role, ibexx::model::Role::User);
+    assert_eq!(last.content, ibexx::agent::HALTED);
+    assert!(messages
+        .iter()
+        .all(|m| m.role != ibexx::model::Role::Assistant));
+}

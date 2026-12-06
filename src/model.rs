@@ -19,7 +19,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +171,19 @@ pub struct ToolSpec {
     pub schema: Value,
 }
 
+/// How a request ends when the person stopped it while the reply was being
+/// written. What had come in by then is not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Halted;
+
+impl std::fmt::Display for Halted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("stopped while the reply was being written")
+    }
+}
+
+impl std::error::Error for Halted {}
+
 /// What a model hands over while it is still writing its reply.
 pub enum Live<'a> {
     /// The next piece of the visible reply.
@@ -262,6 +275,12 @@ pub trait Model: Send + Sync {
     ) -> Result<Option<Compaction>> {
         Ok(None)
     }
+
+    /// Hand the model a flag to watch while a reply comes in. When it is set
+    /// the reply is given up at once, and the request ends with [`Halted`]:
+    /// a person who presses Stop does not wait for a long reply to be
+    /// written to its end. An adapter that cannot stop mid-reply ignores it.
+    fn watch(&self, _stop: Arc<AtomicBool>) {}
 
     /// As [`Model::complete`], handing the visible reply to `on` piece by
     /// piece while it is written. An adapter that cannot do that hands it
@@ -760,9 +779,19 @@ pub struct Anthropic {
     drop_reasoning: AtomicBool,
     /// The model that does web lookups, when it is not the conversation's.
     pub web_model: Option<String>,
+    /// Set from outside when the person says stop, see [`Model::watch`].
+    stop: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl Anthropic {
+    fn halted(&self) -> bool {
+        self.stop
+            .lock()
+            .expect("stop lock poisoned")
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+
     pub const DEFAULT_URL: &'static str = "https://api.anthropic.com";
     /// The model for web lookups when nothing else is said and the
     /// conversation runs on a dearer one. A lookup is reading and reporting:
@@ -787,6 +816,7 @@ impl Anthropic {
             strict_history: false,
             drop_reasoning: AtomicBool::new(false),
             web_model: None,
+            stop: Mutex::new(None),
         }
     }
 
@@ -1061,7 +1091,8 @@ impl Anthropic {
                 request = request.set("x-api-key", key);
             }
             match request.send_json(body.clone()) {
-                Ok(response) => match Self::read_stream(response.into_reader(), &|_| {}) {
+                Ok(response) => match Self::read_stream(response.into_reader(), &|_| {}, &|| false)
+                {
                     Ok(message) => return Ok(message),
                     Err(_) if tries < MAX_TRIES => {
                         std::thread::sleep(Duration::from_secs(1 << tries));
@@ -1070,6 +1101,7 @@ impl Anthropic {
                         bail!("Anthropic broke off {what}: {kind}: {why}")
                     }
                     Err(Broken::Cut(why)) => bail!("Anthropic broke off {what}: {why}"),
+                    Err(Broken::Halted) => return Err(anyhow::Error::new(Halted)),
                 },
                 Err(ureq::Error::Status(code, response)) => {
                     let wait = response
@@ -1094,7 +1126,11 @@ impl Anthropic {
     /// message the API would have sent unstreamed, block for block, so signed
     /// reasoning goes back exactly as it came. Visible text is handed to `on`
     /// as it arrives.
-    fn read_stream(stream: impl Read, on: &dyn Fn(Live<'_>)) -> std::result::Result<Value, Broken> {
+    fn read_stream(
+        stream: impl Read,
+        on: &dyn Fn(Live<'_>),
+        halted: &dyn Fn() -> bool,
+    ) -> std::result::Result<Value, Broken> {
         let mut message = json!({});
         let mut blocks: Vec<Value> = Vec::new();
         // a tool call's arguments arrive as pieces of JSON text
@@ -1102,6 +1138,11 @@ impl Anthropic {
         let mut ended = false;
         for line in BufReader::new(stream).lines() {
             let line = line.map_err(|e| Broken::Cut(e.to_string()))?;
+            // looked at with every line that comes in: text arrives many times
+            // a second, and a ping every few seconds while a model thinks
+            if halted() {
+                return Err(Broken::Halted);
+            }
             // server-sent events: the `event:` line repeats the type the data holds
             let Some(data) = line.strip_prefix("data:") else {
                 continue;
@@ -1318,6 +1359,8 @@ enum Broken {
     Api(String, String),
     /// The stream ended early or could not be read.
     Cut(String),
+    /// The person stopped the work while the reply was coming in.
+    Halted,
 }
 
 fn add_usage(total: &mut Usage, more: Usage) {
@@ -1472,6 +1515,10 @@ fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
 }
 
 impl Model for Anthropic {
+    fn watch(&self, stop: Arc<AtomicBool>) {
+        *self.stop.lock().expect("stop lock poisoned") = Some(stop);
+    }
+
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
         self.complete_live(messages, tools, &|_| {})
     }
@@ -1529,17 +1576,19 @@ impl Model for Anthropic {
             }
             match request.send_json(body.clone()) {
                 Ok(response) => {
-                    let message = match Self::read_stream(response.into_reader(), &|_| {}) {
-                        Ok(message) => message,
-                        Err(_) if tries < MAX_TRIES => {
-                            std::thread::sleep(Duration::from_secs(1 << tries));
-                            continue;
-                        }
-                        Err(Broken::Api(kind, why)) => {
-                            bail!("Anthropic's summary broke off: {kind}: {why}")
-                        }
-                        Err(Broken::Cut(why)) => bail!("Anthropic's summary broke off: {why}"),
-                    };
+                    let message =
+                        match Self::read_stream(response.into_reader(), &|_| {}, &|| false) {
+                            Ok(message) => message,
+                            Err(_) if tries < MAX_TRIES => {
+                                std::thread::sleep(Duration::from_secs(1 << tries));
+                                continue;
+                            }
+                            Err(Broken::Api(kind, why)) => {
+                                bail!("Anthropic's summary broke off: {kind}: {why}")
+                            }
+                            Err(Broken::Cut(why)) => bail!("Anthropic's summary broke off: {why}"),
+                            Err(Broken::Halted) => return Err(anyhow::Error::new(Halted)),
+                        };
                     // the answer is 200 even when no summary was written:
                     // cut off, declined, or a tool called in its place
                     let usage = summary_usage(message.get("usage").unwrap_or(&Value::Null));
@@ -1608,6 +1657,10 @@ impl Model for Anthropic {
         let mut refused: Option<String> = None;
         let mut tries = 0;
         loop {
+            // also between tries: a wait before the next one is not sat out
+            if self.halted() {
+                return Err(anyhow::Error::new(Halted));
+            }
             tries += 1;
             let mut request = agent
                 .post(&url)
@@ -1630,7 +1683,7 @@ impl Model for Anthropic {
                         shown.set(true);
                         on(piece);
                     };
-                    match Self::read_stream(response.into_reader(), &tap) {
+                    match Self::read_stream(response.into_reader(), &tap, &|| self.halted()) {
                         Ok(message) => {
                             if refused.is_some() {
                                 self.drop_reasoning.store(true, Ordering::Relaxed);
@@ -1640,6 +1693,8 @@ impl Model for Anthropic {
                             }
                             return Self::parse_response(&message);
                         }
+                        // given up by the person: not tried again, and not an error
+                        Err(Broken::Halted) => return Err(anyhow::Error::new(Halted)),
                         Err(broken) => {
                             let (passing, why) = match broken {
                                 Broken::Api(kind, message) => (
@@ -1647,6 +1702,7 @@ impl Model for Anthropic {
                                     format!("{kind}: {message}"),
                                 ),
                                 Broken::Cut(why) => (true, why),
+                                Broken::Halted => unreachable!("handled above"),
                             };
                             if passing && tries < MAX_TRIES {
                                 if shown.get() {

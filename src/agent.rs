@@ -34,6 +34,9 @@ Note a choice you made on your own as `decided` on its step.";
 const NOT_RUN: &str = "Not run: the allowance for this task is used up.";
 const STOPPED: &str = "Not run: the person stopped the work before this call.";
 
+/// What the model is told after a reply that was stopped while it was written.
+pub const HALTED: &str = "[From the harness, not typed by the person: they stopped your reply to the message above while you were writing it, and none of it was kept. Do not go on with it unless they ask.]";
+
 /// Label of the snapshot taken before the first change in a turn.
 pub const SAVE_POINT: &str = "savepoint";
 /// Label of the snapshot taken when a session starts.
@@ -545,6 +548,10 @@ impl Agent {
         let mut save_points = Vec::new();
         let mut last_text = None;
         let mut turns = 0usize;
+        // a press of Stop is seen while a reply comes in, not only between steps
+        if let Some(stop) = &self.stop {
+            self.model.watch(stop.clone());
+        }
         // how large the next request will be, going by the last one
         let mut size = 0u64;
         let mut shorten_at = self
@@ -608,6 +615,13 @@ impl Agent {
 
             let completion = match self.ask(messages, &specs) {
                 Ok(completion) => completion,
+                // the person stopped the reply while it was being written.
+                // what had come in is not kept, and the model is told: left
+                // unsaid, it would answer that message again with the next.
+                Err(error) if error.is::<crate::model::Halted>() => {
+                    messages.push(Message::user(HALTED));
+                    break Stop::Stopped;
+                }
                 Err(error) => {
                     // a picture the model's API cannot take is refused again
                     // with every later request, and the conversation is lost
