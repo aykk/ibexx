@@ -6,7 +6,7 @@
 //! it is written.
 
 use anyhow::{Context, Result, anyhow};
-use ibexx::agent::{Agent, Stop, take_note};
+use ibexx::agent::{Agent, Stop, leave_note, take_note};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
@@ -17,7 +17,6 @@ use ibexx::tools::{Registry, ToolCtx};
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -317,12 +316,7 @@ fn note(state: State<'_, Arc<Shared>>, text: String) -> Result<(), String> {
         return Err("Nothing is running to take a note.".to_string());
     }
     let inbox = inbox_of(&state).ok_or("The conversation has not started yet.")?;
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(inbox)
-        .map_err(|e| e.to_string())?;
-    writeln!(file, "{}", text.trim()).map_err(|e| e.to_string())
+    leave_note(&inbox, text.trim()).map_err(|e| e.to_string())
 }
 
 /// Stop after the step now under way.

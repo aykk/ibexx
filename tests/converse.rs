@@ -1,7 +1,7 @@
 //! Conversations: follow-up messages, notes that arrive late, `run --continue`
 //! and `chat`. A scripted model stands in, so these tests need no network.
 
-use ibexx::agent::{take_note, Agent, Stop};
+use ibexx::agent::{leave_note, take_note, Agent, Stop};
 use ibexx::budget::Budget;
 use ibexx::effects::Policy;
 use ibexx::eventlog::{Event, EventLog};
@@ -219,6 +219,44 @@ fn taking_a_note_leaves_an_empty_file_and_keeps_a_note_written_right_after() {
         .write_all(b"second\n")
         .unwrap();
     assert_eq!(take_note(&note).unwrap().as_deref(), Some("second"));
+}
+
+#[test]
+fn a_note_left_while_the_notes_are_being_read_is_not_lost() {
+    let (_guard, ws) = workspace();
+    let inbox = ws.join("inbox");
+    let total = 4000;
+    let writer = {
+        let inbox = inbox.clone();
+        std::thread::spawn(move || {
+            for n in 0..total {
+                leave_note(&inbox, &format!("note {n}")).unwrap();
+            }
+        })
+    };
+    // read as fast as the notes come, so that many reads land in the middle
+    // of a write
+    let mut got: Vec<String> = Vec::new();
+    let take = |got: &mut Vec<String>| {
+        if let Some(text) = take_note(&inbox).unwrap() {
+            got.extend(text.lines().map(str::to_string));
+        }
+    };
+    while !writer.is_finished() {
+        take(&mut got);
+    }
+    writer.join().unwrap();
+    // what is left once the writer is done. a look can come back empty while
+    // another program holds the file, so look until the file is empty.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while fs::metadata(&inbox).map(|m| m.len() > 0).unwrap_or(false) {
+        assert!(std::time::Instant::now() < until, "the notes never drained");
+        take(&mut got);
+    }
+    // each one once, in the order they were left
+    let want: Vec<String> = (0..total).map(|n| format!("note {n}")).collect();
+    assert_eq!(got.len(), want.len(), "notes lost or doubled");
+    assert_eq!(got, want);
 }
 
 // ------------------------------------------------------------ the binary
