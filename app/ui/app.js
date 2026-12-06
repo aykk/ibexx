@@ -161,8 +161,15 @@ function prose(node, text) {
   }
 }
 
-function follow() {
-  transcript.scrollTop = transcript.scrollHeight;
+// the view follows the work only while it is at the bottom. a person who scrolled up to read
+// an earlier step was thrown back down by every piece of text that came in.
+let pinned = true;
+transcript.addEventListener("scroll", () => {
+  pinned = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+});
+function follow(always = false) {
+  if (always) pinned = true;
+  if (pinned) transcript.scrollTop = transcript.scrollHeight;
 }
 
 function showFolder() {
@@ -620,7 +627,8 @@ function open(text, pictures = [], logged = 0) {
   turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "" };
   setBusy(true);
   showPanel();
-  follow();
+  // a message just sent is what the person wants to see, wherever they had scrolled
+  follow(true);
   return { box, model };
 }
 
@@ -871,13 +879,18 @@ function closesThePlan(calls) {
 const ASK_WAIT = 400;
 
 // whether the question on screen takes an answer now
+// a question takes an answer only when it can be seen: not in its first moment, and not while a
+// file's changes cover it. under the diff, Esc meant "close this" and denied a command instead,
+// and Enter or Space on the hidden button allowed one.
 function answerable() {
-  return asked !== null && Date.now() - asked.at >= ASK_WAIT;
+  return asked !== null && Date.now() - asked.at >= ASK_WAIT && $("diff").hidden;
 }
 
 function onAsk(ask) {
   if (!turn) return;
   closeAsk();
+  // the question has to be seen: a file on show gives way to it
+  closeDiff();
   const kind = ask.effect === "network" ? "the network" : "commands";
   const box = el("div", "ask");
   // what is being asked, in full: the tool and what it will act on. the step line above shows
@@ -914,7 +927,7 @@ function onAsk(ask) {
   turn.steps.append(box);
   asked = { box, buttons, effect: ask.effect, id: ask.id, at: Date.now() };
   $("state").textContent = "Waiting for you";
-  follow();
+  follow(true);
   if (!typing) first.focus();
 }
 
@@ -925,15 +938,26 @@ function onFinished(finished) {
   else if (finished.stop !== "done") turn.box.append(el("div", "problem", finished.stop === "stopped" ? "Stopped" : `Stopped: ${finished.stop}`));
   all.ms += Date.now() - turn.started;
   tally();
-  if (finished.error && /API key/.test(finished.error)) $("key").hidden = false;
+  // no key yet, or one the provider refuses: the box to enter one comes back. a refused key
+  // was a dead end before, every message failing with nowhere to put another.
+  if (finished.error && /API key|HTTP 401|authentication_error|x-api-key/i.test(finished.error)) {
+    $("key").hidden = false;
+    $("key-input").focus();
+  }
   // a plan was asked for and came: one press starts the work on it
   if (turn.planned && !finished.error && finished.stop === "done" && !finished.next) {
     const go = el("button", "go-ahead", "Start the work");
     go.title = "Go ahead with this plan. To change it, say what to change instead.";
-    go.onclick = () => {
-      if (busy) return;
-      $("plan-first").setAttribute("aria-pressed", "false");
-      begin("Go ahead with the plan.");
+    go.onclick = async () => {
+      // one start for two quick presses, as for Enter in the message box
+      if (busy || starting) return;
+      starting = true;
+      try {
+        $("plan-first").setAttribute("aria-pressed", "false");
+        await begin("Go ahead with the plan.");
+      } finally {
+        starting = false;
+      }
     };
     turn.box.append(go);
   }
@@ -1029,8 +1053,12 @@ $("restore").onclick = async () => {
 };
 $("diff-close").onclick = closeDiff;
 document.addEventListener("keydown", (event) => {
-  // Esc closes the file on show, unless a question is waiting for that key
-  if (event.key === "Escape" && !asked) closeDiff();
+  // Esc closes the file on show, and does nothing else: a question under it is not answered
+  // by the same press
+  if (event.key === "Escape" && !$("diff").hidden) {
+    closeDiff();
+    event.stopImmediatePropagation();
+  }
 });
 // the keys that reload a page. reloaded, the page forgets the session it shows while the
 // engine keeps it, and the two no longer agree on what is on screen.
@@ -1076,6 +1104,9 @@ $("message").addEventListener("paste", (event) => {
   }
 });
 $("message").addEventListener("keydown", (event) => {
+  // a letter is being composed (Korean, Japanese, Chinese input): its Enter picks the letter,
+  // and is not the Enter that sends
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     send();
@@ -1104,7 +1135,16 @@ document.addEventListener("keydown", (event) => {
 $("key-save").onclick = async () => {
   const key = $("key-input").value.trim();
   if (!key) return;
-  await invoke("save_key", { key });
+  let note = $("key").querySelector(".problem");
+  try {
+    await invoke("save_key", { key });
+  } catch (problem) {
+    // said in the box, which stays: a key that was not kept must not look kept
+    if (!note) note = $("key").appendChild(el("div", "problem"));
+    note.textContent = `The key was not saved: ${problem}`;
+    return;
+  }
+  note?.remove();
   $("key-input").value = "";
   $("key").hidden = true;
   $("message").focus();
