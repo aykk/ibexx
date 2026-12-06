@@ -448,7 +448,7 @@ fn turn(
         log,
         budget: Budget::unlimited(),
         ctx: ToolCtx::new(&workspace).with_stop(shared.stop.clone()),
-        store: Some(Arc::new(Store::for_workspace(&workspace)?)),
+        store: Some(Arc::new(store_of(&workspace)?)),
         inbox: Some(inbox),
         max_turns: 200,
         // off for now: shortening makes a long session much cheaper, and in
@@ -885,7 +885,7 @@ fn restore(
     }
     let put_back = || -> Result<String> {
         let workspace = PathBuf::from(&workspace).canonicalize()?;
-        let undone = Store::for_workspace(&workspace)?.restore_keeping(&id, &workspace)?;
+        let undone = store_of(&workspace)?.restore_keeping(&id, &workspace)?;
         let changed = undone.diff.len();
         if changed == 0 {
             return Ok("Nothing had changed since".to_string());
@@ -918,6 +918,13 @@ fn restore(
     put_back().map_err(|e| format!("{e:#}"))
 }
 
+/// The save points of a folder, with the person's own Ibexx folder to
+/// remember in what its files looked like when they were last read.
+fn store_of(workspace: &Path) -> Result<Store> {
+    Ok(Store::for_workspace(workspace)?
+        .remembering_for(ibexx::home::dir().as_deref(), workspace))
+}
+
 /// The files that are not as they were at a save point: changed, new or
 /// gone. Asked for when a turn ends and after a restore, because the list
 /// the window keeps while the agent works holds only what the file tools
@@ -927,7 +934,7 @@ fn restore(
 fn changed_files(workspace: String, id: String) -> Result<Vec<String>, String> {
     let list = || -> Result<Vec<String>> {
         let workspace = PathBuf::from(&workspace).canonicalize()?;
-        let diff = Store::for_workspace(&workspace)?.changed_since(&id, &workspace)?;
+        let diff = store_of(&workspace)?.changed_since(&id, &workspace)?;
         let mut files: Vec<String> = diff
             .changed
             .into_iter()
@@ -950,7 +957,7 @@ fn file_diff(
 ) -> Result<ibexx::snapshot::FileChange, String> {
     let compare = || -> Result<ibexx::snapshot::FileChange> {
         let workspace = PathBuf::from(&workspace).canonicalize()?;
-        Store::for_workspace(&workspace)?.file_change(&id, &workspace, &path)
+        store_of(&workspace)?.file_change(&id, &workspace, &path)
     };
     compare().map_err(|error| format!("{error:#}"))
 }
