@@ -1737,6 +1737,7 @@ impl Model for Webby {
                 0,
             ),
         };
+        let asked_for_failure = asked.contains("this search fails");
         self.asked.lock().unwrap().push(asked);
         Ok(Some(Found {
             text: text.to_string(),
@@ -1748,6 +1749,8 @@ impl Model for Webby {
             },
             searches,
             model: Some("a-small-model".to_string()),
+            // a search for these words fails on the provider's side, after it was paid for
+            failed: asked_for_failure,
         }))
     }
 }
@@ -2325,4 +2328,41 @@ fn a_command_that_runs_out_of_time_takes_down_what_it_started() {
         !alive,
         "the process the command started outlived its time limit"
     );
+}
+
+#[test]
+fn a_lookup_that_failed_after_it_was_paid_for_is_marked_failed_and_still_counted() {
+    let (_guard, ws) = workspace();
+    let model = webby(json!([
+        {"tool_calls": [{"name": "web_search", "args": {"query": "this search fails"}}]},
+        {"text": "The search failed."}
+    ]));
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::allowing([Effect::Read, Effect::Network]),
+        with_web(&model),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    rig.agent.start(&mut messages, "Look it up.").unwrap();
+
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    // the agent is told it failed, and no pages are named as if something had been found
+    let told = logged
+        .iter()
+        .find_map(|r| match &r.event {
+            Event::ToolResult {
+                tool, ok, output, ..
+            } if tool == "web_search" => Some((*ok, output.clone())),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!told.0, "{told:?}");
+    assert!(!told.1.contains("Sources:"), "{told:?}");
+    // and the request it made is counted
+    assert!(logged
+        .iter()
+        .any(|r| matches!(&r.event, Event::ToolSpent { tool, usage, .. } if tool == "web_search" && usage.total() == 1000)));
+    assert_eq!(rig.agent.budget.tokens_used(), 1000);
 }

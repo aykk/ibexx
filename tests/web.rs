@@ -276,6 +276,7 @@ impl Model for Reader {
             },
             searches: 0,
             model: None,
+            failed: false,
         }))
     }
 }

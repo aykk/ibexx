@@ -195,6 +195,10 @@ pub struct Found {
     pub searches: u64,
     /// The model that did it, when that was not the conversation's.
     pub model: Option<String>,
+    /// Nothing was found, and `text` says why. The request was still made
+    /// and paid for, which is why this is not an error: an error could not
+    /// carry what it used.
+    pub failed: bool,
 }
 
 pub trait Model: Send + Sync {
@@ -861,7 +865,9 @@ impl Anthropic {
         let worked = outcomes.iter().filter(|code| code.is_none()).count();
         if worked == 0 {
             if let Some(code) = outcomes.iter().flatten().next() {
-                bail!("the web search failed ({code}), so nothing was looked up");
+                found.text = format!("the web search failed ({code}), so nothing was looked up");
+                found.failed = true;
+                return Ok(found);
             }
         }
         // the answer is what was written once the last result had come in.
@@ -904,10 +910,12 @@ impl Anthropic {
             let code = blocks
                 .iter()
                 .find_map(|b| b.pointer("/content/error_code").and_then(Value::as_str));
-            match code {
-                Some(code) => bail!("the web search failed ({code}) and gave no answer"),
-                None => bail!("the web search gave no answer"),
-            }
+            found.text = match code {
+                Some(code) => format!("the web search failed ({code}) and gave no answer"),
+                None => "the web search gave no answer".to_string(),
+            };
+            found.failed = true;
+            return Ok(found);
         }
         if worked == 0 {
             found.text = format!(
@@ -954,12 +962,15 @@ impl Anthropic {
             .collect::<String>()
             .trim()
             .to_string();
-        if text.is_empty() {
-            bail!("the model gave no answer about the page");
-        }
+        let failed = text.is_empty();
         let mut found = Found {
-            text,
+            text: if failed {
+                "the model gave no answer about the page".to_string()
+            } else {
+                text
+            },
             sources: vec![(page.url.clone(), page.title.clone())],
+            failed,
             ..Found::default()
         };
         add_usage(

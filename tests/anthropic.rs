@@ -1244,13 +1244,15 @@ fn a_lookup_that_comes_to_nothing_is_an_error_that_says_why() {
         "end_turn",
         0,
     ))]);
-    let error = model(&url)
+    // the request was made and paid for, so this is not an error that drops
+    // what it used: it comes back marked as failed, with its tokens
+    let found = model(&url)
         .look_up(Lookup::Search { query: "anything" })
-        .unwrap_err();
-    assert!(
-        format!("{error:#}").contains("max_uses_exceeded"),
-        "{error:#}"
-    );
+        .unwrap()
+        .unwrap();
+    assert!(found.failed);
+    assert!(found.text.contains("max_uses_exceeded"), "{}", found.text);
+    assert_eq!(found.usage.input_tokens, 1320);
 
     // web search switched off for the organisation
     let off = json!({"type": "error", "error": {"type": "invalid_request_error", "message": "web search is not enabled"}});
@@ -1315,16 +1317,24 @@ fn a_search_that_failed_is_not_passed_off_as_an_answer_from_the_web() {
         "end_turn",
         0,
     ))]);
-    let error = model(&url)
+    let found = model(&url)
         .look_up(Lookup::Search {
             query: "latest version of the tool",
         })
-        .unwrap_err();
-    let text = format!("{error:#}");
+        .unwrap()
+        .unwrap();
     assert!(
-        text.contains("unavailable") && text.contains("nothing was looked up"),
-        "{text}"
+        found.failed,
+        "what the model remembered was handed on as found"
     );
+    assert!(
+        found.text.contains("unavailable") && found.text.contains("nothing was looked up"),
+        "{}",
+        found.text
+    );
+    assert!(!found.text.contains("From memory"), "{}", found.text);
+    // paid for, so counted
+    assert_eq!(found.usage.input_tokens, 1320);
 }
 
 #[test]
