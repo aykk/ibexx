@@ -1,0 +1,165 @@
+//! Consult agents: helpers that look and report, and cannot change anything.
+//!
+//! The agent sends one off with a question. The consult agent reads and
+//! searches the project in a conversation of its own and hands back only its
+//! answer, so what it read never fills up the conversation that sent it. It
+//! has the tools that read and nothing else: no writing, no commands, no
+//! network, no consult agents of its own. Several sent in one reply work at
+//! the same time, as reads do.
+
+use crate::agent::{Agent, Stop};
+use crate::budget::Budget;
+use crate::effects::{Effect, Policy};
+use crate::eventlog::{Event, EventLog};
+use crate::model::{Message, Model, Usage};
+use crate::snapshot::STORE_DIR;
+use crate::tools::{Registry, Returned, Spent, Tool, ToolCtx};
+use anyhow::{bail, Result};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// What a consult agent is told before its question.
+pub const CONSULT_BRIEF: &str = "You are a consult agent. Another agent sent you to find \
+something out in this project and report back. You can read files, list directories and search. \
+You cannot change anything and you cannot run commands. Work the answer out from the files \
+themselves, not from what such a project usually looks like. Then reply once, with the answer \
+first in plain words; then the places it rests on, each as `path:line`; then anything you could \
+not find or are not sure of, said plainly. Give exact names, and short snippets where the wording \
+matters. Be brief: your reply is all the other agent will see, and it has to act on it.";
+
+/// How many turns a consult agent gets to find its answer.
+const MAX_TURNS: usize = 24;
+/// The tools a consult agent has: the ones that only read.
+const READING: [&str; 3] = ["read_file", "list_dir", "search"];
+
+static SENT: AtomicU64 = AtomicU64::new(0);
+
+pub struct Consult {
+    pub model: Arc<dyn Model>,
+    /// The model's name, when it is not the conversation's own, so that what
+    /// a consult agent used is priced at the right rate.
+    pub model_name: Option<String>,
+}
+
+/// Offer consult agents, run by `model`.
+pub fn register(tools: &mut Registry, model: &Arc<dyn Model>, model_name: Option<String>) {
+    tools.register(Arc::new(Consult {
+        model: model.clone(),
+        model_name,
+    }));
+}
+
+/// The tools that only read, out of the built-in ones.
+fn reading_tools() -> Registry {
+    let all = Registry::builtin();
+    let mut reading = Registry::new();
+    for name in READING {
+        if let Some(tool) = all.get(name) {
+            reading.register(tool);
+        }
+    }
+    reading
+}
+
+impl Tool for Consult {
+    fn name(&self) -> &str {
+        "consult"
+    }
+    fn description(&self) -> &str {
+        "Send a consult agent to find something out in the project and report back. It reads and searches the files on its own, in a conversation of its own, and returns only its answer, so what it read does not fill up yours. It cannot change anything or run commands. Use it for a question that takes reading several files: where something is defined and used, how a part works, what a change would touch. Put the whole question in `task`, with what you already know: it has seen nothing of this conversation. Several sent in one reply work at the same time. For one file you already know, read it yourself."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "What to find out, in full, with what is already known."}
+            },
+            "required": ["task"]
+        })
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Read
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        self.run_full(ctx, args).map(|returned| returned.text)
+    }
+    fn run_full(&self, ctx: &ToolCtx, args: &Value) -> Result<Returned> {
+        let task = args
+            .get("task")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if task.is_empty() {
+            bail!("`task` is missing: say what the consult agent should find out");
+        }
+        // its record is kept beside the sessions, under a name of its own
+        let log_path = consult_dir(ctx).join("events.jsonl");
+        let agent = Agent {
+            model: self.model.clone(),
+            tools: reading_tools(),
+            policy: Policy::read_only(),
+            log: Arc::new(EventLog::open(&log_path)?),
+            budget: Budget::unlimited(),
+            // the same folder and the same paths kept out of reach
+            ctx: ctx.clone(),
+            store: None,
+            inbox: None,
+            max_turns: MAX_TURNS,
+            deadline: None,
+            stop: None,
+            on_text: None,
+            shorten_at: None,
+        };
+        let mut messages = vec![Message::system(CONSULT_BRIEF)];
+        let outcome = agent.follow_up(&mut messages, task)?;
+
+        // what it used, read from its own record
+        let mut usage = Usage::default();
+        for record in EventLog::read(&log_path)? {
+            if let Event::ModelResponse { usage: used, .. } = record.event {
+                usage.input_tokens += used.input_tokens;
+                usage.output_tokens += used.output_tokens;
+                usage.cache_read_tokens += used.cache_read_tokens;
+                usage.cache_write_tokens += used.cache_write_tokens;
+            }
+        }
+        let said = outcome.text.unwrap_or_default();
+        let text = match outcome.stop {
+            Stop::Done if !said.trim().is_empty() => said,
+            Stop::Done => "The consult agent came back with no answer.".to_string(),
+            _ => format!(
+                "The consult agent ran out of turns before it had an answer. What it had last said: {}",
+                if said.trim().is_empty() {
+                    "nothing"
+                } else {
+                    said.trim()
+                }
+            ),
+        };
+        Ok(Returned {
+            text,
+            image: None,
+            spent: Some(Spent {
+                usage,
+                searches: 0,
+                model: self.model_name.clone(),
+            }),
+        })
+    }
+}
+
+/// A folder of its own for one consult agent's record.
+fn consult_dir(ctx: &ToolCtx) -> PathBuf {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let n = SENT.fetch_add(1, Ordering::Relaxed);
+    ctx.workspace
+        .join(STORE_DIR)
+        .join("consults")
+        .join(format!("{millis:013}-{}-{n}", std::process::id()))
+}

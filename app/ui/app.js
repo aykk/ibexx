@@ -27,6 +27,7 @@ const TOOLS = {
   write_file: ["Wrote", "i-pencil"],
   edit_file: ["Edited", "i-pencil"],
   shell: ["Shell", "i-shell"],
+  consult: ["Consult", "i-search"],
   web_search: ["Web", "i-search"],
   web_fetch: ["Fetched", "i-file"],
 };
@@ -550,7 +551,7 @@ function onEvent(event) {
       // the engine's own verdict replaces it when it comes.
       const guess = call.name === "shell" ? "irreversible" : call.name === "write_file" || call.name === "edit_file" ? "write" : "";
       const line = el("li", "step " + guess);
-      const about = String(args.command ?? args.path ?? args.pattern ?? args.query ?? args.url ?? args.element ?? args.text ?? "");
+      const about = String(args.command ?? args.path ?? args.pattern ?? args.query ?? args.url ?? args.task ?? args.element ?? args.text ?? "");
       const target = el("span", "target", inBrowser ? `${did} ${about}`.trim() : about);
       target.title = target.textContent;
       line.append(icon(glyph), el("span", "verb", verb), target, el("span", "took", ""));

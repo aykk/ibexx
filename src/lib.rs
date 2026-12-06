@@ -14,6 +14,7 @@
 pub mod agent;
 pub mod budget;
 pub mod climb;
+pub mod consult;
 pub mod effects;
 pub mod eventlog;
 pub mod mcp;

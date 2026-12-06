@@ -215,13 +215,31 @@ fn turn(
     // a person pauses between messages, so the cache is kept for an hour
     let mut model = Anthropic::new(Anthropic::DEFAULT_URL, model, Some(key), Cache::OneHour);
     // lookups go to the small model: as good at them in our tests, at a quarter of the cost
-    if model.model != Anthropic::LOOKUP_MODEL {
+    let consult_on_small = model.model != Anthropic::LOOKUP_MODEL;
+    if consult_on_small {
         model.web_model = Some(Anthropic::LOOKUP_MODEL.to_string());
     }
     let model: Arc<dyn Model> = Arc::new(model);
     let mut tools = Registry::builtin();
     // searching the web and reading a page. the gate asks before either.
     ibexx::web::register(&mut tools, &model);
+    // consult agents: helpers that read and report. on the small model, like
+    // lookups: the same answers in our tests, and a consult agent reads a lot.
+    if consult_on_small {
+        let small: Arc<dyn Model> = Arc::new(Anthropic::new(
+            Anthropic::DEFAULT_URL,
+            Anthropic::LOOKUP_MODEL,
+            api_key(),
+            Cache::OneHour,
+        ));
+        ibexx::consult::register(
+            &mut tools,
+            &small,
+            Some(Anthropic::LOOKUP_MODEL.to_string()),
+        );
+    } else {
+        ibexx::consult::register(&mut tools, &model, None);
+    }
     // a browser to drive, when the switch is on. its tools reach the network,
     // so the gate asks before the first one.
     if let Some(helper) = browser_for(app, shared, &workspace)? {
