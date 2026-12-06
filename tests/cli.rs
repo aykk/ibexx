@@ -1065,3 +1065,31 @@ fn undo_puts_back_what_the_last_run_changed_and_not_the_whole_conversation() {
     assert!(all.status.success(), "{}", text(&all.stderr));
     assert!(!ws.join("a.txt").exists());
 }
+
+#[test]
+fn parallel_attempts_are_refused_with_an_outside_tool_server() {
+    let (_guard, ws, script) = project();
+    // the server would be started once, in the real folder: what its tools
+    // changed would land there, and not in any attempt's copy
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "make it better",
+            "--score",
+            "echo 1",
+            "--parallel",
+            "2",
+            "--mcp",
+            "files=echo not-a-server",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    assert!(!out.status.success());
+    let said = text(&out.stderr);
+    assert!(
+        said.contains("--parallel cannot be used with an outside tool server"),
+        "{said}"
+    );
+}

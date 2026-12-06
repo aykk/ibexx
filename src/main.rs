@@ -1539,6 +1539,11 @@ fn real_main() -> Result<()> {
             if parallel > 1 && args.sandbox {
                 bail!("--parallel cannot be used with --sandbox yet");
             }
+            if parallel > 1 && !args.mcp.is_empty() {
+                // one server for all attempts, started in the real folder:
+                // what its tools change lands there, not in an attempt's copy
+                bail!("--parallel cannot be used with an outside tool server (--mcp, or `mcp` in the settings file): its tools would work in the real folder, not in each attempt's copy. Give `--mcp none` to leave the servers out");
+            }
             let deadline = climb_max_seconds.map(|s| Instant::now() + Duration::from_secs(s));
             let goal: Goal = goal.parse().map_err(|e: String| anyhow!(e))?;
             if min_delta < 0.0 {

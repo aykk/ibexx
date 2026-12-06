@@ -661,7 +661,47 @@ impl Store {
     /// Take a save point. Returns its id.
     pub fn snapshot(&self, workspace: &Path) -> Result<String> {
         let manifest = self.scan(workspace, true)?;
-        let json = serde_json::to_vec(&manifest)?;
+        self.record(&manifest)
+    }
+
+    /// A save point of the workspace that also holds every file `target`
+    /// names and that is there now, whether or not an ignore file leaves it
+    /// out today. Taken before a restore to `target`: the restore writes
+    /// over those files, so the backup has to hold them. A file that was put
+    /// on the ignore list after the save point was written over by an undo,
+    /// and the backup that "kept what was there" did not have it.
+    fn snapshot_with(&self, workspace: &Path, target: &Manifest) -> Result<String> {
+        let mut manifest = self.scan(workspace, true)?;
+        for key in target.files.keys() {
+            if manifest.files.contains_key(key) {
+                continue;
+            }
+            let path = workspace.join(key);
+            // a link is not followed: what it points at is not this folder's
+            let is_file = path
+                .symlink_metadata()
+                .map(|meta| meta.is_file())
+                .unwrap_or(false);
+            if !is_file {
+                continue;
+            }
+            let (hash, size) = hash_file(&path)?;
+            self.keep_object(&path, &hash)?;
+            manifest.files.insert(
+                key.clone(),
+                Entry {
+                    hash,
+                    size,
+                    exec: is_exec(&path),
+                },
+            );
+        }
+        self.record(&manifest)
+    }
+
+    /// Write a save point's record under the name of what it says.
+    fn record(&self, manifest: &Manifest) -> Result<String> {
+        let json = serde_json::to_vec(manifest)?;
         let id = to_hex(&Sha256::digest(&json));
         let path = self.manifest_path(&id);
         // also when a record of that name is there and says something else:
@@ -832,7 +872,17 @@ impl Store {
                 if dir == workspace {
                     break;
                 }
-                if dir.is_file() {
+                // or a link: the file would be written through it, onto
+                // whatever it points at. a folder replaced by a link to
+                // another folder had that folder's file written over.
+                let link = dir
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.file_type().is_symlink());
+                if link {
+                    fs::remove_file(dir)
+                        .or_else(|_| fs::remove_dir(dir))
+                        .with_context(|| format!("removing the link {}", dir.display()))?;
+                } else if dir.is_file() {
                     fs::remove_file(dir).with_context(|| format!("removing {}", dir.display()))?;
                 }
                 above = dir.parent();
@@ -941,8 +991,8 @@ impl Store {
     /// kept as a save point of its own first, so the undo can be taken back.
     pub fn restore_keeping(&self, id: &str, workspace: &Path) -> Result<Undone> {
         // read first: a save point that cannot be used costs nothing
-        self.manifest(id)?;
-        let kept = self.snapshot(workspace)?;
+        let target = self.manifest(id)?;
+        let kept = self.snapshot_with(workspace, &target)?;
         let diff = self.restore(id, workspace).with_context(|| {
             format!("the files as they were before this are kept as save point {kept}")
         })?;
