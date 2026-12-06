@@ -6,7 +6,7 @@ import { Mark } from "@/components/Icons";
 import { Nav, StarButton } from "@/components/Nav";
 import { Route } from "@/components/Route";
 import { Summit } from "@/components/Summit";
-import { climb, climbCharts, release } from "@/lib/release";
+import { climb, climbCharts, release, steering } from "@/lib/release";
 
 export default function Page() {
   return (
@@ -45,9 +45,10 @@ export default function Page() {
         <section className="band stacked" id="benchmarks">
           <div className="band-text">
             <h2>Benchmarks</h2>
-            <p>One test on one model. Under each chart: what it covers and what it does not.</p>
+            <p>Against Claude Code and Pi on Opus 5.5, same prompt for each, every run counted.</p>
           </div>
           <Benchmarks />
+          <Charts charts={steering} />
         </section>
 
         <section className="get" id="download">
