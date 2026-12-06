@@ -3,12 +3,14 @@ use ibexx::budget::Budget;
 use ibexx::effects::{Decision, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::model::{
-    Compaction, Completion, Message, Model, OpenAiCompat, ScriptedModel, ToolSpec, Usage,
+    Compaction, Completion, Found, Lookup, Message, Model, OpenAiCompat, ScriptedModel, ToolSpec,
+    Usage,
 };
 use ibexx::snapshot::Store;
 use ibexx::tools::{
     base64, image_kind, resolve_path, Registry, Tool, ToolCall, ToolCtx, MAX_IMAGE_BYTES,
 };
+use ibexx::web;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1508,8 +1510,9 @@ fn reading_a_picture_hands_it_over_as_a_picture_and_text_stays_text() {
     let ctx = ToolCtx::new(ws.clone());
     let read = Registry::builtin().get("read_file").unwrap();
 
-    let (said, image) = read.run_seen(&ctx, &json!({"path": "shot.png"})).unwrap();
-    let image = image.expect("the picture itself");
+    let shown = read.run_full(&ctx, &json!({"path": "shot.png"})).unwrap();
+    let said = shown.text;
+    let image = shown.image.expect("the picture itself");
     assert_eq!(image.media_type, "image/png");
     assert_eq!(image.data, PIXEL_PNG_BASE64);
     assert!(
@@ -1520,16 +1523,16 @@ fn reading_a_picture_hands_it_over_as_a_picture_and_text_stays_text() {
     assert_eq!(read.run(&ctx, &json!({"path": "shot.png"})).unwrap(), said);
 
     // the name does not make a picture: this one is read as the text it is
-    let (text, none) = read.run_seen(&ctx, &json!({"path": "notes.png"})).unwrap();
-    assert!(none.is_none());
-    assert_eq!(text, "this is text with a picture's name\n");
+    let plain = read.run_full(&ctx, &json!({"path": "notes.png"})).unwrap();
+    assert!(plain.image.is_none());
+    assert_eq!(plain.text, "this is text with a picture's name\n");
 
     // a picture too large for a model is refused with the reason
     let mut huge = PIXEL_PNG.to_vec();
     huge.resize(MAX_IMAGE_BYTES + 1, 0);
     fs::write(ws.join("huge.png"), huge).unwrap();
     let error = read
-        .run_seen(&ctx, &json!({"path": "huge.png"}))
+        .run_full(&ctx, &json!({"path": "huge.png"}))
         .unwrap_err();
     assert!(format!("{error:#}").contains("at most 7 MB"), "{error:#}");
 }
@@ -1680,4 +1683,197 @@ fn a_failure_that_is_not_about_a_picture_is_not_swallowed() {
     // not asked a third time, and the picture is still in the conversation
     assert_eq!(model.asked.lock().unwrap().len(), 2);
     assert!(messages.iter().any(|m| m.raw.is_some()));
+}
+
+// ------------------------------------------------------------------ the web
+
+/// A scripted model whose provider can look things up, and keeps what it was asked.
+struct Webby {
+    inner: ScriptedModel,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Model for Webby {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        self.inner.complete(messages, tools)
+    }
+    fn can_look_up(&self) -> bool {
+        true
+    }
+    fn look_up(&self, lookup: Lookup<'_>) -> anyhow::Result<Option<Found>> {
+        let (asked, text, searches) = match lookup {
+            Lookup::Search { query } => {
+                (format!("search: {query}"), "Rust 1.99.0 is the latest.", 2)
+            }
+            Lookup::Read { url, question } => (
+                format!("read: {url} | {question}"),
+                "The first step is to install.",
+                0,
+            ),
+        };
+        self.asked.lock().unwrap().push(asked);
+        Ok(Some(Found {
+            text: text.to_string(),
+            sources: vec![("https://example.com/a".to_string(), "A page".to_string())],
+            usage: Usage {
+                input_tokens: 900,
+                output_tokens: 100,
+                ..Usage::default()
+            },
+            searches,
+        }))
+    }
+}
+
+fn webby(steps: Value) -> Arc<Webby> {
+    Arc::new(Webby {
+        inner: ScriptedModel::from_json(&steps.to_string()).unwrap(),
+        asked: Mutex::new(Vec::new()),
+    })
+}
+
+fn with_web(model: &Arc<Webby>) -> Registry {
+    let mut tools = Registry::builtin();
+    let model: Arc<dyn Model> = model.clone();
+    web::register(&mut tools, &model);
+    tools
+}
+
+#[test]
+fn the_web_tools_are_only_offered_where_the_provider_can_look_things_up() {
+    let mut plain = Registry::builtin();
+    web::register(&mut plain, &script(json!([])));
+    assert!(plain.get("web_search").is_none() && plain.get("web_fetch").is_none());
+
+    let tools = with_web(&webby(json!([])));
+    for name in ["web_search", "web_fetch"] {
+        let tool = tools.get(name).expect(name);
+        // both reach the network, so the gate asks before either
+        assert_eq!(tool.effect(&json!({})), Effect::Network);
+    }
+}
+
+#[test]
+fn a_web_search_that_was_not_approved_never_goes_out() {
+    let (_guard, ws) = workspace();
+    let model = webby(json!([
+        {"tool_calls": [{"name": "web_search", "args": {"query": "latest rust"}}]},
+        {"text": "I could not search."}
+    ]));
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        with_web(&model),
+        Budget::unlimited(),
+    );
+    let outcome = rig.agent.run("What is the latest Rust?").unwrap();
+    assert_eq!(outcome.text.as_deref(), Some("I could not search."));
+    assert!(
+        model.asked.lock().unwrap().is_empty(),
+        "nothing was looked up"
+    );
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    assert!(logged.iter().any(|r| matches!(
+        &r.event,
+        Event::ToolResult { tool, ok: false, output, .. }
+            if tool == "web_search" && output.contains("was not approved")
+    )));
+    assert!(!logged
+        .iter()
+        .any(|r| matches!(&r.event, Event::ToolSpent { .. })));
+}
+
+#[test]
+fn an_approved_lookup_brings_back_the_answer_and_what_it_used_is_logged_and_charged() {
+    let (_guard, ws) = workspace();
+    let model = webby(json!([
+        {"tool_calls": [{"name": "web_search", "args": {"query": "latest rust"}}]},
+        {"tool_calls": [{"name": "web_fetch", "args": {"url": "https://example.com/a", "question": "What is the first step?"}}]},
+        {"text": "Done."}
+    ]));
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::allowing([Effect::Read, Effect::Network]),
+        with_web(&model),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    rig.agent.start(&mut messages, "Look it up.").unwrap();
+
+    assert_eq!(
+        *model.asked.lock().unwrap(),
+        vec![
+            "search: latest rust".to_string(),
+            "read: https://example.com/a | What is the first step?".to_string()
+        ]
+    );
+    // the agent gets the answer and the pages it rests on
+    let answers: Vec<&str> = messages
+        .iter()
+        .filter(|m| m.tool_call_id.is_some())
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(
+        answers,
+        vec![
+            "Rust 1.99.0 is the latest.\n\nSources:\n- A page: https://example.com/a",
+            "The first step is to install.\n\nSources:\n- A page: https://example.com/a"
+        ]
+    );
+    // each lookup's own request is in the log, so it can be priced
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    let spent: Vec<(String, u64, u64)> = logged
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::ToolSpent {
+                tool,
+                usage,
+                searches,
+                ..
+            } => Some((tool.clone(), usage.total(), *searches)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        spent,
+        vec![
+            ("web_search".to_string(), 1000, 2),
+            ("web_fetch".to_string(), 1000, 0)
+        ]
+    );
+    // and it counts against the allowance like a reply
+    assert_eq!(rig.agent.budget.tokens_used(), 2000);
+}
+
+#[test]
+fn a_lookup_with_nothing_to_look_up_is_refused_before_it_goes_out() {
+    let (_guard, ws) = workspace();
+    let model = webby(json!([]));
+    let tools = with_web(&model);
+    let ctx = ToolCtx::new(ws.clone());
+    let search = tools.get("web_search").unwrap();
+    let fetch = tools.get("web_fetch").unwrap();
+
+    let error = search.run(&ctx, &json!({"query": "  "})).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("`query` is missing"),
+        "{error:#}"
+    );
+    let error = fetch
+        .run(
+            &ctx,
+            &json!({"url": "file:///etc/passwd", "question": "What is in it?"}),
+        )
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("https://"), "{error:#}");
+    let error = fetch
+        .run(&ctx, &json!({"url": "https://example.com"}))
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("`question` is missing"),
+        "{error:#}"
+    );
+    assert!(model.asked.lock().unwrap().is_empty());
 }

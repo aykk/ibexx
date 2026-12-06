@@ -2,7 +2,9 @@
 //! back, and the rule its prompt cache and signed reasoning both rest on,
 //! that a request only ever adds to the end of the one before it.
 
-use ibexx::model::{Anthropic, Cache, Completion, Live, Message, Model, ToolSpec};
+use ibexx::model::{
+    Anthropic, Cache, Completion, Live, Lookup, Message, Model, OpenAiCompat, ToolSpec,
+};
 use ibexx::tools::ToolCall;
 use serde_json::{json, Value};
 use std::fs;
@@ -67,9 +69,19 @@ fn as_stream(message: &Value) -> String {
                     .char_indices()
                     .nth(text.chars().count() / 2)
                     .map_or(0, |(i, _)| i);
+                let mut opened = json!({"type": "text", "text": ""});
+                if block.get("citations").is_some() {
+                    opened["citations"] = json!([]);
+                }
                 event(
-                    json!({"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}}),
+                    json!({"type": "content_block_start", "index": index, "content_block": opened}),
                 );
+                // the pages a sentence rests on come one at a time, before its words
+                for citation in block["citations"].as_array().into_iter().flatten() {
+                    event(delta(
+                        json!({"type": "citations_delta", "citation": citation}),
+                    ));
+                }
                 event(delta(json!({"type": "text_delta", "text": &text[..cut]})));
                 event(delta(json!({"type": "text_delta", "text": &text[cut..]})));
             }
@@ -1000,4 +1012,240 @@ fn a_refused_picture_is_reported_with_the_status_and_the_apis_own_words() {
         text.contains("HTTP 400") && text.contains("Could not process image"),
         "{text}"
     );
+}
+
+// ------------------------------------------------------------------ the web
+
+fn searched(id: &str, query: &str) -> Value {
+    json!({"type": "server_tool_use", "id": id, "name": "web_search", "input": {"query": query}})
+}
+
+fn results(id: &str) -> Value {
+    json!({"type": "web_search_tool_result", "tool_use_id": id, "content": [
+        {"type": "web_search_result", "url": "https://blog.rust-lang.org/releases", "title": "Rust releases",
+         "encrypted_content": "Eq8BCio", "page_age": "March 12, 2026"},
+        {"type": "web_search_result", "url": "https://example.com/other", "title": "Another page",
+         "encrypted_content": "Eq8BCip", "page_age": null}
+    ]})
+}
+
+/// A reply whose usage also counts the searches Anthropic ran.
+fn web_reply(blocks: Value, stop: &str, searches: u64) -> Value {
+    let mut message = reply(blocks, stop);
+    message["usage"]["server_tool_use"] = json!({"web_search_requests": searches});
+    message
+}
+
+#[test]
+fn a_web_search_is_a_request_of_its_own_and_brings_back_the_answer_with_its_pages() {
+    let cited = json!([{
+        "type": "web_search_result_location",
+        "url": "https://blog.rust-lang.org/releases",
+        "title": "Rust releases",
+        "encrypted_index": "Eo8BCio",
+        "cited_text": "Rust 1.99.0 was released on March 12"
+    }]);
+    let (url, received) = stub(vec![ok(web_reply(
+        json!([
+            {"type": "text", "text": "I'll look that up."},
+            searched("srvtoolu_1", "latest stable rust"),
+            results("srvtoolu_1"),
+            {"type": "text", "text": "The latest stable Rust is "},
+            {"type": "text", "text": "1.99.0, released on 12 March", "citations": cited},
+            {"type": "text", "text": "."}
+        ]),
+        "end_turn",
+        2,
+    ))]);
+
+    let found = model(&url)
+        .look_up(Lookup::Search {
+            query: "What is the latest stable Rust?",
+        })
+        .unwrap()
+        .expect("Anthropic can look things up");
+
+    // what the model wrote before the results came in is not the answer
+    assert_eq!(
+        found.text,
+        "The latest stable Rust is 1.99.0, released on 12 March."
+    );
+    // the page the answer points at, not every page the search turned up
+    assert_eq!(
+        found.sources,
+        vec![(
+            "https://blog.rust-lang.org/releases".to_string(),
+            "Rust releases".to_string()
+        )]
+    );
+    assert_eq!(found.searches, 2);
+    assert_eq!(found.usage.input_tokens, 1320);
+    assert_eq!(found.usage.output_tokens, 12);
+
+    let (head, body) = next(&received);
+    assert!(head.contains("post /v1/messages"), "{head}");
+    assert!(!head.contains("anthropic-beta"), "{head}");
+    // nothing of a conversation goes along: one question, one tool
+    assert_eq!(
+        body["messages"],
+        json!([{"role": "user", "content": "What is the latest stable Rust?"}])
+    );
+    assert_eq!(
+        body["tools"],
+        json!([{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}])
+    );
+    assert_eq!(body["max_tokens"], 4096);
+    assert_eq!(body["stream"], true);
+    assert!(body["system"]
+        .as_str()
+        .unwrap()
+        .contains("look things up on the web"));
+    assert!(body.get("thinking").is_none() && body.get("cache_control").is_none());
+}
+
+#[test]
+fn a_page_is_read_with_the_address_in_the_user_turn() {
+    let (url, received) = stub(vec![ok(web_reply(
+        json!([
+            {"type": "server_tool_use", "id": "srvtoolu_2", "name": "web_fetch",
+             "input": {"url": "https://example.com/guide"}},
+            {"type": "web_fetch_tool_result", "tool_use_id": "srvtoolu_2", "content": {
+                "type": "web_fetch_result",
+                "url": "https://example.com/guide",
+                "content": {"type": "document", "title": "The guide",
+                    "source": {"type": "text", "media_type": "text/plain", "data": "Step one: install."}},
+                "retrieved_at": "2026-12-05T10:30:00Z"
+            }},
+            {"type": "text", "text": "The first step is to install."}
+        ]),
+        "end_turn",
+        0,
+    ))]);
+
+    let found = model(&url)
+        .look_up(Lookup::Read {
+            url: "https://example.com/guide",
+            question: "What is the first step?",
+        })
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(found.text, "The first step is to install.");
+    assert_eq!(
+        found.sources,
+        vec![(
+            "https://example.com/guide".to_string(),
+            "The guide".to_string()
+        )]
+    );
+    assert_eq!(found.searches, 0);
+    let (_, body) = next(&received);
+    // the API only fetches an address that a user turn names
+    assert_eq!(
+        body["messages"],
+        json!([{"role": "user", "content": "Page: https://example.com/guide\n\nQuestion: What is the first step?"}])
+    );
+    assert_eq!(
+        body["tools"],
+        json!([{"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 3, "max_content_tokens": 50000}])
+    );
+}
+
+#[test]
+fn a_paused_lookup_is_sent_back_as_it_came_and_goes_on() {
+    let first = json!([
+        {"type": "text", "text": "Searching."},
+        searched("srvtoolu_3", "node lts")
+    ]);
+    let (url, received) = stub(vec![
+        ok(web_reply(first.clone(), "pause_turn", 0)),
+        ok(web_reply(
+            json!([results("srvtoolu_3"), {"type": "text", "text": "Node 24 is the LTS line."}]),
+            "end_turn",
+            1,
+        )),
+    ]);
+
+    let found = model(&url)
+        .look_up(Lookup::Search { query: "node lts" })
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(found.text, "Node 24 is the LTS line.");
+    assert_eq!(found.searches, 1);
+    // both requests are paid for
+    assert_eq!(found.usage.input_tokens, 2640);
+    // no sentence pointed at a page, so none is claimed as a source
+    assert!(found.sources.is_empty());
+    let (_, one) = next(&received);
+    let (_, two) = next(&received);
+    assert_eq!(
+        two["messages"],
+        json!([
+            {"role": "user", "content": "node lts"},
+            {"role": "assistant", "content": first}
+        ])
+    );
+    // the tool has to be there again, or the API refuses to go on
+    assert_eq!(one["tools"], two["tools"]);
+}
+
+#[test]
+fn a_lookup_that_comes_to_nothing_is_an_error_that_says_why() {
+    // the search failed on Anthropic's side and the model wrote nothing
+    let (url, _received) = stub(vec![ok(web_reply(
+        json!([
+            searched("srvtoolu_4", "anything"),
+            {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_4",
+             "content": {"type": "web_search_tool_result_error", "error_code": "max_uses_exceeded"}}
+        ]),
+        "end_turn",
+        0,
+    ))]);
+    let error = model(&url)
+        .look_up(Lookup::Search { query: "anything" })
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("max_uses_exceeded"),
+        "{error:#}"
+    );
+
+    // web search switched off for the organisation
+    let off = json!({"type": "error", "error": {"type": "invalid_request_error", "message": "web search is not enabled"}});
+    let (url, _received) = stub(vec![failure(400, off)]);
+    let error = model(&url)
+        .look_up(Lookup::Search { query: "anything" })
+        .unwrap_err();
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("HTTP 400") && text.contains("not enabled"),
+        "{text}"
+    );
+}
+
+#[test]
+fn only_anthropic_can_look_things_up() {
+    assert!(model("http://127.0.0.1:9").can_look_up());
+    let other = OpenAiCompat::new("http://127.0.0.1:9/v1", "some-model", None);
+    assert!(!other.can_look_up());
+    assert_eq!(other.look_up(Lookup::Search { query: "x" }).unwrap(), None);
+}
+
+#[test]
+fn a_lookup_can_be_done_by_another_model_than_the_conversations() {
+    let answer = || {
+        ok(web_reply(
+            json!([{"type": "text", "text": "An answer."}]),
+            "end_turn",
+            0,
+        ))
+    };
+    let (url, received) = stub(vec![answer(), answer()]);
+    let mut model = model(&url);
+    model.look_up(Lookup::Search { query: "x" }).unwrap();
+    assert_eq!(next(&received).1["model"], "test-model");
+
+    model.web_model = Some("a-cheaper-model".to_string());
+    model.look_up(Lookup::Search { query: "x" }).unwrap();
+    assert_eq!(next(&received).1["model"], "a-cheaper-model");
 }

@@ -10,7 +10,7 @@ use ibexx::agent::{Agent, Stop, leave_note, take_note};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
-use ibexx::model::{Anthropic, Cache, Live, Message};
+use ibexx::model::{Anthropic, Cache, Live, Message, Model};
 use ibexx::snapshot::Store;
 use ibexx::status::Tracker;
 use ibexx::tools::{Registry, ToolCtx};
@@ -194,15 +194,19 @@ fn turn(
         }
     }));
 
+    // a person pauses between messages, so the cache is kept for an hour
+    let model: Arc<dyn Model> = Arc::new(Anthropic::new(
+        Anthropic::DEFAULT_URL,
+        model,
+        Some(key),
+        Cache::OneHour,
+    ));
+    let mut tools = Registry::builtin();
+    // searching the web and reading a page. the gate asks before either.
+    ibexx::web::register(&mut tools, &model);
     let agent = Agent {
-        // a person pauses between messages, so the cache is kept for an hour
-        model: Arc::new(Anthropic::new(
-            Anthropic::DEFAULT_URL,
-            model,
-            Some(key),
-            Cache::OneHour,
-        )),
-        tools: Registry::builtin(),
+        model,
+        tools,
         policy,
         log,
         budget: Budget::unlimited(),

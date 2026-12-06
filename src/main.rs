@@ -10,6 +10,7 @@ use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel
 use ibexx::sandbox::Sandbox;
 use ibexx::snapshot::{Store, STORE_DIR};
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
+use ibexx::web;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -120,6 +121,11 @@ struct AgentArgs {
     /// that effect allowed or approved. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
+    /// The model that does web searches and reads pages, when it should not
+    /// be the conversation's own, such as a cheaper one. With --provider
+    /// anthropic only.
+    #[arg(long)]
+    web_model: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -257,6 +263,9 @@ fn setup(
     if args.cache.is_some() && provider != Some("anthropic") {
         bail!("--cache works with --provider anthropic only");
     }
+    if args.web_model.is_some() && provider != Some("anthropic") {
+        bail!("--web-model works with --provider anthropic only");
+    }
     let key = |default: &str| std::env::var(args.api_key_env.as_deref().unwrap_or(default)).ok();
     let model: Arc<dyn Model> = match (&args.script, provider, &args.base_url, &args.model) {
         // an external agent brings its own model; this one is never called.
@@ -277,6 +286,7 @@ fn setup(
             );
             // for checking the harness itself, see `Anthropic::strict_history`
             model.strict_history = std::env::var_os("IBEXX_STRICT_HISTORY").is_some();
+            model.web_model = args.web_model.clone();
             Arc::new(model)
         }
         (None, _, Some(url), Some(name)) => Arc::new(OpenAiCompat::new(
@@ -323,6 +333,8 @@ fn setup(
             tools.register(tool);
         }
     }
+    // searching the web and reading a page, where the model's provider can
+    web::register(&mut tools, &model);
     Ok(Setup {
         model,
         policy,
@@ -1304,6 +1316,15 @@ fn describe(event: &Event) -> String {
             usage,
         } => format!(
             "shorten   {summarized} message(s) put into a summary, {kept} kept, {} tokens",
+            usage.total()
+        ),
+        Event::ToolSpent {
+            tool,
+            usage,
+            searches,
+            ..
+        } => format!(
+            "spent     {tool} used {} tokens in a request of its own, {searches} search(es)",
             usage.total()
         ),
         Event::PictureRefused { reason, .. } => {

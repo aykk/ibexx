@@ -16,6 +16,7 @@ const PRICES = {
   "claude-fable-5-2": { prompt: 8, output: 40, read: 0.025 },
 };
 const WRITE_FOR_AN_HOUR = 2; // what writing to the one-hour cache costs, times the prompt price
+const SEARCH_PRICE = 0.01; // dollars a web search, on top of its tokens. Anthropic's list price.
 const WINDOW = 1000000; // tokens the current models hold at once
 
 // what each tool is called on screen, and its icon
@@ -26,6 +27,8 @@ const TOOLS = {
   write_file: ["Wrote", "i-pencil"],
   edit_file: ["Edited", "i-pencil"],
   shell: ["Shell", "i-shell"],
+  web_search: ["Searched the web", "i-search"],
+  web_fetch: ["Read page", "i-file"],
 };
 
 let folder = localStorage.getItem("folder") || "";
@@ -483,6 +486,26 @@ function onEvent(event) {
     showPanel();
     follow();
   }
+  if (event.type === "tool_spent" && turn) {
+    // a tool's own request to the model, as a web lookup makes: counted like a reply, and a
+    // search is paid for apiece on top
+    const used = event.usage || {};
+    const read = used.cache_read_tokens || 0;
+    turn.input += used.input_tokens || 0;
+    turn.output += used.output_tokens || 0;
+    turn.read += read;
+    all.input += used.input_tokens || 0;
+    all.output += used.output_tokens || 0;
+    all.read += read;
+    const tokens = cost(turn.model, used);
+    if (tokens === null) all.priced = false;
+    else {
+      const dollars = tokens + (event.searches || 0) * SEARCH_PRICE;
+      turn.dollars += dollars;
+      all.dollars += dollars;
+    }
+    showPanel();
+  }
   if (!turn) return;
   if (event.type === "model_response") {
     turn.replyStart = turn.facts.length;
@@ -523,7 +546,7 @@ function onEvent(event) {
       // the engine's own verdict replaces it when it comes.
       const guess = call.name === "shell" ? "irreversible" : call.name === "write_file" || call.name === "edit_file" ? "write" : "";
       const line = el("li", "step " + guess);
-      const target = el("span", "target", String(args.command ?? args.path ?? args.pattern ?? ""));
+      const target = el("span", "target", String(args.command ?? args.path ?? args.pattern ?? args.query ?? args.url ?? ""));
       target.title = target.textContent;
       line.append(icon(glyph), el("span", "verb", verb), target, el("span", "took", ""));
       line.dataset.tool = call.name;

@@ -155,8 +155,41 @@ pub struct Compaction {
     pub usage: Usage,
 }
 
+/// Something to look up on the web.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lookup<'a> {
+    /// Search, and report what the pages say.
+    Search { query: &'a str },
+    /// Read one page and answer a question from it.
+    Read { url: &'a str, question: &'a str },
+}
+
+/// What came of a lookup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found {
+    pub text: String,
+    /// The pages the answer rests on: address, then title.
+    pub sources: Vec<(String, String)>,
+    /// What the request for it used.
+    pub usage: Usage,
+    /// Searches run. They are paid for apiece, on top of the tokens.
+    pub searches: u64,
+}
+
 pub trait Model: Send + Sync {
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion>;
+
+    /// Look something up on the web, in a request of its own that leaves the
+    /// conversation as it is. `Ok(None)` from a provider that has no way to.
+    fn look_up(&self, _lookup: Lookup<'_>) -> Result<Option<Found>> {
+        Ok(None)
+    }
+
+    /// Whether [`Model::look_up`] can work at all, so that the web tools are
+    /// only offered where they do.
+    fn can_look_up(&self) -> bool {
+        false
+    }
 
     /// Write a summary to stand for `older`, the first part of a conversation
     /// with its system prompt, so the turns after it can go on without the
@@ -601,6 +634,24 @@ const COMPACT_BETA: &str = "compact-2026-09-04";
 /// Room for a summary, and for the thinking a model does before writing it.
 const SUMMARY_TOKENS: u64 = 16_384;
 const MAX_TRIES: u32 = 4;
+/// Room for the answer to a web lookup. It is meant to be brief.
+const WEB_TOKENS: u64 = 4_096;
+/// Searches one lookup may run before it has to answer.
+const WEB_SEARCHES: u64 = 5;
+/// Pages one read may fetch: the one asked for, and a redirect or two.
+const WEB_READS: u64 = 3;
+/// The most of a page that is read. A long page is cut off here.
+const WEB_PAGE_TOKENS: u64 = 50_000;
+/// How often a lookup the API paused is taken up again.
+const WEB_PAUSES: usize = 5;
+const SEARCH_BRIEF: &str = "You look things up on the web for another program. Search, read what \
+the results say, and report the facts that answer the question, with numbers, dates, names and \
+versions exactly as the pages give them. Say which page each fact comes from. When pages \
+disagree, or none answers the question, say so plainly. Add nothing the pages do not say. Be \
+brief: the reader wants the answer, not an account of the search.";
+const READ_BRIEF: &str = "You read one web page for another program and answer a question from \
+it. Answer only from the page. Give exact wording, numbers and names where they matter. If the \
+page does not answer the question, or could not be read, say so plainly. Be brief.";
 
 /// Anthropic's Messages API: `POST {base_url}/v1/messages`.
 ///
@@ -620,6 +671,8 @@ pub struct Anthropic {
     /// Set once the API took a conversation only without its reasoning. From
     /// then on the reasoning is left out, so the requests stay consistent.
     drop_reasoning: AtomicBool,
+    /// The model that does web lookups, when it is not the conversation's.
+    pub web_model: Option<String>,
 }
 
 impl Anthropic {
@@ -641,6 +694,7 @@ impl Anthropic {
             cache,
             strict_history: false,
             drop_reasoning: AtomicBool::new(false),
+            web_model: None,
         }
     }
 
@@ -721,6 +775,55 @@ impl Anthropic {
         body
     }
 
+    /// Send one request that stands apart from the conversation, and read
+    /// its streamed reply to the end. `what` names it in an error.
+    fn send_apart(&self, body: &Value, what: &str) -> Result<Value> {
+        let url = format!("{}/v1/messages", self.base_url);
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(30))
+            .timeout_read(Duration::from_secs(300))
+            .timeout_write(Duration::from_secs(120))
+            .build();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let mut request = agent
+                .post(&url)
+                .set("content-type", "application/json")
+                .set("anthropic-version", ANTHROPIC_VERSION);
+            if let Some(key) = &self.api_key {
+                request = request.set("x-api-key", key);
+            }
+            match request.send_json(body.clone()) {
+                Ok(response) => match Self::read_stream(response.into_reader(), &|_| {}) {
+                    Ok(message) => return Ok(message),
+                    Err(_) if tries < MAX_TRIES => {
+                        std::thread::sleep(Duration::from_secs(1 << tries));
+                    }
+                    Err(Broken::Api(kind, why)) => {
+                        bail!("Anthropic broke off {what}: {kind}: {why}")
+                    }
+                    Err(Broken::Cut(why)) => bail!("Anthropic broke off {what}: {why}"),
+                },
+                Err(ureq::Error::Status(code, response)) => {
+                    let wait = response
+                        .header("retry-after")
+                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    let detail = response.into_string().unwrap_or_default();
+                    if RETRYABLE.contains(&code) && tries < MAX_TRIES {
+                        std::thread::sleep(Duration::from_secs(wait.unwrap_or(1 << tries).min(60)));
+                        continue;
+                    }
+                    bail!("Anthropic returned HTTP {code} to {what}: {detail}");
+                }
+                Err(_) if tries < 2 => std::thread::sleep(Duration::from_secs(2)),
+                Err(other) => {
+                    return Err(anyhow!(other)).context(format!("asking Anthropic for {what}"))
+                }
+            }
+        }
+    }
+
     /// Read a streamed reply to its end and put it together as the one
     /// message the API would have sent unstreamed, block for block, so signed
     /// reasoning goes back exactly as it came. Visible text is handed to `on`
@@ -771,6 +874,15 @@ impl Anthropic {
                         Some("signature_delta") => add("signature", piece("signature")),
                         Some("input_json_delta") => {
                             arguments[index].push_str(piece("partial_json"))
+                        }
+                        // the pages a sentence rests on, one at a time
+                        Some("citations_delta") => {
+                            if let Some(citation) = delta.get("citation") {
+                                match block.get_mut("citations").and_then(Value::as_array_mut) {
+                                    Some(list) => list.push(citation.clone()),
+                                    None => block["citations"] = json!([citation]),
+                                }
+                            }
                         }
                         // a kind of piece added later is not ours to guess at
                         _ => {}
@@ -1059,6 +1171,147 @@ fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
 impl Model for Anthropic {
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
         self.complete_live(messages, tools, &|_| {})
+    }
+
+    fn can_look_up(&self) -> bool {
+        true
+    }
+
+    /// Anthropic runs the search or the fetch on its side, inside one request
+    /// that holds nothing of the conversation. What comes back here is the
+    /// answer and the pages it rests on. The results themselves, which are
+    /// large, never enter the conversation.
+    fn look_up(&self, lookup: Lookup<'_>) -> Result<Option<Found>> {
+        // the plain versions of Anthropic's tools. the later ones, which filter
+        // results in code first, used half as many tokens again here and got
+        // one answer in four wrong, on the same questions.
+        let (brief, ask, tool, what) = match lookup {
+            Lookup::Search { query } => (
+                SEARCH_BRIEF,
+                query.to_string(),
+                json!({"type": "web_search_20250305", "name": "web_search", "max_uses": WEB_SEARCHES}),
+                "a web search",
+            ),
+            Lookup::Read { url, question } => (
+                READ_BRIEF,
+                // the API only fetches an address that a user turn names
+                format!("Page: {url}\n\nQuestion: {question}"),
+                json!({
+                    "type": "web_fetch_20250910",
+                    "name": "web_fetch",
+                    "max_uses": WEB_READS,
+                    "max_content_tokens": WEB_PAGE_TOKENS,
+                }),
+                "a page",
+            ),
+        };
+        let mut turns = vec![json!({"role": "user", "content": ask})];
+        let mut found = Found::default();
+        let mut replies: Vec<Value> = Vec::new();
+        loop {
+            let body = json!({
+                "model": self.web_model.as_deref().unwrap_or(&self.model),
+                "max_tokens": WEB_TOKENS,
+                "stream": true,
+                "system": brief,
+                "messages": turns,
+                "tools": [tool],
+            });
+            let reply = self.send_apart(&body, what)?;
+            let usage = reply.get("usage").unwrap_or(&Value::Null);
+            let used = summary_usage(usage);
+            found.usage.input_tokens += used.input_tokens;
+            found.usage.output_tokens += used.output_tokens;
+            found.usage.cache_read_tokens += used.cache_read_tokens;
+            found.usage.cache_write_tokens += used.cache_write_tokens;
+            found.searches += usage
+                .pointer("/server_tool_use/web_search_requests")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            // a long lookup is paused by the API. sent back as it came, it goes on.
+            let paused = reply.get("stop_reason").and_then(Value::as_str) == Some("pause_turn");
+            let content = reply.get("content").cloned().unwrap_or_else(|| json!([]));
+            replies.push(content.clone());
+            if !paused || replies.len() > WEB_PAUSES {
+                break;
+            }
+            turns.push(json!({"role": "assistant", "content": content}));
+        }
+        let blocks: Vec<&Value> = replies
+            .iter()
+            .filter_map(Value::as_array)
+            .flatten()
+            .collect();
+        let kind = |block: &Value| {
+            block
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        // the answer is what was written once the last result had come in.
+        // before that the model only says what it is about to look for.
+        let after = blocks
+            .iter()
+            .rposition(|b| kind(b).ends_with("_tool_result"))
+            .map_or(0, |at| at + 1);
+        let written = |from: usize| -> String {
+            blocks[from..]
+                .iter()
+                .filter(|b| kind(b) == "text")
+                .filter_map(|b| b.get("text").and_then(Value::as_str))
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        found.text = written(after);
+        if found.text.is_empty() {
+            found.text = written(0);
+        }
+        let mut name = |url: Option<&str>, title: Option<&str>| {
+            if let Some(url) = url {
+                if !found.sources.iter().any(|(known, _)| known == url) {
+                    found
+                        .sources
+                        .push((url.to_string(), title.unwrap_or("").to_string()));
+                }
+            }
+        };
+        fn text_of(value: Option<&Value>) -> Option<&str> {
+            value.and_then(Value::as_str)
+        }
+        // the pages the answer's sentences point at
+        for block in blocks[after..].iter().filter(|b| kind(b) == "text") {
+            for citation in block
+                .get("citations")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                name(text_of(citation.get("url")), text_of(citation.get("title")));
+            }
+        }
+        // the pages that were fetched
+        for block in blocks.iter().filter(|b| kind(b) == "web_fetch_tool_result") {
+            let page = block.get("content").unwrap_or(&Value::Null);
+            if page.get("type").and_then(Value::as_str) == Some("web_fetch_result") {
+                name(
+                    text_of(page.get("url")),
+                    text_of(page.pointer("/content/title")),
+                );
+            }
+        }
+        let codes: Vec<&str> = blocks
+            .iter()
+            .filter_map(|b| b.pointer("/content/error_code").and_then(Value::as_str))
+            .collect();
+        if found.text.is_empty() {
+            match codes.first() {
+                Some(code) => bail!("the web lookup failed ({code}) and gave no answer"),
+                None => bail!("the web lookup gave no answer"),
+            }
+        }
+        Ok(Some(found))
     }
 
     /// The API writes the summary itself and signs it. That is what lets the
