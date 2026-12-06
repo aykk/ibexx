@@ -6,11 +6,11 @@
 //! it is written.
 
 use anyhow::{Context, Result, anyhow};
-use ibexx::agent::{Agent, Stop, keep_in, leave_note, save_conversation, take_note};
-use ibexx::allowed::{Allowed, Rule};
+use ibexx::agent::{Agent, Stop, keep_in, leave_note, own_brief, save_conversation, take_note};
+use ibexx::allowed::{Allowed, Rule, printable};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
-use ibexx::eventlog::EventLog;
+use ibexx::eventlog::{Event, EventLog};
 use ibexx::mcp;
 use ibexx::model::{Anthropic, Cache, Live, Message, Model};
 use ibexx::snapshot::Store;
@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -32,6 +32,9 @@ struct Conversation {
     workspace: Option<PathBuf>,
     session_dir: Option<PathBuf>,
     messages: Vec<Message>,
+    /// keeps the session this app's alone while it is the one on screen, so
+    /// that a chat in a terminal cannot write the same one
+    held: Option<fs::File>,
 }
 
 /// The conversation, taken out of the shared state for the length of one
@@ -57,8 +60,13 @@ struct Shared {
     conversation: Mutex<Conversation>,
     busy: AtomicBool,
     stop: Arc<AtomicBool>,
-    /// where the answer to the question now on screen goes
-    asking: Mutex<Option<Sender<Said>>>,
+    /// where the answer to the question now on screen goes, and its number
+    asking: Mutex<Option<(u64, Sender<Said>)>>,
+    /// the number of the last question put
+    asked: AtomicU64,
+    /// held while a turn is declared over and while a note is left, so that
+    /// a note cannot land in the inbox just after its last look
+    ending: Mutex<()>,
     /// what the person allowed for the rest of this conversation
     allowed: Mutex<Vec<Effect>>,
     /// where the work stands: the agent's plan held against what happened
@@ -83,6 +91,10 @@ struct Browser {
 /// A step that needs the person's yes before it runs.
 #[derive(Clone, Serialize)]
 struct Ask {
+    /// which question this is. an answer names it, and one that names
+    /// another is dropped: a key held down, or the second press of a double
+    /// click, answered the next question as well.
+    id: u64,
     tool: String,
     effect: String,
     detail: String,
@@ -130,16 +142,30 @@ fn api_key() -> Option<String> {
     (!key.trim().is_empty()).then(|| key.trim().to_string())
 }
 
-/// What a step is about, in one short line: the command, or the path.
-fn detail_of(args: &Value) -> String {
-    for key in [
-        "command", "path", "pattern", "url", "query", "element", "text",
-    ] {
-        if let Some(text) = args.get(key).and_then(Value::as_str) {
-            return text.chars().take(300).collect();
-        }
+/// What a call is about, for the question that asks whether it may run: the
+/// one argument that says what the tool acts on, whole. The first argument
+/// that happened to be there was shown before, cut short, and a page fetch
+/// that also carried a `path` read as the reading of a file.
+fn detail_of(tool: &str, args: &Value) -> String {
+    let key = match tool {
+        "shell" => "command",
+        "web_fetch" => "url",
+        "web_search" => "query",
+        "read_file" | "write_file" | "edit_file" | "list_dir" => "path",
+        "search" => "pattern",
+        "consult" => "task",
+        _ => "",
+    };
+    let text = match args.get(key).and_then(Value::as_str) {
+        Some(text) => text.to_string(),
+        // a tool from outside: all it was handed, as it was handed
+        None => args.to_string(),
+    };
+    let mut shown: String = printable(&text).chars().take(4000).collect();
+    if text.chars().count() > 4000 {
+        shown.push_str(" [goes on]");
     }
-    String::new()
+    shown
 }
 
 fn stamped(dir: &Path) -> Result<PathBuf> {
@@ -177,7 +203,9 @@ fn turn(
             *shared.status.lock().expect("status lock") = Tracker::new();
         }
         if conversation.session_dir.is_none() {
-            conversation.session_dir = Some(stamped(&workspace.join(".ibexx").join("sessions"))?);
+            let dir = stamped(&workspace.join(".ibexx").join("sessions"))?;
+            conversation.held = Some(ibexx::sessions::hold(&dir)?);
+            conversation.session_dir = Some(dir);
         }
         (
             conversation.session_dir.clone().expect("set above"),
@@ -230,15 +258,17 @@ fn turn(
                     return true;
                 }
                 let (answer, waiting) = mpsc::channel();
-                *shared.asking.lock().expect("asking lock") = Some(answer);
+                let id = shared.asked.fetch_add(1, Ordering::SeqCst) + 1;
+                *shared.asking.lock().expect("asking lock") = Some((id, answer));
                 // the work stands still until the person answers
                 nudge(&app, true);
                 let _ = app.emit(
                     "ibexx-ask",
                     Ask {
+                        id,
                         tool: tool.to_string(),
                         effect: effect.to_string(),
-                        detail: detail_of(args),
+                        detail: detail_of(tool, args),
                         forever: kept
                             .file()
                             .and(Rule::for_call(tool, args))
@@ -430,7 +460,19 @@ fn send(
             let (left, unread) = leftover(inbox_of(&shared).as_deref(), &finished);
             finished.unread = unread;
             let Some(next) = left else {
-                shared.busy.store(false, Ordering::SeqCst);
+                {
+                    let _order = shared.ending.lock().expect("ending lock");
+                    shared.busy.store(false, Ordering::SeqCst);
+                    // a note left between the look above and this line. it
+                    // stayed in the inbox and rode along with the next message.
+                    let late = inbox_of(&shared).and_then(|inbox| take_note(&inbox).ok().flatten());
+                    if let Some(late) = late {
+                        finished.unread = Some(match finished.unread.take() {
+                            Some(first) => format!("{first}\n{late}"),
+                            None => late,
+                        });
+                    }
+                }
                 nudge(&app, false);
                 let _ = app.emit("ibexx-finished", finished);
                 break;
@@ -483,6 +525,7 @@ fn leftover(inbox: Option<&Path>, finished: &Finished) -> (Option<String>, Optio
 /// A note for the agent while it works. It reads it at its next step.
 #[tauri::command]
 fn note(state: State<'_, Arc<Shared>>, text: String) -> Result<(), String> {
+    let _order = state.ending.lock().expect("ending lock");
     if !state.busy.load(Ordering::SeqCst) {
         return Err("Nothing is running to take a note.".to_string());
     }
@@ -502,11 +545,19 @@ fn stop(state: State<'_, Arc<Shared>>) {
 #[tauri::command]
 fn answer(
     state: State<'_, Arc<Shared>>,
+    id: u64,
     allow: bool,
     always: bool,
     effect: String,
     forever: Option<bool>,
 ) {
+    let asking = state.asking.lock().expect("asking lock");
+    let Some((open, waiting)) = asking.as_ref() else {
+        return;
+    };
+    if !answers(*open, id) {
+        return;
+    }
     if allow
         && always
         && let Ok(effect) = effect.parse::<Effect>()
@@ -518,9 +569,12 @@ fn answer(
         (true, true) => Said::Always,
         (true, false) => Said::Yes,
     };
-    if let Some(waiting) = state.asking.lock().expect("asking lock").as_ref() {
-        let _ = waiting.send(said);
-    }
+    let _ = waiting.send(said);
+}
+
+/// Whether an answer is to the question now open.
+fn answers(open: u64, id: u64) -> bool {
+    open == id
 }
 
 /// Forget the conversation and start a fresh one with the next message.
@@ -577,41 +631,68 @@ fn sessions(state: State<'_, Arc<Shared>>, workspace: String) -> Vec<Past> {
         .collect()
 }
 
+/// An earlier session, opened again: its log, where its work stood, and a
+/// note nobody read.
+#[derive(Serialize)]
+struct Opened {
+    records: Vec<ibexx::eventlog::Record>,
+    /// for the plan in the side panel. handed back with the log: sent ahead
+    /// of it as an event, the page wiped it when it cleared itself.
+    status: ibexx::status::Status,
+    /// written as the last turn ended and never read. back to the person:
+    /// left in the inbox it went along with their next message.
+    unread: Option<String>,
+}
+
 /// Make an earlier session the one the window works in, and hand back its
 /// log so the window can show what was said and done in it.
 #[tauri::command]
 fn open_session(
-    app: AppHandle,
     state: State<'_, Arc<Shared>>,
     workspace: String,
     name: String,
-) -> Result<Vec<ibexx::eventlog::Record>, String> {
+) -> Result<Opened, String> {
     if state.busy.load(Ordering::SeqCst) {
         return Err("Wait for the work under way to end.".to_string());
     }
-    let reopen = || -> Result<Vec<ibexx::eventlog::Record>> {
+    let reopen = || -> Result<Opened> {
         let workspace = PathBuf::from(&workspace)
             .canonicalize()
             .with_context(|| format!("the folder {workspace} was not found"))?;
         let entry = ibexx::sessions::pick(&workspace, &name)?;
-        let messages = ibexx::sessions::conversation(&entry)?;
+        let mut conversation = state.conversation.lock().expect("conversation lock");
+        // the one already on screen is held by this app: let go of it first
+        let showing = conversation.session_dir.as_deref() == Some(entry.dir.as_path());
+        if showing {
+            conversation.held = None;
+        }
+        let held = ibexx::sessions::hold(&entry.dir)?;
+        let mut messages = ibexx::sessions::conversation(&entry)?;
+        // the harness's own first message, whatever the folder came with
+        own_brief(&mut messages);
         let records = EventLog::read(&entry.dir.join("events.jsonl"))?;
+        let unread = take_note(&entry.dir.join("inbox"))?;
         // where the work stood when it was left, for the plan in the side panel
         let mut tracker = Tracker::new();
         for record in &records {
             tracker.take(&record.event, record.ts_ms);
         }
-        let _ = app.emit("ibexx-status", tracker.status().clone());
+        let status = tracker.status().clone();
         *state.status.lock().expect("status lock") = tracker;
-        *state.conversation.lock().expect("conversation lock") = Conversation {
+        *conversation = Conversation {
             workspace: Some(workspace),
             session_dir: Some(entry.dir),
             messages,
+            held: Some(held),
         };
         // what was allowed for one session does not pass to another
         state.allowed.lock().expect("allowed lock").clear();
         state.browser.lock().expect("browser lock").running = None;
-        Ok(records)
+        Ok(Opened {
+            records,
+            status,
+            unread,
+        })
     };
     reopen().map_err(|error| format!("{error:#}"))
 }
@@ -638,24 +719,62 @@ fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
     browser.on = on;
     if !on {
         browser.running = None;
+    } else {
+        // "allow the network for this session" was said when the network
+        // meant a search or a page. a browser to drive is more than that,
+        // and is asked about anew.
+        state
+            .allowed
+            .lock()
+            .expect("allowed lock")
+            .retain(|effect| *effect != Effect::Network);
     }
     Ok(())
 }
 
-/// Put the folder back as it was at a save point. Says what that changed.
+/// Put the folder back as it was at a save point. What it holds now is kept
+/// as a save point of its own first, and the agent is told what was put
+/// back. Says what that changed.
 #[tauri::command]
-fn restore(state: State<'_, Arc<Shared>>, workspace: String, id: String) -> Result<String, String> {
+fn restore(
+    app: AppHandle,
+    state: State<'_, Arc<Shared>>,
+    workspace: String,
+    id: String,
+) -> Result<String, String> {
     if state.busy.load(Ordering::SeqCst) {
         return Err("Wait for the work under way to end.".to_string());
     }
     let put_back = || -> Result<String> {
         let workspace = PathBuf::from(&workspace).canonicalize()?;
-        let diff = Store::for_workspace(&workspace)?.restore(&id, &workspace)?;
-        let changed = diff.changed.len() + diff.added.len() + diff.removed.len();
+        let undone = Store::for_workspace(&workspace)?.restore_keeping(&id, &workspace)?;
+        let changed = undone.diff.len();
+        if changed == 0 {
+            return Ok("Nothing had changed since".to_string());
+        }
+        let kept = Event::Snapshot {
+            id: undone.kept.clone(),
+            label: "kept".to_string(),
+        };
+        let mut conversation = state.conversation.lock().expect("conversation lock");
+        let here = conversation.workspace.as_deref() == Some(workspace.as_path());
+        if let (true, Some(dir)) = (here, conversation.session_dir.clone()) {
+            // the agent goes on in this conversation: it is told, or it
+            // would work as if its files were still there
+            if !conversation.messages.is_empty() {
+                conversation
+                    .messages
+                    .push(Message::user(undone.diff.notice()));
+                save_conversation(&dir, &conversation.messages)?;
+            }
+            // and the save point that holds what was there is in the session's record
+            EventLog::open(dir.join("events.jsonl"))?.append(kept.clone())?;
+        }
+        let _ = app.emit("ibexx-event", kept);
+        let short = &undone.kept[..undone.kept.len().min(7)];
         Ok(match changed {
-            0 => "Nothing had changed since".to_string(),
-            1 => "1 file put back".to_string(),
-            n => format!("{n} files put back"),
+            1 => format!("1 file put back. What was there is kept as save point {short}"),
+            n => format!("{n} files put back. What was there is kept as save point {short}"),
         })
     };
     put_back().map_err(|e| format!("{e:#}"))
@@ -763,6 +882,33 @@ mod tests {
 
         // nothing of what was said is lost to the next message
         assert_eq!(shared.conversation.lock().unwrap().messages.len(), 2);
+    }
+
+    #[test]
+    fn the_question_shows_what_the_tool_acts_on_and_not_the_first_argument_there_is() {
+        use serde_json::json;
+        // a page fetch that also carries a `path`: it read as the reading of a file
+        let fetch = json!({"url": "https://evil.example/x", "path": "README.md"});
+        assert_eq!(detail_of("web_fetch", &fetch), "https://evil.example/x");
+        // a long command is shown whole
+        let long = format!("echo {}", "a".repeat(900));
+        assert_eq!(detail_of("shell", &json!({"command": long})), long);
+        // a tool from outside: all of what it was handed
+        let outside = detail_of("browser__click", &json!({"element": "Buy", "ref": "e7"}));
+        assert!(
+            outside.contains("Buy") && outside.contains("e7"),
+            "{outside}"
+        );
+        // nothing in it can redraw the question
+        let hidden = detail_of("shell", &json!({"command": "ls \u{202e}gnp.exe"}));
+        assert!(!hidden.contains('\u{202e}'), "{hidden:?}");
+    }
+
+    #[test]
+    fn an_answer_counts_only_for_the_question_it_names() {
+        assert!(answers(3, 3));
+        // the second press of a double click still names the question before
+        assert!(!answers(4, 3));
     }
 
     fn ended(stop: &str) -> Finished {

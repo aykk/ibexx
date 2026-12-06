@@ -59,6 +59,37 @@ impl Diff {
     pub fn len(&self) -> usize {
         self.added.len() + self.removed.len() + self.changed.len()
     }
+
+    /// What the agent is told when the person took its changes back: which
+    /// files, so it does not go on as if they held what it wrote.
+    pub fn notice(&self) -> String {
+        let list = |files: &[String]| {
+            let mut names = files
+                .iter()
+                .take(20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            if files.len() > 20 {
+                names.push_str(&format!(" and {} more", files.len() - 20));
+            }
+            names
+        };
+        let mut parts = Vec::new();
+        if !self.changed.is_empty() {
+            parts.push(format!("back as they were before: {}", list(&self.changed)));
+        }
+        if !self.added.is_empty() {
+            parts.push(format!("brought back: {}", list(&self.added)));
+        }
+        if !self.removed.is_empty() {
+            parts.push(format!("removed: {}", list(&self.removed)));
+        }
+        format!(
+            "[From the harness, not typed by the person: the person undid your changes. Files {}. What you wrote to them is no longer on disk. Read a file again before you rely on it.]",
+            parts.join("; ")
+        )
+    }
 }
 
 pub struct Store {

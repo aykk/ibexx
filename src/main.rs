@@ -1153,7 +1153,7 @@ fn chat_command(
             };
             report_restore(&id, &undone);
             if !messages.is_empty() {
-                messages.push(Message::user(undo_notice(&undone.diff)));
+                messages.push(Message::user(undone.diff.notice()));
             }
         }
         "plan" => {
@@ -1778,37 +1778,6 @@ fn report_restore(id: &str, undone: &Undone) {
 /// The start of a save point's id, as it is shown and can be typed.
 fn short_id(id: &str) -> &str {
     &id[..id.len().min(12)]
-}
-
-/// What the agent is told when the person took its changes back: which
-/// files, so it does not go on as if they held what it wrote.
-fn undo_notice(diff: &ibexx::snapshot::Diff) -> String {
-    let list = |files: &[String]| {
-        let mut names = files
-            .iter()
-            .take(20)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
-        if files.len() > 20 {
-            names.push_str(&format!(" and {} more", files.len() - 20));
-        }
-        names
-    };
-    let mut parts = Vec::new();
-    if !diff.changed.is_empty() {
-        parts.push(format!("back as they were before: {}", list(&diff.changed)));
-    }
-    if !diff.added.is_empty() {
-        parts.push(format!("brought back: {}", list(&diff.added)));
-    }
-    if !diff.removed.is_empty() {
-        parts.push(format!("removed: {}", list(&diff.removed)));
-    }
-    format!(
-        "[From the harness, not typed by the person: the person undid your changes. Files {}. What you wrote to them is no longer on disk. Read a file again before you rely on it.]",
-        parts.join("; ")
-    )
 }
 
 /// The question put to the person about one call, with what "always" would
