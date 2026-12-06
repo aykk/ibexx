@@ -102,6 +102,11 @@ const noteAt = noted ? records.findIndex((record) => (record.ts_ms || 0) >= note
 let noteFrom = 0;
 for (let index = 0; index < noteAt; index++) if (records[index].type === "model_response") noteFrom = index;
 const box = document.getElementById("message");
+// the page around the app is told which part is on show, so that its buttons follow the app:
+// the session plays into the note, and from there the buttons would still say "Watch it climb"
+const tell = (show) => window.parent?.postMessage({ ibexxDemo: "showing", show }, "*");
+// counts every show the visitor asks for. what plays on by itself stops when it changes.
+let asked = 0;
 // where the work stood after each entry, as the engine's tracker had it then. a step's clock is
 // stopped at what it showed at that entry: the recording is not played at the speed it happened.
 const statusAfter = new Map((DEMO.statuses || []).map((one) => [one.after, one.status]));
@@ -173,6 +178,7 @@ async function play(hold, from = 0) {
       continue;
     }
     if (index === noteAt && noted) {
+      if (slow) tell("steer");
       await typeNote(mine, slow);
       if (mine !== run) return;
     }
@@ -206,6 +212,16 @@ async function play(hold, from = 0) {
   stood(records.length - 1, last);
   playing = false;
   onFinished({ text: null, stop: "done", error: null, next: null });
+  // played to its end and left alone: on to what changed, then to the way back
+  const then = asked;
+  await pause(4500);
+  if (then !== asked) return;
+  tell("changes");
+  await shows.changes();
+  await pause(7000);
+  if (then !== asked) return;
+  tell("undo");
+  await shows.undo();
 }
 
 const shows = {
@@ -225,8 +241,10 @@ const shows = {
   },
 };
 window.addEventListener("message", (event) => {
-  const asked = event.data && event.data.ibexxShow;
-  if (shows[asked]) shows[asked]();
+  const show = event.data && event.data.ibexxShow;
+  if (!shows[show]) return;
+  asked += 1;
+  shows[show]();
 });
 whole().then(() => {
   document.getElementById("transcript").scrollTop = 0;

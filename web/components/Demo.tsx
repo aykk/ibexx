@@ -21,7 +21,7 @@ const MODELS: Record<string, string> = {
 
 // what the buttons above the app make it show. each is something the recording holds.
 const SHOWS = [
-  { id: "watch", name: "Watch it climb", line: "A real session, played from its own log" },
+  { id: "watch", name: "Watch it climb", line: "Demo of real session" },
   { id: "steer", name: "Steer it mid-task", line: "A note typed while it works. It reads it at its next step" },
   { id: "changes", name: "See every change", line: "Each changed file, line by line" },
   { id: "undo", name: "Revert to any point", line: "A save point before every change. One more press puts the folder back" },
@@ -73,6 +73,8 @@ export function Demo() {
         loaded.current = true;
         begin();
       }
+      // the app has moved on to another part by itself: the buttons follow it
+      if (event.data && event.data.ibexxDemo === "showing" && SHOWS.some((one) => one.id === event.data.show)) setShowing(event.data.show);
     };
     window.addEventListener("message", ready);
     return () => {
