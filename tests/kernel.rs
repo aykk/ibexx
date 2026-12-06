@@ -6,7 +6,9 @@ use ibexx::model::{
     Compaction, Completion, Message, Model, OpenAiCompat, ScriptedModel, ToolSpec, Usage,
 };
 use ibexx::snapshot::Store;
-use ibexx::tools::{resolve_path, Registry, Tool, ToolCall, ToolCtx};
+use ibexx::tools::{
+    base64, image_kind, resolve_path, Registry, Tool, ToolCall, ToolCtx, MAX_IMAGE_BYTES,
+};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1460,4 +1462,111 @@ fn after_a_summary_the_next_one_waits_until_the_conversation_has_grown_by_half()
     );
     // everything since that summary is still there word for word
     assert_eq!(messages.len(), 1 + 1 + (30 - 2) * 2 + 1);
+}
+
+// ------------------------------------------------------------- pictures
+
+/// A real picture: one grey pixel as a PNG file.
+const PIXEL_PNG: [u8; 69] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0,
+    0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0, 3, 1,
+    1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+const PIXEL_PNG_BASE64: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
+#[test]
+fn bytes_become_base64_and_a_picture_is_known_by_how_it_begins() {
+    assert_eq!(base64(b""), "");
+    assert_eq!(base64(b"f"), "Zg==");
+    assert_eq!(base64(b"fo"), "Zm8=");
+    assert_eq!(base64(b"foo"), "Zm9v");
+    assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    assert_eq!(base64(&PIXEL_PNG), PIXEL_PNG_BASE64);
+
+    assert_eq!(image_kind(&PIXEL_PNG), Some("image/png"));
+    assert_eq!(
+        image_kind(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 16]),
+        Some("image/jpeg")
+    );
+    assert_eq!(image_kind(b"GIF89a..."), Some("image/gif"));
+    assert_eq!(
+        image_kind(b"RIFF\x10\x00\x00\x00WEBPVP8 "),
+        Some("image/webp")
+    );
+    // a wave file is RIFF too, and text is text whatever it is called
+    assert_eq!(image_kind(b"RIFF\x10\x00\x00\x00WAVEfmt "), None);
+    assert_eq!(image_kind(b"total = a - b"), None);
+    assert_eq!(image_kind(b""), None);
+}
+
+#[test]
+fn reading_a_picture_hands_it_over_as_a_picture_and_text_stays_text() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("shot.png"), PIXEL_PNG).unwrap();
+    write(&ws, "notes.png", "this is text with a picture's name\n");
+    let ctx = ToolCtx::new(ws.clone());
+    let read = Registry::builtin().get("read_file").unwrap();
+
+    let (said, image) = read.run_seen(&ctx, &json!({"path": "shot.png"})).unwrap();
+    let image = image.expect("the picture itself");
+    assert_eq!(image.media_type, "image/png");
+    assert_eq!(image.data, PIXEL_PNG_BASE64);
+    assert!(
+        said.contains("shot.png is a picture (image/png, 1 KB)"),
+        "{said}"
+    );
+    // asked for words only, the same call gives the words
+    assert_eq!(read.run(&ctx, &json!({"path": "shot.png"})).unwrap(), said);
+
+    // the name does not make a picture: this one is read as the text it is
+    let (text, none) = read.run_seen(&ctx, &json!({"path": "notes.png"})).unwrap();
+    assert!(none.is_none());
+    assert_eq!(text, "this is text with a picture's name\n");
+
+    // a picture too large for a model is refused with the reason
+    let mut huge = PIXEL_PNG.to_vec();
+    huge.resize(MAX_IMAGE_BYTES + 1, 0);
+    fs::write(ws.join("huge.png"), huge).unwrap();
+    let error = read
+        .run_seen(&ctx, &json!({"path": "huge.png"}))
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("at most 7 MB"), "{error:#}");
+}
+
+#[test]
+fn a_picture_the_agent_reads_goes_into_the_conversation_and_not_into_the_log() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("shot.png"), PIXEL_PNG).unwrap();
+    let steps = json!([
+        {"tool_calls": [{"name": "read_file", "args": {"path": "shot.png"}}]},
+        {"text": "One grey pixel."}
+    ]);
+    let rig = rig(
+        &ws,
+        script(steps),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .start(&mut messages, "What is in shot.png?")
+        .unwrap();
+    assert_eq!(outcome.text.as_deref(), Some("One grey pixel."));
+
+    // the tool's answer carries the picture in the form a model takes it
+    let answer = messages.iter().find(|m| m.tool_call_id.is_some()).unwrap();
+    let blocks = answer.raw.as_ref().unwrap().as_array().unwrap();
+    assert_eq!(blocks[0]["type"], "text");
+    assert_eq!(blocks[0]["text"], answer.content);
+    assert_eq!(
+        blocks[1],
+        json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PIXEL_PNG_BASE64}})
+    );
+    // the log has the words. a picture's bytes would bury everything else in it.
+    let logged = fs::read_to_string(&rig.log_path).unwrap();
+    assert!(logged.contains("shot.png is a picture"));
+    assert!(!logged.contains(PIXEL_PNG_BASE64));
 }

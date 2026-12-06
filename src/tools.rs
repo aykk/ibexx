@@ -31,6 +31,58 @@ pub struct ToolCall {
 pub struct ToolOutput {
     pub ok: bool,
     pub content: String,
+    /// A picture the tool hands over beside its words, for a model that can
+    /// see pictures.
+    pub image: Option<Image>,
+}
+
+/// A picture as a model takes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Image {
+    /// image/png, image/jpeg, image/gif or image/webp
+    pub media_type: &'static str,
+    /// the file's bytes in base64
+    pub data: String,
+}
+
+/// The largest picture file that is handed to a model. In base64 it grows
+/// by a third, and the API takes ten megabytes of that.
+pub const MAX_IMAGE_BYTES: usize = 7_000_000;
+
+/// What kind of picture a file is, going by how it begins. The name is not
+/// asked: a text file called shot.png must not go out as a picture.
+pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// Bytes as base64. Written out here to keep the dependencies few.
+pub fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16
+            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
+            | *chunk.get(2).unwrap_or(&0) as u32;
+        out.push(ABC[(n >> 18) as usize & 63] as char);
+        out.push(ABC[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ABC[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ABC[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +216,11 @@ pub trait Tool: Send + Sync {
     /// What this call can do. May depend on the arguments.
     fn effect(&self, args: &Value) -> Effect;
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String>;
+    /// As [`Tool::run`], for a tool that can hand over a picture beside its
+    /// words. The agent calls this one.
+    fn run_seen(&self, ctx: &ToolCtx, args: &Value) -> Result<(String, Option<Image>)> {
+        self.run(ctx, args).map(|text| (text, None))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -602,7 +659,7 @@ impl Tool for ReadFile {
         "read_file"
     }
     fn description(&self) -> &str {
-        "Read a text file from the workspace. Optionally start at a 1-based line `offset` and return at most `limit` lines."
+        "Read a file from the workspace. For a text file, optionally start at a 1-based line `offset` and return at most `limit` lines. A picture (PNG, JPEG, GIF or WebP) is shown to you as a picture, so you can read a screenshot, a chart or a scan."
     }
     fn schema(&self) -> Value {
         json!({
@@ -619,10 +676,39 @@ impl Tool for ReadFile {
         Effect::Read
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        self.run_seen(ctx, args).map(|(text, _)| text)
+    }
+    fn run_seen(&self, ctx: &ToolCtx, args: &Value) -> Result<(String, Option<Image>)> {
         let rel = str_arg(args, "path")?;
         let path = resolve_read(ctx, rel)?;
         let bytes = fs::read(&path).with_context(|| format!("reading {rel}"))?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if let Some(media_type) = image_kind(&bytes) {
+            if bytes.len() > MAX_IMAGE_BYTES {
+                bail!(
+                    "{rel} is a picture of {:.1} MB, and one can be at most {} MB to be shown. Make it smaller first.",
+                    bytes.len() as f64 / 1e6,
+                    MAX_IMAGE_BYTES / 1_000_000
+                );
+            }
+            let said = format!(
+                "{rel} is a picture ({media_type}, {} KB). It is shown to you beside this line, if you can see pictures.",
+                bytes.len().div_ceil(1000)
+            );
+            return Ok((
+                said,
+                Some(Image {
+                    media_type,
+                    data: base64(&bytes),
+                }),
+            ));
+        }
+        self.text(&bytes, args).map(|text| (text, None))
+    }
+}
+
+impl ReadFile {
+    fn text(&self, bytes: &[u8], args: &Value) -> Result<String> {
+        let text = String::from_utf8_lossy(bytes).into_owned();
         let offset = u64_arg(args, "offset").unwrap_or(1).max(1) as usize;
         let limit = u64_arg(args, "limit").map(|n| n as usize);
         if offset == 1 && limit.is_none() {

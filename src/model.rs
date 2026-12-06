@@ -1013,10 +1013,11 @@ fn anthropic_turns(messages: &[Message], drop_reasoning: bool) -> Vec<Value> {
                 vec![json!({
                     "type": "tool_result",
                     "tool_use_id": message.tool_call_id.clone().unwrap_or_default(),
-                    "content": if message.content.trim().is_empty() {
-                        "(no output)"
-                    } else {
-                        message.content.as_str()
+                    "content": match &message.raw {
+                        // what the tool returned with a picture in it
+                        Some(Value::Array(blocks)) if !blocks.is_empty() => json!(blocks),
+                        _ if message.content.trim().is_empty() => json!("(no output)"),
+                        _ => json!(message.content),
                     },
                 })],
             ),

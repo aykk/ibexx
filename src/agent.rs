@@ -402,7 +402,24 @@ impl Agent {
                 ));
             }
             for (call, output) in completion.tool_calls.iter().zip(outputs) {
-                messages.push(Message::tool(call.id.clone(), output.content));
+                let said = Message::tool(call.id.clone(), output.content);
+                messages.push(match output.image {
+                    // the picture goes back with the tool's words, in the
+                    // form a model takes it. only an adapter that can send
+                    // pictures looks at this.
+                    Some(image) => Message {
+                        raw: Some(serde_json::json!([
+                            {"type": "text", "text": said.content},
+                            {"type": "image", "source": {
+                                "type": "base64",
+                                "media_type": image.media_type,
+                                "data": image.data,
+                            }},
+                        ])),
+                        ..said
+                    },
+                    None => said,
+                });
             }
             if let Some(exceeded) = exceeded {
                 break self.over_budget(exceeded)?;
@@ -514,6 +531,7 @@ impl Agent {
                 outputs.push(ToolOutput {
                     ok: false,
                     content: "Not run: the allowance for this task is used up.".to_string(),
+                    image: None,
                 });
                 i += 1;
                 continue;
@@ -549,6 +567,7 @@ impl Agent {
                         outputs.push(ToolOutput {
                             ok: false,
                             content: "Not run: the allowance for this task is used up.".to_string(),
+                            image: None,
                         });
                         exceeded.get_or_insert(e);
                     }
@@ -609,12 +628,15 @@ impl Agent {
         }
 
         let started = Instant::now();
-        let (ok, content) = match tool.run(&self.ctx, &call.args) {
-            Ok(text) => (true, truncate(text)),
-            Err(error) => (false, truncate(format!("Error: {error:#}"))),
+        let (ok, content, image) = match tool.run_seen(&self.ctx, &call.args) {
+            Ok((text, image)) => (true, truncate(text), image),
+            Err(error) => (false, truncate(format!("Error: {error:#}")), None),
         };
         let ms = started.elapsed().as_millis() as u64;
-        Ok(Ok(self.finish(call, ok, content, ms)?))
+        let mut output = self.finish(call, ok, content, ms)?;
+        // the log keeps the tool's words, not the picture's bytes
+        output.image = image;
+        Ok(Ok(output))
     }
 
     fn finish(&self, call: &ToolCall, ok: bool, content: String, ms: u64) -> Result<ToolOutput> {
@@ -625,6 +647,10 @@ impl Agent {
             output: content.clone(),
             ms,
         })?;
-        Ok(ToolOutput { ok, content })
+        Ok(ToolOutput {
+            ok,
+            content,
+            image: None,
+        })
     }
 }

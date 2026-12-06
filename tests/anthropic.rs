@@ -937,3 +937,49 @@ fn no_summary_is_reported_as_none_and_the_strict_check_rides_along() {
 fn model_at(url: &str) -> Anthropic {
     model(url)
 }
+
+// ----------------------------------------------------------------- pictures
+
+#[test]
+fn a_picture_a_tool_returned_is_sent_inside_its_result() {
+    let (url, received) = stub(vec![ok(reply(
+        json!([{"type": "text", "text": "A grey pixel."}]),
+        "end_turn",
+    ))]);
+    let picture = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGk="}});
+    let conversation = vec![
+        Message::user("What is in shot.png?"),
+        Message::assistant(
+            None,
+            vec![ToolCall {
+                id: "toolu_1".into(),
+                name: "read_file".into(),
+                args: json!({"path": "shot.png"}),
+            }],
+        ),
+        Message {
+            raw: Some(json!([{"type": "text", "text": "shot.png is a picture."}, picture])),
+            ..Message::tool("toolu_1", "shot.png is a picture.")
+        },
+    ];
+    model(&url).complete(&conversation, &tools()).unwrap();
+    let (_, body) = next(&received);
+    assert_eq!(
+        body["messages"][2]["content"][0],
+        json!({
+            "type": "tool_result",
+            "tool_use_id": "toolu_1",
+            "content": [{"type": "text", "text": "shot.png is a picture."}, picture]
+        })
+    );
+    // a plain result is still a plain string
+    let (url, received) = stub(vec![ok(reply(
+        json!([{"type": "text", "text": "ok"}]),
+        "end_turn",
+    ))]);
+    let mut plain = conversation.clone();
+    plain[2] = Message::tool("toolu_1", "alpha");
+    model(&url).complete(&plain, &tools()).unwrap();
+    let (_, body) = next(&received);
+    assert_eq!(body["messages"][2]["content"][0]["content"], "alpha");
+}
