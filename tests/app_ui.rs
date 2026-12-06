@@ -404,3 +404,80 @@ fn with_nowhere_to_remember_it_the_lasting_choice_is_not_offered() {
     assert_eq!(result["choices"], 3);
     assert_eq!(result["answers"], serde_json::json!([]));
 }
+
+#[test]
+fn an_earlier_session_is_listed_and_a_click_shows_it_again_as_it_went() {
+    let Some(result) = page(
+        r##"
+        replies.sessions = [
+          { name: "s2", first: "write the docs", last: null, ago: "just now", current: true },
+          { name: "s1", first: "fix the failing tests", last: "and add a test", ago: "3 h ago", current: false },
+        ];
+        // the log of the older one: a note read while it worked, then a second message
+        replies.open_session = [
+          { seq: 1, ts_ms: 1000, type: "session_start", task: "fix the failing tests", snapshot: null },
+          { seq: 2, ts_ms: 2000, type: "model_response", text: null,
+            tool_calls: [{ id: "c1", name: "read_file", args: { path: "a.txt" } }],
+            usage: { input_tokens: 100, output_tokens: 10 } },
+          { seq: 3, ts_ms: 2500, type: "user_message", text: "only the unit tests" },
+          { seq: 4, ts_ms: 3000, type: "tool_result", call_id: "c1", tool: "read_file", ok: true, output: "x", ms: 3 },
+          { seq: 5, ts_ms: 64000, type: "model_response", text: "Fixed two tests.", tool_calls: [],
+            usage: { input_tokens: 200, output_tokens: 20 } },
+          { seq: 6, ts_ms: 70000, type: "user_message", text: "and add a test" },
+          { seq: 7, ts_ms: 75000, type: "model_response", text: "Added one.", tool_calls: [],
+            usage: { input_tokens: 300, output_tokens: 30 } },
+        ];
+        await showSessions();
+        const rows = [...document.querySelectorAll("#p-sessions li")];
+        const listed = rows.map((row) => [
+          row.querySelector(".what").textContent,
+          row.querySelector(".when").textContent,
+          row.classList.contains("chosen"),
+        ]);
+        rows[1].click();
+        for (let n = 0; n < 8; n++) await tick();
+        const all = (query) => [...document.querySelectorAll(query)].map((node) => node.textContent);
+        return {
+          listed,
+          opened: made("open_session"),
+          said: all(".said"),
+          answers: all(".reply"),
+          notes: all("li.noted"),
+          button: document.getElementById("go-text").textContent,
+          time: document.getElementById("p-time").textContent,
+          tokens: document.getElementById("tokens-in").textContent,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["listed"],
+        serde_json::json!([
+            ["write the docs", "just now", true],
+            ["fix the failing tests", "3 h ago", false]
+        ])
+    );
+    assert_eq!(
+        result["opened"],
+        serde_json::json!([{ "workspace": "C:/work", "name": "s1" }])
+    );
+    // two messages from the person, each with its answer
+    assert_eq!(
+        result["said"],
+        serde_json::json!(["fix the failing tests", "and add a test"])
+    );
+    assert_eq!(
+        result["answers"],
+        serde_json::json!(["Fixed two tests.", "Added one."])
+    );
+    // what was said while it worked is a note that was read, not a message of its own
+    let notes = result["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].as_str().unwrap().contains("only the unit tests"));
+    assert!(notes[0].as_str().unwrap().contains("Read"));
+    // nothing is running, and the figures are the session's own: 63 s and 5 s of work
+    assert_eq!(result["button"], "Send");
+    assert_eq!(result["time"], "1m 8s");
+    assert_eq!(result["tokens"], "600");
+}
