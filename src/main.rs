@@ -1900,12 +1900,14 @@ fn real_main() -> Result<()> {
                 }
             };
             let diff = store.changed_since(&id, &workspace)?;
+            // however the path was typed: `.\src\a.rs` is `src/a.rs` to a save point
+            let only = path.as_ref().map(|path| store.key_for(&id, path));
             let mut paths: Vec<&String> = diff
                 .changed
                 .iter()
                 .chain(&diff.added)
                 .chain(&diff.removed)
-                .filter(|file| path.as_ref().is_none_or(|only| *file == only))
+                .filter(|file| only.as_ref().is_none_or(|only| *file == only))
                 .collect();
             paths.sort();
             let (mut added, mut removed) = (0, 0);

@@ -851,7 +851,34 @@ impl Store {
     }
 
     /// One file as it is now, held against what it was at a save point.
+    /// The name a save point knows a file by, from a path as a person or a
+    /// model spells it: `./src/a.rs`, `src\a.rs` on Windows, or other
+    /// letters than the file has there. Looked up as spelt, a changed file
+    /// was "not a file of this folder", or was shown as wholly new.
+    pub fn key_for(&self, id: &str, path: &str) -> String {
+        let steps: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+        let plain = path
+            .split(steps)
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect::<Vec<_>>()
+            .join("/");
+        if cfg!(windows) {
+            // one file there, whatever the case of its letters
+            if let Ok(manifest) = self.manifest(id) {
+                if let Some(known) = manifest
+                    .files
+                    .keys()
+                    .find(|key| key.eq_ignore_ascii_case(&plain))
+                {
+                    return known.clone();
+                }
+            }
+        }
+        plain
+    }
+
     pub fn file_change(&self, id: &str, workspace: &Path, key: &str) -> Result<FileChange> {
+        let key = &self.key_for(id, key);
         let path = workspace.join(key);
         if !key_stays_inside(key) || !lands_inside(workspace, &path) {
             bail!("`{key}` is not a file of this folder");
