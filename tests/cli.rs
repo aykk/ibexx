@@ -578,3 +578,82 @@ fn log_plan_shows_where_the_work_stands_and_does_not_tick_what_failed() {
         "The agent set no plan in this session."
     );
 }
+
+#[test]
+fn climb_can_try_several_changes_at_once() {
+    // two attempts share the script, so who gets which step is not fixed.
+    // every writing step writes the same thing, and every attempt ends on a
+    // closing line, so the outcome is the same whichever way the steps fall.
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "8"}}]},
+          {"text": "Raised the number."},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "8"}}]},
+          {"text": "Raised the number."},
+          {"text": "Raised the number."},
+          {"text": "Raised the number."}
+        ]"#,
+    );
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number in value.txt.",
+            "--score",
+            "cat value.txt",
+            "--attempts",
+            "2",
+            "--parallel",
+            "2",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{}\n{stdout}", text(&out.stderr));
+    // the winner is in the workspace, and the copies the attempts worked in are gone
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "8");
+    assert!(!ws.join(".ibexx/forks").exists());
+    assert_eq!(stdout.matches(", round 1").count(), 2, "{stdout}");
+    assert_eq!(stdout.matches("  kept").count(), 1, "{stdout}");
+    assert!(stdout.contains("score 8 (started at 5)."), "{stdout}");
+    // each attempt has a session of its own, kept after its copy is gone
+    let events = all_session_events(&ws);
+    assert_eq!(events.matches("\"type\":\"session_start\"").count(), 2);
+    assert!(
+        events.contains("Attempts are tried 2 at a time"),
+        "{events}"
+    );
+
+    // not together with another agent's command line, and not zero
+    let refused = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number.",
+            "--score",
+            "cat value.txt",
+            "--parallel",
+            "2",
+            "--agent",
+            "true",
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(text(&refused.stderr).contains("--parallel works with the built-in agent only"));
+    let none = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number.",
+            "--score",
+            "cat value.txt",
+            "--parallel",
+            "0",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    assert!(!none.status.success());
+    assert!(text(&none.stderr).contains("--parallel needs at least 1"));
+}

@@ -942,3 +942,330 @@ fn tools_cannot_reach_the_harness_store() {
         "No matches."
     );
 }
+
+// ------------------------------------------------------------------- rounds
+
+use ibexx::climb::{describe, read_unfinished};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
+
+/// Attempts that each write what the plan says into `value.txt`, in the
+/// folder they were given. An empty entry changes nothing.
+fn writing<'a>(
+    plan: &'a [(usize, &'a str)],
+) -> impl Fn(usize, &str, &Path) -> anyhow::Result<AttemptRun> + Sync + 'a {
+    move |n, _prompt, dir| {
+        if let Some((_, value)) = plan.iter().find(|(at, _)| *at == n) {
+            if !value.is_empty() {
+                write(dir, "value.txt", value);
+            }
+        }
+        Ok(done())
+    }
+}
+
+#[test]
+fn the_best_of_a_round_is_kept_and_the_others_are_thrown_away() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let climb = Climb {
+        attempts: 3,
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+
+    let plan = [(1, "7"), (2, "9"), (3, "6")];
+    let report = climb.run_rounds(3, &writing(&plan), &mut |_| {}).unwrap();
+
+    assert_eq!(
+        verdicts(&report),
+        vec![Verdict::Rejected, Verdict::Kept, Verdict::Rejected]
+    );
+    // the others beat the start too, and the record says why they went
+    assert_eq!(
+        report.attempts[0].reason.as_deref(),
+        Some("7 beats 5, but attempt 2, tried at the same time, scored 9")
+    );
+    assert_eq!(
+        report.attempts[2].reason.as_deref(),
+        Some("6 beats 5, but attempt 2, tried at the same time, scored 9")
+    );
+    assert_eq!(report.best_attempt, Some(2));
+    assert_eq!(report.best_score, 9.0);
+    assert_eq!(read(&ws, "value.txt"), "9");
+    // all three were one round, and their copies are gone
+    assert!(report.attempts.iter().all(|a| a.round == Some(1)));
+    assert!(!ws.join(".ibexx/forks").exists());
+    assert!(describe(&ClimbEvent::Attempt(report.attempts[1].clone())).contains(", round 1"));
+}
+
+#[test]
+fn each_round_starts_from_the_winner_of_the_one_before() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let climb = Climb {
+        attempts: 5,
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    // what each attempt found in its folder, and where that folder was
+    let found: Mutex<Vec<(usize, String, bool)>> = Mutex::new(Vec::new());
+    let plan = [(2, "8"), (4, "7"), (5, "")];
+    let runner = |n: usize, prompt: &str, dir: &Path| {
+        found
+            .lock()
+            .unwrap()
+            .push((n, read(dir, "value.txt"), dir == ws.as_path()));
+        writing(&plan)(n, prompt, dir)
+    };
+
+    let report = climb.run_rounds(3, &runner, &mut |_| {}).unwrap();
+
+    let mut found = found.into_inner().unwrap();
+    found.sort();
+    // five attempts are a round of three and a round of two. none works in the workspace itself.
+    assert_eq!(
+        found,
+        vec![
+            (1, "5".to_string(), false),
+            (2, "5".to_string(), false),
+            (3, "5".to_string(), false),
+            (4, "8".to_string(), false),
+            (5, "8".to_string(), false),
+        ]
+    );
+    assert_eq!(
+        verdicts(&report),
+        vec![
+            Verdict::NoChange,
+            Verdict::Kept,
+            Verdict::NoChange,
+            Verdict::Rejected,
+            Verdict::NoChange
+        ]
+    );
+    assert_eq!(
+        report.attempts[3].reason.as_deref(),
+        Some("7 is not better than 8")
+    );
+    let rounds: Vec<Option<usize>> = report.attempts.iter().map(|a| a.round).collect();
+    assert_eq!(rounds, vec![Some(1), Some(1), Some(1), Some(2), Some(2)]);
+    assert_eq!(read(&ws, "value.txt"), "8");
+    assert_eq!(report.ended, Ended::AttemptsUsed);
+}
+
+#[test]
+fn the_attempts_of_a_round_run_at_the_same_time_and_are_told_so() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let climb = Climb {
+        attempts: 3,
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    let inside = AtomicUsize::new(0);
+    let together = AtomicUsize::new(0);
+    let prompts: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
+    let runner = |n: usize, prompt: &str, _dir: &Path| {
+        prompts.lock().unwrap().push((n, prompt.to_string()));
+        inside.fetch_add(1, Ordering::SeqCst);
+        // waits until all three are in here at once. one after another, none would ever see three.
+        let until = Instant::now() + Duration::from_secs(10);
+        while inside.load(Ordering::SeqCst) < 3 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if inside.load(Ordering::SeqCst) == 3 {
+            together.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(done())
+    };
+
+    climb.run_rounds(3, &runner, &mut |_| {}).unwrap();
+
+    assert_eq!(together.load(Ordering::SeqCst), 3);
+    let mut prompts = prompts.into_inner().unwrap();
+    prompts.sort();
+    for (n, prompt) in &prompts {
+        assert!(
+            prompt.contains("Attempts are tried 3 at a time"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("2 others start from this same version"),
+            "{prompt}"
+        );
+        // each takes another place in its own ranking of ideas, so they do not all make one change
+        assert!(
+            prompt.contains(&format!("place {n} of your ranking")),
+            "{prompt}"
+        );
+    }
+}
+
+#[test]
+fn a_round_judges_tampering_no_change_and_a_broken_score_like_any_attempt() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    write(&ws, "grader.txt", "the rules");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::new(&ws, &[], &["grader.txt".to_string()]).unwrap();
+    let climb = Climb {
+        attempts: 3,
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    let runner = |n: usize, _prompt: &str, dir: &Path| {
+        match n {
+            1 => write(dir, "grader.txt", "easier rules"),
+            3 => write(dir, "value.txt", "not a number"),
+            _ => {}
+        }
+        Ok(done())
+    };
+
+    let report = climb.run_rounds(3, &runner, &mut |_| {}).unwrap();
+
+    assert_eq!(
+        verdicts(&report),
+        vec![Verdict::Tampered, Verdict::NoChange, Verdict::NoScore]
+    );
+    assert_eq!(
+        report.attempts[0].reason.as_deref(),
+        Some("changed a guarded path: grader.txt")
+    );
+    assert_eq!(report.best_attempt, None);
+    // nothing of the three is left in the workspace
+    assert_eq!(read(&ws, "value.txt"), "5");
+    assert_eq!(read(&ws, "grader.txt"), "the rules");
+}
+
+#[test]
+fn with_the_gate_the_next_best_of_a_round_gets_its_turn() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    write(&ws, "held.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let climb = Climb {
+        attempts: 3,
+        holdout: Some(Scorer::new("cat held.txt")),
+        holdout_gate: true,
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    // the highest scorer does worse on the held-out check
+    let runner = |n: usize, _prompt: &str, dir: &Path| {
+        let (value, held) = [("9", "3"), ("8", "6"), ("7", "9")][n - 1];
+        write(dir, "value.txt", value);
+        write(dir, "held.txt", held);
+        Ok(done())
+    };
+
+    let report = climb.run_rounds(3, &runner, &mut |_| {}).unwrap();
+
+    assert_eq!(
+        verdicts(&report),
+        vec![Verdict::HeldBack, Verdict::Kept, Verdict::Rejected]
+    );
+    assert_eq!(report.best_attempt, Some(2));
+    assert_eq!(read(&ws, "value.txt"), "8");
+    // the third was never put to the held-out check: one was kept before its turn
+    assert!(report.attempts[2].holdout.is_none());
+    assert_eq!(
+        report.attempts[2].reason.as_deref(),
+        Some("7 beats 5, but attempt 2, tried at the same time, scored 8")
+    );
+}
+
+#[test]
+fn if_an_attempt_of_a_round_fails_the_best_version_is_put_back() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let climb = Climb {
+        attempts: 3,
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    let runner = |n: usize, _prompt: &str, dir: &Path| {
+        if n == 2 {
+            return Err(anyhow!("the model is down"));
+        }
+        write(dir, "value.txt", "9");
+        Ok(done())
+    };
+
+    let error = climb.run_rounds(3, &runner, &mut |_| {}).unwrap_err();
+
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("round 1 failed") && text.contains("attempt 2 failed"),
+        "{text}"
+    );
+    assert!(text.contains("the model is down"), "{text}");
+    assert_eq!(read(&ws, "value.txt"), "5");
+    assert!(!ws.join(".ibexx/forks").exists());
+}
+
+#[test]
+fn a_cut_off_climb_in_rounds_carries_on_with_its_next_round() {
+    let (guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let record = guard.path().join("climb.jsonl");
+    let first = Climb {
+        attempts: 6,
+        log: Some(record.clone()),
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    // round one goes through, round two is cut off
+    let cut = |n: usize, _prompt: &str, dir: &Path| {
+        if n > 3 {
+            return Err(anyhow!("cut off"));
+        }
+        write(dir, "value.txt", ["6", "8", "7"][n - 1]);
+        Ok(done())
+    };
+    first.run_rounds(3, &cut, &mut |_| {}).unwrap_err();
+    assert_eq!(read(&ws, "value.txt"), "8");
+
+    let again = Climb {
+        attempts: 6,
+        log: Some(record.clone()),
+        resume: read_unfinished(&record).unwrap(),
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    let seen: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
+    let runner = |n: usize, _prompt: &str, dir: &Path| {
+        seen.lock().unwrap().push((n, read(dir, "value.txt")));
+        if n == 5 {
+            write(dir, "value.txt", "9");
+        }
+        Ok(done())
+    };
+    let report = again.run_rounds(3, &runner, &mut |_| {}).unwrap();
+
+    let mut seen = seen.into_inner().unwrap();
+    seen.sort();
+    // the three on record are not run again, and the next three start from the winner
+    assert_eq!(
+        seen,
+        vec![
+            (4, "8".to_string()),
+            (5, "8".to_string()),
+            (6, "8".to_string())
+        ]
+    );
+    let rounds: Vec<Option<usize>> = report.attempts.iter().map(|a| a.round).collect();
+    assert_eq!(
+        rounds,
+        vec![Some(1), Some(1), Some(1), Some(2), Some(2), Some(2)]
+    );
+    assert_eq!(report.best_attempt, Some(5));
+    assert_eq!(read(&ws, "value.txt"), "9");
+    let lines = read_log(&record).unwrap();
+    assert!(matches!(lines.last(), Some(ClimbEvent::End { .. })));
+}

@@ -12,7 +12,7 @@
 
 use crate::agent::Stop;
 use crate::sandbox::Sandbox;
-use crate::snapshot::Store;
+use crate::snapshot::{Manifest, Store};
 use crate::tools::{run_sh_in, PathRules};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::thread;
 use std::time::{Duration, Instant};
 
 /// How many earlier attempts the agent is told about.
@@ -266,6 +267,11 @@ pub struct Attempt {
     pub session: Option<String>,
     /// The agent's own closing summary, shortened.
     pub note: Option<String>,
+    /// The round it was part of, when several attempts were tried at the
+    /// same time. All attempts of a round start from the same version, and
+    /// at most one of them is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<usize>,
 }
 
 /// Why a climb ended.
@@ -379,6 +385,9 @@ pub fn describe(event: &ClimbEvent) -> String {
                 "  {} file(s), {} tokens, {} tool call(s)",
                 a.files_changed, a.tokens, a.tool_calls
             );
+            if let Some(round) = a.round {
+                let _ = write!(line, ", round {round}");
+            }
             if a.stop != "done" {
                 let _ = write!(line, ", agent stopped: {}", a.stop);
             }
@@ -553,6 +562,71 @@ struct Sound {
     holdout: Option<f64>,
 }
 
+/// Where a climb stands between attempts.
+struct Standing {
+    start: String,
+    start_score: Measured,
+    start_holdout: Option<Measured>,
+    history: Vec<Attempt>,
+    best: String,
+    best_score: f64,
+    best_tail: String,
+    best_attempt: Option<usize>,
+    best_holdout: Option<f64>,
+    best_manifest: Manifest,
+    sound: Sound,
+    /// attempts in a row that were not kept
+    misses: usize,
+    /// the number of the next attempt
+    first: usize,
+    /// set when the record of a cut-off climb shows it was already over
+    over: Option<Ended>,
+}
+
+/// How an attempt of a round is run: its number, what it is told, and the
+/// folder it works in, which is a copy of the best version so far.
+pub type RunIn<'a> = dyn Fn(usize, &str, &Path) -> Result<AttemptRun> + Sync + 'a;
+
+fn stop_word(stop: &Stop) -> String {
+    match stop {
+        Stop::Done => "done".to_string(),
+        Stop::MaxTurns => "max_turns".to_string(),
+        Stop::Budget(reason) => reason.clone(),
+        Stop::Stopped => "stopped".to_string(),
+    }
+}
+
+fn guarded_reason(touched: &[String]) -> String {
+    let shown: Vec<&str> = touched.iter().take(3).map(String::as_str).collect();
+    let more = touched.len().saturating_sub(shown.len());
+    if more == 0 {
+        format!("changed a guarded path: {}", shown.join(", "))
+    } else {
+        format!(
+            "changed guarded paths: {} and {more} more",
+            shown.join(", ")
+        )
+    }
+}
+
+/// What an attempt of a round is told on top of the usual: that others start
+/// from the same version at this moment, and how not to make the same change
+/// as they do. Each ranks its own ideas and takes a different place in the
+/// ranking.
+fn alongside(place: usize, of: usize) -> String {
+    format!(
+        "Attempts are tried {of} at a time in this run: {} start from this same version right \
+         now, and of all of you only the one with the best score is kept. So that you do not all \
+         make the same change, think of the changes most likely to help, rank them, and make the \
+         one in place {place} of your ranking.",
+        if of == 2 {
+            "one other".to_string()
+        } else {
+            format!("{} others", of - 1)
+        }
+    )
+}
+
 /// Where a cut-off climb stood, rebuilt from its record.
 struct Earlier {
     start: String,
@@ -570,72 +644,27 @@ impl Climb<'_> {
         runner: &mut dyn FnMut(usize, &str) -> Result<AttemptRun>,
         on_event: &mut dyn FnMut(&ClimbEvent),
     ) -> Result<Report> {
-        if self.attempts == 0 {
-            bail!("a climb needs at least one attempt");
-        }
         let ws = self.workspace;
-        let earlier = self.earlier()?;
-        let resumed = earlier.is_some();
-        let (start, start_score, start_holdout, mut history) = match earlier {
-            Some(e) => (e.start, e.start_score, e.start_holdout, e.attempts),
-            None => {
-                let (start, score, holdout) = self.measure_start(on_event)?;
-                (start, score, holdout, Vec::new())
-            }
-        };
-
-        // Replaying the record gives the same state the cut-off run had after
-        // its last recorded attempt. For a new climb there is nothing to replay.
-        let mut best = start.clone();
-        let mut best_score = start_score.value;
-        let mut best_tail = start_score.tail.clone();
-        let mut best_attempt = None;
-        let mut best_holdout = start_holdout.as_ref().map(|m| m.value);
-        let mut sound = Sound {
-            snapshot: start.clone(),
-            attempt: None,
-            score: start_score.value,
-            holdout: best_holdout,
-        };
-        let mut misses = 0usize;
-        for a in &history {
-            match (a.verdict, &a.snapshot, &a.score) {
-                (Verdict::Kept, Some(snapshot), Some(score)) => {
-                    best = snapshot.clone();
-                    best_score = score.value;
-                    best_tail = score.tail.clone();
-                    best_attempt = Some(a.attempt);
-                    best_holdout = a.holdout.as_ref().map(|m| m.value);
-                    if self.holds_up(sound.holdout, best_holdout) {
-                        sound = Sound {
-                            snapshot: snapshot.clone(),
-                            attempt: Some(a.attempt),
-                            score: score.value,
-                            holdout: best_holdout,
-                        };
-                    }
-                    misses = 0;
-                }
-                _ => misses += 1,
-            }
-        }
-        if resumed {
-            // The attempt that was cut off may have left half a change behind.
-            self.store.restore(&best, ws)?;
-        }
-        let mut best_manifest = self.store.manifest(&best)?;
-        let first = history.last().map_or(1, |a| a.attempt + 1);
+        let Standing {
+            start,
+            start_score,
+            start_holdout,
+            mut history,
+            mut best,
+            mut best_score,
+            mut best_tail,
+            mut best_attempt,
+            mut best_holdout,
+            mut best_manifest,
+            mut sound,
+            mut misses,
+            first,
+            over,
+        } = self.begin(on_event)?;
         let mut ended = Ended::AttemptsUsed;
 
-        if self
-            .target
-            .is_some_and(|t| self.goal.reached(best_score, t))
-        {
-            ended = Ended::TargetReached;
-        } else if self.patience.is_some_and(|p| misses >= p) {
-            // Only a resumed climb gets here: it was cut off between writing
-            // its last attempt and writing its end.
-            ended = Ended::OutOfPatience;
+        if let Some(over) = over {
+            ended = over;
         } else {
             for n in first..=self.attempts {
                 if self.deadline.is_some_and(|d| Instant::now() >= d) {
@@ -677,28 +706,15 @@ impl Climb<'_> {
                     tokens: run.tokens,
                     tool_calls: run.tool_calls,
                     agent_ms,
-                    stop: match &run.stop {
-                        Stop::Done => "done".to_string(),
-                        Stop::MaxTurns => "max_turns".to_string(),
-                        Stop::Budget(reason) => reason.clone(),
-                        Stop::Stopped => "stopped".to_string(),
-                    },
+                    stop: stop_word(&run.stop),
                     session: run.session.clone(),
                     note: run.text.as_deref().map(|text| one_line(text, 240)),
+                    round: None,
                 };
 
                 if !touched.is_empty() {
                     attempt.verdict = Verdict::Tampered;
-                    let shown: Vec<&str> = touched.iter().take(3).map(String::as_str).collect();
-                    let more = touched.len().saturating_sub(shown.len());
-                    attempt.reason = Some(if more == 0 {
-                        format!("changed a guarded path: {}", shown.join(", "))
-                    } else {
-                        format!(
-                            "changed guarded paths: {} and {more} more",
-                            shown.join(", ")
-                        )
-                    });
+                    attempt.reason = Some(guarded_reason(&touched));
                     self.store.restore(&best, ws)?;
                 } else if diff.is_empty() {
                     attempt.verdict = Verdict::NoChange;
@@ -762,20 +778,7 @@ impl Climb<'_> {
                                     best_attempt = Some(n);
                                 }
                             } else {
-                                attempt.reason = Some(if self.min_delta > 0.0 {
-                                    format!(
-                                        "{} does not beat {} by more than {}",
-                                        fmt_num(measured.value),
-                                        fmt_num(best_score),
-                                        fmt_num(self.min_delta)
-                                    )
-                                } else {
-                                    format!(
-                                        "{} is not better than {}",
-                                        fmt_num(measured.value),
-                                        fmt_num(best_score)
-                                    )
-                                });
+                                attempt.reason = Some(self.not_better(measured.value, best_score));
                                 self.store.restore(&best, ws)?;
                             }
                             attempt.score = Some(measured);
@@ -809,10 +812,460 @@ impl Climb<'_> {
             }
         }
 
+        self.finish(
+            Standing {
+                start,
+                start_score,
+                start_holdout,
+                history,
+                best,
+                best_score,
+                best_tail,
+                best_attempt,
+                best_holdout,
+                best_manifest,
+                sound,
+                misses,
+                first,
+                over: None,
+            },
+            ended,
+            on_event,
+        )
+    }
+
+    /// As [`Climb::run`], with `width` attempts tried at the same time in
+    /// each round. Every attempt of a round starts from the best version so
+    /// far, in a copy of the workspace of its own, so that they cannot get in
+    /// each other's way. When all have finished they are scored one at a
+    /// time in the workspace itself, where nothing else is running, and the
+    /// best one that beats the best score is kept. A round keeps one change
+    /// at most: the others were made beside it, not on top of it.
+    pub fn run_rounds(
+        &self,
+        width: usize,
+        runner: &RunIn<'_>,
+        on_event: &mut dyn FnMut(&ClimbEvent),
+    ) -> Result<Report> {
+        if width < 2 {
+            bail!("a round needs at least two attempts");
+        }
+        let ws = self.workspace;
+        let mut standing = self.begin(on_event)?;
+        let mut ended = Ended::AttemptsUsed;
+
+        if let Some(over) = standing.over {
+            ended = over;
+        } else {
+            let copies = self.store.root().join("forks");
+            let mut round = standing
+                .history
+                .iter()
+                .filter_map(|a| a.round)
+                .max()
+                .unwrap_or(0);
+            let mut next = standing.first;
+            while next <= self.attempts {
+                if self.deadline.is_some_and(|d| Instant::now() >= d) {
+                    ended = Ended::OutOfTime;
+                    break;
+                }
+                round += 1;
+                let numbers: Vec<usize> = (next..=self.attempts.min(next + width - 1)).collect();
+                next += numbers.len();
+                let outcome = self.round(round, &numbers, &copies, &mut standing, runner);
+                // the copies are there for the length of a round only
+                let _ = fs::remove_dir_all(&copies);
+                let (attempts, allowance_gone) = match outcome {
+                    Ok(done) => done,
+                    Err(error) => {
+                        let best = &standing.best;
+                        self.store.restore(best, ws)?;
+                        return Err(error.context(format!(
+                            "round {round} failed; the workspace was put back to the best version so far ({})",
+                            &best[..12.min(best.len())]
+                        )));
+                    }
+                };
+                let kept = attempts.iter().any(|a| a.verdict == Verdict::Kept);
+                standing.misses = if kept {
+                    0
+                } else {
+                    standing.misses + attempts.len()
+                };
+                for attempt in attempts {
+                    self.emit(ClimbEvent::Attempt(attempt.clone()), on_event)?;
+                    standing.history.push(attempt);
+                }
+
+                if self
+                    .target
+                    .is_some_and(|t| self.goal.reached(standing.best_score, t))
+                {
+                    ended = Ended::TargetReached;
+                    break;
+                }
+                if allowance_gone {
+                    ended = Ended::AllowanceUsedUp;
+                    break;
+                }
+                if self.patience.is_some_and(|p| standing.misses >= p) {
+                    ended = Ended::OutOfPatience;
+                    break;
+                }
+            }
+        }
+        self.finish(standing, ended, on_event)
+    }
+
+    /// One round: the attempts `numbers`, each in a copy of the best version,
+    /// all at once; then the judging. Returns their records in order, and
+    /// whether the allowance for the climb ran out. On return the workspace
+    /// holds the best version, which is the round's winner if it had one.
+    fn round(
+        &self,
+        round: usize,
+        numbers: &[usize],
+        copies: &Path,
+        standing: &mut Standing,
+        runner: &RunIn<'_>,
+    ) -> Result<(Vec<Attempt>, bool)> {
+        struct Left {
+            /// which of the round's attempts
+            at: usize,
+            after: String,
+            manifest: Manifest,
+            score: Option<f64>,
+        }
+        let ws = self.workspace;
+        // left over from a round that was cut off
+        let _ = fs::remove_dir_all(copies);
+        let mut places = Vec::with_capacity(numbers.len());
+        for (i, n) in numbers.iter().enumerate() {
+            let dir = copies.join(format!("attempt-{n}"));
+            self.store.materialize(&standing.best, &dir)?;
+            let mut prompt = self.prompt(
+                *n,
+                standing.start_score.value,
+                standing.best_score,
+                &standing.best_tail,
+                &standing.history,
+            );
+            if numbers.len() > 1 {
+                let _ = write!(prompt, "\n\n{}", alongside(i + 1, numbers.len()));
+            }
+            places.push((*n, dir, prompt));
+        }
+
+        // all of them at once
+        let runs: Vec<(Result<AttemptRun>, u64)> = thread::scope(|scope| {
+            let handles: Vec<_> = places
+                .iter()
+                .map(|(n, dir, prompt)| {
+                    scope.spawn(move || {
+                        let started = Instant::now();
+                        let run = runner(*n, prompt, dir);
+                        (run, started.elapsed().as_millis() as u64)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|_| (Err(anyhow!("the attempt's thread panicked")), 0))
+                })
+                .collect()
+        });
+
+        // what each one left behind
+        let mut attempts: Vec<Attempt> = Vec::with_capacity(numbers.len());
+        let mut left: Vec<Left> = Vec::new();
+        let mut allowance_gone = false;
+        for ((n, dir, _), (run, agent_ms)) in places.iter().zip(runs) {
+            let run = run.with_context(|| format!("attempt {n} failed"))?;
+            allowance_gone |= run.climb_allowance_used_up;
+            let after = self.store.snapshot(dir)?;
+            let manifest = self.store.manifest(&after)?;
+            let diff = Store::diff(&standing.best_manifest, &manifest);
+            let touched = self.rules.guarded(
+                ws,
+                diff.added
+                    .iter()
+                    .chain(diff.removed.iter())
+                    .chain(diff.changed.iter()),
+            );
+            let mut attempt = Attempt {
+                attempt: *n,
+                verdict: Verdict::Rejected,
+                reason: None,
+                score: None,
+                holdout: None,
+                snapshot: Some(after.clone()),
+                files_changed: diff.len(),
+                tokens: run.tokens,
+                tool_calls: run.tool_calls,
+                agent_ms,
+                stop: stop_word(&run.stop),
+                session: run.session.clone(),
+                note: run.text.as_deref().map(|text| one_line(text, 240)),
+                round: Some(round),
+            };
+            if !touched.is_empty() {
+                attempt.verdict = Verdict::Tampered;
+                attempt.reason = Some(guarded_reason(&touched));
+            } else if diff.is_empty() {
+                attempt.verdict = Verdict::NoChange;
+                attempt.snapshot = None;
+            } else {
+                left.push(Left {
+                    at: attempts.len(),
+                    after,
+                    manifest,
+                    score: None,
+                });
+            }
+            attempts.push(attempt);
+        }
+
+        // scored one at a time, in the workspace itself, so that no two
+        // measurements share the machine
+        for candidate in &mut left {
+            self.store.restore(&candidate.after, ws)?;
+            match self.score.measure(ws) {
+                Err(why) => {
+                    attempts[candidate.at].verdict = Verdict::NoScore;
+                    attempts[candidate.at].reason =
+                        Some(format!("the scoring command gave no score: {why}"));
+                }
+                Ok(measured) => {
+                    candidate.score = Some(measured.value);
+                    attempts[candidate.at].score = Some(measured);
+                }
+            }
+        }
+
+        // the ones that beat the best score, best first. between equals, the earlier attempt.
+        let before = standing.best_score;
+        let mut ranked: Vec<&Left> = left
+            .iter()
+            .filter(|c| {
+                c.score
+                    .is_some_and(|value| self.goal.improves(value, before, self.min_delta))
+            })
+            .collect();
+        ranked.sort_by(|a, b| {
+            let (x, y) = (a.score.unwrap_or(before), b.score.unwrap_or(before));
+            if self.goal.improves(x, y, 0.0) {
+                std::cmp::Ordering::Less
+            } else if self.goal.improves(y, x, 0.0) {
+                std::cmp::Ordering::Greater
+            } else {
+                a.at.cmp(&b.at)
+            }
+        });
+        let mut winner: Option<(usize, f64)> = None;
+        for candidate in ranked {
+            let at = candidate.at;
+            let n = attempts[at].attempt;
+            let value = candidate.score.unwrap_or(before);
+            if let Some((won, score)) = winner {
+                attempts[at].reason = Some(format!(
+                    "{} beats {}, but attempt {won}, tried at the same time, scored {}",
+                    fmt_num(value),
+                    fmt_num(before),
+                    fmt_num(score)
+                ));
+                continue;
+            }
+            self.store.restore(&candidate.after, ws)?;
+            let mut held_value = None;
+            if let Some(holdout) = &self.holdout {
+                match holdout.measure(ws) {
+                    Ok(mut held) => {
+                        held.tail.clear();
+                        held_value = Some(held.value);
+                        attempts[at].holdout = Some(held);
+                    }
+                    Err(why) => {
+                        attempts[at].reason =
+                            Some(format!("the held-out command gave no score: {why}"));
+                    }
+                }
+                self.store.restore(&candidate.after, ws)?;
+            }
+            let holds_up = self.holds_up(standing.sound.holdout, held_value);
+            if self.holdout_gate && !holds_up {
+                attempts[at].verdict = Verdict::HeldBack;
+                // for the person and the record only: the agent is never
+                // shown this line. the next best of the round gets its turn.
+                attempts[at].reason.get_or_insert(format!(
+                    "the held-out check got worse: {} after {}",
+                    held_value.map(fmt_num).unwrap_or_default(),
+                    standing.sound.holdout.map(fmt_num).unwrap_or_default()
+                ));
+                continue;
+            }
+            attempts[at].verdict = Verdict::Kept;
+            standing.best_holdout = held_value;
+            if holds_up {
+                standing.sound = Sound {
+                    snapshot: candidate.after.clone(),
+                    attempt: Some(n),
+                    score: value,
+                    holdout: held_value,
+                };
+            }
+            standing.best = candidate.after.clone();
+            standing.best_manifest = candidate.manifest.clone();
+            standing.best_score = value;
+            standing.best_tail = attempts[at]
+                .score
+                .as_ref()
+                .map(|measured| measured.tail.clone())
+                .unwrap_or_default();
+            standing.best_attempt = Some(n);
+            winner = Some((n, value));
+        }
+        // the ones that were scored and did not beat the best
+        for candidate in &left {
+            let attempt = &mut attempts[candidate.at];
+            if attempt.verdict == Verdict::Rejected && attempt.reason.is_none() {
+                if let Some(value) = candidate.score {
+                    attempt.reason = Some(self.not_better(value, before));
+                }
+            }
+        }
+        self.store.restore(&standing.best, ws)?;
+        Ok((attempts, allowance_gone))
+    }
+
+    fn not_better(&self, value: f64, best: f64) -> String {
+        if self.min_delta > 0.0 {
+            format!(
+                "{} does not beat {} by more than {}",
+                fmt_num(value),
+                fmt_num(best),
+                fmt_num(self.min_delta)
+            )
+        } else {
+            format!("{} is not better than {}", fmt_num(value), fmt_num(best))
+        }
+    }
+
+    /// Where the climb stands before its next attempt: at the start for a
+    /// new climb, or where a cut-off one had got to, rebuilt from its record.
+    fn begin(&self, on_event: &mut dyn FnMut(&ClimbEvent)) -> Result<Standing> {
+        if self.attempts == 0 {
+            bail!("a climb needs at least one attempt");
+        }
+        let ws = self.workspace;
+        let earlier = self.earlier()?;
+        let resumed = earlier.is_some();
+        let (start, start_score, start_holdout, history) = match earlier {
+            Some(e) => (e.start, e.start_score, e.start_holdout, e.attempts),
+            None => {
+                let (start, score, holdout) = self.measure_start(on_event)?;
+                (start, score, holdout, Vec::new())
+            }
+        };
+
+        // Replaying the record gives the same state the cut-off run had after
+        // its last recorded attempt. For a new climb there is nothing to replay.
+        let mut best = start.clone();
+        let mut best_score = start_score.value;
+        let mut best_tail = start_score.tail.clone();
+        let mut best_attempt = None;
+        let mut best_holdout = start_holdout.as_ref().map(|m| m.value);
+        let mut sound = Sound {
+            snapshot: start.clone(),
+            attempt: None,
+            score: start_score.value,
+            holdout: best_holdout,
+        };
+        let mut misses = 0usize;
+        for a in &history {
+            match (a.verdict, &a.snapshot, &a.score) {
+                (Verdict::Kept, Some(snapshot), Some(score)) => {
+                    best = snapshot.clone();
+                    best_score = score.value;
+                    best_tail = score.tail.clone();
+                    best_attempt = Some(a.attempt);
+                    best_holdout = a.holdout.as_ref().map(|m| m.value);
+                    if self.holds_up(sound.holdout, best_holdout) {
+                        sound = Sound {
+                            snapshot: snapshot.clone(),
+                            attempt: Some(a.attempt),
+                            score: score.value,
+                            holdout: best_holdout,
+                        };
+                    }
+                    misses = 0;
+                }
+                _ => misses += 1,
+            }
+        }
+        if resumed {
+            // The attempt that was cut off may have left half a change behind.
+            self.store.restore(&best, ws)?;
+        }
+        let best_manifest = self.store.manifest(&best)?;
+        let first = history.last().map_or(1, |a| a.attempt + 1);
+        let over = if self
+            .target
+            .is_some_and(|t| self.goal.reached(best_score, t))
+        {
+            Some(Ended::TargetReached)
+        } else if self.patience.is_some_and(|p| misses >= p) {
+            // Only a resumed climb gets here: it was cut off between writing
+            // its last attempt and writing its end.
+            Some(Ended::OutOfPatience)
+        } else {
+            None
+        };
+        Ok(Standing {
+            start,
+            start_score,
+            start_holdout,
+            history,
+            best,
+            best_score,
+            best_tail,
+            best_attempt,
+            best_holdout,
+            best_manifest,
+            sound,
+            misses,
+            first,
+            over,
+        })
+    }
+
+    /// End the climb: leave the version the held-out check does not speak
+    /// against in the workspace, write the last record and report.
+    fn finish(
+        &self,
+        standing: Standing,
+        ended: Ended,
+        on_event: &mut dyn FnMut(&ClimbEvent),
+    ) -> Result<Report> {
+        let Standing {
+            start,
+            start_score,
+            start_holdout,
+            history,
+            best,
+            best_score,
+            best_attempt,
+            best_holdout,
+            sound,
+            ..
+        } = standing;
         if sound.snapshot != best {
             // the held-out check never reaches the agent, but it does decide
             // what the person is handed: not a version it speaks against.
-            self.store.restore(&sound.snapshot, ws)?;
+            self.store.restore(&sound.snapshot, self.workspace)?;
         }
         self.emit(
             ClimbEvent::End {
