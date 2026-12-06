@@ -27,8 +27,8 @@ const TOOLS = {
   write_file: ["Wrote", "i-pencil"],
   edit_file: ["Edited", "i-pencil"],
   shell: ["Shell", "i-shell"],
-  web_search: ["Searched the web", "i-search"],
-  web_fetch: ["Read page", "i-file"],
+  web_search: ["Web", "i-search"],
+  web_fetch: ["Fetched", "i-file"],
 };
 
 let folder = localStorage.getItem("folder") || "";
