@@ -508,6 +508,85 @@ fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
     Ok(())
 }
 
+/// An earlier session of a folder, as the side panel lists it.
+#[derive(Serialize)]
+struct Past {
+    name: String,
+    first: String,
+    last: Option<String>,
+    ago: String,
+    /// the one the window is showing now
+    current: bool,
+}
+
+/// The sessions of a folder that can be carried on, the one worked in most
+/// recently first.
+#[tauri::command]
+fn sessions(state: State<'_, Arc<Shared>>, workspace: String) -> Vec<Past> {
+    let Ok(workspace) = PathBuf::from(&workspace).canonicalize() else {
+        return Vec::new();
+    };
+    let showing = state
+        .conversation
+        .lock()
+        .expect("conversation lock")
+        .session_dir
+        .clone();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    ibexx::sessions::list(&workspace)
+        .into_iter()
+        .map(|entry| Past {
+            current: showing.as_deref() == Some(entry.dir.as_path()),
+            ago: ibexx::sessions::ago(now, entry.last_ms),
+            name: entry.name,
+            first: entry.first,
+            last: entry.last,
+        })
+        .collect()
+}
+
+/// Make an earlier session the one the window works in, and hand back its
+/// log so the window can show what was said and done in it.
+#[tauri::command]
+fn open_session(
+    app: AppHandle,
+    state: State<'_, Arc<Shared>>,
+    workspace: String,
+    name: String,
+) -> Result<Vec<ibexx::eventlog::Record>, String> {
+    if state.busy.load(Ordering::SeqCst) {
+        return Err("Wait for the work under way to end.".to_string());
+    }
+    let reopen = || -> Result<Vec<ibexx::eventlog::Record>> {
+        let workspace = PathBuf::from(&workspace)
+            .canonicalize()
+            .with_context(|| format!("the folder {workspace} was not found"))?;
+        let entry = ibexx::sessions::pick(&workspace, &name)?;
+        let messages = ibexx::sessions::conversation(&entry)?;
+        let records = EventLog::read(&entry.dir.join("events.jsonl"))?;
+        // where the work stood when it was left, for the plan in the side panel
+        let mut tracker = Tracker::new();
+        for record in &records {
+            tracker.take(&record.event, record.ts_ms);
+        }
+        let _ = app.emit("ibexx-status", tracker.status().clone());
+        *state.status.lock().expect("status lock") = tracker;
+        *state.conversation.lock().expect("conversation lock") = Conversation {
+            workspace: Some(workspace),
+            session_dir: Some(entry.dir),
+            messages,
+        };
+        // what was allowed for one session does not pass to another
+        state.allowed.lock().expect("allowed lock").clear();
+        state.browser.lock().expect("browser lock").running = None;
+        Ok(records)
+    };
+    reopen().map_err(|error| format!("{error:#}"))
+}
+
 /// Switch the browser on or off. Off closes the browser at once. On takes
 /// effect with the next message, which is when the helper is started.
 #[tauri::command]
@@ -621,6 +700,8 @@ pub fn run() {
             browser,
             has_key,
             rules,
+            sessions,
+            open_session,
             save_key,
             restore,
             opening

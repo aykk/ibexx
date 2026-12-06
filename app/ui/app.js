@@ -157,6 +157,76 @@ function showFolder() {
   $("folder-name").textContent = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : "Choose a folder";
   $("folder").title = folder || "Choose the project folder";
   showRules();
+  showSessions();
+}
+
+// the folder's earlier sessions, the one worked in most recently first. a click reopens one.
+async function showSessions() {
+  const list = $("p-sessions");
+  let past = [];
+  try {
+    past = folder ? await invoke("sessions", { workspace: folder }) : [];
+  } catch {
+    past = [];
+  }
+  list.replaceChildren();
+  if (!past || !past.length) list.append(el("li", "none", "None yet"));
+  for (const session of past || []) {
+    const row = el("li", session.current ? "chosen" : "");
+    row.title = session.last ? `${session.first}\nLast said: ${session.last}` : session.first;
+    row.append(el("span", "what", session.first), el("span", "when", session.ago));
+    row.onclick = () => reopen(session.name);
+    list.append(row);
+  }
+}
+
+// make an earlier session the one on screen: the engine hands back its log, and the window
+// shows it the way it showed the work the first time
+let replaying = false; // an earlier session is being drawn from its log
+
+async function reopen(name) {
+  if (busy) return;
+  let records;
+  try {
+    records = await invoke("open_session", { workspace: folder, name });
+  } catch (problem) {
+    $("state").textContent = String(problem);
+    return;
+  }
+  resetConversation();
+  replaying = true;
+  let began = 0;
+  let last = 0;
+  let working = false; // the reply before this one asked for tools, so the turn is still going
+  const close = () => {
+    if (!turn) return;
+    // how long the turn took then, not how long it took to draw it now
+    turn.started = Date.now() - Math.max(0, last - began);
+    onFinished({ text: null, stop: "done", error: null, next: null });
+  };
+  for (const record of records) {
+    const said = record.type === "session_start" ? record.task : record.type === "user_message" ? record.text : null;
+    if (said !== null && turn && working) {
+      // said while the agent was at work: it was a note, read at its next step
+      const line = el("li", "step noted read");
+      const words = el("span", "target", said);
+      words.title = said;
+      line.append(icon("i-note"), el("span", "verb", "Note"), words, el("span", "took", "Read"));
+      turn.steps.append(line);
+    } else if (said !== null) {
+      close();
+      open(said);
+      began = record.ts_ms || 0;
+      working = false;
+    } else {
+      if (record.type === "model_response") working = record.tool_calls.length > 0 && !(record.text && closesThePlan(record.tool_calls));
+      onEvent(record);
+    }
+    last = record.ts_ms || last;
+  }
+  close();
+  replaying = false;
+  showSessions();
 }
 
 // which rules files a session in this folder starts with, shown before anything is sent
@@ -704,6 +774,8 @@ function onFinished(finished) {
   showPanel();
   follow();
   $("message").focus();
+  // the session just worked in now heads the list
+  if (!replaying) showSessions();
 }
 
 // the reply while it is being written, a piece at a time
@@ -737,6 +809,7 @@ $("fresh").onclick = async () => {
   if (busy) return;
   await invoke("new_conversation");
   resetConversation();
+  showSessions();
 };
 $("panel-toggle").onclick = () => {
   const hidden = document.body.classList.toggle("no-panel");
