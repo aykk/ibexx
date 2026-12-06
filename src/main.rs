@@ -1,6 +1,6 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
-use ibexx::agent::{take_note, Agent, Stop, SAVE_POINT, START_POINT};
+use ibexx::agent::{leave_note, take_note, Agent, Stop, SAVE_POINT, START_POINT};
 use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::effects::{Approver, Effect, Policy};
@@ -593,12 +593,7 @@ fn chat(
                     }
                     Ear::Working if !leaving => {
                         if !line.trim().is_empty() {
-                            let note = fs::OpenOptions::new()
-                                .create(true)
-                                .append(true)
-                                .open(&inbox)
-                                .and_then(|mut file| writeln!(file, "{line}"));
-                            if let Err(error) = note {
+                            if let Err(error) = leave_note(&inbox, &line) {
                                 eprintln!("ibexx: could not pass that on: {error}");
                             }
                         }

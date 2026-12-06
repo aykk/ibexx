@@ -12,9 +12,10 @@ use crate::snapshot::Store;
 use crate::tools::{truncate, Registry, ToolCall, ToolCtx, ToolOutput};
 use anyhow::Result;
 use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
@@ -244,10 +245,31 @@ fn picture_refusal(error: &anyhow::Error) -> Option<String> {
     Some(said.chars().take(300).collect())
 }
 
+/// One writer or reader of a note file at a time. A writer that had opened
+/// the file just before a reader moved it aside wrote its line into a file
+/// that was then deleted: one line of forty typed in a burst, on a Mac.
+static NOTES: Mutex<()> = Mutex::new(());
+
+/// Add a line to a note file, for the agent to read at its next step. Every
+/// writer in this program goes through here. A program outside that appends
+/// to the file on its own is not held back by the lock.
+pub fn leave_note(path: &Path, text: &str) -> Result<()> {
+    let _one = NOTES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    // one write, so a reader never sees half a line
+    file.write_all(format!("{}\n", text.trim_end_matches(['\r', '\n'])).as_bytes())?;
+    Ok(())
+}
+
 /// Read and clear a note file. The file is moved aside before it is read, so
 /// a line written while this runs lands in a fresh file and is read next time
 /// instead of being wiped.
 pub fn take_note(path: &Path) -> Result<Option<String>> {
+    let _one = NOTES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     match fs::metadata(path) {
         Ok(meta) if meta.len() > 0 => {}
         _ => return Ok(None),
