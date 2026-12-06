@@ -171,6 +171,7 @@ pub fn fetch(url: &str) -> Result<Page> {
     };
     let landed = response.get_url().to_string();
     let kind = response.content_type().to_ascii_lowercase();
+    let mut charset = response.header("content-type").and_then(named_charset);
     let mut bytes = Vec::new();
     response
         .into_reader()
@@ -200,12 +201,27 @@ pub fn fetch(url: &str) -> Result<Page> {
     if !texty && (bytes.contains(&0) || std::str::from_utf8(&bytes).is_err()) {
         bail!("{url} is {kind}, which cannot be read as text");
     }
-    let raw = String::from_utf8_lossy(&bytes);
-    let (title, mut text) = if kind == "text/html" || kind == "application/xhtml+xml" {
+    let html = kind == "text/html" || kind == "application/xhtml+xml";
+    if html && charset.is_none() {
+        // the server did not say. the page may, near its top.
+        let top = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+        static META: OnceLock<Regex> = OnceLock::new();
+        charset = pattern(&META, r"(?is)<meta\b[^>]*>")
+            .find_iter(&top)
+            .find_map(|meta| named_charset(meta.as_str()));
+    }
+    let (raw, undecoded) = decoded(&bytes, charset.as_deref());
+    let (title, mut text) = if html {
         html_to_text(&raw, &landed)
     } else {
-        (String::new(), raw.into_owned())
+        (String::new(), raw)
     };
+    if let Some(name) = undecoded {
+        // garbled letters with no word about why would be taken for the page's own
+        text = format!(
+            "[This page is written in the encoding {name}, which is not decoded here. Letters outside plain English may be wrong.]\n\n{text}"
+        );
+    }
     let all = text.chars().count();
     if all > MAX_PAGE_CHARS || too_long {
         let kept: String = text.chars().take(MAX_PAGE_CHARS).collect();
@@ -277,7 +293,10 @@ pub fn html_to_text(html: &str, base: &str) -> (String, String) {
     // everywhere else the lines of the source mean nothing, as in a browser:
     // a line break comes from a tag
     let text = pattern(&GAPS, r"\s+").replace_all(&text, " ");
-    let tag = pattern(&TAG, r"(?s)<[^>]*>");
+    // a tag begins with a letter, a slash, `!` or `?`. a `<` before anything
+    // else is a less-than sign in the words, as a browser shows it: taken for
+    // a tag, it swallowed everything up to the next `>`.
+    let tag = pattern(&TAG, r"(?s)</?[a-zA-Z][^>]*>|<[!?][^>]*>");
     // a link keeps its target, written out in full
     let text = pattern(
         &LINK,
@@ -366,13 +385,95 @@ fn absolute(base: &str, href: &str) -> Option<String> {
     if let Some(same_scheme) = href.strip_prefix("//") {
         return Some(format!("{scheme}://{same_scheme}"));
     }
-    if href.starts_with('/') {
-        return Some(format!("{scheme}://{host}{href}"));
-    }
-    // beside the page it is on
     let path = rest[host.len()..].split(['?', '#']).next().unwrap_or("");
-    let folder = path.rfind('/').map_or("/", |at| &path[..=at]);
-    Some(format!("{scheme}://{host}{folder}{href}"))
+    let path = if path.is_empty() { "/" } else { path };
+    if href.starts_with('?') {
+        // only the query changes: the page stays the same
+        return Some(format!("{scheme}://{host}{path}{href}"));
+    }
+    let cut = href.find(['?', '#']).unwrap_or(href.len());
+    let (target, tail) = href.split_at(cut);
+    let joined = if target.starts_with('/') {
+        target.to_string()
+    } else {
+        // beside the page it is on
+        let folder = path.rfind('/').map_or("/", |at| &path[..=at]);
+        format!("{folder}{target}")
+    };
+    Some(format!("{scheme}://{host}{}{tail}", without_dots(&joined)))
+}
+
+/// A path with its `.` and `..` steps worked out, as a browser does before
+/// it asks for the page.
+fn without_dots(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                // never above the top
+                if parts.len() > 1 {
+                    parts.pop();
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    let mut out = parts.join("/");
+    if !out.starts_with('/') {
+        out.insert(0, '/');
+    }
+    // a path that ends in a step names a folder
+    if (path.ends_with("/.") || path.ends_with("/..")) && !out.ends_with('/') {
+        out.push('/');
+    }
+    out
+}
+
+/// The encoding a `content-type` line or a page's own `<meta>` names.
+fn named_charset(text: &str) -> Option<String> {
+    static CHARSET: OnceLock<Regex> = OnceLock::new();
+    pattern(&CHARSET, r#"(?i)charset\s*=\s*["']?([a-z0-9_\-]+)"#)
+        .captures(text)
+        .map(|found| found[1].to_ascii_lowercase())
+}
+
+/// A page's bytes as text, and the name of its encoding when that is one
+/// this does not decode. UTF-8 is taken as UTF-8 whatever the page says of
+/// itself, since servers mislabel it often. Windows-1252 and Latin-1, the old
+/// encodings of western pages, are decoded. The rest are read as UTF-8 with
+/// the loss that brings, and the caller says so in the text.
+fn decoded(bytes: &[u8], charset: Option<&str>) -> (String, Option<String>) {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return (text.to_string(), None);
+    }
+    match charset {
+        Some("windows-1252" | "cp1252" | "iso-8859-1" | "iso8859-1" | "latin1" | "l1") => {
+            // the upper range that Latin-1 leaves empty and Windows-1252 fills
+            const UPPER: [char; 32] = [
+                '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}',
+                '\u{2021}', '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}',
+                '\u{17d}', '\u{8f}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}',
+                '\u{2022}', '\u{2013}', '\u{2014}', '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}',
+                '\u{153}', '\u{9d}', '\u{17e}', '\u{178}',
+            ];
+            let text = bytes
+                .iter()
+                .map(|&byte| match byte {
+                    0x80..=0x9f => UPPER[(byte - 0x80) as usize],
+                    other => other as char,
+                })
+                .collect();
+            (text, None)
+        }
+        Some("utf-8" | "utf8" | "us-ascii" | "ascii") | None => {
+            (String::from_utf8_lossy(bytes).into_owned(), None)
+        }
+        Some(other) => (
+            String::from_utf8_lossy(bytes).into_owned(),
+            Some(other.to_string()),
+        ),
+    }
 }
 
 /// Turn the `&amp;` kind of spelling back into the character it stands for.

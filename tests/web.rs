@@ -331,3 +331,79 @@ fn the_tool_fetches_the_page_here_and_hands_its_words_to_the_model() {
     assert!(format!("{error:#}").contains("HTTP 404"), "{error:#}");
     assert_eq!(given.len(), 1);
 }
+
+// ------------------------------------------------- pages that are not tidy
+
+#[test]
+fn a_less_than_sign_in_the_words_does_not_swallow_what_follows() {
+    // a page that writes `<` as itself. a browser shows it; it is not a tag.
+    let (_, text) = html_to_text(
+        "<p>Use it when a < b and c > d, or when 3 < x.</p><p>After.</p>",
+        "https://example.com/",
+    );
+    assert_eq!(
+        text,
+        "Use it when a < b and c > d, or when 3 < x.\n\nAfter."
+    );
+}
+
+#[test]
+fn a_link_that_only_changes_the_query_stays_on_its_page_and_dots_are_worked_out() {
+    let base = "https://example.com/list/index.html?page=1";
+    let (_, text) = html_to_text(
+        r#"<a href="?page=2">next</a> <a href="../up.html">up</a> <a href="./same.html">same</a>"#,
+        base,
+    );
+    assert_eq!(
+        text,
+        "[next](https://example.com/list/index.html?page=2) [up](https://example.com/up.html) [same](https://example.com/list/same.html)"
+    );
+}
+
+#[test]
+fn a_page_in_an_older_western_encoding_keeps_its_letters() {
+    // "café déjà vu – 5 €" in windows-1252: é is one byte, the dash and the euro sign are
+    // in the range that Latin-1 leaves empty
+    let body: Vec<u8> = b"<p>caf\xe9 d\xe9j\xe0 vu \x96 5 \x80</p>".to_vec();
+    let at = site(vec![
+        (
+            "/header",
+            page("text/html; charset=windows-1252", body.clone()),
+        ),
+        (
+            "/latin",
+            page("text/html; charset=ISO-8859-1", b"<p>caf\xe9</p>".to_vec()),
+        ),
+        // no charset in the header: the page says it itself
+        (
+            "/meta",
+            page(
+                "text/html",
+                [
+                    b"<html><head><meta charset=\"windows-1252\"></head><body>".to_vec(),
+                    body,
+                    b"</body></html>".to_vec(),
+                ]
+                .concat(),
+            ),
+        ),
+    ]);
+    let euro = "caf\u{e9} d\u{e9}j\u{e0} vu \u{2013} 5 \u{20ac}";
+    assert_eq!(words(&fetch(&format!("{at}/header")).unwrap()), euro);
+    assert_eq!(words(&fetch(&format!("{at}/latin")).unwrap()), "caf\u{e9}");
+    assert_eq!(words(&fetch(&format!("{at}/meta")).unwrap()), euro);
+}
+
+#[test]
+fn a_page_in_an_encoding_that_is_not_decoded_says_so() {
+    // Korean in EUC-KR. Its bytes are not UTF-8, and read as such they are nonsense.
+    let at = site(vec![(
+        "/kr",
+        page(
+            "text/html; charset=euc-kr",
+            b"<p>\xc7\xd1\xb1\xdb page</p>".to_vec(),
+        ),
+    )]);
+    let text = words(&fetch(&format!("{at}/kr")).unwrap()).to_string();
+    assert!(text.contains("euc-kr") && text.contains("page"), "{text}");
+}
