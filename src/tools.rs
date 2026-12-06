@@ -632,6 +632,18 @@ mod tree {
         /// shell itself was ended, and a test runner or server it had
         /// started ran on after the time limit.
         pub fn kill(&self) {
+            let signal = |name: &str, pids: &[u32]| {
+                let _ = Command::new("kill")
+                    .arg(name)
+                    .args(pids.iter().map(|pid| pid.to_string()))
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            };
+            // the shell is held still first. ended after what it started, it
+            // went on to the next command of its line in the moment between:
+            // `slow; next` ran `next` when `slow` was stopped or timed out.
+            signal("-STOP", &[self.root]);
             // all of them are found before any is ended: once a process is
             // gone, what it started can no longer be traced to it
             let mut found = vec![self.root];
@@ -653,14 +665,9 @@ mod tree {
                 }
                 at += 1;
             }
-            // the youngest first, so that none is left to start another
-            for pid in found.iter().rev() {
-                let _ = Command::new("kill")
-                    .args(["-KILL", &pid.to_string()])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
+            // held still, all of them, so that none starts another, then ended
+            signal("-STOP", &found);
+            signal("-KILL", &found);
         }
     }
 }
@@ -785,6 +792,21 @@ pub fn run_sh_env(
     sandbox: Option<&Sandbox>,
     envs: &[(&str, &str)],
 ) -> Result<ShOutput> {
+    run_sh_until(dir, command, timeout, sandbox, envs, None)
+}
+
+/// As [`run_sh_env`], and ended at once when `stop` is set: the person
+/// pressed Stop, or closed the window. Without it Stop waited for the
+/// command to end by itself, up to its own time limit, and a closed window
+/// left the command running with nothing to show it.
+pub fn run_sh_until(
+    dir: &Path,
+    command: &str,
+    timeout: Duration,
+    sandbox: Option<&Sandbox>,
+    envs: &[(&str, &str)],
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<ShOutput> {
     let mut builder = match sandbox {
         Some(sb) => sb.wrap(dir, command),
         None => {
@@ -845,7 +867,8 @@ pub fn run_sh_env(
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if started.elapsed() > timeout {
+        let stopped = stop.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
+        if stopped || started.elapsed() > timeout {
             if let Some(tree) = &tree {
                 tree.kill();
             }
@@ -857,7 +880,7 @@ pub fn run_sh_env(
                 code: None,
                 stdout: taken(&out),
                 stderr: taken(&err),
-                timed_out: true,
+                timed_out: !stopped,
             });
         }
         thread::sleep(Duration::from_millis(10));
@@ -1490,9 +1513,26 @@ impl Tool for Shell {
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
         let command = str_arg(args, "command")?;
         let timeout = Duration::from_secs(u64_arg(args, "timeout_secs").unwrap_or(120));
-        let out = run_sh(&ctx.workspace, command, timeout)?;
+        let out = run_sh_until(
+            &ctx.workspace,
+            command,
+            timeout,
+            None,
+            &[],
+            ctx.stop.as_deref(),
+        )?;
         if out.timed_out {
             bail!("command timed out after {} seconds", timeout.as_secs());
+        }
+        let stopped = ctx
+            .stop
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
+        if stopped && out.code.is_none() {
+            bail!(
+                "stopped by the person before it ended. What it had printed:\n{}",
+                out.combined()
+            );
         }
         let mut text = out.combined();
         if out.code != Some(0) {

@@ -296,7 +296,7 @@ function setBusy(now, state) {
   $("go-text").textContent = now ? "Stop" : "Send";
   $("go-icon").setAttribute("href", now ? "#i-stop" : "#i-send");
   $("go").classList.toggle("stop", now);
-  $("go").title = now ? "Stop. A reply being written is cut off at once; a command already running is finished first" : "Send (Enter)";
+  $("go").title = now ? "Stop. A reply being written is cut off and a command that is running is ended, at once" : "Send (Enter)";
   $("message").placeholder = now ? "Add a note for its next step" : "What should be done";
   $("state").textContent = state || (now ? "Working" : "Ready");
   $("tab").classList.toggle("working", now);

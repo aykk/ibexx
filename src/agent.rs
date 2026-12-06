@@ -34,6 +34,10 @@ Note a choice you made on your own as `decided` on its step.";
 const NOT_RUN: &str = "Not run: the allowance for this task is used up.";
 const STOPPED: &str = "Not run: the person stopped the work before this call.";
 
+/// What the model is told when a message and the work on it were taken out
+/// of the conversation because its provider declined to go on.
+pub const DECLINED: &str = "[From the harness, not typed by the person: their last message and your work on it were taken out of this conversation, because the model's provider declined to continue with it. Files may have been changed in that work: read a file again before you rely on what you remember of it.]";
+
 /// How long a command of the person's own may run.
 pub const OWN_COMMAND_SECONDS: u64 = 120;
 
@@ -423,6 +427,35 @@ impl Agent {
         self.start_with(messages, task, Vec::new())
     }
 
+    /// When the model's provider declined the request, take the message it
+    /// declined back out, with all that followed it: the conversation is as
+    /// it was before the person sent it. Left in, it was sent again with
+    /// every later message.
+    fn forget_declined(
+        &self,
+        messages: &mut Vec<Message>,
+        before: usize,
+        outcome: Result<Outcome>,
+    ) -> Result<Outcome> {
+        let declined = outcome.as_ref().is_err_and(|error| {
+            error
+                .chain()
+                .any(|cause| cause.is::<crate::model::Refused>())
+        });
+        if declined && messages.len() > before {
+            // files may have been changed on the way, and the record of that goes too
+            let worked = messages[before..].iter().any(|m| m.role == Role::Tool);
+            messages.truncate(before);
+            if worked && before > 0 {
+                messages.push(Message::user(DECLINED));
+            }
+            if let Some(keep) = &self.keep {
+                keep(messages);
+            }
+        }
+        outcome
+    }
+
     fn tell_aside(&self, messages: &mut Vec<Message>) {
         let told = std::mem::take(&mut *self.aside.lock().expect("aside lock poisoned"));
         messages.extend(told.into_iter().map(Message::user));
@@ -518,7 +551,9 @@ impl Agent {
         if self.planning.load(Ordering::SeqCst) {
             messages.push(Message::user(PLAN_FIRST));
         }
-        self.work(messages, start_point)
+        let outcome = self.work(messages, start_point);
+        // nothing was in the conversation before this message
+        self.forget_declined(messages, 0, outcome)
     }
 
     /// Carry a conversation on with another message from the person.
@@ -534,6 +569,8 @@ impl Agent {
         text: &str,
         pictures: Vec<Image>,
     ) -> Result<Outcome> {
+        // where the conversation stood before this message, should it be declined
+        let before = messages.len();
         // the rules on disk are not what this conversation carries: the
         // person edited their file. the new wording goes in as a message of
         // its own, before theirs. what was already said is left as it is.
@@ -555,7 +592,8 @@ impl Agent {
         if self.planning.load(Ordering::SeqCst) {
             messages.push(Message::user(PLAN_FIRST));
         }
-        self.work(messages, None)
+        let outcome = self.work(messages, None);
+        self.forget_declined(messages, before, outcome)
     }
 
     /// One turn of work, closed in the log however it ends. A turn that

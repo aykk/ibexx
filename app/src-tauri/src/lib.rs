@@ -1042,6 +1042,24 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(Shared::default()))
+        .on_window_event(|window, event| {
+            // the window is closed while the agent works: the work is told to
+            // stop, which ends a command that is running, and gets a moment to
+            // do so. before this the command ran on with no window, to be
+            // found only in the system's list of processes.
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let shared = window.state::<Arc<Shared>>();
+                if shared.busy.load(Ordering::SeqCst) {
+                    shared.stop.store(true, Ordering::SeqCst);
+                    for _ in 0..40 {
+                        if !shared.busy.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             send,
             note,

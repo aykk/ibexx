@@ -171,6 +171,20 @@ pub struct ToolSpec {
     pub schema: Value,
 }
 
+/// How a request ends when the model's provider declined it. The message it
+/// declined is taken back out of the conversation: sent along with every
+/// later one it would be declined again, and the conversation could not go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the model declined this request ({})", self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 /// How a request ends when the person stopped it while the reply was being
 /// written. What had come in by then is not kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1257,7 +1271,7 @@ impl Anthropic {
                 .pointer("/stop_details/category")
                 .and_then(Value::as_str)
                 .unwrap_or("no category given");
-            bail!("the model declined this request ({category})");
+            return Err(anyhow::Error::new(Refused(category.to_string())));
         }
         let mut text = Vec::new();
         let mut tool_calls = Vec::new();
