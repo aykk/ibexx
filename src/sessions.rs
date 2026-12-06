@@ -15,6 +15,45 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+/// Take a session for this program alone, for as long as the file handed
+/// back is kept. Two programs on one session each wrote the conversation
+/// over the other's, numbered their log entries the same, and read each
+/// other's notes. The system lets go of it when the program ends, however
+/// it ends.
+pub fn hold(dir: &Path) -> Result<fs::File> {
+    let path = dir.join("open");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => bail!(
+            "this session is open in another window or program. Close it there first, or start a new session"
+        ),
+        Err(fs::TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("taking {}", path.display()))
+        }
+    }
+}
+
+/// Whether a saved conversation holds no message at all. Looked at by its
+/// first bytes: a conversation with pictures in it is long.
+fn is_empty_conversation(file: &Path) -> bool {
+    let mut start = [0u8; 64];
+    let Ok(read) = fs::File::open(file).and_then(|mut file| file.read(&mut start)) else {
+        return true;
+    };
+    let text = String::from_utf8_lossy(&start[..read]);
+    let text = text.trim_start();
+    text.is_empty()
+        || text
+            .strip_prefix('[')
+            .is_some_and(|rest| rest.trim_start().starts_with(']'))
+}
+
 /// One session that can be carried on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
@@ -67,16 +106,24 @@ fn said(entry: &Value) -> Option<String> {
 }
 
 fn entry(dir: PathBuf) -> Option<Entry> {
-    if !dir.join(CONVERSATION).is_file() {
+    // a chat in which only a command was typed has nothing to go on with
+    if !dir.join(CONVERSATION).is_file() || is_empty_conversation(&dir.join(CONVERSATION)) {
         return None;
     }
-    let (head, tail) = ends(&dir.join("events.jsonl"));
+    let log = dir.join("events.jsonl");
+    let (head, tail) = ends(&log);
     let parsed = |text: &str| -> Vec<Value> {
         text.lines()
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect()
     };
-    let (head, tail) = (parsed(&head), parsed(&tail));
+    let (head, mut tail) = (parsed(&head), parsed(&tail));
+    if tail.is_empty() {
+        // the last entry alone is longer than the piece read from the end.
+        // without the whole log the session had no date, and was listed as
+        // decades old, below every other.
+        tail = parsed(&fs::read_to_string(&log).unwrap_or_default());
+    }
     let first = head.iter().find_map(said).unwrap_or_default();
     let last = tail
         .iter()
@@ -88,6 +135,15 @@ fn entry(dir: PathBuf) -> Option<Entry> {
         .rev()
         .find_map(|entry| entry.get("ts_ms").and_then(Value::as_u64))
         .unwrap_or(0);
+    // never later than the log was last written. a session folder that came
+    // with a project, its log dated years ahead, headed the list for good,
+    // and `--continue` picked it over the person's own.
+    let written = fs::metadata(&log)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_millis() as u64);
+    let last_ms = written.map_or(last_ms, |written| last_ms.min(written));
     Some(Entry {
         name: dir.file_name()?.to_string_lossy().into_owned(),
         dir,

@@ -434,9 +434,12 @@ fn a_reply_that_was_cut_off_or_declined_is_an_error_not_a_turn() {
     // a tool call cut off halfway must never run
     assert!(cut_off(json!([read_call("toolu_1", "a.txt")])).is_err());
     assert!(cut_off(json!([reasoning("sig-1")])).is_err());
-    // text that was cut off is still worth showing
+    // text that was cut off is still worth showing, with a word that it is not whole
     let text = cut_off(json!([{"type": "text", "text": "The first half"}])).unwrap();
-    assert_eq!(text.text.as_deref(), Some("The first half"));
+    assert_eq!(
+        text.text.as_deref(),
+        Some("The first half\n[The reply was cut off here at 64000 tokens.]")
+    );
 
     let declined = json!({
         "content": [],
@@ -868,11 +871,9 @@ fn a_summary_is_asked_for_with_the_older_turns_and_goes_back_exactly_as_it_came(
     assert_eq!(sent[1]["content"][0], reasoning("sig-1"));
 
     // what comes back is kept whole: it is signed
-    assert_eq!(done.message.raw, Some(json!([summary_block()])));
-    assert!(done
-        .message
-        .content
-        .starts_with("The person is building kit."));
+    let summary = done.message.clone().expect("a summary came");
+    assert_eq!(summary.raw, Some(json!([summary_block()])));
+    assert!(summary.content.starts_with("The person is building kit."));
     assert_eq!(
         (done.usage.input_tokens, done.usage.output_tokens),
         (144, 276)
@@ -886,7 +887,7 @@ fn a_summary_is_asked_for_with_the_older_turns_and_goes_back_exactly_as_it_came(
     };
     let conversation = vec![
         Message::system("Be brief."),
-        done.message.clone(),
+        summary,
         kept,
         Message::user("And b.txt?"),
     ];
@@ -927,8 +928,11 @@ fn no_summary_is_reported_as_none_and_the_strict_check_rides_along() {
     model.strict_history = true;
     let done = model
         .compact(&older_turns(), &tools(), "Keep the rules.")
-        .unwrap();
-    assert!(done.is_none());
+        .unwrap()
+        .expect("the request was made");
+    assert!(done.message.is_none());
+    // paid for all the same, so it is handed back to be counted
+    assert_eq!(done.usage.input_tokens, 1320);
     let (head, body) = next(&received);
     assert!(
         head.contains("anthropic-beta: thinking-binding-controls-2026-08-01,compact-2026-09-04"),
@@ -1240,13 +1244,15 @@ fn a_lookup_that_comes_to_nothing_is_an_error_that_says_why() {
         "end_turn",
         0,
     ))]);
-    let error = model(&url)
+    // the request was made and paid for, so this is not an error that drops
+    // what it used: it comes back marked as failed, with its tokens
+    let found = model(&url)
         .look_up(Lookup::Search { query: "anything" })
-        .unwrap_err();
-    assert!(
-        format!("{error:#}").contains("max_uses_exceeded"),
-        "{error:#}"
-    );
+        .unwrap()
+        .unwrap();
+    assert!(found.failed);
+    assert!(found.text.contains("max_uses_exceeded"), "{}", found.text);
+    assert_eq!(found.usage.input_tokens, 1320);
 
     // web search switched off for the organisation
     let off = json!({"type": "error", "error": {"type": "invalid_request_error", "message": "web search is not enabled"}});
@@ -1295,4 +1301,151 @@ fn a_lookup_can_be_done_by_another_model_than_the_conversations() {
     assert_eq!(next(&received).1["model"], "a-cheaper-model");
     // named, so that the request can be priced at that model's rate
     assert_eq!(found.model.as_deref(), Some("a-cheaper-model"));
+}
+
+#[test]
+fn a_search_that_failed_is_not_passed_off_as_an_answer_from_the_web() {
+    // the search itself failed, and the model went on to answer from what it remembers.
+    // handed on as it is, the agent would take that for what the pages say.
+    let (url, _received) = stub(vec![ok(web_reply(
+        json!([
+            searched("srvtoolu_5", "latest version of the tool"),
+            {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_5",
+             "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}},
+            {"type": "text", "text": "I could not search just now. From memory, the latest version is 1.0."}
+        ]),
+        "end_turn",
+        0,
+    ))]);
+    let found = model(&url)
+        .look_up(Lookup::Search {
+            query: "latest version of the tool",
+        })
+        .unwrap()
+        .unwrap();
+    assert!(
+        found.failed,
+        "what the model remembered was handed on as found"
+    );
+    assert!(
+        found.text.contains("unavailable") && found.text.contains("nothing was looked up"),
+        "{}",
+        found.text
+    );
+    assert!(!found.text.contains("From memory"), "{}", found.text);
+    // paid for, so counted
+    assert_eq!(found.usage.input_tokens, 1320);
+}
+
+#[test]
+fn an_answer_given_without_any_search_says_that_it_is_not_from_the_web() {
+    // the model answered at once and never searched
+    let (url, _received) = stub(vec![ok(web_reply(
+        json!([{"type": "text", "text": "The latest version is 1.0."}]),
+        "end_turn",
+        0,
+    ))]);
+    let found = model(&url)
+        .look_up(Lookup::Search {
+            query: "latest version of the tool",
+        })
+        .unwrap()
+        .unwrap();
+    assert!(found.text.contains("No search was run"), "{}", found.text);
+    assert!(
+        found.text.contains("The latest version is 1.0."),
+        "{}",
+        found.text
+    );
+    assert_eq!(found.searches, 0);
+}
+
+#[test]
+fn a_spending_cap_is_not_asked_again_by_a_lookup_or_a_summary() {
+    // the API answers 429 for a spending cap as it does for a rate limit, and
+    // waiting does not lift a cap: asking again only makes the person wait
+    let cap = json!({"type": "error", "error": {
+        "type": "rate_limit_error",
+        "message": "This request would exceed your organization's spend limit.",
+        "details": {"error_code": "enforced_spend_limit_reached"}
+    }});
+    let four = || {
+        (0..4)
+            .map(|_| failure(429, cap.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    let (url, received) = stub(four());
+    let error = model(&url)
+        .look_up(Lookup::Search { query: "anything" })
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("spend limit"), "{error:#}");
+    assert_eq!(
+        received.try_iter().count(),
+        1,
+        "a web search asked again after the cap"
+    );
+
+    let (url, received) = stub(four());
+    let older = vec![
+        Message::user("one"),
+        Message::assistant(Some("two".into()), vec![]),
+    ];
+    let error = model(&url)
+        .compact(&older, &tools(), "Summarise.")
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("spend limit"), "{error:#}");
+    assert_eq!(
+        received.try_iter().count(),
+        1,
+        "a summary asked again after the cap"
+    );
+}
+
+#[test]
+fn a_reply_that_was_cut_off_says_so_instead_of_passing_for_whole() {
+    // the reply ran into the most a reply may hold. it reads like an answer and it is half of one.
+    let cut = parsed(
+        json!([{"type": "text", "text": "The first half of a long answer"}]),
+        "max_tokens",
+    );
+    let text = cut.text.unwrap();
+    assert!(
+        text.starts_with("The first half of a long answer"),
+        "{text}"
+    );
+    assert!(text.contains("cut off"), "{text}");
+
+    // the session filled the model's memory. the API stops the reply and says so.
+    let full = parsed(
+        json!([{"type": "text", "text": "Starting to answ"}]),
+        "model_context_window_exceeded",
+    );
+    let text = full.text.unwrap();
+    assert!(
+        text.contains("cut off") && text.contains("new session"),
+        "{text}"
+    );
+
+    // a whole reply gets no such note
+    let whole = parsed(
+        json!([{"type": "text", "text": "A whole answer."}]),
+        "end_turn",
+    );
+    assert_eq!(whole.text.as_deref(), Some("A whole answer."));
+}
+
+#[test]
+fn calls_in_a_reply_that_filled_the_models_memory_are_not_run() {
+    // as with a reply cut at its length limit: what came with it may be half of what was meant
+    let error = Anthropic::parse_response(&reply(
+        json!([read_call("toolu_1", "a.txt")]),
+        "model_context_window_exceeded",
+    ))
+    .unwrap_err();
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("cut off") && text.contains("new session"),
+        "{text}"
+    );
 }

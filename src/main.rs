@@ -1,9 +1,10 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use ibexx::agent::{
-    keep_in, leave_note, save_conversation, take_note, Agent, Stop, SAVE_POINT, START_POINT,
+    keep_in, leave_note, own_brief, save_conversation, take_note, Agent, Stop, SAVE_POINT,
+    START_POINT,
 };
-use ibexx::allowed::{Allowed, Rule};
+use ibexx::allowed::{printable, Allowed, Rule};
 use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::consult;
@@ -15,7 +16,7 @@ use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel
 use ibexx::sandbox::Sandbox;
 use ibexx::sessions;
 use ibexx::settings::{self, Settings};
-use ibexx::snapshot::{Store, STORE_DIR};
+use ibexx::snapshot::{Store, Undone, STORE_DIR};
 use ibexx::standing;
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
 use ibexx::web;
@@ -24,7 +25,7 @@ use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -144,9 +145,24 @@ struct AgentArgs {
 
 impl AgentArgs {
     /// Fill in from the person's settings what no flag said.
-    fn settle(&mut self, set: &Settings) {
+    fn settle(&mut self, set: &Settings, climb: bool) {
         if self.allow.is_none() {
             self.allow = set.allow.clone();
+            // a climb tries changes, so it can always make them. a file that
+            // allowed only reads left every attempt declined, and the climb
+            // ended with nothing kept and no word of why.
+            if let (true, Some(allow)) = (climb, &mut self.allow) {
+                for needed in ["read", "write"] {
+                    if !allow.iter().any(|effect| effect == needed) {
+                        allow.push(needed.to_string());
+                    }
+                }
+            }
+        }
+        // `--mcp none`: no tool servers this time, whatever the file lists
+        let none = self.mcp.iter().any(|spec| spec.trim() == "none");
+        if none {
+            self.mcp.clear();
         }
         if self.shorten_at.is_none() {
             self.shorten_at = set.shorten_at;
@@ -168,15 +184,26 @@ impl AgentArgs {
             if self.api_key_env.is_none() {
                 self.api_key_env = set.api_key_env.clone();
             }
+            // the helper models are models of that endpoint. with another
+            // one named for this run they were sent there all the same, and
+            // the run failed with nothing on the command line to leave them out.
+            if self.web_model.is_none() {
+                self.web_model = set.web_model.clone();
+            }
+            if self.consult_model.is_none() {
+                self.consult_model = set.consult_model.clone();
+            }
         }
-        if self.web_model.is_none() {
-            self.web_model = set.web_model.clone();
-        }
-        if self.consult_model.is_none() {
-            self.consult_model = set.consult_model.clone();
-        }
-        if self.mcp.is_empty() {
-            self.mcp = set.mcp.clone();
+        if !none && self.mcp.is_empty() && !set.mcp.is_empty() {
+            if self.hide.is_empty() {
+                self.mcp = set.mcp.clone();
+            } else {
+                // a run with a hidden path takes no tool server. refused for
+                // the file's servers, such a run could not be started at all.
+                eprintln!(
+                    "ibexx: the tool servers in your settings are left out of this run, because a path is hidden from the agent."
+                );
+            }
         }
     }
 }
@@ -499,6 +526,7 @@ fn session_in(
         on_text: None,
         shorten_at: setup.shorten_at,
         keep: None,
+        shorten_wait: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),
     })
 }
@@ -642,17 +670,18 @@ fn run_outside_agent(
 
 /// The file in a session directory that holds the conversation so far.
 fn save_messages(session_dir: &Path, messages: &[Message]) -> Result<()> {
+    // nothing said, nothing to carry on: a chat in which only `/help` was
+    // typed was offered as a session
+    if messages.is_empty() {
+        return Ok(());
+    }
     save_conversation(session_dir, messages)
 }
 
 /// The session to carry on and what was said in it: the one the person
 /// picked, or with `--continue` the one worked in most recently. None for a
 /// new session.
-fn carried(
-    workspace: &Path,
-    carry_on: bool,
-    session: Option<&str>,
-) -> Result<Option<(PathBuf, Vec<Message>)>> {
+fn carried(workspace: &Path, carry_on: bool, session: Option<&str>) -> Result<Option<Carried>> {
     let entry = match session {
         Some(which) => sessions::pick(workspace, which)?,
         None if carry_on => sessions::list(workspace)
@@ -661,9 +690,30 @@ fn carried(
             .ok_or_else(|| anyhow!("there is no conversation to continue in this workspace"))?,
         None => return Ok(None),
     };
-    let messages = sessions::conversation(&entry)?;
-    Ok(Some((entry.dir, messages)))
+    let held = sessions::hold(&entry.dir)?;
+    let mut messages = sessions::conversation(&entry)?;
+    own_brief(&mut messages);
+    // said before the work starts. a number in the list means another
+    // session after every use, since the one worked in last heads it.
+    eprintln!(
+        "ibexx: carrying on session {}: {}",
+        entry.name,
+        short(&entry.first, 70)
+    );
+    // a note written as the last turn ended, which nobody read. taken now,
+    // it would reach the agent as if the person had just said it.
+    if let Some(note) = take_note(&entry.dir.join("inbox"))? {
+        eprintln!(
+            "ibexx: a note from last time was never read, and is not sent now: {}",
+            short(&note, 300)
+        );
+    }
+    Ok(Some((entry.dir, messages, held)))
 }
+
+/// A session to go on with: its folder, what was said in it, and the hold
+/// that keeps it this program's alone.
+type Carried = (PathBuf, Vec<Message>, fs::File);
 
 /// Where a line typed into a chat goes.
 #[derive(Clone, Copy)]
@@ -681,7 +731,7 @@ enum Ear {
 fn chat(
     mut setup: Setup,
     workspace: &Path,
-    carried: Option<(PathBuf, Vec<Message>)>,
+    carried: Option<Carried>,
     ask_approval: bool,
     budget: Budget,
 ) -> Result<()> {
@@ -690,9 +740,13 @@ fn chat(
     // hang forever when the input is a pipe.
     let at_terminal = io::stdin().is_terminal();
     let store = Arc::new(Store::for_workspace(workspace)?);
-    let (session_dir, mut messages) = match carried {
+    let (session_dir, mut messages, _held) = match carried {
         Some(carried) => carried,
-        None => (stamped_dir(&sessions_dir(workspace))?, Vec::new()),
+        None => {
+            let dir = stamped_dir(&sessions_dir(workspace))?;
+            let held = sessions::hold(&dir)?;
+            (dir, Vec::new(), held)
+        }
     };
     let inbox = session_dir.join("inbox");
     let allowed = setup.allowed.clone();
@@ -713,11 +767,24 @@ fn chat(
                     Ear::Asking => {
                         let _ = answer_tx.send(line);
                     }
-                    Ear::Working if !leaving && line.trim_start().starts_with('/') => {
+                    Ear::Working if !leaving && !matches!(typed_line(&line), Typed::Words) => {
                         // a word to the harness. passed on as a note, the
                         // model would be handed "/undo" to make sense of.
                         eprintln!(
                             "ibexx: a command works between turns, so `{}` was not passed on. Send it when the reply is done.",
+                            line.trim()
+                        );
+                    }
+                    Ear::Working
+                        if matches!(
+                            line.trim().to_ascii_lowercase().as_str(),
+                            "y" | "yes" | "n" | "no" | "a" | "always"
+                        ) =>
+                    {
+                        // an answer with no question open. as a note it
+                        // would reach the model as a bare "y".
+                        eprintln!(
+                            "ibexx: `{}` came when no question was open, so it was not used.",
                             line.trim()
                         );
                     }
@@ -754,11 +821,13 @@ fn chat(
                 }
                 eprint!("{}", ask_line(tool, args, effect, &allowed));
                 let _ = io::stderr().flush();
-                let answer = answers
-                    .lock()
-                    .expect("answers lock poisoned")
-                    .recv()
-                    .unwrap_or_default();
+                let answers = answers.lock().expect("answers lock poisoned");
+                // only what is typed from here on answers this question. a
+                // second `y` sent along with the first sat here and allowed
+                // the next command before it was shown.
+                while answers.try_recv().is_ok() {}
+                let answer = answers.recv().unwrap_or_default();
+                drop(answers);
                 *ear.lock().expect("ear lock poisoned") = Ear::Working;
                 answered(&answer, tool, args, &allowed)
             }));
@@ -772,8 +841,13 @@ fn chat(
     // What the person just sent, so the screen can tell it from a note that
     // came in while the agent was working.
     let sent = Arc::new(Mutex::new(String::new()));
+    // the save point taken before the first change a message led to. `/undo`
+    // goes back through these, one message at a time.
+    let first_save = Arc::new(Mutex::new(None::<String>));
+    let mut points: Vec<String> = Vec::new();
     {
         let sent = sent.clone();
+        let first_save = first_save.clone();
         // where the work stands, and the lines of it already on the screen
         let plan = Mutex::new((ibexx::status::Tracker::new(), Vec::<String>::new()));
         agent.log.observe(move |event| {
@@ -782,6 +856,14 @@ fn chat(
             } = event
             {
                 println!("{}", text.trim());
+            }
+            if let Event::Snapshot { id, label } = event {
+                if label == SAVE_POINT {
+                    first_save
+                        .lock()
+                        .expect("save lock poisoned")
+                        .get_or_insert_with(|| id.clone());
+                }
             }
             // the plan is shown as steps, and only what changed in it
             let mut moved = Vec::new();
@@ -859,18 +941,29 @@ fn chat(
         if matches!(line, "/exit" | "/quit") {
             break;
         }
-        if let Some(command) = line.strip_prefix('/') {
-            // a line that begins with a slash is a word to the harness, never to the model
-            if let Err(error) = chat_command(
-                command,
-                workspace,
-                &session_dir,
-                &store,
-                &agent,
-                &allowed,
-                &mut messages,
-            ) {
-                eprintln!("ibexx: {error:#}");
+        let typed = typed_line(line);
+        if !matches!(typed, Typed::Words) {
+            // a word to the harness, never to the model
+            match typed {
+                Typed::Command(name, all) => {
+                    if let Err(error) = chat_command(
+                        name,
+                        all,
+                        &store,
+                        &agent,
+                        &allowed,
+                        &mut messages,
+                        &mut points,
+                    ) {
+                        eprintln!("ibexx: {error:#}");
+                    }
+                }
+                Typed::NotQuite(name) => println!(
+                    "`/{name}` is a command and stands alone{}. Nothing was done. To say this to the agent, begin the line with another word.",
+                    if name == "undo" { ", or with `all`" } else { "" }
+                ),
+                Typed::NoSuch(name) => println!("There is no command /{name}. /help lists them."),
+                Typed::Words => {}
             }
             save_messages(&session_dir, &messages)?;
             io::stdout().flush()?;
@@ -878,12 +971,18 @@ fn chat(
         }
         *sent.lock().expect("sent lock poisoned") = line.to_string();
         *ear.lock().expect("ear lock poisoned") = Ear::Working;
+        *first_save.lock().expect("save lock poisoned") = None;
+        // read anew for every message, as the app does: a chat is open for
+        // hours, and a rule written down meanwhile was never seen by it
+        agent.standing = Some(standing::load(workspace, home::dir().as_deref()));
         let result = if messages.is_empty() {
             agent.start(&mut messages, line)
         } else {
             agent.follow_up(&mut messages, line)
         };
         *ear.lock().expect("ear lock poisoned") = Ear::Idle;
+        // also when the turn ended in an error: what it changed is still changed
+        points.extend(first_save.lock().expect("save lock poisoned").take());
         match result {
             Ok(outcome) => match &outcome.stop {
                 Stop::Done => {}
@@ -950,8 +1049,8 @@ fn say_sessions(workspace: &Path) {
 }
 
 const CHAT_HELP: &str = "Commands, between turns:
-  /undo        put the files back as they were before the last turn that changed them
-  /undo all    put the files back as they were when this session began
+  /undo        put the files back as they were before your last message that changed them
+  /undo all    put the files back as they were before this chat changed any
   /plan        where the work stands
   /usage       tokens and tool calls so far
   /rules       the rules files this session reads
@@ -959,49 +1058,106 @@ const CHAT_HELP: &str = "Commands, between turns:
   /sessions    the sessions of this project that can be carried on
   /exit        end the chat";
 
-/// A line in a chat that begins with a slash: a word to the harness. It
-/// never reaches the model as a message. When it changes the files, the
-/// conversation is told, so the agent does not go on as if they were there.
+/// The commands a chat takes.
+const COMMANDS: [&str; 10] = [
+    "help", "undo", "plan", "usage", "cost", "rules", "allowed", "sessions", "exit", "quit",
+];
+
+/// What a line typed into a chat is.
+enum Typed<'a> {
+    /// A command and nothing else: its name, and whether `all` followed `/undo`.
+    Command(&'a str, bool),
+    /// Begins like a command and goes on. Nothing is done with it. Read as
+    /// the command, "/undo all the formatting changes" took back everything.
+    NotQuite(&'a str),
+    /// One word after a slash that is no command: a slip of the hand.
+    NoSuch(&'a str),
+    /// Words for the agent. A line may begin with a slash and be that:
+    /// "/usr/bin/x is broken, why?"
+    Words,
+}
+
+fn typed_line(line: &str) -> Typed<'_> {
+    let Some(rest) = line.trim().strip_prefix('/') else {
+        return Typed::Words;
+    };
+    let mut words = rest.split_whitespace();
+    let name = words.next().unwrap_or("");
+    let more: Vec<&str> = words.collect();
+    if !COMMANDS.contains(&name) {
+        let slip =
+            more.is_empty() && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic());
+        return if slip {
+            Typed::NoSuch(name)
+        } else {
+            Typed::Words
+        };
+    }
+    match more.as_slice() {
+        [] => Typed::Command(name, false),
+        ["all"] if name == "undo" => Typed::Command(name, true),
+        _ => Typed::NotQuite(name),
+    }
+}
+
+/// A command typed into a chat: a word to the harness. It never reaches the
+/// model as a message. When it changes the files, the conversation is told,
+/// so the agent does not go on as if they were there.
 fn chat_command(
-    line: &str,
-    workspace: &Path,
-    session_dir: &Path,
+    name: &str,
+    all: bool,
     store: &Store,
     agent: &Agent,
     allowed: &Allowed,
     messages: &mut Vec<Message>,
+    points: &mut Vec<String>,
 ) -> Result<()> {
-    let mut words = line.split_whitespace();
-    match (words.next().unwrap_or(""), words.next()) {
-        ("help", _) => println!("{CHAT_HELP}"),
-        ("undo", which) => {
-            let all = which == Some("all");
-            let wanted = if all { START_POINT } else { SAVE_POINT };
-            let records = EventLog::read(&session_dir.join("events.jsonl"))?;
-            let mut points = records.iter().filter_map(|r| match &r.event {
-                Event::Snapshot { id, label } if label == wanted => Some(id.clone()),
-                _ => None,
-            });
-            let point = if all { points.next() } else { points.next_back() };
-            let Some(id) = point else {
-                println!("Nothing in this session has changed a file yet, so there is nothing to undo.");
+    let workspace = agent.ctx.workspace.as_path();
+    match name {
+        "help" => println!("{CHAT_HELP}"),
+        "undo" => {
+            if points.is_empty() {
+                // only what this chat did. a session carried on from days ago
+                // has save points from then, and going back to one would take
+                // everything made since with it.
+                println!("This chat has changed no file yet, so there is nothing to undo. Outside the chat, `ibexx undo` takes back what an earlier session did.");
+                return Ok(());
+            }
+            // one message back at a time, past any whose changes are already gone
+            let mut done = None;
+            while let Some(id) = if all { points.first() } else { points.last() }.cloned() {
+                let undone = match store.restore_keeping(&id, workspace) {
+                    Ok(undone) => undone,
+                    Err(error) => {
+                        if !messages.is_empty() {
+                            messages.push(Message::user(
+                                "[From the harness, not typed by the person: the person started to undo your changes and it stopped on an error, so some files may be back as they were before and some not. Read a file again before you rely on it.]",
+                            ));
+                        }
+                        return Err(error);
+                    }
+                };
+                if all {
+                    points.clear();
+                } else {
+                    points.pop();
+                }
+                if !undone.diff.is_empty() {
+                    done = Some((id, undone));
+                    break;
+                }
+            }
+            let Some((id, undone)) = done else {
+                println!("The files already are as they were, so there is nothing to undo.");
                 return Ok(());
             };
-            let diff = store.restore(&id, workspace)?;
-            report_restore(&id, &diff);
+            report_restore(&id, &undone);
             if !messages.is_empty() {
-                messages.push(Message::user(format!(
-                    "[From the harness, not typed by the person: the person undid your changes. The files are back as they were {}. What you wrote or edited since then is no longer on disk.]",
-                    if all {
-                        "when this session began"
-                    } else {
-                        "before your last turn that changed any"
-                    }
-                )));
+                messages.push(Message::user(undone.diff.notice()));
             }
         }
-        ("plan", _) => {
-            let records = EventLog::read(&session_dir.join("events.jsonl")).unwrap_or_default();
+        "plan" => {
+            let records = EventLog::read(agent.log.path()).unwrap_or_default();
             let lines = ibexx::status::Tracker::of(&records).lines();
             if lines.is_empty() {
                 println!("The agent set no plan in this session.");
@@ -1010,18 +1166,18 @@ fn chat_command(
                 println!("{line}");
             }
         }
-        ("usage" | "cost", _) => println!(
+        "usage" | "cost" => println!(
             "{} tokens and {} tool calls in this chat so far.",
             agent.budget.tokens_used(),
             agent.budget.tool_calls_used()
         ),
-        ("rules", _) => match agent.standing.as_ref().filter(|s| !s.from.is_empty()) {
+        "rules" => match agent.standing.as_ref().filter(|s| !s.from.is_empty()) {
             Some(standing) => println!("Rules from {}.", standing.from.join(" and ")),
             None => println!("No rules file. Ibexx reads IBEXX.md, AGENTS.md or CLAUDE.md in the folder, and rules.md in your Ibexx folder."),
         },
-        ("allowed", _) => say_allowed(allowed),
-        ("sessions", _) => say_sessions(workspace),
-        (other, _) => println!("There is no command /{other}. /help lists them."),
+        "allowed" => say_allowed(allowed),
+        "sessions" => say_sessions(workspace),
+        other => println!("There is no command /{other}. /help lists them."),
     }
     Ok(())
 }
@@ -1029,10 +1185,11 @@ fn chat_command(
 fn real_main() -> Result<()> {
     let mut cli = Cli::parse();
     // what the person set once, for whatever no flag says this time
+    let climb = matches!(cli.command, Cmd::Climb { .. });
     if let Cmd::Chat { agent, .. } | Cmd::Run { agent, .. } | Cmd::Climb { agent, .. } =
         &mut cli.command
     {
-        agent.settle(&settings::load(home::dir().as_deref())?);
+        agent.settle(&settings::load(home::dir().as_deref())?, climb);
     }
     let workspace = cli
         .workspace
@@ -1072,15 +1229,16 @@ fn real_main() -> Result<()> {
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::FiveMinutes)?;
             let store = Arc::new(Store::for_workspace(&workspace)?);
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
-            let (mut agent, session_dir, mut messages) = match carried {
-                Some((dir, messages)) => {
+            let (mut agent, session_dir, mut messages, _held) = match carried {
+                Some((dir, messages, held)) => {
                     let agent = session_in(&setup, &workspace, Some(&store), budget.clone(), &dir)?;
-                    (agent, dir, messages)
+                    (agent, dir, messages, held)
                 }
                 None => {
                     let (agent, dir) =
                         start_session(&setup, &workspace, Some(&store), budget.clone())?;
-                    (agent, dir, Vec::new())
+                    let held = sessions::hold(&dir)?;
+                    (agent, dir, Vec::new(), held)
                 }
             };
             // written down at every step, not only at the end: a run that is
@@ -1471,8 +1629,8 @@ fn real_main() -> Result<()> {
         Cmd::Restore { id } => {
             let store = Store::for_workspace(&workspace)?;
             let id = store.resolve(&id)?;
-            let diff = store.restore(&id, &workspace)?;
-            report_restore(&id, &diff);
+            let undone = store.restore_keeping(&id, &workspace)?;
+            report_restore(&id, &undone);
         }
         Cmd::Fork { id, dest } => {
             let store = Store::for_workspace(&workspace)?;
@@ -1480,7 +1638,7 @@ fn real_main() -> Result<()> {
             let count = store.materialize(&id, &dest)?;
             println!(
                 "Wrote {count} file(s) from {} to {}",
-                &id[..12],
+                short_id(&id),
                 dest.display()
             );
         }
@@ -1541,8 +1699,8 @@ fn real_main() -> Result<()> {
                     "the latest session recorded no such save point, so there is nothing to undo. After a climb, use `ibexx restore <id>` with an id from `ibexx log --climb`"
                 )
             })?;
-            let diff = store.restore(&id, &workspace)?;
-            report_restore(&id, &diff);
+            let undone = store.restore_keeping(&id, &workspace)?;
+            report_restore(&id, &undone);
         }
         Cmd::Log {
             session,
@@ -1579,28 +1737,62 @@ fn real_main() -> Result<()> {
     Ok(())
 }
 
-fn report_restore(id: &str, diff: &ibexx::snapshot::Diff) {
+fn report_restore(id: &str, undone: &Undone) {
+    let diff = &undone.diff;
     println!(
         "Restored {}: {} file(s) rewritten, {} brought back, {} removed.",
-        &id[..12],
+        short_id(id),
         diff.changed.len(),
         diff.added.len(),
         diff.removed.len()
     );
+    // by name: a restore puts the whole folder back, and a file the person
+    // made since goes with it. they should see that it did.
+    let named = [
+        ("rewritten", &diff.changed),
+        ("brought back", &diff.added),
+        ("removed", &diff.removed),
+    ];
+    let mut shown = 0;
+    for (what, files) in named {
+        for file in files {
+            if shown == 20 {
+                println!("  and {} more", diff.len() - shown);
+                break;
+            }
+            println!("  {what}  {file}");
+            shown += 1;
+        }
+        if shown == 20 && diff.len() > shown {
+            break;
+        }
+    }
+    if !diff.is_empty() {
+        println!(
+            "What was there before is kept. `ibexx restore {}` brings it back.",
+            short_id(&undone.kept)
+        );
+    }
+}
+
+/// The start of a save point's id, as it is shown and can be typed.
+fn short_id(id: &str) -> &str {
+    &id[..id.len().min(12)]
 }
 
 /// The question put to the person about one call, with what "always" would
 /// remember spelled out.
 fn ask_line(tool: &str, args: &Value, effect: Effect, allowed: &Allowed) -> String {
-    let always = match allowed.file() {
-        Some(_) => format!(
-            " / [a]lways for {} in this project",
-            Rule::for_call(tool, args).label()
-        ),
-        // nowhere to keep it, so it is not offered
+    let always = match allowed.file().and(Rule::for_call(tool, args)) {
+        Some(rule) => format!(" / [a]lways for {} in this project", rule.label()),
+        // nowhere to keep it, or nothing that could be kept: not offered
         None => String::new(),
     };
-    format!("ibexx: allow `{tool}` ({effect}) with {args}? [y]es{always} / [N]o ")
+    format!(
+        "ibexx: allow `{}` ({effect}) with {}? [y]es{always} / [N]o ",
+        printable(tool),
+        printable(&args.to_string())
+    )
 }
 
 /// What the person answered. "always" is written down before it counts.
@@ -1608,7 +1800,10 @@ fn answered(answer: &str, tool: &str, args: &Value, allowed: &Allowed) -> bool {
     match answer.trim().to_ascii_lowercase().as_str() {
         "y" | "yes" => true,
         "a" | "always" => {
-            let rule = Rule::for_call(tool, args);
+            let Some(rule) = Rule::for_call(tool, args) else {
+                eprintln!("ibexx: allowed this once. A call of this kind is not remembered.");
+                return true;
+            };
             match allowed.add(rule.clone()) {
                 Ok(()) => eprintln!(
                     "ibexx: remembered for this project: {}. `ibexx allowed` lists what is remembered.",
@@ -1624,14 +1819,45 @@ fn answered(answer: &str, tool: &str, args: &Value, allowed: &Allowed) -> bool {
     }
 }
 
+/// What is typed at the terminal, read by a thread of its own. Read
+/// straight from the terminal, a line typed while a command ran was still
+/// waiting there when the next question came, and answered it: a second
+/// `y`, typed a step ahead, ran a command nobody had been asked about.
+/// Whether the reading began with this call.
+fn typed() -> (&'static Mutex<mpsc::Receiver<String>>, bool) {
+    static LINES: OnceLock<Mutex<mpsc::Receiver<String>>> = OnceLock::new();
+    let mut began = false;
+    let lines = LINES.get_or_init(|| {
+        began = true;
+        let (send, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Mutex::new(lines)
+    });
+    (lines, began)
+}
+
 fn prompt_approver(allowed: Arc<Allowed>) -> Approver {
     Arc::new(move |tool, args, effect| {
+        let (lines, began) = typed();
+        // one question at a time: the attempts of a climb that run side by
+        // side ask through the same terminal
+        let lines = lines.lock().expect("terminal lock poisoned");
         eprint!("{}", ask_line(tool, args, effect, &allowed));
         let _ = io::stderr().flush();
-        let mut answer = String::new();
-        if io::stdin().read_line(&mut answer).is_err() {
-            return false;
+        if began {
+            // what was typed before the first question is only now being read
+            thread::sleep(Duration::from_millis(150));
         }
+        // only what is typed from here on answers this question
+        while lines.try_recv().is_ok() {}
+        let answer = lines.recv().unwrap_or_default();
         answered(&answer, tool, args, &allowed)
     })
 }
@@ -1787,6 +2013,14 @@ fn describe(event: &Event) -> String {
         Event::Snapshot { id, label } => format!("snapshot  {} ({label})", &id[..12.min(id.len())]),
         Event::BudgetExceeded { reason } => format!("budget    {reason}"),
         Event::Compacted {
+            summarized: 0,
+            usage,
+            ..
+        } => format!(
+            "shorten   a summary was asked for and none came, {} tokens",
+            usage.total()
+        ),
+        Event::Compacted {
             summarized,
             kept,
             usage,
@@ -1820,6 +2054,7 @@ fn describe(event: &Event) -> String {
                 from.join(" and ")
             }
         ),
+        Event::Unknown => "?         an entry written by a later version of Ibexx".to_string(),
         Event::PictureRefused { reason, .. } => {
             format!("picture   taken back out, the model's API refused it: {reason}")
         }

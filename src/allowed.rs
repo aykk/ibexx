@@ -6,10 +6,12 @@
 //! project cloned from somewhere must not arrive with its own permissions.
 //!
 //! What is remembered is narrow on purpose. For a command it is how the line
-//! starts, such as `cargo test`, and a line with a `;`, a `&&`, a pipe or a
-//! redirect in it is never covered by that, since what follows could be
-//! anything. For a command whose arguments decide what it destroys, such as
-//! `rm`, it is that one line and no other.
+//! starts, such as `cargo test`, and that covers only lines of plain words
+//! that stay inside the project: no `;`, pipe or redirect, nothing the shell
+//! would expand or unquote, no path that leads out of the folder or into the
+//! harness's own. For a program whose arguments decide what it destroys,
+//! sends or runs, such as `rm`, `git` or `timeout`, it is that one line and
+//! no other.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -33,38 +35,107 @@ pub enum Rule {
 
 /// Programs whose arguments decide what is destroyed, sent or run. For
 /// these only the exact line is remembered, never how it starts.
-const WARY: [&str; 30] = [
+const WARY: &[&str] = &[
+    // destroy, move or write over
     "rm",
     "rmdir",
     "del",
     "erase",
     "mv",
     "move",
+    "cp",
+    "copy",
+    "ln",
+    "install",
+    "rsync",
     "dd",
+    "truncate",
+    "shred",
+    "tee",
     "mkfs",
     "format",
     "chmod",
     "chown",
+    // act as someone else, or on other programs and the machine
     "sudo",
     "su",
     "doas",
+    "runas",
     "kill",
     "pkill",
     "killall",
     "shutdown",
     "reboot",
+    // send and fetch
     "curl",
     "wget",
     "ssh",
     "scp",
+    "sftp",
+    "ftp",
+    "nc",
+    "ncat",
+    "telnet",
+    // shells
     "sh",
     "bash",
     "zsh",
+    "dash",
+    "ksh",
+    "fish",
     "cmd",
     "powershell",
     "pwsh",
+    // run whatever they are handed. a rule that read "starts with `timeout
+    // 60`" covered every command there is.
     "xargs",
+    "env",
+    "timeout",
+    "time",
+    "nice",
+    "nohup",
+    "command",
+    "exec",
+    "eval",
+    "builtin",
+    "busybox",
+    "watch",
+    "find",
+    "parallel",
+    "strace",
+    "setsid",
+    "stdbuf",
+    "chroot",
+    "script",
+    "docker",
+    "podman",
+    "kubectl",
+    "wsl",
+    "npx",
+    "bunx",
+    "uvx",
+    "pipx",
+    "nix",
+    "start",
+    "open",
+    "osascript",
+    // write files and run programs on the word of a flag: `git log --output=`
+    "git",
+    "gh",
+    "hg",
+    "svn",
+    "sed",
+    "awk",
+    "perl",
+    "tar",
 ];
+
+/// The tools that write files. No rule speaks for them.
+const FILE_TOOLS: [&str; 2] = ["write_file", "edit_file"];
+
+/// Subcommands that run the word after them: `uv run pytest`, `npm exec
+/// tsc`. A rule for such a line takes that word in.
+const RUNS_NEXT: [&str; 4] = ["run", "exec", "x", "dlx"];
 
 /// Whether a command line holds anything that lets a second command ride
 /// along or sends output somewhere: `;`, `&`, a pipe, a redirect, a
@@ -76,10 +147,66 @@ pub fn has_operators(command: &str) -> bool {
 }
 
 fn command_of(args: &Value) -> &str {
+    // what the shell takes for the blank around a line, and no more: to it
+    // `build` and `build` with a no-break space after it are two folders
     args.get("command")
         .and_then(Value::as_str)
         .unwrap_or("")
-        .trim()
+        .trim_matches(|c: char| c.is_ascii_whitespace())
+}
+
+fn words(command: &str) -> impl Iterator<Item = &str> {
+    command.split([' ', '\t']).filter(|word| !word.is_empty())
+}
+
+/// The harness's own folder or git's, however the name is spelt.
+fn is_own_folder(name: &str) -> bool {
+    let name = name.to_lowercase();
+    // windows reads `.git.` and `.git ` as `.git`
+    let name = name.trim_end_matches(['.', ' ']);
+    name == ".ibexx" || name == ".git"
+}
+
+/// Whether one word of a command names nothing outside the project: no path
+/// from the root, none that climbs out with `..`, none into the harness's
+/// own folder or git's.
+fn stays_inside(word: &str, home: Option<&str>) -> bool {
+    let mut pieces = word.split(['=', ':', ',']);
+    if word.starts_with('-') {
+        // a flag. with a path stuck straight onto it, as in `-o/tmp/x`, only
+        // the program knows where the path begins.
+        if pieces.next().is_some_and(|flag| flag.contains('/')) {
+            return false;
+        }
+    }
+    pieces.all(|piece| {
+        !piece.starts_with('/')
+            && piece.split('/').all(|part| {
+                part != ".."
+                    && !is_own_folder(part)
+                    && home.is_none_or(|home| !part.eq_ignore_ascii_case(home))
+            })
+    })
+}
+
+/// Whether a line is plain words that stay inside the project, so that a
+/// rule for how a command starts can speak for it: what is typed is what
+/// runs. Nothing the shell would chain, expand, unquote or escape, no blank
+/// but a space or a tab, and no program among the words that destroys, sends
+/// or runs what it is handed.
+fn is_tame(command: &str, home: Option<&str>) -> bool {
+    !has_operators(command)
+        && command
+            .chars()
+            .all(|c| c.is_alphanumeric() || " \t_-.:/=,+@".contains(c))
+        && words(command)
+            .next()
+            .is_some_and(|program| !program.contains('='))
+        && words(command).enumerate().all(|(n, word)| {
+            // `exec` right after the program is a subcommand, as in `npm exec`
+            let subcommand = n == 1 && RUNS_NEXT.contains(&word);
+            stays_inside(word, home) && (subcommand || !WARY.contains(&program_name(word).as_str()))
+        })
 }
 
 /// The last part of a program's path, without `.exe`, in lower case.
@@ -105,39 +232,57 @@ fn is_plain_word(word: &str) -> bool {
 
 impl Rule {
     /// The rule that would be remembered for this call, were the person to
-    /// say "always".
-    pub fn for_call(tool: &str, args: &Value) -> Rule {
+    /// say "always". None when nothing can be remembered for it.
+    pub fn for_call(tool: &str, args: &Value) -> Option<Rule> {
+        // a file write is asked about only when it is to a rules file. the
+        // rule would read "the tool write_file", which is every file.
+        (!FILE_TOOLS.contains(&tool)).then(|| Self::of_call(tool, args))
+    }
+
+    fn of_call(tool: &str, args: &Value) -> Rule {
         if tool != "shell" {
             return Rule::Tool(tool.to_string());
         }
         let command = command_of(args);
-        let mut words = command.split_whitespace();
-        let (program, second) = (words.next().unwrap_or(""), words.next());
-        if has_operators(command) || WARY.contains(&program_name(program).as_str()) {
+        if !is_tame(command, None) {
             return Rule::Exactly(command.to_string());
         }
-        match second {
-            None => Rule::Starts(program.to_string()),
-            Some(word) if is_plain_word(word) => Rule::Starts(format!("{program} {word}")),
+        let mut words = words(command);
+        let program = words.next().unwrap_or("");
+        match (words.next(), words.next()) {
+            (None, _) => Rule::Starts(program.to_string()),
+            (Some(runs), third) if RUNS_NEXT.contains(&runs) => match third {
+                Some(word) if is_plain_word(word) => {
+                    Rule::Starts(format!("{program} {runs} {word}"))
+                }
+                _ => Rule::Exactly(command.to_string()),
+            },
+            (Some(word), _) if is_plain_word(word) => Rule::Starts(format!("{program} {word}")),
             // a flag or a path right after the program: what the line does
             // hangs on it, so only this line is remembered
-            Some(_) => Rule::Exactly(command.to_string()),
+            (Some(_), _) => Rule::Exactly(command.to_string()),
         }
     }
 
     /// Whether this rule covers a call.
     pub fn covers(&self, tool: &str, args: &Value) -> bool {
+        self.covers_outside(tool, args, None)
+    }
+
+    /// [`Rule::covers`], with the name of the person's own Ibexx folder: a
+    /// line that names it is never covered by how it starts.
+    fn covers_outside(&self, tool: &str, args: &Value, home: Option<&str>) -> bool {
         match self {
-            Rule::Tool(name) => tool != "shell" && tool == name,
+            Rule::Tool(name) => tool != "shell" && !FILE_TOOLS.contains(&tool) && tool == name,
             Rule::Exactly(line) => tool == "shell" && command_of(args) == line,
             Rule::Starts(start) => {
                 let command = command_of(args);
                 tool == "shell"
-                    && !has_operators(command)
+                    && is_tame(command, home)
                     && (command == start
                         || command
                             .strip_prefix(start.as_str())
-                            .is_some_and(|rest| rest.starts_with(char::is_whitespace)))
+                            .is_some_and(|rest| rest.starts_with([' ', '\t'])))
             }
         }
     }
@@ -145,11 +290,38 @@ impl Rule {
     /// How the rule reads in a question to the person.
     pub fn label(&self) -> String {
         match self {
-            Rule::Starts(start) => format!("commands that start with `{start}`"),
-            Rule::Exactly(line) => format!("exactly `{line}`"),
-            Rule::Tool(name) => format!("the tool `{name}`"),
+            Rule::Starts(start) => format!("commands that start with `{}`", printable(start)),
+            Rule::Exactly(line) => format!("exactly `{}`", printable(line)),
+            Rule::Tool(name) => format!("the tool `{}`", printable(name)),
         }
     }
+}
+
+/// Text that came from a call, made safe to show to the person: a control
+/// character, or one that hides or reorders what is drawn, is written out
+/// as `\u{..}`. A command could otherwise redraw the very question that
+/// asks whether it may run.
+pub fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let hidden = c.is_control()
+            || matches!(
+                c,
+                '\u{ad}'
+                    | '\u{61c}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}'
+                    | '\u{feff}'
+                    | '\u{fff9}'..='\u{fffb}'
+            );
+        if hidden {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// What is kept on disk for one project.
@@ -162,11 +334,28 @@ struct Kept {
     rules: Vec<Rule>,
 }
 
-/// The rules for one project, and where they are kept.
+/// The rules for one project, and where they are kept. They are read from
+/// the file every time they are looked at: a rule taken back in another
+/// window stops counting in this one, and is not written back by it.
 pub struct Allowed {
     file: Option<PathBuf>,
     workspace: String,
-    rules: Mutex<Vec<Rule>>,
+    /// the name of the person's Ibexx folder
+    home: Option<String>,
+    /// one change at a time from this process
+    writing: Mutex<()>,
+}
+
+/// What a rules file holds. No file is no rules.
+fn read(file: &Path) -> Result<Vec<Rule>> {
+    let Ok(text) = fs::read_to_string(file) else {
+        return Ok(Vec::new());
+    };
+    // a file that cannot be read as rules allows nothing. it is named, so
+    // the person can mend it instead of being asked forever.
+    let kept: Kept = serde_json::from_str(&text)
+        .with_context(|| format!("{} is not a valid list of what you allowed", file.display()))?;
+    Ok(kept.rules)
 }
 
 /// A folder name for a project: the start of the hash of its path.
@@ -192,22 +381,17 @@ impl Allowed {
                 .join(key(workspace))
                 .join("allowed.json")
         });
-        let mut rules = Vec::new();
-        if let Some(text) = file.as_ref().and_then(|file| fs::read_to_string(file).ok()) {
-            // a file that cannot be read as rules allows nothing. it is
-            // named, so the person can mend it instead of being asked forever.
-            let kept: Kept = serde_json::from_str(&text).with_context(|| {
-                format!(
-                    "{} is not a valid list of what you allowed",
-                    file.as_ref().expect("read above").display()
-                )
-            })?;
-            rules = kept.rules;
+        if let Some(file) = &file {
+            // said at the start, not at the first question
+            read(file)?;
         }
         Ok(Allowed {
             file,
             workspace: workspace.to_string_lossy().into_owned(),
-            rules: Mutex::new(rules),
+            home: home
+                .and_then(Path::file_name)
+                .map(|name| name.to_string_lossy().into_owned()),
+            writing: Mutex::new(()),
         })
     }
 
@@ -216,7 +400,8 @@ impl Allowed {
         Allowed {
             file: None,
             workspace: String::new(),
-            rules: Mutex::new(Vec::new()),
+            home: None,
+            writing: Mutex::new(()),
         }
     }
 
@@ -225,17 +410,20 @@ impl Allowed {
         self.file.as_deref()
     }
 
+    /// The rules as the file holds them now. A file that has become
+    /// unreadable allows nothing.
     pub fn rules(&self) -> Vec<Rule> {
-        self.rules.lock().expect("rules lock").clone()
+        self.file
+            .as_deref()
+            .and_then(|file| read(file).ok())
+            .unwrap_or_default()
     }
 
     /// Whether the person already allowed this call for good.
     pub fn covers(&self, tool: &str, args: &Value) -> bool {
-        self.rules
-            .lock()
-            .expect("rules lock")
+        self.rules()
             .iter()
-            .any(|rule| rule.covers(tool, args))
+            .any(|rule| rule.covers_outside(tool, args, self.home.as_deref()))
     }
 
     fn save(&self, rules: &[Rule]) -> Result<()> {
@@ -257,28 +445,31 @@ impl Allowed {
 
     /// Remember a rule. Kept on disk before it counts.
     pub fn add(&self, rule: Rule) -> Result<()> {
-        let mut rules = self.rules.lock().expect("rules lock");
-        if rules.contains(&rule) {
-            return Ok(());
+        let _one = self.writing.lock().expect("rules lock");
+        let Some(file) = &self.file else {
+            anyhow::bail!("there is no home folder to keep this in");
+        };
+        let mut rules = read(file)?;
+        if !rules.contains(&rule) {
+            rules.push(rule);
+            self.save(&rules)?;
         }
-        let mut next = rules.clone();
-        next.push(rule);
-        self.save(&next)?;
-        *rules = next;
         Ok(())
     }
 
     /// Forget the rule at this place in the list, counting from one. Whether
     /// there was one.
     pub fn forget(&self, number: usize) -> Result<Option<Rule>> {
-        let mut rules = self.rules.lock().expect("rules lock");
+        let _one = self.writing.lock().expect("rules lock");
+        let Some(file) = &self.file else {
+            return Ok(None);
+        };
+        let mut rules = read(file)?;
         if number == 0 || number > rules.len() {
             return Ok(None);
         }
-        let mut next = rules.clone();
-        let gone = next.remove(number - 1);
-        self.save(&next)?;
-        *rules = next;
+        let gone = rules.remove(number - 1);
+        self.save(&rules)?;
         Ok(Some(gone))
     }
 }

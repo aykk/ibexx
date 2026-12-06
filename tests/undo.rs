@@ -1,0 +1,270 @@
+//! Putting files back: it never loses what was there, and it never writes
+//! outside the folder it was asked to put back.
+
+use ibexx::snapshot::{Manifest, Store};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use tempfile::TempDir;
+
+fn project() -> (TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let ws = root.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    (dir, root, ws)
+}
+
+fn ibexx(workspace: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env("IBEXX_HOME", std::env::temp_dir().join("ibexx-no-home"))
+        .arg("--workspace")
+        .arg(workspace)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("ibexx should start")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// A save point made by hand, as a project that ships its own `.ibexx`
+/// folder could hold one. Returns its id.
+fn planted(store: &Store, key: &str, ws: &Path) -> String {
+    let real = store.snapshot(ws).unwrap();
+    let entry = store.manifest(&real).unwrap().files["a.txt"].clone();
+    let mut manifest = Manifest::default();
+    manifest.files.insert(key.to_string(), entry);
+    let id = "ab".repeat(32);
+    fs::write(
+        store.root().join("snapshots").join(format!("{id}.json")),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    id
+}
+
+#[test]
+fn a_save_point_that_names_a_file_outside_the_folder_is_refused() {
+    let (_guard, root, ws) = project();
+    fs::write(ws.join("a.txt"), "alpha").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let outside = root.join("outside.txt");
+    let absolute = outside.to_string_lossy().replace('\\', "/");
+    let mut keys = vec![
+        "../outside.txt".to_string(),
+        "sub/../../outside.txt".to_string(),
+        absolute,
+        // the harness's own folder and git's: a restore that wrote there could
+        // plant a conversation or a hook
+        ".ibexx/sessions/x/messages.json".to_string(),
+        ".git/hooks/pre-commit".to_string(),
+    ];
+    if cfg!(windows) {
+        keys.push("..\\outside.txt".to_string());
+        keys.push(".IBEXX/sessions/x/messages.json".to_string());
+    }
+    for key in keys {
+        let id = planted(&store, &key, &ws);
+        assert!(store.restore(&id, &ws).is_err(), "restore took `{key}`");
+        assert!(
+            store.materialize(&id, &root.join("fork")).is_err(),
+            "fork took `{key}`"
+        );
+        assert!(!outside.exists(), "`{key}` wrote outside the folder");
+        assert!(!ws.join(".ibexx/sessions/x").exists(), "`{key}`");
+        assert!(!ws.join(".git").exists(), "`{key}`");
+        assert_eq!(
+            fs::read_to_string(ws.join("a.txt")).unwrap(),
+            "alpha",
+            "nothing is touched when the save point is refused"
+        );
+        let _ = fs::remove_dir_all(root.join("fork"));
+    }
+}
+
+#[test]
+fn a_save_point_is_found_by_its_id_and_by_nothing_else() {
+    let (_guard, _root, ws) = project();
+    fs::write(ws.join("a.txt"), "alpha").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    // a file that reads as an empty save point, outside the store
+    fs::write(ws.join("evil.json"), r#"{"files":{}}"#).unwrap();
+    assert!(store.manifest("../../evil").is_err());
+    assert!(store.restore("../../evil", &ws).is_err());
+    assert!(
+        ws.join("a.txt").exists(),
+        "an empty save point emptied the folder"
+    );
+}
+
+#[test]
+fn a_restore_that_keeps_first_can_itself_be_taken_back() {
+    let (_guard, _root, ws) = project();
+    fs::write(ws.join("a.txt"), "alpha").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let before = store.snapshot(&ws).unwrap();
+    fs::write(ws.join("a.txt"), "edited by hand").unwrap();
+    fs::write(ws.join("mine.txt"), "made by hand").unwrap();
+
+    let undone = store.restore_keeping(&before, &ws).unwrap();
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "alpha");
+    assert!(!ws.join("mine.txt").exists());
+    assert_eq!(undone.diff.removed, vec!["mine.txt"]);
+
+    store.restore(&undone.kept, &ws).unwrap();
+    assert_eq!(
+        fs::read_to_string(ws.join("mine.txt")).unwrap(),
+        "made by hand"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("a.txt")).unwrap(),
+        "edited by hand"
+    );
+}
+
+/// A link to a folder, of the kind any account can make.
+fn link_dir(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        // a junction. `mklink` does not take the long form of a path.
+        let plain = |path: &Path| {
+            let text = path.to_string_lossy().into_owned();
+            text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
+        };
+        Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(plain(link))
+            .arg(plain(target))
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    }
+}
+
+#[test]
+fn a_restore_does_not_write_through_a_link_to_another_folder() {
+    let (_guard, root, ws) = project();
+    fs::write(ws.join("a.txt"), "alpha").unwrap();
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    assert!(
+        link_dir(&elsewhere, &ws.join("out")),
+        "could not make a link"
+    );
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = planted(&store, "out/planted.txt", &ws);
+    assert!(store.restore(&id, &ws).is_err());
+    assert!(!elsewhere.join("planted.txt").exists());
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "alpha");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_restore_replaces_a_link_and_does_not_write_through_it() {
+    let (_guard, root, ws) = project();
+    fs::write(ws.join("a.txt"), "alpha").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = planted(&store, "one.txt", &ws);
+    // a link to a file that does not exist yet: a copy onto it would make the file
+    std::os::unix::fs::symlink(root.join("outside.txt"), ws.join("one.txt")).unwrap();
+    store.restore(&id, &ws).unwrap();
+    assert!(!root.join("outside.txt").exists());
+    assert_eq!(fs::read_to_string(ws.join("one.txt")).unwrap(), "alpha");
+}
+
+/// The id in "`ibexx restore <id>`", as the program prints it.
+fn kept_id(said: &str) -> String {
+    let at = said
+        .find("ibexx restore ")
+        .unwrap_or_else(|| panic!("no way back was named in: {said}"));
+    said[at + "ibexx restore ".len()..]
+        .chars()
+        .take_while(|c| c.is_ascii_hexdigit())
+        .collect()
+}
+
+#[test]
+fn undo_keeps_what_was_there_and_says_how_to_get_it_back() {
+    let (_guard, root, ws) = project();
+    let script = root.join("script.json");
+    fs::write(
+        &script,
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "made.txt", "content": "by the agent"}}]},
+          {"text": "Done."}
+        ]"#,
+    )
+    .unwrap();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "make a file",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    // the person goes on working in the folder after the session
+    fs::write(ws.join("mine.txt"), "an afternoon of my own work").unwrap();
+
+    let undo = ibexx(&ws, &["undo"]);
+    assert!(undo.status.success(), "{}", text(&undo.stderr));
+    assert!(!ws.join("made.txt").exists());
+    let said = text(&undo.stdout);
+    // the folder goes back whole, so the person's file goes too. it is told,
+    // and it is kept.
+    assert!(said.contains("mine.txt"), "{said}");
+    let back = ibexx(&ws, &["restore", &kept_id(&said)]);
+    assert!(back.status.success(), "{}", text(&back.stderr));
+    assert_eq!(
+        fs::read_to_string(ws.join("mine.txt")).unwrap(),
+        "an afternoon of my own work"
+    );
+}
+
+#[test]
+fn a_restore_by_id_keeps_what_was_there_too() {
+    let (_guard, _root, ws) = project();
+    fs::write(ws.join("a.txt"), "alpha").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let before = store.snapshot(&ws).unwrap();
+    fs::write(ws.join("mine.txt"), "made by hand").unwrap();
+
+    let restore = ibexx(&ws, &["restore", &before[..12]]);
+    assert!(restore.status.success(), "{}", text(&restore.stderr));
+    assert!(!ws.join("mine.txt").exists());
+    let back = ibexx(&ws, &["restore", &kept_id(&text(&restore.stdout))]);
+    assert!(back.status.success(), "{}", text(&back.stderr));
+    assert_eq!(
+        fs::read_to_string(ws.join("mine.txt")).unwrap(),
+        "made by hand"
+    );
+}
+
+#[test]
+fn a_save_point_with_a_short_name_does_not_crash_the_report() {
+    let (_guard, _root, ws) = project();
+    fs::write(ws.join("a.txt"), "alpha").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    fs::write(
+        store.root().join("snapshots").join("abc.json"),
+        r#"{"files":{}}"#,
+    )
+    .unwrap();
+    let restore = ibexx(&ws, &["restore", "abc"]);
+    assert!(
+        !text(&restore.stderr).contains("panicked"),
+        "{}",
+        text(&restore.stderr)
+    );
+}

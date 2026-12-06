@@ -120,3 +120,20 @@ fn a_conversation_is_told_once_when_the_rules_on_disk_are_no_longer_the_ones_it_
     assert!(none.update(&bare).is_none());
     assert!(second.update(&bare).is_some());
 }
+
+#[test]
+fn a_rules_file_saved_as_utf16_is_read_and_not_taken_for_no_rules() {
+    let (_guard, ws, _home) = places();
+    // what Windows PowerShell writes with `>`: two bytes a letter, a mark in front
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in "Never run git push.\n".encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    fs::write(ws.join("AGENTS.md"), bytes).unwrap();
+    let standing = load(&ws, None);
+    assert!(
+        standing.text.contains("Never run git push."),
+        "{standing:?}"
+    );
+    assert_eq!(standing.from, vec!["AGENTS.md"]);
+}

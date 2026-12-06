@@ -45,6 +45,10 @@ pub struct Returned {
     pub image: Option<Image>,
     /// What the tool's own request to a model used, when it made one.
     pub spent: Option<Spent>,
+    /// The call failed, and `text` says why. For a tool that had already
+    /// spent something when it failed: an error alone cannot carry that, and
+    /// what was paid for has to be counted either way.
+    pub failed: bool,
 }
 
 impl From<String> for Returned {
@@ -129,6 +133,9 @@ pub struct ToolCtx {
     pub stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The person's own Ibexx folder, which the file tools keep out of.
     pub home: Option<PathBuf>,
+    /// The allowance of the task the call is part of. A tool that makes
+    /// requests of its own, such as a consult agent, stays within it.
+    pub allowance: Option<crate::budget::Budget>,
 }
 
 impl ToolCtx {
@@ -138,6 +145,7 @@ impl ToolCtx {
             rules: PathRules::default(),
             stop: None,
             home: crate::home::dir(),
+            allowance: None,
         }
     }
 
@@ -378,11 +386,28 @@ pub fn under(path: &Path, base: &Path) -> bool {
 /// turns a short `NAME~1` into the long name. What does not exist yet is
 /// added as given.
 fn resolved(path: &Path) -> PathBuf {
-    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
-    let mut at = path;
+    resolved_through(path, 0)
+}
+
+fn resolved_through(path: &Path, links: usize) -> PathBuf {
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    let mut at = path.to_path_buf();
     loop {
-        if let Ok(real) = fs::canonicalize(at) {
-            let mut out = real;
+        let found = match fs::canonicalize(&at) {
+            Ok(real) => Some(real),
+            // a link to something that is not there yet. a write through it
+            // lands where it points, so that is the place to judge: a link
+            // to a settings file that did not exist passed every guard.
+            Err(_) if links < 16 => fs::read_link(&at).ok().map(|target| {
+                let target = match at.parent() {
+                    Some(parent) if target.is_relative() => parent.join(target),
+                    _ => target,
+                };
+                resolved_through(&target, links + 1)
+            }),
+            Err(_) => None,
+        };
+        if let Some(mut out) = found {
             for part in rest.iter().rev() {
                 out.push(part);
             }
@@ -390,12 +415,21 @@ fn resolved(path: &Path) -> PathBuf {
         }
         match (at.parent(), at.file_name()) {
             (Some(parent), Some(name)) => {
-                rest.push(name);
-                at = parent;
+                rest.push(name.to_os_string());
+                at = parent.to_path_buf();
             }
             _ => return path.to_path_buf(),
         }
     }
+}
+
+/// Whether a path has a part of this name below `base`, by the names the
+/// file system here treats as the same.
+fn has_part_below(path: &Path, base: &Path, name: &str) -> bool {
+    let below = path.strip_prefix(base).unwrap_or(path);
+    below
+        .components()
+        .any(|part| matches!(part, Component::Normal(part) if folded(part) == name))
 }
 
 /// Resolve a path the model gave us to an absolute path inside the workspace.
@@ -404,15 +438,24 @@ fn resolved(path: &Path) -> PathBuf {
 /// leads.
 pub fn resolve_path(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     let path = lexical(&ctx.workspace, rel)?;
+    let real = resolved(&path);
+    // the spelling stays inside the workspace by now. where it leads has to
+    // as well: through a link in the project, a file outside it was read,
+    // written and listed.
+    if real.components().any(|part| part == Component::ParentDir)
+        || !under(&real, &resolved(&ctx.workspace))
+    {
+        bail!("path `{rel}` leads outside the workspace, through a link in it");
+    }
     let store = ctx.workspace.join(STORE_DIR);
-    if under(&path, &store) || under(&resolved(&path), &resolved(&store)) {
+    if under(&path, &store) || under(&real, &resolved(&store)) {
         bail!("path `{rel}` is inside the harness's own store, which tools cannot touch");
     }
     // the person's own Ibexx folder holds their settings, their rules and
     // what they allowed for good. where it lies inside the workspace, a tool
     // that could write there could grant itself a permission.
     if let Some(home) = &ctx.home {
-        if under(&path, home) || under(&resolved(&path), &resolved(home)) {
+        if under(&path, home) || under(&real, &resolved(home)) {
             bail!("path `{rel}` is inside your own Ibexx folder, which tools cannot touch");
         }
     }
@@ -445,8 +488,10 @@ pub fn resolve_write(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     // git runs what it finds in its own folder: a hook, a command named in
     // its config. a file written there would be a command run later without
     // being asked about, and no save point covers that folder to undo it.
-    let git = ctx.workspace.join(".git");
-    if under(&path, &git) || under(&real, &resolved(&git)) {
+    // any of them: a workspace can hold checkouts of its own further down.
+    if has_part_below(&path, &ctx.workspace, ".git")
+        || has_part_below(&real, &resolved(&ctx.workspace), ".git")
+    {
         bail!("path `{rel}` is inside git's own folder, which the file tools do not write to");
     }
     Ok(path)
@@ -511,16 +556,56 @@ mod tree {
 /// but does not hold the caller up.
 #[cfg(not(windows))]
 mod tree {
-    use std::process::Child;
+    use std::process::{Child, Command, Stdio};
 
-    pub struct Tree;
+    /// A command and whatever it started, found by who started whom.
+    ///
+    /// The command stays in the terminal's own process group, so that a
+    /// ctrl-c still reaches it. That is why the group is not what is ended
+    /// here: the processes are looked up one by one.
+    pub struct Tree {
+        root: u32,
+    }
 
     impl Tree {
-        pub fn of(_child: &Child) -> Option<Tree> {
-            None
+        pub fn of(child: &Child) -> Option<Tree> {
+            Some(Tree { root: child.id() })
         }
 
-        pub fn kill(&self) {}
+        /// End the command and everything it started. Before this only the
+        /// shell itself was ended, and a test runner or server it had
+        /// started ran on after the time limit.
+        pub fn kill(&self) {
+            // all of them are found before any is ended: once a process is
+            // gone, what it started can no longer be traced to it
+            let mut found = vec![self.root];
+            let mut at = 0;
+            while at < found.len() {
+                let started = Command::new("pgrep")
+                    .args(["-P", &found[at].to_string()])
+                    .stderr(Stdio::null())
+                    .output();
+                if let Ok(started) = started {
+                    for pid in String::from_utf8_lossy(&started.stdout)
+                        .lines()
+                        .filter_map(|line| line.trim().parse::<u32>().ok())
+                    {
+                        if !found.contains(&pid) {
+                            found.push(pid);
+                        }
+                    }
+                }
+                at += 1;
+            }
+            // the youngest first, so that none is left to start another
+            for pid in found.iter().rev() {
+                let _ = Command::new("kill")
+                    .args(["-KILL", &pid.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
     }
 }
 
@@ -775,28 +860,37 @@ fn u64_arg(args: &Value, key: &str) -> Option<u64> {
 
 fn rel_display(ctx: &ToolCtx, path: &Path) -> String {
     path.strip_prefix(&ctx.workspace)
+        .or_else(|_| path.strip_prefix(resolved(&ctx.workspace)))
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
 }
 
-fn walker(root: &Path, rules: &PathRules) -> WalkBuilder {
-    let hidden = rules.hidden.clone();
-    let mut builder = WalkBuilder::new(root);
+/// Whether the file tools pass an entry over when they list or search: the
+/// store, git's folder, a hidden path, the person's own Ibexx folder. `at`
+/// is where the entry really is, not a spelling that leads there.
+fn kept_out(ctx: &ToolCtx, home: Option<&Path>, at: &Path) -> bool {
+    let name = at.file_name().map(folded).unwrap_or_default();
+    name == ".git"
+        || name == STORE_DIR
+        || ctx.rules.is_hidden(at)
+        || home.is_some_and(|home| under(at, home))
+}
+
+/// A walk for the list and search tools. It starts from where `root` really
+/// is, so that every entry is met under its own name: started from a link to
+/// a folder, or from its short name, a hidden file in it was found by a
+/// spelling the rules did not know.
+fn walker(root: &Path, ctx: &ToolCtx) -> WalkBuilder {
+    let (ctx, home) = (ctx.clone(), ctx.home.as_deref().map(resolved));
+    let mut builder = WalkBuilder::new(resolved(root));
     builder
         .hidden(false)
         .require_git(false)
         .git_global(false)
         .git_exclude(false)
         .parents(false)
-        .filter_entry(move |entry| {
-            let name = entry.file_name();
-            // by the names the file system treats as the same: a search
-            // started in `Cases` must not see what is hidden under `cases`
-            folded(name) != ".git"
-                && folded(name) != STORE_DIR
-                && !hidden.iter().any(|h| under(entry.path(), h))
-        });
+        .filter_entry(move |entry| !kept_out(&ctx, home.as_deref(), entry.path()));
     builder
 }
 
@@ -886,6 +980,7 @@ impl Tool for ReadFile {
                     data: base64(&bytes),
                 }),
                 spent: None,
+                failed: false,
             });
         }
         self.text(&bytes, args).map(Returned::from)
@@ -931,12 +1026,14 @@ impl Tool for ListDir {
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
         let rel = args.get("path").and_then(Value::as_str).unwrap_or(".");
-        let path = resolve_read(ctx, rel)?;
+        // listed from where the folder really is, as a search is walked
+        let path = resolved(&resolve_read(ctx, rel)?);
+        let home = ctx.home.as_deref().map(resolved);
         let mut names = Vec::new();
         for dent in fs::read_dir(&path).with_context(|| format!("listing {rel}"))? {
             let dent = dent?;
             let name = dent.file_name().to_string_lossy().into_owned();
-            if name == ".git" || name == STORE_DIR || ctx.rules.is_hidden(&dent.path()) {
+            if kept_out(ctx, home.as_deref(), &dent.path()) {
                 continue;
             }
             if dent.file_type()?.is_dir() {
@@ -993,7 +1090,7 @@ impl Tool for Search {
             .map(|n| n.get())
             .unwrap_or(2)
             .min(8);
-        walker(&root, &ctx.rules)
+        walker(&root, ctx)
             .threads(threads)
             .build_parallel()
             .run(|| {
@@ -1040,6 +1137,27 @@ impl Tool for Search {
     }
 }
 
+/// What a write to this path can do. A file that sessions read as the
+/// person's standing rules is asked about as a command is, whatever folder
+/// it is in: what is written there comes back to every later session as the
+/// person's own words. An agent that could write it unasked could tell the
+/// next one, in the person's name, to run anything.
+fn write_effect(args: &Value) -> Effect {
+    let named = args
+        .get("path")
+        .and_then(Value::as_str)
+        .and_then(|path| Path::new(path).file_name())
+        .map(|name| folded(name).to_lowercase());
+    let rules = crate::standing::PROJECT_FILES
+        .iter()
+        .any(|file| Some(file.to_lowercase()) == named);
+    if rules {
+        Effect::Irreversible
+    } else {
+        Effect::Write
+    }
+}
+
 pub struct WriteFile;
 
 impl Tool for WriteFile {
@@ -1059,8 +1177,8 @@ impl Tool for WriteFile {
             "required": ["path", "content"]
         })
     }
-    fn effect(&self, _args: &Value) -> Effect {
-        Effect::Write
+    fn effect(&self, args: &Value) -> Effect {
+        write_effect(args)
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
         let rel = str_arg(args, "path")?;
@@ -1094,8 +1212,8 @@ impl Tool for EditFile {
             "required": ["path", "old", "new"]
         })
     }
-    fn effect(&self, _args: &Value) -> Effect {
-        Effect::Write
+    fn effect(&self, args: &Value) -> Effect {
+        write_effect(args)
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
         let rel = str_arg(args, "path")?;

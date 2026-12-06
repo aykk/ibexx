@@ -102,7 +102,15 @@ impl Tool for Consult {
             tools: reading_tools(),
             policy: Policy::read_only(),
             log: Arc::new(EventLog::open(&log_path)?),
-            budget: Budget::unlimited(),
+            // what is left of the task's allowance is all it may use. with
+            // none of its own, a consult agent on a task allowed a thousand
+            // tokens made four requests of fifty thousand. its spending is
+            // counted against the task when it comes back, so this is an
+            // allowance beside the task's, not a share of it.
+            budget: match ctx.allowance.as_ref().and_then(Budget::tokens_left) {
+                Some(left) => Budget::new(Some(left), None),
+                None => Budget::unlimited(),
+            },
             // the same folder and the same paths kept out of reach
             ctx: ctx.clone(),
             store: None,
@@ -114,12 +122,14 @@ impl Tool for Consult {
             on_text: None,
             shorten_at: None,
             keep: None,
+            shorten_wait: Default::default(),
             standing: None,
         };
         let mut messages = vec![Message::system(CONSULT_BRIEF)];
-        let outcome = agent.follow_up(&mut messages, task)?;
+        let outcome = agent.follow_up(&mut messages, task);
 
-        // what it used, read from its own record
+        // what it used, read from its own record. also when it failed part
+        // way: the requests before that were paid for.
         let mut usage = Usage::default();
         for record in EventLog::read(&log_path)? {
             if let Event::ModelResponse { usage: used, .. } = record.event {
@@ -129,11 +139,30 @@ impl Tool for Consult {
                 usage.cache_write_tokens += used.cache_write_tokens;
             }
         }
+        let spent = Some(Spent {
+            usage,
+            searches: 0,
+            model: self.model_name.clone(),
+        });
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return Ok(Returned {
+                    text: format!("the consult agent failed: {error:#}"),
+                    image: None,
+                    spent,
+                    failed: true,
+                })
+            }
+        };
         let said = outcome.text.unwrap_or_default();
         let text = match outcome.stop {
             Stop::Done if !said.trim().is_empty() => said,
             Stop::Done => "The consult agent came back with no answer.".to_string(),
             Stop::Stopped => "The consult agent was stopped before it had an answer.".to_string(),
+            Stop::Budget(reason) => {
+                format!("The consult agent stopped before it had an answer: {reason}.")
+            }
             _ => format!(
                 "The consult agent ran out of turns before it had an answer. What it had last said: {}",
                 if said.trim().is_empty() {
@@ -146,11 +175,8 @@ impl Tool for Consult {
         Ok(Returned {
             text,
             image: None,
-            spent: Some(Spent {
-                usage,
-                searches: 0,
-                model: self.model_name.clone(),
-            }),
+            spent,
+            failed: false,
         })
     }
 }

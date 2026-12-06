@@ -149,9 +149,11 @@ pub enum Live<'a> {
 #[derive(Debug, Clone)]
 pub struct Compaction {
     /// Goes first in the conversation, after the system prompt, in place of
-    /// the turns it summarises.
-    pub message: Message,
-    /// What writing it used.
+    /// the turns it summarises. None when the provider was asked and no
+    /// summary came: cut off, declined, or a tool called in its place.
+    pub message: Option<Message>,
+    /// What the request used. It is paid for whether or not a summary came,
+    /// so it is counted either way.
     pub usage: Usage,
 }
 
@@ -193,6 +195,10 @@ pub struct Found {
     pub searches: u64,
     /// The model that did it, when that was not the conversation's.
     pub model: Option<String>,
+    /// Nothing was found, and `text` says why. The request was still made
+    /// and paid for, which is why this is not an error: an error could not
+    /// carry what it used.
+    pub failed: bool,
 }
 
 pub trait Model: Send + Sync {
@@ -560,16 +566,19 @@ impl Model for OpenAiCompat {
         let mut ask = older.to_vec();
         ask.push(Message::user(instructions));
         let done = self.complete(&ask, &[])?;
-        Ok(done
+        let message = done
             .text
             .filter(|text| !text.trim().is_empty())
-            .map(|text| Compaction {
-                message: Message::user(format!(
+            .map(|text| {
+                Message::user(format!(
                     "[The conversation up to here grew long and was put into this summary.]\n\n{}",
                     text.trim()
-                )),
-                usage: done.usage,
-            }))
+                ))
+            });
+        Ok(Some(Compaction {
+            message,
+            usage: done.usage,
+        }))
     }
 
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
@@ -844,6 +853,23 @@ impl Anthropic {
                 .unwrap_or("")
                 .to_string()
         };
+        // what became of the searches themselves. a search can fail on
+        // Anthropic's side, and the model can answer without running one.
+        // either way what it then writes is what it remembers, not what the
+        // web says, and must not be handed on as that.
+        let outcomes: Vec<Option<&str>> = blocks
+            .iter()
+            .filter(|b| kind(b) == "web_search_tool_result")
+            .map(|b| b.pointer("/content/error_code").and_then(Value::as_str))
+            .collect();
+        let worked = outcomes.iter().filter(|code| code.is_none()).count();
+        if worked == 0 {
+            if let Some(code) = outcomes.iter().flatten().next() {
+                found.text = format!("the web search failed ({code}), so nothing was looked up");
+                found.failed = true;
+                return Ok(found);
+            }
+        }
         // the answer is what was written once the last result had come in.
         // before that the model only says what it is about to look for.
         let after = blocks
@@ -884,10 +910,18 @@ impl Anthropic {
             let code = blocks
                 .iter()
                 .find_map(|b| b.pointer("/content/error_code").and_then(Value::as_str));
-            match code {
-                Some(code) => bail!("the web search failed ({code}) and gave no answer"),
-                None => bail!("the web search gave no answer"),
-            }
+            found.text = match code {
+                Some(code) => format!("the web search failed ({code}) and gave no answer"),
+                None => "the web search gave no answer".to_string(),
+            };
+            found.failed = true;
+            return Ok(found);
+        }
+        if worked == 0 {
+            found.text = format!(
+                "[No search was run for this. What follows is the model's own answer, not what the web says.]\n\n{}",
+                found.text
+            );
         }
         Ok(found)
     }
@@ -928,12 +962,15 @@ impl Anthropic {
             .collect::<String>()
             .trim()
             .to_string();
-        if text.is_empty() {
-            bail!("the model gave no answer about the page");
-        }
+        let failed = text.is_empty();
         let mut found = Found {
-            text,
+            text: if failed {
+                "the model gave no answer about the page".to_string()
+            } else {
+                text
+            },
             sources: vec![(page.url.clone(), page.title.clone())],
+            failed,
             ..Found::default()
         };
         add_usage(
@@ -978,7 +1015,7 @@ impl Anthropic {
                         .header("retry-after")
                         .and_then(|s| s.trim().parse::<u64>().ok());
                     let detail = response.into_string().unwrap_or_default();
-                    if RETRYABLE.contains(&code) && tries < MAX_TRIES {
+                    if RETRYABLE.contains(&code) && !spend_capped(&detail) && tries < MAX_TRIES {
                         std::thread::sleep(Duration::from_secs(wait.unwrap_or(1 << tries).min(60)));
                         continue;
                     }
@@ -1150,14 +1187,32 @@ impl Anthropic {
                 _ => {}
             }
         }
+        // why the reply stopped short, when it did. the API has two ways of
+        // saying so: the reply ran into the most a reply may hold, or the
+        // session has filled the model's memory.
+        let cut = match stop {
+            Some("max_tokens") => Some(format!("at {MAX_REPLY_TOKENS} tokens")),
+            Some("model_context_window_exceeded") => Some(
+                "because this session has filled the model's memory. Start a new session, or \
+                 carry this one on with --shorten-at so that its older turns are summarised"
+                    .to_string(),
+            ),
+            _ => None,
+        };
         let half_a_call = body.get("cut_off_tool_call").is_some();
-        if half_a_call || stop == Some("max_tokens") && (!tool_calls.is_empty() || text.is_empty())
-        {
+        if half_a_call || cut.is_some() && (!tool_calls.is_empty() || text.is_empty()) {
             // a tool call that was cut off may be missing half its arguments,
             // and running it could write half a file
             bail!(
-                "the model's reply was cut off at {MAX_REPLY_TOKENS} tokens before it was usable"
+                "the model's reply was cut off {} before it was usable",
+                cut.unwrap_or_else(|| format!("at {MAX_REPLY_TOKENS} tokens"))
             );
+        }
+        // words alone are shown, and said to be half of what was meant: a
+        // reply cut off in mid-sentence read like an answer
+        let note = cut.map(|why| format!("[The reply was cut off here {why}.]"));
+        if let Some(note) = &note {
+            text.push(note);
         }
         let count = |name: &str| {
             body.pointer(&format!("/usage/{name}"))
@@ -1182,6 +1237,18 @@ impl Anthropic {
             raw: Some(Value::Array(blocks.clone())),
         })
     }
+}
+
+/// Whether a refusal is a spending cap. The API answers 429 for one as it
+/// does for a rate limit, and waiting does not lift a cap, so asking again
+/// only keeps the person waiting. Every request that retries looks here.
+fn spend_capped(detail: &str) -> bool {
+    serde_json::from_str::<Value>(detail).is_ok_and(|error| {
+        error
+            .pointer("/error/details/error_code")
+            .and_then(Value::as_str)
+            == Some("enforced_spend_limit_reached")
+    })
 }
 
 /// How a streamed reply went wrong.
@@ -1414,24 +1481,30 @@ impl Model for Anthropic {
                     };
                     // the answer is 200 even when no summary was written:
                     // cut off, declined, or a tool called in its place
+                    let usage = summary_usage(message.get("usage").unwrap_or(&Value::Null));
+                    // asked and paid for, with nothing to show for it
+                    let nothing = Compaction {
+                        message: None,
+                        usage,
+                    };
                     if message.get("stop_reason").and_then(Value::as_str) != Some("compaction") {
-                        return Ok(None);
+                        return Ok(Some(nothing));
                     }
                     let Some(block) = message
                         .get("content")
                         .and_then(Value::as_array)
                         .and_then(|blocks| blocks.iter().find(|b| b["type"] == "compaction"))
                     else {
-                        return Ok(None);
+                        return Ok(Some(nothing));
                     };
                     let text = block.get("content").and_then(Value::as_str).unwrap_or("");
                     return Ok(Some(Compaction {
-                        message: Message {
+                        message: Some(Message {
                             // sent back exactly as it came: it is signed
                             raw: Some(json!([block])),
                             ..Message::assistant(Some(text.to_string()), Vec::new())
-                        },
-                        usage: summary_usage(message.get("usage").unwrap_or(&Value::Null)),
+                        }),
+                        usage,
                     }));
                 }
                 Err(ureq::Error::Status(code, response)) => {
@@ -1439,7 +1512,7 @@ impl Model for Anthropic {
                         .header("retry-after")
                         .and_then(|s| s.trim().parse::<u64>().ok());
                     let detail = response.into_string().unwrap_or_default();
-                    if RETRYABLE.contains(&code) && tries < MAX_TRIES {
+                    if RETRYABLE.contains(&code) && !spend_capped(&detail) && tries < MAX_TRIES {
                         std::thread::sleep(Duration::from_secs(wait.unwrap_or(1 << tries).min(60)));
                         continue;
                     }
@@ -1559,14 +1632,7 @@ impl Model for Anthropic {
                     continue;
                 }
             }
-            // a spending cap answers 429 as well, and waiting does not lift it
-            let capped = serde_json::from_str::<Value>(&detail).is_ok_and(|error| {
-                error
-                    .pointer("/error/details/error_code")
-                    .and_then(Value::as_str)
-                    == Some("enforced_spend_limit_reached")
-            });
-            if RETRYABLE.contains(&code) && !capped && tries < MAX_TRIES {
+            if RETRYABLE.contains(&code) && !spend_capped(&detail) && tries < MAX_TRIES {
                 let seconds = wait.unwrap_or(1 << tries).min(60);
                 std::thread::sleep(Duration::from_secs(seconds));
                 continue;

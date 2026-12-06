@@ -65,6 +65,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         on_text: None,
         shorten_at: None,
         keep: None,
+        shorten_wait: Default::default(),
         standing: None,
     };
     Rig {
@@ -1249,8 +1250,11 @@ impl Model for Summarising {
             "the summary is told to quote the person's rules and to yield to what comes later"
         );
         self.asked.lock().unwrap().push(older.len());
-        Ok(self.summary.map(|text| Compaction {
-            message: Message::assistant(Some(text.to_string()), Vec::new()),
+        // asked either way, and paid for either way
+        Ok(Some(Compaction {
+            message: self
+                .summary
+                .map(|text| Message::assistant(Some(text.to_string()), Vec::new())),
             usage: Usage {
                 input_tokens: 40,
                 output_tokens: 10,
@@ -1354,10 +1358,29 @@ fn a_provider_with_no_summary_leaves_the_conversation_whole_and_is_not_asked_eve
     assert_eq!(messages.len(), 2 + 24 + 1);
     // one attempt, then not again until the conversation has grown by a fifth
     assert_eq!(model.asked.lock().unwrap().len(), 1);
+    // the attempt was paid for, so it is in the log and counted against the
+    // allowance, though no turn was put into a summary
     let logged = EventLog::read(&silent.log_path).unwrap();
-    assert!(!logged
+    let attempts: Vec<u64> = logged
         .iter()
-        .any(|r| matches!(r.event, Event::Compacted { .. })));
+        .filter_map(|r| match &r.event {
+            Event::Compacted {
+                summarized: 0,
+                usage,
+                ..
+            } => Some(usage.total()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attempts, vec![50]);
+    let replies: u64 = logged
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::ModelResponse { usage, .. } => Some(usage.total()),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(silent.agent.budget.tokens_used(), replies + 50);
 
     // and with shortening off nobody is asked at all
     let (_guard, ws) = workspace();
@@ -1714,6 +1737,7 @@ impl Model for Webby {
                 0,
             ),
         };
+        let asked_for_failure = asked.contains("this search fails");
         self.asked.lock().unwrap().push(asked);
         Ok(Some(Found {
             text: text.to_string(),
@@ -1725,6 +1749,8 @@ impl Model for Webby {
             },
             searches,
             model: Some("a-small-model".to_string()),
+            // a search for these words fails on the provider's side, after it was paid for
+            failed: asked_for_failure,
         }))
     }
 }
@@ -2198,4 +2224,218 @@ fn rules_edited_during_a_session_reach_the_agent_with_the_next_message_and_only_
         .filter(|r| matches!(&r.event, Event::Rules { changed: true, .. }))
         .count();
     assert_eq!(changes, 1);
+}
+
+#[test]
+fn a_turn_that_ends_in_an_error_is_closed_in_the_log() {
+    let (_guard, ws) = workspace();
+    fs::write(ws.join("shot.png"), PIXEL_PNG).unwrap();
+    // the model's API fails on the second request, with nothing a retry would mend
+    let model = no_pictures("Anthropic returned HTTP 529: overloaded");
+    let rig = rig(
+        &ws,
+        model,
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    assert!(rig
+        .agent
+        .start(&mut messages, "What is in shot.png?")
+        .is_err());
+
+    // without an end, a screen that follows the log shows the work as still
+    // going on, with its clock running
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    match &logged.last().unwrap().event {
+        Event::SessionEnd { reason } => {
+            assert!(
+                reason.starts_with("error") && reason.contains("529"),
+                "{reason}"
+            )
+        }
+        other => panic!("the log ends with {other:?}, not with the end of the turn"),
+    }
+}
+
+#[test]
+fn a_summary_that_did_not_come_is_not_asked_for_again_with_every_message() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    // six messages, each answered with two reads and a reply. every request
+    // reports the same large prompt, so the conversation never grows by the
+    // fifth that would justify another attempt.
+    let big = json!({"input_tokens": 1000, "output_tokens": 0});
+    let read =
+        json!({"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}], "usage": big});
+    let reply = json!({"text": "Read.", "usage": big});
+    let steps: Vec<Value> = (0..6)
+        .flat_map(|_| [read.clone(), read.clone(), reply.clone()])
+        .collect();
+    let model = Arc::new(Summarising {
+        inner: ScriptedModel::from_json(&Value::Array(steps).to_string()).unwrap(),
+        summary: None,
+        asked: Mutex::new(Vec::new()),
+        last_seen: Mutex::new(Vec::new()),
+    });
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(500);
+    let mut messages = Vec::new();
+    rig.agent.start(&mut messages, "Read it.").unwrap();
+    for _ in 0..5 {
+        rig.agent.follow_up(&mut messages, "Again.").unwrap();
+    }
+    // each attempt is a paid request that brings nothing
+    assert_eq!(
+        model.asked.lock().unwrap().len(),
+        1,
+        "asked again with a new message"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_runs_out_of_time_takes_down_what_it_started() {
+    let (_guard, ws) = workspace();
+    // the command starts a second process and waits for it
+    let out = ibexx::tools::run_sh(
+        &ws,
+        "sleep 30 & echo $! > child.pid; wait",
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    assert!(out.timed_out);
+    let pid = fs::read_to_string(ws.join("child.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    std::thread::sleep(Duration::from_millis(300));
+    // a process that is gone cannot be signalled
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(
+        !alive,
+        "the process the command started outlived its time limit"
+    );
+}
+
+#[test]
+fn a_lookup_that_failed_after_it_was_paid_for_is_marked_failed_and_still_counted() {
+    let (_guard, ws) = workspace();
+    let model = webby(json!([
+        {"tool_calls": [{"name": "web_search", "args": {"query": "this search fails"}}]},
+        {"text": "The search failed."}
+    ]));
+    let rig = rig(
+        &ws,
+        model.clone(),
+        Policy::allowing([Effect::Read, Effect::Network]),
+        with_web(&model),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    rig.agent.start(&mut messages, "Look it up.").unwrap();
+
+    let logged = EventLog::read(&rig.log_path).unwrap();
+    // the agent is told it failed, and no pages are named as if something had been found
+    let told = logged
+        .iter()
+        .find_map(|r| match &r.event {
+            Event::ToolResult {
+                tool, ok, output, ..
+            } if tool == "web_search" => Some((*ok, output.clone())),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!told.0, "{told:?}");
+    assert!(!told.1.contains("Sources:"), "{told:?}");
+    // and the request it made is counted
+    assert!(logged
+        .iter()
+        .any(|r| matches!(&r.event, Event::ToolSpent { tool, usage, .. } if tool == "web_search" && usage.total() == 1000)));
+    assert_eq!(rig.agent.budget.tokens_used(), 1000);
+}
+
+/// A tool that presses Stop, as the person would while a reply's calls run.
+struct PressStop(Arc<std::sync::atomic::AtomicBool>);
+
+impl Tool for PressStop {
+    fn name(&self) -> &str {
+        "press_stop"
+    }
+    fn description(&self) -> &str {
+        "Stands in for the person pressing Stop."
+    }
+    fn schema(&self) -> Value {
+        json!({"type": "object", "properties": {}})
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Write
+    }
+    fn run(&self, _ctx: &ToolCtx, _args: &Value) -> anyhow::Result<String> {
+        self.0.store(true, Ordering::SeqCst);
+        Ok("pressed".to_string())
+    }
+}
+
+#[test]
+fn a_stop_ends_the_calls_of_the_reply_under_way_not_only_the_next_reply() {
+    let (_guard, ws) = workspace();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut tools = Registry::builtin();
+    tools.register(Arc::new(PressStop(stop.clone())));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let policy = Policy::allowing([Effect::Read, Effect::Write]).with_approver(Arc::new({
+        let asked = asked.clone();
+        move |_tool, _args, _effect| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }));
+    let mut rig = rig(
+        &ws,
+        script(json!([
+            {"tool_calls": [
+                {"name": "press_stop", "args": {}},
+                {"name": "write_file", "args": {"path": "after.txt", "content": "x"}},
+                {"name": "shell", "args": {"command": "echo y > shell.txt"}}]},
+            {"text": "Done."}
+        ])),
+        policy,
+        tools,
+        Budget::unlimited(),
+    );
+    rig.agent.stop = Some(stop);
+    let outcome = rig.agent.run("go").unwrap();
+    assert_eq!(outcome.stop, Stop::Stopped);
+    assert!(!ws.join("after.txt").exists(), "a call ran after the stop");
+    assert!(!ws.join("shell.txt").exists());
+    // and nothing was asked about once the person had said stop
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        0,
+        "a question came after the stop"
+    );
+    // every call still has its answer, so the conversation stays whole
+    let answers: Vec<String> = events(&rig.log_path)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::ToolResult { tool, output, .. } => Some(format!("{tool}: {output}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers.len(), 3, "{answers:?}");
+    assert!(answers[1].contains("stopped"), "{answers:?}");
+    assert!(answers[2].contains("stopped"), "{answers:?}");
 }

@@ -61,6 +61,16 @@ function clock() {
   return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+// when something happened: the time, and the day too when that is not today. a save point of
+// a session reopened days later read as taken this minute.
+function stamp(ms) {
+  if (!ms) return clock();
+  const at = new Date(ms);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (at.toDateString() === new Date().toDateString()) return time;
+  return `${at.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
+}
+
 function el(tag, cls, text) {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
@@ -99,7 +109,9 @@ function inline(node, text) {
 }
 
 const ROW = /^\s*\|.*\|\s*$/;
-const RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+// tried on a trimmed line. with blanks that two parts of it could both take, a long run of
+// spaces in a reply took time that grew with the square of its length.
+const RULE = /^\|?[ \t]*:?-{2,}:?(?:[ \t]*\|[ \t]*:?-{2,}:?)*[ \t]*\|?$/;
 const ITEM = /^\s*([-*]|\d+[.)])\s+/;
 const HEAD = /^#{1,4}\s+/;
 const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
@@ -109,7 +121,7 @@ const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((cell
 function prose(node, text) {
   const lines = text.replace(/\r/g, "").split("\n");
   const fence = (n) => lines[n].trim().startsWith("```");
-  const table = (n) => ROW.test(lines[n]) && n + 1 < lines.length && RULE.test(lines[n + 1]);
+  const table = (n) => ROW.test(lines[n]) && n + 1 < lines.length && RULE.test(lines[n + 1].trim());
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -186,13 +198,14 @@ let replaying = false; // an earlier session is being drawn from its log
 
 async function reopen(name) {
   if (busy) return;
-  let records;
+  let opened;
   try {
-    records = await invoke("open_session", { workspace: folder, name });
+    opened = await invoke("open_session", { workspace: folder, name });
   } catch (problem) {
     $("state").textContent = String(problem);
     return;
   }
+  const records = opened.records;
   resetConversation();
   replaying = true;
   let began = 0;
@@ -220,12 +233,19 @@ async function reopen(name) {
       working = false;
     } else {
       if (record.type === "model_response") working = record.tool_calls.length > 0 && !(record.text && closesThePlan(record.tool_calls));
+      // the turn ended there, stopped or broken off. what the person said next is a message.
+      if (record.type === "session_end") working = false;
       onEvent(record);
     }
     last = record.ts_ms || last;
   }
   close();
   replaying = false;
+  // where the work stood when it was left. set after the page was cleared: sent ahead of the
+  // log it was wiped with everything else.
+  if (opened.status) onStatus(opened.status);
+  // a note written as the last turn ended, which nobody read: back to the person
+  if (opened.unread && !$("message").value.trim()) $("message").value = opened.unread;
   showSessions();
 }
 
@@ -363,15 +383,24 @@ function showPanel() {
   if (!all.saves.length) saves.append(el("li", "none", "None yet"));
   for (const save of all.saves) {
     const row = el("li", save.id === chosen ? "chosen" : "");
-    row.title = save.label === "start" ? "Before the first message was worked on" : "Before a step that changed files";
+    row.title = save.label === "start" ? "Before the first message was worked on" : save.label === "kept" ? "What the folder held before a restore" : "Before a step that changed files";
     row.append(el("span", "", save.id.slice(0, 7)), el("span", "when", save.when));
     row.onclick = () => {
       chosen = chosen === save.id ? null : save.id;
+      disarm();
       showPanel();
     };
     saves.append(row);
   }
   $("restore").disabled = !chosen || busy;
+}
+
+// Restore puts the whole folder back, so it takes two presses: the first says what the second
+// will do. `armed` is the save point the next press restores.
+let armed = null;
+function disarm() {
+  armed = null;
+  $("restore-text").textContent = "Restore";
 }
 
 function emptyState() {
@@ -388,6 +417,7 @@ function resetConversation() {
   Object.assign(plan, { goal: "", steps: [], behind: 0, finished: false, clocks: [] });
   plan.from.clear();
   chosen = null;
+  disarm();
   $("context").textContent = "0%";
   $("context-bar").style.width = "0";
   $("tokens-in").textContent = "0";
@@ -545,7 +575,7 @@ async function chooseFolder() {
 function onEvent(event) {
   if (event.type === "snapshot") {
     // a save point is named by what the folder held, so two in a row with nothing changed between are one
-    if (all.saves.at(-1)?.id !== event.id) all.saves.push({ id: event.id, label: event.label, when: clock() });
+    if (all.saves.at(-1)?.id !== event.id) all.saves.push({ id: event.id, label: event.label, when: stamp(event.ts_ms) });
     $("session").textContent = "Save point " + event.id.slice(0, 7);
     showPanel();
   }
@@ -561,8 +591,9 @@ function onEvent(event) {
   if (event.type === "compacted" && turn) {
     // the older turns are now a summary. said in the open, because a summary can drop a detail.
     const line = el("li", "step noted read");
-    const words = el("span", "target", `${event.summarized} earlier messages are now a summary`);
-    line.append(icon("i-fold"), el("span", "verb", "Shortened"), words, el("span", "took", ""));
+    // a summary that was asked for and did not come is said too: it was paid for
+    const words = el("span", "target", event.summarized ? `${event.summarized} earlier messages are now a summary` : "no summary came, the session goes on whole");
+    line.append(icon("i-fold"), el("span", "verb", event.summarized ? "Shortened" : "Tried to shorten"), words, el("span", "took", ""));
     line.title = "The session had grown long. The latest turns are kept word for word, and the full record stays on disk.";
     turn.steps.append(line);
     // writing the summary is a request like any other, and is counted like one
@@ -713,20 +744,37 @@ function closesThePlan(calls) {
   return Array.isArray(steps) && steps.length > 0 && steps.every((step) => step && step.state === "done");
 }
 
+// how long a question is on screen before it takes an answer. a key or a click that was on its
+// way to the question before, or to nothing at all, lands in this time.
+const ASK_WAIT = 400;
+
+// whether the question on screen takes an answer now
+function answerable() {
+  return asked !== null && Date.now() - asked.at >= ASK_WAIT;
+}
+
 function onAsk(ask) {
   if (!turn) return;
   closeAsk();
   const kind = ask.effect === "network" ? "the network" : "commands";
   const box = el("div", "ask");
+  // what is being asked, in full: the tool and what it will act on. the step line above shows
+  // one argument, cut to the width of the window.
+  const what = el("div", "what");
+  what.append(el("span", "tool", ask.tool || ""), el("code", "", ask.detail || ""));
+  box.append(what);
+  const buttons = [];
   const choice = (n, label, key, allow, always, forever = false) => {
     const button = el("button");
     button.append(el("span", "n", String(n)), el("span", "label", label));
     if (key) button.append(el("kbd", "", key));
     button.onclick = () => {
+      if (!answerable() || asked.box !== box) return;
       if (allow && always) $(ask.effect === "network" ? "g-network" : "g-irreversible").textContent = "Allowed";
-      invoke("answer", { allow, always, effect: ask.effect, forever });
+      invoke("answer", { id: ask.id, allow, always, effect: ask.effect, forever });
     };
     box.append(button);
+    buttons.push(button);
     return button;
   };
   const first = choice(1, "Allow", "enter", true, false);
@@ -735,14 +783,17 @@ function onAsk(ask) {
   // comes after it, and says in words what it would remember.
   choice(3, "Deny", "esc", false, false);
   if (ask.forever) choice(4, `Always allow ${ask.forever} in this project`, "", true, false, true);
+  // the keyboard goes to the question, unless the person is in a text box. it is never taken
+  // from there, empty or not: a note being typed into the empty box, "and 2 more", allowed the
+  // network for the session, and an Enter meant to send a note allowed a command. Tab goes to
+  // the question from the message box.
+  const typing = document.activeElement instanceof Element && document.activeElement.closest("textarea, input, select, [contenteditable]");
+  if (typing) box.append(el("div", "hint", "Tab to answer with the keyboard"));
   turn.steps.append(box);
-  asked = { box, effect: ask.effect };
+  asked = { box, buttons, effect: ask.effect, id: ask.id, at: Date.now() };
   $("state").textContent = "Waiting for you";
   follow();
-  // the keyboard goes to the question, unless a note is being written: with the focus moved to
-  // "Allow", the Enter meant to send the note would allow the call instead
-  const writing = document.activeElement === $("message") && $("message").value.trim() !== "";
-  if (!writing) first.focus();
+  if (!typing) first.focus();
 }
 
 function onFinished(finished) {
@@ -763,6 +814,9 @@ function onFinished(finished) {
       queued.delete(text);
     }
     if (!$("message").value.trim()) $("message").value = finished.unread;
+    // the button reads Send again, under a pointer that just pressed Stop. the second press
+    // of a double click sent the note that had only now come back.
+    sendAfter = Date.now() + 1000;
   }
   // a note that came in just as the work ended goes on as the next message, and the engine is already on it
   if (finished.next) {
@@ -803,7 +857,13 @@ listen("ibexx-text-restart", () => {
 listen("ibexx-ask", (message) => onAsk(message.payload));
 listen("ibexx-finished", (message) => onFinished(message.payload));
 
-$("go").onclick = () => (busy ? halt() : send());
+// a click on Send is not taken before this moment
+let sendAfter = 0;
+$("go").onclick = () => {
+  if (busy) return halt();
+  if (Date.now() < sendAfter) return;
+  send();
+};
 $("folder").onclick = chooseFolder;
 $("fresh").onclick = async () => {
   if (busy) return;
@@ -819,16 +879,46 @@ $("panel-toggle").onclick = () => {
 };
 $("restore").onclick = async () => {
   if (!chosen || busy) return;
+  if (armed !== chosen) {
+    const save = all.saves.find((save) => save.id === chosen);
+    armed = chosen;
+    $("restore-text").textContent = "Put it back";
+    $("restore-note").textContent = `This puts the whole folder back as it was at ${save ? save.when : "that save point"}. Files made since are removed. What is there now is kept as a save point first. Press again to do it.`;
+    return;
+  }
+  const id = chosen;
+  disarm();
   try {
-    $("restore-note").textContent = await invoke("restore", { workspace: folder, id: chosen });
+    $("restore-note").textContent = await invoke("restore", { workspace: folder, id });
   } catch (problem) {
     $("restore-note").textContent = String(problem);
   }
 };
+// the keys that reload a page. reloaded, the page forgets the session it shows while the
+// engine keeps it, and the two no longer agree on what is on screen.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    const reload = event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r");
+    if (reload) event.preventDefault();
+  },
+  true,
+);
+// the page's own menu offers Refresh. a text box keeps its menu, for paste, and so does a
+// selection, for copy.
+document.addEventListener("contextmenu", (event) => {
+  const inText = event.target instanceof Element && event.target.closest("textarea, input, [contenteditable]");
+  if (!inText && !String(window.getSelection() || "")) event.preventDefault();
+});
 $("message").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     send();
+  }
+  // the one key that leaves the message box for a question that waits
+  if (event.key === "Tab" && !event.shiftKey && asked) {
+    event.preventDefault();
+    asked.buttons[0]?.focus();
   }
 });
 document.addEventListener("keydown", (event) => {
@@ -836,8 +926,15 @@ document.addEventListener("keydown", (event) => {
   // a key pressed in a text box is text, never an answer. a note such as "use port 2" allowed the
   // network for the whole conversation, because its 2 was taken as the second choice.
   if (event.target instanceof Element && event.target.closest("textarea, input, select, [contenteditable]")) return;
-  if (event.key === "Escape") invoke("answer", { allow: false, always: false, effect: asked.effect });
-  if (["1", "2", "3", "4"].includes(event.key)) asked.box.children[Number(event.key) - 1]?.click();
+  // a key still held from the question before is that press, not an answer to this one
+  if (event.repeat) return;
+  if (!answerable()) {
+    // Enter on the button in focus would be a click: not yet
+    if (event.key === "Enter" || event.key === " ") event.preventDefault();
+    return;
+  }
+  if (event.key === "Escape") invoke("answer", { id: asked.id, allow: false, always: false, effect: asked.effect });
+  if (["1", "2", "3", "4"].includes(event.key)) asked.buttons[Number(event.key) - 1]?.click();
 });
 $("key-save").onclick = async () => {
   const key = $("key-input").value.trim();
@@ -865,6 +962,8 @@ async function setBrowser(on) {
   $("browser-note").hidden = true;
   button.setAttribute("aria-pressed", String(on));
   localStorage.setItem("browser", on ? "on" : "off");
+  // a yes to the network was given before there was a browser to drive. the engine asks again.
+  if (on) $("g-network").textContent = "Ask";
 }
 $("browser").onclick = () => setBrowser($("browser").getAttribute("aria-pressed") !== "true");
 if (localStorage.getItem("browser") === "on") setBrowser(true);

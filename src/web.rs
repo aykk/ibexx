@@ -62,7 +62,7 @@ fn text_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
 /// The answer, then the pages it rests on.
 fn returned(found: Found) -> Returned {
     let mut text = found.text;
-    if !found.sources.is_empty() {
+    if !found.failed && !found.sources.is_empty() {
         text.push_str("\n\nSources:");
         for (url, title) in &found.sources {
             if title.is_empty() {
@@ -80,6 +80,7 @@ fn returned(found: Found) -> Returned {
             searches: found.searches,
             model: found.model,
         }),
+        failed: found.failed,
     }
 }
 

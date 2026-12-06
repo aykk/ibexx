@@ -39,8 +39,35 @@ pub struct Standing {
     pub from: Vec<String>,
 }
 
+/// A file's words, whatever it was saved as. Windows PowerShell writes two
+/// bytes a letter with a mark in front, and a rules file saved that way was
+/// taken for no rules at all, without a word.
+fn decoded(bytes: &[u8]) -> String {
+    let wide = |bytes: &[u8], little: bool| {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| {
+                if little {
+                    u16::from_le_bytes(*pair)
+                } else {
+                    u16::from_be_bytes(*pair)
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => wide(rest, true),
+        [0xFE, 0xFF, rest @ ..] => wide(rest, false),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
 fn read(path: &Path) -> Option<String> {
-    let text = fs::read_to_string(path).ok()?;
+    let text = decoded(&fs::read(path).ok()?);
     let text = text.trim();
     if text.is_empty() {
         return None;
@@ -98,6 +125,15 @@ impl Standing {
         }
         let said = if self.text.is_empty() { GONE } else { CHANGED };
         Some(Message::user(format!("{said}\n{BEGIN}\n{}", self.text)))
+    }
+}
+
+/// The part of a conversation's first message that carries the rules, in
+/// the harness's own wording around them. Empty when it carries none.
+pub fn opening_of(first: &str) -> String {
+    match first.find(BEGIN) {
+        Some(at) => format!("\n\n{OPENING}\n{BEGIN}{}", &first[at + BEGIN.len()..]),
+        None => String::new(),
     }
 }
 

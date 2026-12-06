@@ -189,3 +189,99 @@ fn the_settings_command_says_where_the_file_is_and_what_it_sets() {
         "{some}"
     );
 }
+
+#[test]
+fn a_helper_model_from_the_file_does_not_ride_along_with_an_endpoint_named_by_flag() {
+    let (_guard, ws, home) = places();
+    fs::write(
+        home.join("settings.json"),
+        r#"{"provider": "anthropic", "model": "big", "web_model": "small", "consult_model": "small"}"#,
+    )
+    .unwrap();
+    // another endpoint for this one run. the file's helper models belong to
+    // the file's endpoint, and there was no flag to leave them out.
+    let out = ibexx(
+        &ws,
+        &home,
+        &[
+            "run",
+            "hello",
+            "--base-url",
+            "http://127.0.0.1:9/v1",
+            "--model",
+            "local",
+        ],
+    );
+    let said = text(&out.stderr);
+    assert!(!said.contains("--web-model works with"), "{said}");
+    assert!(!said.contains("--consult-model"), "{said}");
+    assert!(
+        said.contains("127.0.0.1:9") || said.contains("calling model endpoint"),
+        "{said}"
+    );
+}
+
+#[test]
+fn tool_servers_from_the_file_can_be_left_out_for_one_run() {
+    let (_guard, ws, home) = places();
+    fs::write(ws.join("secret.txt"), "held out").unwrap();
+    fs::write(
+        home.join("settings.json"),
+        r#"{"mcp": ["broken=ibexx-test-no-such-program-xyz"]}"#,
+    )
+    .unwrap();
+    let endpoint = ["--base-url", "http://127.0.0.1:9/v1", "--model", "local"];
+    let reached =
+        |said: &str| said.contains("127.0.0.1:9") || said.contains("calling model endpoint");
+
+    // said on the command line
+    let mut args = vec!["run", "hello", "--mcp", "none"];
+    args.extend(endpoint);
+    let said = text(&ibexx(&ws, &home, &args).stderr);
+    assert!(reached(&said), "{said}");
+
+    // a run with a hidden path takes no tool servers. the file's are left
+    // out and said so: before this the run could not be started at all.
+    let mut args = vec!["run", "hello", "--hide", "secret.txt"];
+    args.extend(endpoint);
+    let said = text(&ibexx(&ws, &home, &args).stderr);
+    assert!(reached(&said), "{said}");
+    assert!(said.contains("left out"), "{said}");
+}
+
+#[test]
+fn a_climb_can_always_write_whatever_the_file_allows() {
+    let (_guard, ws, home) = places();
+    fs::write(home.join("settings.json"), r#"{"allow": ["read"]}"#).unwrap();
+    fs::write(ws.join("score.txt"), "1\n").unwrap();
+    let script = writing_script(ws.parent().unwrap());
+    // the score command runs in `sh` on every system
+    let score = "cat score.txt";
+    let out = ibexx(
+        &ws,
+        &home,
+        &[
+            "climb",
+            "make it",
+            "--score",
+            score,
+            "--attempts",
+            "1",
+            "--script",
+            &script,
+        ],
+    );
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    // an attempt that may not write changes nothing, and the climb said nothing of why
+    assert!(!said.contains("Declined"), "{said}");
+    let log = fs::read_dir(ws.join(".ibexx/sessions"))
+        .map(|dirs| {
+            dirs.filter_map(|dir| fs::read_to_string(dir.ok()?.path().join("events.jsonl")).ok())
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    assert!(
+        log.contains(r#""decision":"auto_allowed""#) && !log.contains(r#""decision":"denied""#),
+        "{log}"
+    );
+}

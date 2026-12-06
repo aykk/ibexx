@@ -38,7 +38,7 @@ fn exactly(text: &str) -> Rule {
 
 #[test]
 fn a_command_is_remembered_by_how_it_starts_and_a_risky_one_only_as_it_stands() {
-    let rule = |command: &str| Rule::for_call("shell", &shell(command));
+    let rule = |command: &str| Rule::for_call("shell", &shell(command)).unwrap();
     // a program and its subcommand, whatever follows
     assert_eq!(rule("cargo test"), starts("cargo test"));
     assert_eq!(rule("cargo test --lib -- parses"), starts("cargo test"));
@@ -71,7 +71,7 @@ fn a_command_is_remembered_by_how_it_starts_and_a_risky_one_only_as_it_stands() 
     // any other tool is remembered by its name
     assert_eq!(
         Rule::for_call("web_search", &json!({"query": "x"})),
-        Rule::Tool("web_search".to_string())
+        Some(Rule::Tool("web_search".to_string()))
     );
     // and the person is told in words what they are saying yes to
     assert_eq!(
@@ -132,6 +132,140 @@ fn an_exact_rule_covers_that_line_only_and_a_tool_rule_that_tool_only() {
     assert!(!tool.covers("web_fetch", &json!({"url": "https://example.com"})));
     // a rule that names the shell as a tool would allow every command: it covers nothing
     assert!(!Rule::Tool("shell".to_string()).covers("shell", &shell("rm -rf /")));
+}
+
+#[test]
+fn a_program_that_runs_other_programs_is_never_remembered_by_how_it_starts() {
+    let rule = |command: &str| Rule::for_call("shell", &shell(command)).unwrap();
+    // the rule would read "commands that start with `timeout 60`", and that
+    // is every command there is
+    for line in [
+        "timeout 60 cargo test",
+        "env",
+        "env rm build",
+        "time rm build",
+        "find src -name x",
+        "docker run hello",
+        "command rm x",
+        "busybox rm x",
+        // an assignment in front, or quotes around the name: `rm` all the same
+        "X=1 rm build",
+        "CI=1 rm -rf build",
+        "\"rm\" build",
+        // git writes files and runs programs on the word of its flags
+        "git log --oneline -5",
+    ] {
+        assert_eq!(rule(line), exactly(line), "{line}");
+    }
+    // a subcommand that runs what follows it: the rule takes in what it runs
+    assert_eq!(rule("uv run pytest -q"), starts("uv run pytest"));
+    assert_eq!(rule("npm exec tsc"), starts("npm exec tsc"));
+    assert_eq!(rule("uv run rm x"), exactly("uv run rm x"));
+    assert_eq!(rule("npm run build"), starts("npm run build"));
+}
+
+#[test]
+fn a_remembered_start_covers_plain_arguments_inside_the_project_and_nothing_else() {
+    let rule = starts("cargo test");
+    let covers = |command: &str| rule.covers("shell", &shell(command));
+    for line in [
+        "cargo test --lib -- parses",
+        "cargo test --test undo a_name",
+        "cargo test --manifest-path=sub/Cargo.toml",
+        "cargo test --manifest-path sub/Cargo.toml",
+    ] {
+        assert!(covers(line), "{line:?} should be covered");
+    }
+    for line in [
+        // somewhere outside the project
+        "cargo test --manifest-path /tmp/x/Cargo.toml",
+        "cargo test --manifest-path=/tmp/x/Cargo.toml",
+        "cargo test --manifest-path=../x/Cargo.toml",
+        "cargo test --manifest-path C:/x/Cargo.toml",
+        "cargo test -o/tmp/x",
+        // what the shell would turn into something else
+        "cargo test $HOME",
+        "cargo test ~/x",
+        "cargo test src/*.rs",
+        "cargo test src/?.rs",
+        "cargo test 'a b'",
+        "cargo test a\\ b",
+        "cargo test {a,b}",
+        "cargo test #x",
+        // the harness's own folder and git's
+        "cargo test --target-dir=.ibexx/x",
+        "cargo test --target-dir .git/hooks",
+        "cargo test --target-dir .GIT/hooks",
+        // a space that is not a space to the shell
+        "cargo test\u{a0}x",
+        "cargo test a\u{2028}b",
+        // a program that destroys, among the arguments
+        "cargo test rm",
+    ] {
+        assert!(!covers(line), "{line:?} must not be covered");
+    }
+    // a rule an earlier version kept for a runner or for git covers nothing now
+    assert!(!starts("timeout 60").covers("shell", &shell("timeout 60 rm -rf victim")));
+    assert!(!starts("timeout 60").covers("shell", &shell("timeout 60 cargo test")));
+    assert!(!starts("find src").covers(
+        "shell",
+        &shell("find src -maxdepth 0 -exec rm -rf victim2 {} +")
+    ));
+    assert!(!starts("git log").covers("shell", &shell("git log --output=out.txt")));
+    assert!(!starts("X=1 rm").covers("shell", &shell("X=1 rm build")));
+}
+
+#[test]
+fn a_space_the_shell_does_not_see_as_one_does_not_match_a_rule() {
+    // to the shell `build\u{a0}` is another folder than `build`
+    assert!(!exactly("rm -rf build").covers("shell", &shell("rm -rf build\u{a0}")));
+    assert!(!starts("./score.sh").covers("shell", &shell("./score.sh\u{a0}x")));
+    assert!(exactly("rm -rf build").covers("shell", &shell(" rm -rf build \n")));
+}
+
+#[test]
+fn a_remembered_git_log_cannot_be_used_to_write_the_persons_settings() {
+    let (_guard, ws, home) = places();
+    // as an earlier version kept it when the person said "always" to `git log --oneline`
+    let file = Allowed::for_workspace(Some(&home), &ws)
+        .unwrap()
+        .file()
+        .unwrap()
+        .to_path_buf();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, r#"{"rules": [{"starts": "git log"}]}"#).unwrap();
+    let allowed = Arc::new(Allowed::for_workspace(Some(&home), &ws).unwrap());
+    let policy = Policy::allowing([Effect::Read, Effect::Write]).with_allowed(allowed);
+    let line = format!(
+        "git log -1 --format=tformat:{{}} --output={}/settings.json",
+        home.to_string_lossy().replace('\\', "/")
+    );
+    assert_eq!(
+        policy.decide("shell", &shell(&line), Effect::Irreversible),
+        Decision::Denied
+    );
+}
+
+#[test]
+fn a_permission_taken_back_elsewhere_stops_counting_and_does_not_come_back() {
+    let (_guard, ws, home) = places();
+    // a chat that is open
+    let chat = Allowed::for_workspace(Some(&home), &ws).unwrap();
+    chat.add(starts("cargo test")).unwrap();
+    assert!(chat.covers("shell", &shell("cargo test")));
+    // `ibexx allowed --forget 1`, in another window
+    let other = Allowed::for_workspace(Some(&home), &ws).unwrap();
+    assert_eq!(other.forget(1).unwrap(), Some(starts("cargo test")));
+
+    assert!(
+        !chat.covers("shell", &shell("cargo test")),
+        "the open chat still honours what was taken back"
+    );
+    // the chat remembers something new: what was taken back stays gone
+    chat.add(starts("cargo build")).unwrap();
+    let now = Allowed::for_workspace(Some(&home), &ws).unwrap().rules();
+    assert_eq!(now, vec![starts("cargo build")]);
+    assert_eq!(chat.rules(), vec![starts("cargo build")]);
 }
 
 // ------------------------------------------------------------ where it lives
@@ -378,6 +512,175 @@ fn answering_always_in_a_chat_is_remembered_and_the_next_such_command_is_not_ask
     );
     let kept = Allowed::for_workspace(Some(&home), &ws).unwrap();
     assert_eq!(kept.rules(), vec![starts("echo first")]);
+}
+
+/// A chat on a script, with the gate asking about every command.
+fn asking_chat(
+    ws: &Path,
+    home: &Path,
+    steps: &str,
+) -> (
+    std::process::Child,
+    std::process::ChildStdin,
+    Arc<Mutex<String>>,
+    Arc<Mutex<String>>,
+) {
+    let steps = script(ws.parent().unwrap(), "chat.json", steps);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .arg("--workspace")
+        .arg(ws)
+        .args(["chat", "--script", &steps])
+        .env("IBEXX_HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let said = collect(child.stdout.take().unwrap());
+    let asked = collect(child.stderr.take().unwrap());
+    (child, stdin, said, asked)
+}
+
+fn wait_for_times(seen: &Arc<Mutex<String>>, needle: &str, times: usize) {
+    let until = Instant::now() + Duration::from_secs(30);
+    while seen.lock().unwrap().matches(needle).count() < times {
+        assert!(
+            Instant::now() < until,
+            "never saw {needle:?} {times} times in: {}",
+            seen.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn an_answer_sent_before_its_question_was_shown_does_not_count() {
+    let (_guard, ws, home) = places();
+    let (mut child, mut stdin, said, asked) = asking_chat(
+        &ws,
+        &home,
+        r#"[
+          {"tool_calls": [
+            {"name": "shell", "args": {"command": "echo one > one.txt"}},
+            {"name": "shell", "args": {"command": "echo two > two.txt"}},
+            {"name": "shell", "args": {"command": "echo three > three.txt"}}]},
+          {"text": "Done."}
+        ]"#,
+    );
+    writeln!(stdin, "run them").unwrap();
+    wait_for(&asked, "ibexx: allow `shell`");
+    // one yes for the question on screen, and a second one typed with it:
+    // a paste, or a hand that was a step ahead
+    stdin.write_all(b"y\ny\n").unwrap();
+    stdin.flush().unwrap();
+    wait_for_times(&asked, "ibexx: allow `shell`", 2);
+    // the second question has been shown and nobody has answered it
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(ws.join("one.txt").exists());
+    assert!(
+        !ws.join("two.txt").exists(),
+        "a yes typed before the question was shown ran the command"
+    );
+    writeln!(stdin, "n").unwrap();
+    wait_for_times(&asked, "ibexx: allow `shell`", 3);
+    writeln!(stdin, "n").unwrap();
+    wait_for(&said, "Done.");
+    writeln!(stdin, "/exit").unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    assert!(!ws.join("two.txt").exists() && !ws.join("three.txt").exists());
+}
+
+/// `ibexx run` asks only at a terminal, and `script` is how a test gets one.
+#[cfg(target_os = "linux")]
+#[test]
+fn at_a_terminal_a_yes_typed_while_a_command_runs_does_not_answer_the_next_question() {
+    if Command::new("script").arg("--version").output().is_err() {
+        eprintln!("skipping: no `script` program to give the test a terminal");
+        return;
+    }
+    let (_guard, ws, home) = places();
+    let steps = script(
+        ws.parent().unwrap(),
+        "run.json",
+        r#"[
+          {"tool_calls": [
+            {"name": "shell", "args": {"command": "sleep 2"}},
+            {"name": "shell", "args": {"command": "echo two > second.txt"}}]},
+          {"text": "Done."}
+        ]"#,
+    );
+    let line = format!(
+        "{} --workspace {} run go --script {}",
+        env!("CARGO_BIN_EXE_ibexx"),
+        ws.display(),
+        steps
+    );
+    let mut child = Command::new("script")
+        .args(["-qec", &line, "/dev/null"])
+        .env("IBEXX_HOME", &home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let shown = collect(child.stdout.take().unwrap());
+    wait_for(&shown, "ibexx: allow `shell`");
+    stdin.write_all(b"y\n").unwrap();
+    stdin.flush().unwrap();
+    // the first command is running. a second yes is typed before anything asks for it.
+    std::thread::sleep(Duration::from_millis(500));
+    stdin.write_all(b"y\n").unwrap();
+    stdin.flush().unwrap();
+    wait_for_times(&shown, "ibexx: allow `shell`", 2);
+    std::thread::sleep(Duration::from_millis(700));
+    let ran = ws.join("second.txt").exists();
+    // the run may be over already, when the early yes was taken
+    let _ = stdin.write_all(b"n\n");
+    let _ = stdin.flush();
+    let _ = child.wait();
+    assert!(
+        !ran,
+        "a yes typed before the question was shown ran the command"
+    );
+    assert!(!ws.join("second.txt").exists());
+}
+
+#[test]
+fn a_command_cannot_redraw_the_question_it_is_shown_in() {
+    // an escape that clears the line, a carriage return, and a mark that
+    // makes what follows read right to left
+    let command = "rm -rf victim #\u{1b}[2K\u{1b}[1A\rls\u{202e}";
+    let label = Rule::for_call("shell", &shell(command)).unwrap().label();
+    assert!(!label.contains(['\u{1b}', '\r', '\u{202e}']), "{label:?}");
+    assert!(
+        label.contains("\\u{1b}") && label.contains("\\u{202e}"),
+        "{label:?}"
+    );
+
+    let (_guard, ws, home) = places();
+    let steps = serde_json::to_string(&json!([
+        {"tool_calls": [{"name": "shell", "args": {"command": command}}]},
+        {"text": "Done."}
+    ]))
+    .unwrap();
+    let (mut child, mut stdin, said, asked) = asking_chat(&ws, &home, &steps);
+    writeln!(stdin, "go").unwrap();
+    wait_for(&asked, "ibexx: allow `shell`");
+    writeln!(stdin, "n").unwrap();
+    wait_for(&said, "Done.");
+    writeln!(stdin, "/exit").unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    let asked = asked.lock().unwrap().clone();
+    assert!(
+        !asked.contains(['\u{1b}', '\r', '\u{202e}']) || !asked.contains('\u{1b}'),
+        "{asked:?}"
+    );
+    assert!(!asked.contains('\u{1b}'), "{asked:?}");
+    assert!(!asked.contains('\u{202e}'), "{asked:?}");
 }
 
 #[test]

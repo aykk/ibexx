@@ -15,7 +15,7 @@ use anyhow::Result;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -32,6 +32,7 @@ Note a choice you made on your own as `decided` on its step.";
 
 /// What a call is answered with when the allowance ran out before it ran.
 const NOT_RUN: &str = "Not run: the allowance for this task is used up.";
+const STOPPED: &str = "Not run: the person stopped the work before this call.";
 
 /// Label of the snapshot taken before the first change in a turn.
 pub const SAVE_POINT: &str = "savepoint";
@@ -69,6 +70,12 @@ pub struct Agent {
     /// the conversation writes it down here, so that a run that is killed
     /// can be carried on from its last finished step.
     pub keep: Option<Keep>,
+    /// The size the conversation has to reach before a summary is asked for
+    /// again, after one that did not come or one that left it still long.
+    /// Kept here and not for one message only: reset with every message, a
+    /// summary that never came was asked and paid for again each time the
+    /// person spoke.
+    pub shorten_wait: AtomicU64,
     /// The person's standing rules, read from their files when the agent was
     /// made. A session starts with them, and a conversation that is carried
     /// on is told when they have changed. None leaves them out altogether.
@@ -336,6 +343,27 @@ struct TurnSave<'a> {
     done: bool,
 }
 
+/// The first message of a conversation that is carried on, written anew:
+/// the harness's own brief, then the rules the conversation carried. A
+/// session's folder can arrive with a project, and what it holds as its
+/// first message was taken for the harness's own words. The rules stay as
+/// they were carried: where they are not the ones on disk, the next message
+/// says so and replaces them, as for any rules that changed. Written the
+/// same when nothing was tampered with, so a prompt still held by the
+/// provider is not lost.
+pub fn own_brief(messages: &mut Vec<Message>) {
+    let carried = messages
+        .first()
+        .filter(|first| first.role == Role::System)
+        .map(|first| crate::standing::opening_of(&first.content))
+        .unwrap_or_default();
+    let brief = format!("{SYSTEM_PROMPT}{carried}");
+    match messages.first_mut() {
+        Some(first) if first.role == Role::System => first.content = brief,
+        _ => messages.insert(0, Message::system(brief)),
+    }
+}
+
 impl Agent {
     pub fn run(&self, task: &str) -> Result<Outcome> {
         self.start(&mut Vec::new(), task)
@@ -396,9 +424,26 @@ impl Agent {
         self.work(messages, None)
     }
 
+    /// One turn of work, closed in the log however it ends. A turn that
+    /// broke off with an error left no end there, and a screen that follows
+    /// the log went on showing the work as under way, its clock running.
+    fn work(&self, messages: &mut Vec<Message>, start_point: Option<String>) -> Result<Outcome> {
+        let outcome = self.work_through(messages, start_point);
+        if let Err(error) = &outcome {
+            let _ = self.log.append(Event::SessionEnd {
+                reason: format!("error: {error:#}"),
+            });
+        }
+        outcome
+    }
+
     /// The loop: ask the model, run what it asks for, until it answers
     /// without asking for tools.
-    fn work(&self, messages: &mut Vec<Message>, start_point: Option<String>) -> Result<Outcome> {
+    fn work_through(
+        &self,
+        messages: &mut Vec<Message>,
+        start_point: Option<String>,
+    ) -> Result<Outcome> {
         let specs: Vec<ToolSpec> = self
             .tools
             .iter()
@@ -413,7 +458,9 @@ impl Agent {
         let mut turns = 0usize;
         // how large the next request will be, going by the last one
         let mut size = 0u64;
-        let mut shorten_at = self.shorten_at;
+        let mut shorten_at = self
+            .shorten_at
+            .map(|at| at.max(self.shorten_wait.load(Ordering::Relaxed)));
         let mut just_shortened = false;
 
         let stop = loop {
@@ -449,7 +496,11 @@ impl Agent {
                     Shortened::Wait => {}
                     // no summary came of it. asking again at every turn would
                     // pay for the attempt each time, so wait for a fifth more.
-                    Shortened::Not => shorten_at = Some(size + size / 5),
+                    Shortened::Not => {
+                        let wait = size + size / 5;
+                        self.shorten_wait.store(wait, Ordering::Relaxed);
+                        shorten_at = Some(wait);
+                    }
                     Shortened::Over(exceeded) => break self.over_budget(exceeded)?,
                 }
             }
@@ -491,7 +542,9 @@ impl Agent {
                 // would pay for a summary of almost nothing, every turn: in
                 // the first live run that happened 22 times in 50 turns. so
                 // the next one waits until there is half as much again.
-                shorten_at = self.shorten_at.map(|at| at.max(size + size / 2));
+                let wait = size + size / 2;
+                self.shorten_wait.store(wait, Ordering::Relaxed);
+                shorten_at = self.shorten_at.map(|at| at.max(wait));
             }
             if let Err(exceeded) = self.budget.charge_tokens(completion.usage.total()) {
                 // the reply that used up the allowance was paid for and is
@@ -629,12 +682,26 @@ impl Agent {
             .iter()
             .take_while(|m| m.role == Role::System)
             .count();
+        let Some(summary) = done.message else {
+            // asked and paid for, and no summary came. the request is logged
+            // and charged like any other: left out, the session's cost read
+            // too low and an allowance could be passed without a word.
+            self.log.append(Event::Compacted {
+                summarized: 0,
+                kept: messages.len() - lead,
+                usage: done.usage,
+            })?;
+            return match self.budget.charge_tokens(done.usage.total()) {
+                Ok(()) => Ok(Shortened::Not),
+                Err(exceeded) => Ok(Shortened::Over(exceeded)),
+            };
+        };
         self.log.append(Event::Compacted {
             summarized: cut - lead,
             kept: messages.len() - cut,
             usage: done.usage,
         })?;
-        messages.splice(lead..cut, [done.message]);
+        messages.splice(lead..cut, [summary]);
         match self.budget.charge_tokens(done.usage.total()) {
             Ok(()) => Ok(Shortened::Done),
             Err(exceeded) => Ok(Shortened::Over(exceeded)),
@@ -728,6 +795,18 @@ impl Agent {
                 i += 1;
                 continue;
             }
+            // said while the calls of this reply ran. the rest are not
+            // started and nothing more is asked: before this a stop waited
+            // for the reply's last call, and questions kept coming after it.
+            let stopped = self
+                .stop
+                .as_ref()
+                .is_some_and(|stop| stop.load(Ordering::Relaxed));
+            if stopped {
+                outputs.push(self.finish(&calls[i], false, STOPPED.to_string(), 0)?);
+                i += 1;
+                continue;
+            }
 
             let mut j = i;
             while j < calls.len() && self.parallel_safe(&calls[j]) {
@@ -818,7 +897,17 @@ impl Agent {
         }
 
         let started = Instant::now();
-        let (ok, content, image, spent) = match tool.run_full(&self.ctx, &call.args) {
+        let ctx = ToolCtx {
+            allowance: Some(self.budget.clone()),
+            ..self.ctx.clone()
+        };
+        let (ok, content, image, spent) = match tool.run_full(&ctx, &call.args) {
+            Ok(returned) if returned.failed => (
+                false,
+                truncate(format!("Error: {}", returned.text)),
+                None,
+                returned.spent,
+            ),
             Ok(returned) => (
                 true,
                 truncate(returned.text),
