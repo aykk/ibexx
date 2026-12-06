@@ -692,10 +692,7 @@ fn carried(workspace: &Path, carry_on: bool, session: Option<&str>) -> Result<Op
     };
     let held = sessions::hold(&entry.dir)?;
     let mut messages = sessions::conversation(&entry)?;
-    own_brief(
-        &mut messages,
-        Some(&standing::load(workspace, home::dir().as_deref())),
-    );
+    own_brief(&mut messages);
     // said before the work starts. a number in the list means another
     // session after every use, since the one worked in last heads it.
     eprintln!(

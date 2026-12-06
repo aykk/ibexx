@@ -344,15 +344,20 @@ struct TurnSave<'a> {
 }
 
 /// The first message of a conversation that is carried on, written anew:
-/// the harness's own brief, and the person's rules as they are now. A
+/// the harness's own brief, then the rules the conversation carried. A
 /// session's folder can arrive with a project, and what it holds as its
-/// first message was taken for the harness's own words. Written the same
-/// when nothing changed, so a prompt still held by the provider is not lost.
-pub fn own_brief(messages: &mut Vec<Message>, standing: Option<&Standing>) {
-    let mut brief = SYSTEM_PROMPT.to_string();
-    if let Some(standing) = standing.filter(|s| !s.text.is_empty()) {
-        brief.push_str(&standing.opening());
-    }
+/// first message was taken for the harness's own words. The rules stay as
+/// they were carried: where they are not the ones on disk, the next message
+/// says so and replaces them, as for any rules that changed. Written the
+/// same when nothing was tampered with, so a prompt still held by the
+/// provider is not lost.
+pub fn own_brief(messages: &mut Vec<Message>) {
+    let carried = messages
+        .first()
+        .filter(|first| first.role == Role::System)
+        .map(|first| crate::standing::opening_of(&first.content))
+        .unwrap_or_default();
+    let brief = format!("{SYSTEM_PROMPT}{carried}");
     match messages.first_mut() {
         Some(first) if first.role == Role::System => first.content = brief,
         _ => messages.insert(0, Message::system(brief)),

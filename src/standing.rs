@@ -128,6 +128,15 @@ impl Standing {
     }
 }
 
+/// The part of a conversation's first message that carries the rules, in
+/// the harness's own wording around them. Empty when it carries none.
+pub fn opening_of(first: &str) -> String {
+    match first.find(BEGIN) {
+        Some(at) => format!("\n\n{OPENING}\n{BEGIN}{}", &first[at + BEGIN.len()..]),
+        None => String::new(),
+    }
+}
+
 /// The rules a conversation is carrying: the wording after the last marker,
 /// in its first message or in a later one that replaced it.
 pub fn in_force(messages: &[Message]) -> Option<String> {
