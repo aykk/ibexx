@@ -3,7 +3,7 @@ use clap::{Args, Parser, Subcommand};
 use ibexx::agent::{
     keep_in, leave_note, save_conversation, take_note, Agent, Stop, SAVE_POINT, START_POINT,
 };
-use ibexx::allowed::{Allowed, Rule};
+use ibexx::allowed::{printable, Allowed, Rule};
 use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
 use ibexx::consult;
@@ -24,7 +24,7 @@ use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -722,6 +722,19 @@ fn chat(
                             line.trim()
                         );
                     }
+                    Ear::Working
+                        if matches!(
+                            line.trim().to_ascii_lowercase().as_str(),
+                            "y" | "yes" | "n" | "no" | "a" | "always"
+                        ) =>
+                    {
+                        // an answer with no question open. as a note it
+                        // would reach the model as a bare "y".
+                        eprintln!(
+                            "ibexx: `{}` came when no question was open, so it was not used.",
+                            line.trim()
+                        );
+                    }
                     Ear::Working if !leaving => {
                         if !line.trim().is_empty() {
                             if let Err(error) = leave_note(&inbox, &line) {
@@ -755,11 +768,13 @@ fn chat(
                 }
                 eprint!("{}", ask_line(tool, args, effect, &allowed));
                 let _ = io::stderr().flush();
-                let answer = answers
-                    .lock()
-                    .expect("answers lock poisoned")
-                    .recv()
-                    .unwrap_or_default();
+                let answers = answers.lock().expect("answers lock poisoned");
+                // only what is typed from here on answers this question. a
+                // second `y` sent along with the first sat here and allowed
+                // the next command before it was shown.
+                while answers.try_recv().is_ok() {}
+                let answer = answers.recv().unwrap_or_default();
+                drop(answers);
                 *ear.lock().expect("ear lock poisoned") = Ear::Working;
                 answered(&answer, tool, args, &allowed)
             }));
@@ -1697,7 +1712,11 @@ fn ask_line(tool: &str, args: &Value, effect: Effect, allowed: &Allowed) -> Stri
         // nowhere to keep it, so it is not offered
         None => String::new(),
     };
-    format!("ibexx: allow `{tool}` ({effect}) with {args}? [y]es{always} / [N]o ")
+    format!(
+        "ibexx: allow `{}` ({effect}) with {}? [y]es{always} / [N]o ",
+        printable(tool),
+        printable(&args.to_string())
+    )
 }
 
 /// What the person answered. "always" is written down before it counts.
@@ -1721,14 +1740,45 @@ fn answered(answer: &str, tool: &str, args: &Value, allowed: &Allowed) -> bool {
     }
 }
 
+/// What is typed at the terminal, read by a thread of its own. Read
+/// straight from the terminal, a line typed while a command ran was still
+/// waiting there when the next question came, and answered it: a second
+/// `y`, typed a step ahead, ran a command nobody had been asked about.
+/// Whether the reading began with this call.
+fn typed() -> (&'static Mutex<mpsc::Receiver<String>>, bool) {
+    static LINES: OnceLock<Mutex<mpsc::Receiver<String>>> = OnceLock::new();
+    let mut began = false;
+    let lines = LINES.get_or_init(|| {
+        began = true;
+        let (send, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Mutex::new(lines)
+    });
+    (lines, began)
+}
+
 fn prompt_approver(allowed: Arc<Allowed>) -> Approver {
     Arc::new(move |tool, args, effect| {
+        let (lines, began) = typed();
+        // one question at a time: the attempts of a climb that run side by
+        // side ask through the same terminal
+        let lines = lines.lock().expect("terminal lock poisoned");
         eprint!("{}", ask_line(tool, args, effect, &allowed));
         let _ = io::stderr().flush();
-        let mut answer = String::new();
-        if io::stdin().read_line(&mut answer).is_err() {
-            return false;
+        if began {
+            // what was typed before the first question is only now being read
+            thread::sleep(Duration::from_millis(150));
         }
+        // only what is typed from here on answers this question
+        while lines.try_recv().is_ok() {}
+        let answer = lines.recv().unwrap_or_default();
         answered(&answer, tool, args, &allowed)
     })
 }
