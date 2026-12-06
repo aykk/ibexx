@@ -648,20 +648,23 @@ function onAsk(ask) {
   closeAsk();
   const kind = ask.effect === "network" ? "the network" : "commands";
   const box = el("div", "ask");
-  const choice = (n, label, key, allow, always) => {
+  const choice = (n, label, key, allow, always, forever = false) => {
     const button = el("button");
     button.append(el("span", "n", String(n)), el("span", "label", label));
     if (key) button.append(el("kbd", "", key));
     button.onclick = () => {
       if (allow && always) $(ask.effect === "network" ? "g-network" : "g-irreversible").textContent = "Allowed";
-      invoke("answer", { allow, always, effect: ask.effect });
+      invoke("answer", { allow, always, effect: ask.effect, forever });
     };
     box.append(button);
     return button;
   };
   const first = choice(1, "Allow", "enter", true, false);
   choice(2, `Allow ${kind} for this session`, "", true, true);
+  // "Deny" stays the third choice, where a hand has learned to find it. the choice that lasts
+  // comes after it, and says in words what it would remember.
   choice(3, "Deny", "esc", false, false);
+  if (ask.forever) choice(4, `Always allow ${ask.forever} in this project`, "", true, false, true);
   turn.steps.append(box);
   asked = { box, effect: ask.effect };
   $("state").textContent = "Waiting for you";
@@ -761,7 +764,7 @@ document.addEventListener("keydown", (event) => {
   // network for the whole conversation, because its 2 was taken as the second choice.
   if (event.target instanceof Element && event.target.closest("textarea, input, select, [contenteditable]")) return;
   if (event.key === "Escape") invoke("answer", { allow: false, always: false, effect: asked.effect });
-  if (event.key === "1" || event.key === "2" || event.key === "3") asked.box.children[Number(event.key) - 1]?.click();
+  if (["1", "2", "3", "4"].includes(event.key)) asked.box.children[Number(event.key) - 1]?.click();
 });
 $("key-save").onclick = async () => {
   const key = $("key-input").value.trim();

@@ -1,6 +1,7 @@
 //! Effect types: every tool call is labelled by what it can do to the world,
 //! and a policy decides whether it runs.
 
+use crate::allowed::Allowed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -70,6 +71,8 @@ pub enum Decision {
     AutoAllowed,
     /// The approver was asked and said yes.
     Approved,
+    /// The person allowed this for good in this project, some time before.
+    Remembered,
     /// Not allowed: the approver said no, or there was nobody to ask.
     Denied,
 }
@@ -89,6 +92,8 @@ pub type Approver = Arc<dyn Fn(&str, &Value, Effect) -> bool + Send + Sync>;
 pub struct Policy {
     auto_allow: BTreeSet<Effect>,
     approver: Option<Approver>,
+    /// what the person allowed for good in this project
+    allowed: Option<Arc<Allowed>>,
 }
 
 impl Policy {
@@ -102,7 +107,14 @@ impl Policy {
         Policy {
             auto_allow: effects.into_iter().collect(),
             approver: None,
+            allowed: None,
         }
+    }
+
+    /// Look in what the person allowed for good before asking them again.
+    pub fn with_allowed(mut self, allowed: Arc<Allowed>) -> Self {
+        self.allowed = Some(allowed);
+        self
     }
 
     pub fn with_approver(mut self, approver: Approver) -> Self {
@@ -117,6 +129,13 @@ impl Policy {
     pub fn decide(&self, tool: &str, args: &Value, effect: Effect) -> Decision {
         if self.auto_allows(effect) {
             return Decision::AutoAllowed;
+        }
+        if self
+            .allowed
+            .as_ref()
+            .is_some_and(|allowed| allowed.covers(tool, args))
+        {
+            return Decision::Remembered;
         }
         match &self.approver {
             Some(ask) if ask(tool, args, effect) => Decision::Approved,
