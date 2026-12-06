@@ -10,15 +10,29 @@
 //!
 //! Not tracked in this version: symlinks, empty directories, and anything
 //! matched by `.gitignore`.
+//!
+//! A save point reads only the files that changed. What a file looked like
+//! when it was last hashed, its size and the time it was modified, is
+//! remembered, and a file that still looks the same is not opened again.
+//! Before this every save point read every file: 1.7 s for a project of
+//! 20,000 files, before each step that changed one. The rule is the one git
+//! uses for its index, with the same guard: a file modified within two
+//! seconds of its hashing is never trusted, since a second change in that
+//! time could leave size and time as they were. Nobody may remove objects
+//! from a store and leave `seen.json`: it says what the store holds.
 
 use anyhow::{bail, Context, Result};
 use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Directory inside a workspace that holds the store and the sessions.
 pub const STORE_DIR: &str = ".ibexx";
@@ -96,7 +110,82 @@ pub struct Store {
     root: PathBuf,
     /// When true, snapshots also cover files matched by `.gitignore`.
     track_ignored: bool,
+    /// What files looked like when they were last hashed and stored here,
+    /// for each workspace this store has taken save points of.
+    seen: Mutex<HashMap<PathBuf, HashMap<String, Seen>>>,
+    /// How many files were read to hash them.
+    hashed: AtomicU64,
+    /// Numbers the files on their way into the store.
+    arriving: AtomicU64,
 }
+
+/// What a file looked like when it was last hashed and stored. Times are in
+/// nanoseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Seen {
+    size: u64,
+    modified: u64,
+    /// When the system last changed the file's own record (unix). A program
+    /// can set a file's modified time back; it cannot set this.
+    #[serde(default)]
+    changed: i64,
+    /// When it was hashed.
+    at: u64,
+    hash: String,
+}
+
+/// A file modified this close to its hashing is hashed again next time.
+const TOO_FRESH: u64 = 2_000_000_000;
+
+/// The remembered looks of one workspace's files, as kept on disk.
+#[derive(Default, Serialize, Deserialize)]
+struct SeenFile {
+    files: HashMap<String, Seen>,
+}
+
+/// What the folder listing says of a file, without opening it.
+struct Look {
+    size: u64,
+    modified: Option<u64>,
+    changed: i64,
+    exec: bool,
+}
+
+fn look(meta: &fs::Metadata) -> Look {
+    #[cfg(unix)]
+    let (changed, exec) = {
+        use std::os::unix::fs::MetadataExt;
+        (
+            meta.ctime()
+                .saturating_mul(1_000_000_000)
+                .saturating_add(meta.ctime_nsec()),
+            meta.mode() & 0o111 != 0,
+        )
+    };
+    #[cfg(not(unix))]
+    let (changed, exec) = (0, false);
+    Look {
+        size: meta.len(),
+        modified: meta
+            .modified()
+            .ok()
+            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+            .map(|since| since.as_nanos() as u64),
+        changed,
+        exec,
+    }
+}
+
+fn now_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+/// One file of a scan: its entry, what to remember of it, and whether it was
+/// taken from what was remembered.
+type Scanned = (String, Entry, Option<Seen>, bool);
 
 fn to_hex(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
@@ -197,7 +286,10 @@ fn lands_inside(workspace: &Path, dest: &Path) -> bool {
     false
 }
 
-fn walk(workspace: &Path, track_ignored: bool) -> Result<Vec<(String, PathBuf)>> {
+fn walk(
+    workspace: &Path,
+    track_ignored: bool,
+) -> Result<Vec<(String, PathBuf, Option<fs::Metadata>)>> {
     let mut builder = WalkBuilder::new(workspace);
     builder
         .hidden(false)
@@ -229,9 +321,12 @@ fn walk(workspace: &Path, track_ignored: bool) -> Result<Vec<(String, PathBuf)>>
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("/");
-        out.push((key, dent.path().to_path_buf()));
+        // from the folder listing where the system gives it there, so no
+        // file is opened to learn its size and time
+        let meta = dent.metadata().ok();
+        out.push((key, dent.path().to_path_buf(), meta));
     }
-    out.sort();
+    out.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     Ok(out)
 }
 
@@ -249,7 +344,129 @@ impl Store {
         Ok(Store {
             root,
             track_ignored: false,
+            seen: Mutex::new(HashMap::new()),
+            hashed: AtomicU64::new(0),
+            arriving: AtomicU64::new(0),
         })
+    }
+
+    /// How many files this store has read to hash them. A save point of a
+    /// folder in which nothing changed reads none.
+    pub fn files_hashed(&self) -> u64 {
+        self.hashed.load(Ordering::Relaxed)
+    }
+
+    /// Where the looks of a workspace's files are kept between runs. Only
+    /// for the workspace the store lives in: any other is a passing copy.
+    fn seen_file(&self, workspace: &Path) -> Option<PathBuf> {
+        (self.root.parent() == Some(workspace)).then(|| self.root.join("seen.json"))
+    }
+
+    /// Take out what is remembered of a workspace's files. It goes back in
+    /// with [`Store::remember`].
+    fn remembered(&self, workspace: &Path) -> HashMap<String, Seen> {
+        if let Some(seen) = self.seen.lock().expect("seen lock").remove(workspace) {
+            return seen;
+        }
+        self.seen_file(workspace)
+            .and_then(|file| fs::read(file).ok())
+            .and_then(|bytes| serde_json::from_slice::<SeenFile>(&bytes).ok())
+            .map(|kept| kept.files)
+            .unwrap_or_default()
+    }
+
+    fn remember(&self, workspace: &Path, files: HashMap<String, Seen>, changed: bool) {
+        if changed {
+            if let Some(file) = self.seen_file(workspace) {
+                // a help and no more: when it cannot be written, files are read again
+                let kept = SeenFile { files };
+                if let Ok(bytes) = serde_json::to_vec(&kept) {
+                    let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
+                    if fs::write(&tmp, bytes).is_ok() && fs::rename(&tmp, &file).is_err() {
+                        let _ = fs::remove_file(&tmp);
+                    }
+                }
+                self.seen
+                    .lock()
+                    .expect("seen lock")
+                    .insert(workspace.to_path_buf(), kept.files);
+                return;
+            }
+        }
+        self.seen
+            .lock()
+            .expect("seen lock")
+            .insert(workspace.to_path_buf(), files);
+    }
+
+    /// Copy a file into the store under its hash, if it is not there yet.
+    fn keep_object(&self, path: &Path, hash: &str) -> Result<()> {
+        let object = self.object_path(hash);
+        if object.exists() {
+            return Ok(());
+        }
+        let dir = object.parent().expect("object path has a parent");
+        fs::create_dir_all(dir)?;
+        let n = self.arriving.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".tmp-{}-{n}-{}", std::process::id(), &hash[2..10]));
+        fs::copy(path, &tmp).with_context(|| format!("storing {}", path.display()))?;
+        if let Err(error) = fs::rename(&tmp, &object) {
+            let _ = fs::remove_file(&tmp);
+            // another thread put the same content there first
+            if !object.exists() {
+                return Err(error).with_context(|| format!("storing {}", path.display()));
+            }
+        }
+        Ok(())
+    }
+
+    /// One file of a scan. Taken from what is remembered when it still looks
+    /// as it did then, read and hashed otherwise.
+    fn scanned(
+        &self,
+        key: &str,
+        path: &Path,
+        meta: Option<&fs::Metadata>,
+        seen: &HashMap<String, Seen>,
+        store_objects: bool,
+        now: u64,
+    ) -> Result<Scanned> {
+        let look = meta.map(look);
+        if let (Some(look), Some(was)) = (&look, seen.get(key)) {
+            let same = look.modified == Some(was.modified)
+                && look.size == was.size
+                && look.changed == was.changed
+                && was.modified.saturating_add(TOO_FRESH) <= was.at;
+            if same {
+                let entry = Entry {
+                    hash: was.hash.clone(),
+                    size: was.size,
+                    exec: look.exec,
+                };
+                return Ok((key.to_string(), entry, Some(was.clone()), true));
+            }
+        }
+        let (hash, size) = hash_file(path)?;
+        self.hashed.fetch_add(1, Ordering::Relaxed);
+        if store_objects {
+            self.keep_object(path, &hash)?;
+        }
+        // remembered only when it was stored, and only as the listing showed
+        // it: a file that grew while it was read is read again next time
+        let remember = match &look {
+            Some(look) if store_objects && look.size == size => {
+                look.modified.map(|modified| Seen {
+                    size,
+                    modified,
+                    changed: look.changed,
+                    at: now,
+                    hash: hash.clone(),
+                })
+            }
+            _ => None,
+        };
+        let exec = look.map(|look| look.exec).unwrap_or_else(|| is_exec(path));
+        Ok((key.to_string(), Entry { hash, size, exec }, remember, false))
     }
 
     /// The store that lives inside a workspace, at `<workspace>/.ibexx`.
@@ -280,27 +497,64 @@ impl Store {
     /// Describe the workspace as it is now. With `store_objects`, also copy
     /// any file contents the store does not have yet.
     pub fn scan(&self, workspace: &Path, store_objects: bool) -> Result<Manifest> {
+        let files = walk(workspace, self.track_ignored)?;
+        let seen = self.remembered(workspace);
+        let now = now_ns();
+        // on several threads: opening a file is most of what a scan costs,
+        // and the first save point of a project stores every file in it
+        let threads = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .min(8);
+        let part = files.len().div_ceil(threads).max(32);
+        let scanned: Vec<Result<Vec<Scanned>>> = thread::scope(|scope| {
+            let seen = &seen;
+            let handles: Vec<_> = files
+                .chunks(part)
+                .map(|files| {
+                    scope.spawn(move || {
+                        files
+                            .iter()
+                            .map(|(key, path, meta)| {
+                                self.scanned(key, path, meta.as_ref(), seen, store_objects, now)
+                            })
+                            .collect()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("scan thread panicked"))
+                .collect()
+        });
         let mut manifest = Manifest::default();
-        for (key, path) in walk(workspace, self.track_ignored)? {
-            let (hash, size) = hash_file(&path)?;
-            if store_objects {
-                let object = self.object_path(&hash);
-                if !object.exists() {
-                    let dir = object.parent().expect("object path has a parent");
-                    fs::create_dir_all(dir)?;
-                    let tmp = dir.join(format!(".tmp-{}-{}", std::process::id(), &hash[2..10]));
-                    fs::copy(&path, &tmp).with_context(|| format!("storing {}", path.display()))?;
-                    fs::rename(&tmp, &object)?;
+        let mut next = HashMap::with_capacity(files.len());
+        let mut changed = false;
+        let mut failed = None;
+        for part in scanned {
+            match part {
+                Ok(part) => {
+                    for (key, entry, remember, from_memory) in part {
+                        changed |= !from_memory;
+                        if let Some(remember) = remember {
+                            next.insert(key.clone(), remember);
+                        }
+                        manifest.files.insert(key, entry);
+                    }
                 }
+                Err(error) => failed = failed.or(Some(error)),
             }
-            manifest.files.insert(
-                key,
-                Entry {
-                    hash,
-                    size,
-                    exec: is_exec(&path),
-                },
-            );
+        }
+        if let Some(error) = failed {
+            self.remember(workspace, seen, false);
+            return Err(error);
+        }
+        if store_objects {
+            changed |= next.len() != seen.len();
+            self.remember(workspace, next, changed);
+        } else {
+            // a scan that stored nothing does not speak for the store
+            self.remember(workspace, seen, false);
         }
         Ok(manifest)
     }
@@ -387,6 +641,13 @@ impl Store {
         fs::copy(self.object_path(&entry.hash), dest)
             .with_context(|| format!("writing {}", dest.display()))?;
         set_exec(dest, entry.exec)?;
+        // put back now, so changed now. where a copy keeps the time of what
+        // it copied, the file came back with the time it had when it was
+        // stored: older than what had been built since, and a build that
+        // goes by times did not take it up again.
+        if let Ok(file) = File::options().write(true).open(dest) {
+            let _ = file.set_modified(SystemTime::now());
+        }
         Ok(())
     }
 

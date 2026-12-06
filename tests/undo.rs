@@ -268,3 +268,152 @@ fn a_save_point_with_a_short_name_does_not_crash_the_report() {
         text(&restore.stderr)
     );
 }
+
+fn set_age(path: &Path, seconds_ago: u64) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_ago);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+fn age(path: &Path) -> u64 {
+    fs::metadata(path)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .elapsed()
+        .map(|age| age.as_secs())
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_file_put_back_counts_as_changed_now_so_a_build_takes_it_up() {
+    let (_guard, _root, ws) = project();
+    fs::write(ws.join("main.c"), "old source").unwrap();
+    // written an hour ago, as source files mostly were
+    set_age(&ws.join("main.c"), 3600);
+    let store = Store::for_workspace(&ws).unwrap();
+    let before = store.snapshot(&ws).unwrap();
+    fs::write(
+        ws.join("main.c"),
+        "new source, and a build was made from it",
+    )
+    .unwrap();
+
+    store.restore(&before, &ws).unwrap();
+    assert_eq!(fs::read_to_string(ws.join("main.c")).unwrap(), "old source");
+    // a build tool goes by the time: put back with its old one, the file looked
+    // older than what was built from the new source, and was not built again
+    assert!(
+        age(&ws.join("main.c")) < 600,
+        "put back with a time of {} s ago",
+        age(&ws.join("main.c"))
+    );
+}
+
+#[test]
+fn a_file_that_has_not_changed_is_not_read_again_for_the_next_save_point() {
+    let (_guard, _root, ws) = project();
+    for n in 0..40 {
+        fs::write(ws.join(format!("f{n}.txt")), format!("file {n}")).unwrap();
+        set_age(&ws.join(format!("f{n}.txt")), 3600);
+    }
+    let store = Store::for_workspace(&ws).unwrap();
+    let first = store.snapshot(&ws).unwrap();
+    let read = store.files_hashed();
+    assert_eq!(read, 40);
+
+    let second = store.snapshot(&ws).unwrap();
+    assert_eq!(second, first);
+    assert_eq!(
+        store.files_hashed(),
+        read,
+        "unchanged files were read again"
+    );
+
+    // one file changes: that one is read, and the save point is another
+    fs::write(ws.join("f7.txt"), "file 7, edited").unwrap();
+    let third = store.snapshot(&ws).unwrap();
+    assert_ne!(third, first);
+    assert_eq!(store.files_hashed(), read + 1);
+
+    // the same holds for a program started later
+    let later = Store::for_workspace(&ws).unwrap();
+    set_age(&ws.join("f7.txt"), 3600);
+    let _ = later.snapshot(&ws).unwrap();
+    let fourth = later.snapshot(&ws).unwrap();
+    assert_eq!(fourth, later.snapshot(&ws).unwrap());
+    assert!(
+        later.files_hashed() <= 2,
+        "{} files read again",
+        later.files_hashed()
+    );
+
+    // and what is remembered never changes what a save point is: a store
+    // that remembers nothing gives the same id
+    let (_g2, _r2, elsewhere) = project();
+    for n in 0..40 {
+        let text = if n == 7 {
+            "file 7, edited".to_string()
+        } else {
+            format!("file {n}")
+        };
+        fs::write(elsewhere.join(format!("f{n}.txt")), text).unwrap();
+    }
+    assert_eq!(
+        Store::for_workspace(&elsewhere)
+            .unwrap()
+            .snapshot(&elsewhere)
+            .unwrap(),
+        fourth
+    );
+}
+
+#[test]
+fn a_file_changed_right_after_a_save_point_is_seen_even_with_its_size_and_time_unchanged() {
+    let (_guard, _root, ws) = project();
+    let file = ws.join("a.txt");
+    fs::write(&file, "aaaa").unwrap();
+    let when = fs::metadata(&file).unwrap().modified().unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let first = store.snapshot(&ws).unwrap();
+    // the same length, and the time put back to what it was: nothing a look
+    // at the folder can tell apart. it was hashed a moment after it was
+    // written, so it is not trusted, and is read again.
+    fs::write(&file, "bbbb").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    let second = store.snapshot(&ws).unwrap();
+    assert_ne!(first, second, "a change was missed");
+    store.restore(&first, &ws).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "aaaa");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_change_that_puts_the_old_time_back_is_seen_by_the_time_the_system_keeps() {
+    let (_guard, _root, ws) = project();
+    let file = ws.join("a.txt");
+    fs::write(&file, "aaaa").unwrap();
+    set_age(&file, 3600);
+    let when = fs::metadata(&file).unwrap().modified().unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let first = store.snapshot(&ws).unwrap();
+    assert_eq!(store.snapshot(&ws).unwrap(), first);
+    // an hour-old file, changed in place, its time set back to the hour-old one
+    fs::write(&file, "bbbb").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    assert_ne!(store.snapshot(&ws).unwrap(), first, "a change was missed");
+}
