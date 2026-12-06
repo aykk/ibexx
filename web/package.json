@@ -1,0 +1,21 @@
+{
+  "name": "ibexx-web",
+  "private": true,
+  "scripts": {
+    "sync": "node scripts/sync-demo.mjs",
+    "dev": "node scripts/sync-demo.mjs && next dev",
+    "build": "node scripts/sync-demo.mjs && next build",
+    "start": "npx serve out"
+  },
+  "dependencies": {
+    "next": "^16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
+  }
+}
