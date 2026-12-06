@@ -124,6 +124,9 @@ pub struct ToolCtx {
     pub workspace: PathBuf,
     /// Paths the agent is kept away from during this run.
     pub rules: PathRules,
+    /// Set from outside when the person says stop. A tool that runs for long
+    /// on its own, such as a consult agent, looks at it and ends early.
+    pub stop: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl ToolCtx {
@@ -131,7 +134,13 @@ impl ToolCtx {
         ToolCtx {
             workspace: workspace.into(),
             rules: PathRules::default(),
+            stop: None,
         }
+    }
+
+    pub fn with_stop(mut self, stop: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.stop = Some(stop);
+        self
     }
 
     pub fn with_rules(mut self, rules: PathRules) -> Self {

@@ -299,3 +299,33 @@ fn a_consult_agent_needs_a_question() {
     );
     assert!(model.helper_saw.lock().unwrap().is_empty());
 }
+
+#[test]
+fn a_stop_from_the_person_reaches_a_consult_agent() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha\n");
+    let model = routed(
+        json!([]),
+        json!([
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}]},
+            {"text": "It says alpha."}
+        ]),
+        1,
+    );
+    // the person has already said stop when the consult agent is sent
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let ctx = ToolCtx::new(ws.clone()).with_stop(stop);
+    let (agent, _) = agent(&ws, model.clone(), ctx);
+    let consult = agent.tools.get("consult").unwrap();
+
+    let back = consult
+        .run(&agent.ctx, &json!({"task": "What does a.txt say?"}))
+        .unwrap();
+
+    assert_eq!(
+        back,
+        "The consult agent was stopped before it had an answer."
+    );
+    // it never got as far as asking the model
+    assert!(model.helper_saw.lock().unwrap().is_empty());
+}

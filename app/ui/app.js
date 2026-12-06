@@ -725,10 +725,13 @@ async function setBrowser(on) {
   try {
     await invoke("browser", { on });
   } catch (problem) {
-    // said where the state of the app is said, and the switch stays as it was
-    $("state").textContent = String(problem);
+    // said beside the switch, which stays as it was. the line in the corner of the window is
+    // written over by the next thing the app does, and this has to stay readable.
+    $("browser-note").textContent = String(problem);
+    $("browser-note").hidden = false;
     return;
   }
+  $("browser-note").hidden = true;
   button.setAttribute("aria-pressed", String(on));
   localStorage.setItem("browser", on ? "on" : "off");
 }

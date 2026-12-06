@@ -253,7 +253,7 @@ fn turn(
         policy,
         log,
         budget: Budget::unlimited(),
-        ctx: ToolCtx::new(&workspace),
+        ctx: ToolCtx::new(&workspace).with_stop(shared.stop.clone()),
         store: Some(Arc::new(Store::for_workspace(&workspace)?)),
         inbox: Some(inbox),
         max_turns: 200,
