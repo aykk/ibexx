@@ -2436,6 +2436,14 @@ fn describe(event: &Event) -> String {
             "ran       ! {command}  ({})",
             code.map_or("no exit code".to_string(), |code| format!("exit {code}"))
         ),
+        Event::Gate { row, open } => format!(
+            "gate      the person set {row} to {}",
+            if *open {
+                "run without asking"
+            } else {
+                "ask first"
+            }
+        ),
         Event::SessionEnd { reason } => format!("end       {reason}"),
     }
 }

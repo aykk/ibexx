@@ -109,6 +109,15 @@ pub enum Event {
         code: Option<i32>,
         output: String,
     },
+    /// The person changed a row of the gate in the app: what runs without
+    /// asking from here on. Only they can, so the record says when a row
+    /// stood open and that it was their doing.
+    Gate {
+        /// write, network or shell
+        row: String,
+        /// true when calls of that kind now run without asking
+        open: bool,
+    },
     SessionEnd {
         reason: String,
     },

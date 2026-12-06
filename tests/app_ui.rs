@@ -51,7 +51,13 @@ window.__TAURI__ = {
       return () => {};
     },
   },
-  dialog: { open: async () => "C:/work" },
+  dialog: {
+    // what the picker was asked is kept like a call, so a test can see where it would open
+    open: async (options) => {
+      window.calls.push({ command: "dialog", args: options || {} });
+      return "C:/work";
+    },
+  },
 };
 // what a test uses
 window.emit = (name, payload) => {
@@ -1487,4 +1493,380 @@ fn a_reopened_session_is_priced_at_the_model_it_ran_on_not_the_one_picked_now() 
     // a session from before the model was written down: no guess is shown as a price
     assert_eq!(result["unknownA"], "Unknown");
     assert_eq!(result["unknownB"], "Unknown");
+}
+
+#[test]
+fn an_address_in_a_reply_is_a_link_that_the_app_is_asked_to_open() {
+    // a reply named its sources as bare addresses. they were drawn as plain
+    // text: nothing to click, and nothing opened.
+    let Some(result) = page(
+        r#"
+        await begin("where is it from");
+        const text = "Sources: https://github.com/aykk/ibexx, https://example.com/a_(b). See [the docs](https://docs.rs/ibexx) and `https://in.code/x`.";
+        emit("ibexx-event", { type: "model_response", text, tool_calls: [], usage: { input_tokens: 100, output_tokens: 10 } });
+        await tick();
+        emit("ibexx-finished", { text, stop: "done", error: null, next: null });
+        await tick();
+        const reply = document.querySelector(".reply");
+        const links = [...reply.querySelectorAll("a")];
+        const before = location.href;
+        if (links[0]) links[0].click();
+        await tick();
+        return {
+          text: reply.textContent,
+          links: links.map((a) => [a.textContent, a.getAttribute("href")]),
+          asked: made("open_link"),
+          stayed: location.href === before,
+        };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["text"],
+        "Sources: https://github.com/aykk/ibexx, https://example.com/a_(b). See the docs and https://in.code/x.",
+        "every word of the reply is still there"
+    );
+    // the comma and the full stop after an address are the sentence's, a
+    // bracket the address opened is its own, and code is left as code
+    assert_eq!(
+        result["links"],
+        serde_json::json!([
+            [
+                "https://github.com/aykk/ibexx",
+                "https://github.com/aykk/ibexx"
+            ],
+            ["https://example.com/a_(b)", "https://example.com/a_(b)"],
+            ["the docs", "https://docs.rs/ibexx"],
+        ])
+    );
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{ "url": "https://github.com/aykk/ibexx" }]),
+        "a click hands the address to the app"
+    );
+    assert_eq!(result["stayed"], true, "the window left its own page");
+}
+
+#[test]
+fn only_a_web_address_becomes_a_link() {
+    // a reply is the model's text. what it names is opened on the person's
+    // machine, so nothing but http and https is offered as a link.
+    let Some(result) = page(
+        r#"
+        await begin("x");
+        const text = "Run [this](javascript:alert(1)), open file:///C:/secret.txt or ms-settings:privacy, not http://ok.example/x";
+        emit("ibexx-event", { type: "model_response", text, tool_calls: [], usage: { input_tokens: 100, output_tokens: 10 } });
+        await tick();
+        emit("ibexx-finished", { text, stop: "done", error: null, next: null });
+        await tick();
+        const reply = document.querySelector(".reply");
+        return { text: reply.textContent, links: [...reply.querySelectorAll("a")].map((a) => a.getAttribute("href")) };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["links"], serde_json::json!(["http://ok.example/x"]));
+    assert_eq!(
+        result["text"],
+        "Run [this](javascript:alert(1)), open file:///C:/secret.txt or ms-settings:privacy, not http://ok.example/x"
+    );
+}
+
+#[test]
+fn the_folder_button_opens_a_menu_of_the_folders_worked_in_before() {
+    // the button had an arrow that promised a list, and a click opened the
+    // system's folder picker somewhere else on the disk
+    let Some(result) = page(
+        r#"
+        localStorage.setItem("folders", JSON.stringify(["C:/work", "C:/old/api", "D:/site"]));
+        document.getElementById("folder").click();
+        await tick();
+        const menu = document.getElementById("folder-menu");
+        const rows = () => [...menu.querySelectorAll(".menu-item")];
+        const listed = rows().map((row) => [row.querySelector(".words").textContent, row.classList.contains("current")]);
+        const open = !menu.hidden;
+        const picker = made("dialog").length;
+        rows().find((row) => row.querySelector(".words").textContent === "api").click();
+        for (let n = 0; n < 5; n++) await tick();
+        return {
+          open,
+          picker,
+          listed,
+          closed: menu.hidden,
+          name: document.getElementById("folder-name").textContent,
+          folder: localStorage.getItem("folder"),
+          kept: JSON.parse(localStorage.getItem("folders")),
+          fresh: made("new_conversation").length,
+        };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["open"], true, "a click on the folder opens its menu");
+    assert_eq!(result["picker"], 0, "the system's picker opened unasked");
+    let listed = result["listed"].as_array().unwrap();
+    assert_eq!(
+        listed[0],
+        serde_json::json!(["work", true]),
+        "the folder in use comes first, marked"
+    );
+    assert_eq!(listed[1], serde_json::json!(["api", false]));
+    assert_eq!(listed[2], serde_json::json!(["site", false]));
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["name"], "api");
+    assert_eq!(result["folder"], "C:/old/api");
+    assert_eq!(
+        result["kept"],
+        serde_json::json!(["C:/old/api", "C:/work", "D:/site"])
+    );
+    assert_eq!(result["fresh"], 1, "another folder is another session");
+}
+
+#[test]
+fn the_folder_menu_opens_the_picker_and_the_file_manager_at_the_folder_in_use() {
+    let Some(result) = page(
+        r#"
+        const pick = async (words) => {
+          const menu = document.getElementById("folder-menu");
+          // a click on the button closes a menu that is open: begin from a closed one
+          if (!menu.hidden) document.getElementById("folder").click();
+          document.getElementById("folder").click();
+          await tick();
+          [...menu.querySelectorAll(".menu-item")].find((row) => row.querySelector(".words").textContent.startsWith(words)).click();
+          for (let n = 0; n < 5; n++) await tick();
+        };
+        await pick("Open another folder");
+        await pick("Show in");
+        return { picker: made("dialog"), shown: made("show_folder") };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["picker"][0]["defaultPath"], "C:/work",
+        "the picker starts where the work is"
+    );
+    assert_eq!(result["picker"][0]["directory"], true);
+    assert_eq!(result["shown"], serde_json::json!([{ "path": "C:/work" }]));
+}
+
+#[test]
+fn the_folder_is_not_changed_while_the_agent_works_and_a_gone_folder_is_dropped() {
+    let Some(result) = page(
+        r#"
+        localStorage.setItem("folders", JSON.stringify(["C:/work", "C:/old/api", "D:/gone"]));
+        const row = async (words) => {
+          const menu = document.getElementById("folder-menu");
+          // a click on the button closes a menu that is open: begin from a closed one
+          if (!menu.hidden) document.getElementById("folder").click();
+          document.getElementById("folder").click();
+          await tick();
+          return [...menu.querySelectorAll(".menu-item")].find((one) => one.querySelector(".words").textContent.startsWith(words));
+        };
+        await begin("work on it");
+        const during = await row("api");
+        const off = [during.disabled, (await row("Open another folder")).disabled, (await row("Show in")).disabled];
+        during.click();
+        for (let n = 0; n < 5; n++) await tick();
+        const whileBusy = localStorage.getItem("folder");
+        emit("ibexx-finished", { text: "done", stop: "done", error: null, next: null });
+        await tick();
+        // the engine says this one is no longer a folder
+        window.replies.is_folder = (asked) => asked.path !== "D:/gone";
+        (await row("gone")).click();
+        for (let n = 0; n < 5; n++) await tick();
+        return { off, whileBusy, after: localStorage.getItem("folder"), kept: JSON.parse(localStorage.getItem("folders")), said: document.getElementById("state").textContent };
+        "#,
+    ) else {
+        return;
+    };
+    // the folder cannot be left mid-work, but it can still be looked at
+    assert_eq!(result["off"], serde_json::json!([true, true, false]));
+    assert_eq!(result["whileBusy"], "C:/work");
+    assert_eq!(
+        result["after"], "C:/work",
+        "a folder that is gone was switched to"
+    );
+    assert_eq!(result["kept"], serde_json::json!(["C:/work", "C:/old/api"]));
+    assert!(
+        result["said"].as_str().unwrap().contains("gone"),
+        "nothing said why: {}",
+        result["said"]
+    );
+}
+
+#[test]
+fn the_model_menu_is_the_apps_own_and_as_wide_as_its_button() {
+    // the system's own list opened narrower than the button, in the system's
+    // colours. the menu is the app's, and never narrower than what opens it.
+    let Some(result) = page(
+        r#"
+        const button = document.getElementById("model-button");
+        const menu = document.getElementById("model-menu");
+        button.click();
+        await tick();
+        const widths = [Math.round(button.getBoundingClientRect().width), Math.round(menu.getBoundingClientRect().width)];
+        const rows = [...menu.querySelectorAll(".menu-item")];
+        const listed = rows.map((row) => [row.querySelector(".words").textContent, row.classList.contains("current")]);
+        rows.find((row) => row.querySelector(".words").textContent === "Haiku 5.5").click();
+        await tick();
+        return {
+          widths,
+          listed,
+          closed: menu.hidden,
+          shown: document.getElementById("model-name").textContent,
+          value: document.getElementById("model").value,
+          kept: localStorage.getItem("model"),
+        };
+        "#,
+    ) else {
+        return;
+    };
+    let widths = result["widths"].as_array().unwrap();
+    assert!(
+        widths[1].as_i64() >= widths[0].as_i64() && widths[0].as_i64() > Some(0),
+        "menu narrower than its button: {widths:?}"
+    );
+    assert_eq!(
+        result["listed"],
+        serde_json::json!([
+            ["Opus 5.5", true],
+            ["Sonnet 5.5", false],
+            ["Haiku 5.5", false],
+            ["Fable 5.2", false]
+        ])
+    );
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["shown"], "Haiku 5.5");
+    assert_eq!(result["value"], "claude-haiku-5-5");
+    assert_eq!(result["kept"], "claude-haiku-5-5");
+}
+
+#[test]
+fn escape_closes_an_open_menu_and_leaves_a_question_unanswered() {
+    // Esc is also the key that declines a question. with a menu open it
+    // closes the menu, and the question stays as it was.
+    let Some(result) = page(
+        r#"
+        await begin("look it up");
+        document.activeElement.blur();
+        emit("ibexx-ask", { effect: "network", tool: "web_search", detail: "x" });
+        await settle();
+        document.getElementById("model-button").click();
+        await tick();
+        const open = !document.getElementById("model-menu").hidden;
+        press(document.activeElement, "Escape");
+        await tick();
+        return { open, closed: document.getElementById("model-menu").hidden, answers: made("answer"), asking: document.querySelector(".ask") !== null };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["open"], true);
+    assert_eq!(result["closed"], true);
+    assert_eq!(
+        result["answers"],
+        serde_json::json!([]),
+        "Esc on a menu answered the question"
+    );
+    assert_eq!(result["asking"], true);
+}
+
+#[test]
+fn the_gate_rows_are_switches_and_a_click_asks_the_engine_to_change_one() {
+    // the side panel only said "Auto, Auto, Ask, Ask". the rows the person
+    // may change are switches now; reading is not one of them.
+    let Some(result) = page(
+        r#"
+        // the engine's side: it holds the gate, changes the row asked for and answers with all of it
+        const held = { write: true, network: false, shell: false };
+        window.replies.set_gate = (asked) => {
+          held[asked.row] = asked.open;
+          return { ...held };
+        };
+        const text = (id) => document.getElementById(id).textContent;
+        const row = (id) => document.getElementById(id).closest("button");
+        const before = {
+          write: text("g-write"), network: text("g-network"), shell: text("g-irreversible"),
+          read: document.querySelector(".gate dt.read + dd").textContent,
+          readIsSwitch: document.querySelector(".gate dt.read + dd button") !== null,
+        };
+        row("g-write").click();
+        await tick();
+        row("g-irreversible").click();
+        await tick();
+        return {
+          before,
+          asked: made("set_gate"),
+          write: text("g-write"), shell: text("g-irreversible"), network: text("g-network"),
+          pressed: [row("g-write").getAttribute("aria-pressed"), row("g-irreversible").getAttribute("aria-pressed"), row("g-network").getAttribute("aria-pressed")],
+        };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["before"],
+        serde_json::json!({ "write": "Auto", "network": "Ask", "shell": "Ask", "read": "Auto", "readIsSwitch": false })
+    );
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{ "row": "write", "open": false }, { "row": "shell", "open": true }])
+    );
+    assert_eq!(result["write"], "Ask");
+    assert_eq!(result["shell"], "Allowed");
+    assert_eq!(result["network"], "Ask");
+    assert_eq!(
+        result["pressed"],
+        serde_json::json!(["false", "true", "false"])
+    );
+}
+
+#[test]
+fn a_yes_for_the_session_shows_on_its_row_and_a_click_takes_it_back() {
+    // "Allow commands for this session" could not be taken back: the row
+    // said Allowed until the session ended.
+    let Some(result) = page(
+        r#"
+        window.replies.set_gate = (asked) => ({ write: true, network: false, shell: asked.open });
+        const text = (id) => document.getElementById(id).textContent;
+        await begin("run it");
+        document.activeElement.blur();
+        emit("ibexx-ask", { id: 1, effect: "irreversible", tool: "shell", detail: "ls" });
+        await settle();
+        [...document.querySelectorAll(".ask button")].find((button) => button.textContent.includes("for this session")).click();
+        await tick();
+        const after = text("g-irreversible");
+        document.getElementById("g-irreversible").closest("button").click();
+        await tick();
+        return { after, back: text("g-irreversible"), asked: made("set_gate") };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["after"], "Allowed");
+    assert_eq!(result["back"], "Ask");
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{ "row": "shell", "open": false }])
+    );
+}
+
+#[test]
+fn a_gate_row_shows_what_the_engine_holds_not_what_was_clicked() {
+    // the switch is the engine's state. if the engine does not take the
+    // change, the row must not say that it did.
+    let Some(result) = page(
+        r#"
+        window.replies.set_gate = () => Promise.reject("The gate could not be changed.");
+        document.getElementById("g-write").closest("button").click();
+        for (let n = 0; n < 3; n++) await tick();
+        return { write: document.getElementById("g-write").textContent, said: document.getElementById("state").textContent };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["write"], "Auto");
+    assert_eq!(result["said"], "The gate could not be changed.");
 }
