@@ -228,7 +228,7 @@ async function reopen(name) {
       turn.steps.append(line);
     } else if (said !== null) {
       close();
-      open(said);
+      open(said, [], record.pictures || 0);
       began = record.ts_ms || 0;
       working = false;
     } else {
@@ -493,10 +493,50 @@ async function steer(text) {
 }
 
 // the two blocks of a turn: what the person said, and the agent's answer to fill in
-function open(text) {
+// pictures pasted into the message box, to go with the next message: each as the address the
+// page shows it by and as the base64 the engine takes
+let pasted = [];
+const MAX_PICTURES = 5;
+const MAX_PICTURE_CHARS = 9_300_000; // seven megabytes, in base64
+
+function showPasted() {
+  const strip = $("pasted");
+  strip.replaceChildren();
+  strip.hidden = pasted.length === 0;
+  pasted.forEach((picture, at) => {
+    const chip = el("span", "picture");
+    const image = el("img");
+    image.src = picture.url;
+    image.alt = "Pasted picture";
+    const off = el("button", "", "\u00d7");
+    off.title = "Take this picture off";
+    off.setAttribute("aria-label", "Take this picture off");
+    off.onclick = () => {
+      pasted.splice(at, 1);
+      showPasted();
+    };
+    chip.append(image, off);
+    strip.append(chip);
+  });
+}
+
+// `pictures` are the ones just sent with it. `logged` is for a session drawn from its log, which
+// says how many came with a message and does not hold them.
+function open(text, pictures = [], logged = 0) {
   const first = transcript.querySelector(".turn") === null;
   const you = block(true);
   you.box.append(el("div", "said", text));
+  if (pictures.length || logged) {
+    const strip = el("div", "said-with");
+    for (const picture of pictures) {
+      const image = el("img");
+      image.src = picture.url;
+      image.alt = "Picture sent with the message";
+      strip.append(image);
+    }
+    if (!pictures.length) strip.textContent = logged === 1 ? "with 1 picture" : `with ${logged} pictures`;
+    you.box.append(strip);
+  }
   if (first) $("tab-title").textContent = text.split("\n")[0].slice(0, 60);
   const { box, who } = block(false);
   const count = el("span", "count", "");
@@ -549,13 +589,19 @@ async function begin(text) {
     return;
   }
   $("message").value = "";
-  const { box, model } = open(text);
+  const pictures = pasted;
+  pasted = [];
+  showPasted();
+  const { box, model } = open(text, pictures);
   try {
-    await invoke("send", { workspace: folder, text, model });
+    await invoke("send", { workspace: folder, text, model, pictures: pictures.map((picture) => picture.data) });
   } catch (problem) {
     box.append(el("div", "problem", String(problem)));
     turn = null;
     setBusy(false);
+    // not sent: the pictures are the person's to send again
+    pasted = pictures;
+    showPasted();
   }
 }
 
@@ -909,6 +955,33 @@ document.addEventListener(
 document.addEventListener("contextmenu", (event) => {
   const inText = event.target instanceof Element && event.target.closest("textarea, input, [contenteditable]");
   if (!inText && !String(window.getSelection() || "")) event.preventDefault();
+});
+// a screenshot pasted into the message box goes with the message, as a picture
+$("message").addEventListener("paste", (event) => {
+  const files = [...(event.clipboardData?.items || [])]
+    .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+    .map((item) => item.getAsFile())
+    .filter(Boolean);
+  if (!files.length) return;
+  // the picture itself, not the name of its file typed into the box
+  event.preventDefault();
+  for (const file of files) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result);
+      const data = url.slice(url.indexOf(",") + 1);
+      if (pasted.length >= MAX_PICTURES) {
+        $("state").textContent = `At most ${MAX_PICTURES} pictures go with one message`;
+      } else if (data.length > MAX_PICTURE_CHARS) {
+        $("state").textContent = "That picture is too large for a model: 7 MB at most";
+      } else {
+        pasted.push({ url, data });
+        showPasted();
+        if (busy) $("state").textContent = "The picture goes with your next message, not with a note";
+      }
+    };
+    reader.readAsDataURL(file);
+  }
 });
 $("message").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {

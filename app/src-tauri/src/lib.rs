@@ -15,7 +15,7 @@ use ibexx::mcp;
 use ibexx::model::{Anthropic, Cache, Live, Message, Model};
 use ibexx::snapshot::Store;
 use ibexx::status::Tracker;
-use ibexx::tools::{Registry, ToolCtx};
+use ibexx::tools::{Image, Registry, ToolCtx, picture_from_base64};
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
@@ -178,6 +178,9 @@ fn stamped(dir: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// How many pictures go with one message.
+const MAX_PICTURES: usize = 5;
+
 /// Run one message from the person to its end.
 fn turn(
     app: &AppHandle,
@@ -185,6 +188,7 @@ fn turn(
     workspace: &str,
     text: &str,
     model: &str,
+    pictures: Vec<Image>,
 ) -> Result<Finished> {
     let workspace = PathBuf::from(workspace)
         .canonicalize()
@@ -368,9 +372,9 @@ fn turn(
         })),
     };
     let outcome = if taken.messages.is_empty() {
-        agent.start(&mut taken.messages, text)
+        agent.start_with(&mut taken.messages, text, pictures)
     } else {
-        agent.follow_up(&mut taken.messages, text)
+        agent.follow_up_with(&mut taken.messages, text, pictures)
     };
     // what was said stays, even when the turn ended in an error. the same
     // file the command line keeps, so `ibexx run --continue` can carry this on
@@ -431,7 +435,8 @@ fn inbox_of(shared: &Shared) -> Option<PathBuf> {
         .map(|dir| dir.join("inbox"))
 }
 
-/// Send a message from the person. Answers at once; what happens arrives as events.
+/// Send a message from the person, with the pictures pasted beside it, each
+/// in base64. Answers at once; what happens arrives as events.
 #[tauri::command]
 fn send(
     app: AppHandle,
@@ -439,7 +444,20 @@ fn send(
     workspace: String,
     text: String,
     model: String,
+    pictures: Option<Vec<String>>,
 ) -> Result<(), String> {
+    // checked before anything starts: a picture that cannot go is said at once
+    let pictures = pictures.unwrap_or_default();
+    if pictures.len() > MAX_PICTURES {
+        return Err(format!(
+            "At most {MAX_PICTURES} pictures go with one message."
+        ));
+    }
+    let mut pictures = pictures
+        .into_iter()
+        .map(picture_from_base64)
+        .collect::<Result<Vec<Image>>>()
+        .map_err(|error| format!("{error:#}"))?;
     if state.busy.swap(true, Ordering::SeqCst) {
         return Err("Still working on the last message.".to_string());
     }
@@ -448,14 +466,19 @@ fn send(
     std::thread::spawn(move || {
         let mut text = text;
         loop {
+            // the pictures go with the message they were pasted beside, not
+            // with a note that is carried on as the next one
+            let with = std::mem::take(&mut pictures);
             let mut finished =
-                turn(&app, &shared, &workspace, &text, &model).unwrap_or_else(|error| Finished {
-                    text: None,
-                    stop: "error".to_string(),
-                    turns: 0,
-                    error: Some(format!("{error:#}")),
-                    next: None,
-                    unread: None,
+                turn(&app, &shared, &workspace, &text, &model, with).unwrap_or_else(|error| {
+                    Finished {
+                        text: None,
+                        stop: "error".to_string(),
+                        turns: 0,
+                        error: Some(format!("{error:#}")),
+                        next: None,
+                        unread: None,
+                    }
                 });
             let (left, unread) = leftover(inbox_of(&shared).as_deref(), &finished);
             finished.unread = unread;

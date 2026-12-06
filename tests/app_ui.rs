@@ -779,3 +779,59 @@ fn switching_the_browser_on_ends_what_was_allowed_for_the_network() {
     // a yes to searching the web was also a yes to a browser that did not exist yet
     assert_eq!(result["after"], "Ask");
 }
+
+#[test]
+fn a_pasted_screenshot_goes_with_the_message_and_can_be_taken_off_first() {
+    let Some(result) = page(
+        r##"
+        const box = document.getElementById("message");
+        const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+        const bytes = Uint8Array.from(atob(pixel), (c) => c.charCodeAt(0));
+        const paste = (items) => {
+          const data = new DataTransfer();
+          for (const item of items) data.items.add(item);
+          return box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        };
+        const wait = () => new Promise((done) => setTimeout(done, 100));
+        // words pasted as words are left to the box
+        const words = paste([]);
+        paste([new File([bytes], "shot.png", { type: "image/png" })]);
+        paste([new File([bytes], "other.png", { type: "image/png" })]);
+        await wait();
+        const shown = document.querySelectorAll("#pasted .picture").length;
+        // one is taken off again before it is sent
+        document.querySelector("#pasted .picture button").click();
+        await tick();
+        const left = document.querySelectorAll("#pasted .picture").length;
+        await begin("what is wrong here?");
+        const sent = made("send")[0];
+        // while it works, a picture waits for the next message and a note goes without it
+        paste([new File([bytes], "later.png", { type: "image/png" })]);
+        await wait();
+        box.value = "a note";
+        press(box, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        return {
+          words, shown, left,
+          text: sent.text, pictures: sent.pictures, same: sent.pictures[0] === pixel,
+          inTurn: document.querySelectorAll(".said-with img").length,
+          note: made("note"),
+          waiting: document.querySelectorAll("#pasted .picture").length,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["words"], true, "a paste of words was stopped");
+    assert_eq!(result["shown"], 2);
+    assert_eq!(result["left"], 1);
+    assert_eq!(result["text"], "what is wrong here?");
+    assert_eq!(result["pictures"].as_array().unwrap().len(), 1);
+    assert_eq!(result["same"], true, "the picture did not arrive whole");
+    assert_eq!(
+        result["inTurn"], 1,
+        "the message on screen shows what was sent with it"
+    );
+    assert_eq!(result["note"], serde_json::json!([{ "text": "a note" }]));
+    assert_eq!(result["waiting"], 1);
+}

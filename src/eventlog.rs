@@ -19,10 +19,16 @@ pub enum Event {
         task: String,
         /// Snapshot of the workspace before the agent touched anything.
         snapshot: Option<String>,
+        /// How many pictures the person sent with it. The pictures are in
+        /// the conversation; the log holds only that there were some.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pictures: usize,
     },
     /// A message from the person, including ones steered in through the inbox.
     UserMessage {
         text: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pictures: usize,
     },
     ModelResponse {
         text: Option<String>,
@@ -97,6 +103,10 @@ pub enum Event {
     /// such entry made the whole session unreadable.
     #[serde(other)]
     Unknown,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
