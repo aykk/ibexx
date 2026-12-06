@@ -847,11 +847,16 @@ fn real_main() -> Result<()> {
                 }
             });
             let outcome = if carry_on {
-                agent.follow_up(&mut messages, &task)?
+                agent.follow_up(&mut messages, &task)
             } else {
-                agent.start(&mut messages, &task)?
+                agent.start(&mut messages, &task)
             };
-            save_messages(&session_dir, &messages)?;
+            // what was said stays, even when the turn ended in an error, so
+            // that `--continue` can pick the conversation up where it broke
+            if !messages.is_empty() {
+                save_messages(&session_dir, &messages)?;
+            }
+            let outcome = outcome?;
             if let Some(text) = &outcome.text {
                 println!("{text}");
             }

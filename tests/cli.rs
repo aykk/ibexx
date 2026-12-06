@@ -657,3 +657,46 @@ fn climb_can_try_several_changes_at_once() {
     assert!(!none.status.success());
     assert!(text(&none.stderr).contains("--parallel needs at least 1"));
 }
+
+#[test]
+fn a_run_that_fails_keeps_what_was_said_so_it_can_be_carried_on() {
+    let (_guard, ws, script) = project();
+    // nothing listens at this address, so the first request to the model fails
+    let failed = ibexx(
+        &ws,
+        &[
+            "run",
+            "fix the sign",
+            "--base-url",
+            "http://127.0.0.1:9/v1",
+            "--model",
+            "none",
+        ],
+    );
+    assert!(!failed.status.success());
+
+    // the task was said, and is not lost with the failure: the conversation can be carried on
+    let again = ibexx(
+        &ws,
+        &[
+            "run",
+            "--continue",
+            "try again",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    let sessions: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+        .unwrap()
+        .map(|d| d.unwrap().path())
+        .collect();
+    assert_eq!(sessions.len(), 1, "carried on in the same session");
+    let saved = fs::read_to_string(sessions[0].join("messages.json")).unwrap();
+    assert!(
+        saved.contains("fix the sign") && saved.contains("try again"),
+        "{saved}"
+    );
+}
