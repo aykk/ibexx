@@ -1051,6 +1051,81 @@ fn run_own(
     run().map_err(|error| format!("{error:#}"))
 }
 
+/// The address a link in a reply may open: http or https with a host, and
+/// nothing else. A reply is the model's text, so what it names is checked
+/// before the person's browser is handed it: a `file:` address or one of the
+/// system's own schemes would open a program, not a page.
+fn web_address(url: &str) -> Result<String, String> {
+    let no = || "That is not a web address.".to_string();
+    let parsed = url::Url::parse(url.trim()).map_err(|_| no())?;
+    let web = matches!(parsed.scheme(), "http" | "https");
+    if !web || parsed.host_str().is_none_or(str::is_empty) {
+        return Err(no());
+    }
+    Ok(parsed.into())
+}
+
+/// Hand an address or a folder to the system, to open with what the person
+/// has set up for it. Started and left to itself: the window does not wait.
+fn hand_to_the_system(program: &str, before: &[&str], what: &str) -> Result<()> {
+    let mut command = std::process::Command::new(program);
+    command.args(before).arg(what);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // no console window flashes up beside the app
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("{program} could not be started"))?;
+    // waited for off to the side, so it leaves nothing behind when it ends
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// Open a link from a reply in the person's own browser.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    let address = web_address(&url)?;
+    let opened = if cfg!(windows) {
+        // no shell in between: an address is full of characters a shell reads as its own
+        hand_to_the_system("rundll32", &["url.dll,FileProtocolHandler"], &address)
+    } else if cfg!(target_os = "macos") {
+        hand_to_the_system("open", &[], &address)
+    } else {
+        hand_to_the_system("xdg-open", &[], &address)
+    };
+    opened.map_err(|error| format!("{error:#}"))
+}
+
+/// Whether a path is a folder that is there now. A folder the window
+/// remembers may have been moved or deleted since.
+#[tauri::command(async)]
+fn is_folder(path: String) -> bool {
+    Path::new(&path).is_dir()
+}
+
+/// Show a project folder in the system's file manager.
+#[tauri::command]
+fn show_folder(path: String) -> Result<(), String> {
+    let folder = PathBuf::from(&path);
+    if !folder.is_dir() {
+        return Err(format!("{path} is not a folder that is there now."));
+    }
+    let shown = if cfg!(windows) {
+        // as the person wrote it: Explorer does not take the long form a canonical path has
+        hand_to_the_system("explorer.exe", &[], &path.replace('/', "\\"))
+    } else if cfg!(target_os = "macos") {
+        hand_to_the_system("open", &[], &path)
+    } else {
+        hand_to_the_system("xdg-open", &[], &path)
+    };
+    shown.map_err(|error| format!("{error:#}"))
+}
+
 /// A folder, a task and a model to start with, taken from the environment.
 /// For trying the app from a script: `IBEXX_APP_FOLDER`, `IBEXX_APP_TASK`
 /// and optionally `IBEXX_APP_MODEL` and `IBEXX_APP_BROWSER`.
@@ -1110,6 +1185,9 @@ pub fn run() {
             file_diff,
             changed_files,
             run_own,
+            open_link,
+            is_folder,
+            show_folder,
             opening
         ])
         .run(tauri::generate_context!())
@@ -1119,6 +1197,41 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_web_address_is_handed_to_the_browser() {
+        // a reply is the model's text: what it names is opened on the person's machine
+        assert_eq!(
+            web_address("https://github.com/aykk/ibexx").as_deref(),
+            Ok("https://github.com/aykk/ibexx")
+        );
+        assert_eq!(
+            web_address(" http://localhost:3000/a?b=1&c=2#d ").as_deref(),
+            Ok("http://localhost:3000/a?b=1&c=2#d")
+        );
+        for other in [
+            "file:///C:/Windows/System32/calc.exe",
+            r"C:\Windows\System32\calc.exe",
+            "javascript:alert(1)",
+            "ms-settings:privacy",
+            "mailto:someone@example.com",
+            "https://",
+            "calc.exe",
+            "",
+        ] {
+            assert!(web_address(other).is_err(), "{other} was let through");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_not_shown_and_not_called_a_folder() {
+        let here = std::env::temp_dir();
+        assert!(is_folder(here.to_string_lossy().into_owned()));
+        let gone = here.join("ibexx-no-such-folder-7c1e");
+        assert!(!is_folder(gone.to_string_lossy().into_owned()));
+        let said = show_folder(gone.to_string_lossy().into_owned()).unwrap_err();
+        assert!(said.contains("not a folder"), "{said}");
+    }
 
     #[test]
     fn a_turn_that_panics_still_ends_and_says_so() {

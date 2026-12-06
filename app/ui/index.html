@@ -12,11 +12,14 @@
   <svg class="mark" viewBox="0 0 24 24" role="img" aria-label="Ibexx" data-tauri-drag-region><use href="#mark"/></svg>
   <span class="name" data-tauri-drag-region>ibexx</span>
   <span class="rule" data-tauri-drag-region></span>
-  <button id="folder" class="text-button" title="Choose the project folder">
-    <svg class="icon"><use href="#i-folder"/></svg>
-    <span id="folder-name">Choose a folder</span>
-    <svg class="icon small"><use href="#i-down"/></svg>
-  </button>
+  <span class="menu-holder">
+    <button id="folder" class="text-button" title="Choose the project folder" aria-haspopup="menu" aria-expanded="false">
+      <svg class="icon"><use href="#i-folder"/></svg>
+      <span id="folder-name">Choose a folder</span>
+      <svg class="icon small"><use href="#i-down"/></svg>
+    </button>
+    <div id="folder-menu" class="menu" role="menu" hidden></div>
+  </span>
   <span class="spacer" data-tauri-drag-region></span>
   <button id="panel-toggle" class="icon-button" title="Hide the side panel" aria-pressed="true">
     <svg class="icon"><use href="#i-panel"/></svg>
@@ -78,15 +81,21 @@
       <div id="pasted" class="pasted" hidden></div>
       <textarea id="message" rows="2" placeholder="What should be done" aria-label="Message"></textarea>
       <div class="row">
-        <label class="select" title="Model">
-          <svg class="icon dim"><use href="#i-model"/></svg>
-          <select id="model" aria-label="Model">
+        <span class="menu-holder up">
+          <button id="model-button" class="select" title="Model" aria-haspopup="menu" aria-expanded="false">
+            <svg class="icon dim"><use href="#i-model"/></svg>
+            <span id="model-name">Opus 5.5</span>
+            <svg class="icon small dim"><use href="#i-down"/></svg>
+          </button>
+          <div id="model-menu" class="menu" role="menu" hidden></div>
+          <!-- which model is picked is kept here. the list on screen is the app's own menu. -->
+          <select id="model" aria-label="Model" hidden>
             <option value="claude-opus-5-5">Opus 5.5</option>
             <option value="claude-sonnet-5-5">Sonnet 5.5</option>
             <option value="claude-haiku-5-5">Haiku 5.5</option>
             <option value="claude-fable-5-2">Fable 5.2</option>
           </select>
-        </label>
+        </span>
         <button id="browser" class="toggle" aria-pressed="false" title="Let the agent open pages, click and type in a browser">
           <svg class="icon"><use href="#i-globe"/></svg><span>Browser</span>
         </button>
