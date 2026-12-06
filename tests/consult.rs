@@ -42,6 +42,8 @@ struct Routed {
     together: AtomicUsize,
     /// wait for this many consult agents to be in a request at once before answering
     wait_for: usize,
+    /// the consult agents' request with this number fails, as an API that stops answering. 0 never.
+    helper_fails_at: AtomicUsize,
 }
 
 impl Model for Routed {
@@ -66,6 +68,9 @@ impl Model for Routed {
                 self.together.fetch_add(1, Ordering::SeqCst);
             }
         }
+        if self.helper_saw.lock().unwrap().len() == self.helper_fails_at.load(Ordering::SeqCst) {
+            anyhow::bail!("the model's API stopped answering");
+        }
         self.helper.complete(messages, tools)
     }
 }
@@ -78,6 +83,7 @@ fn routed(main: Value, helper: Value, wait_for: usize) -> Arc<Routed> {
         inside: AtomicUsize::new(0),
         together: AtomicUsize::new(0),
         wait_for,
+        helper_fails_at: AtomicUsize::new(0),
     })
 }
 
@@ -331,4 +337,43 @@ fn a_stop_from_the_person_reaches_a_consult_agent() {
     );
     // it never got as far as asking the model
     assert!(model.helper_saw.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_consult_agent_that_fails_part_way_is_still_counted_for_what_it_used() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let model = routed(
+        json!([
+            {"tool_calls": [{"name": "consult", "args": {"task": "What is in a.txt?"}}]},
+            {"text": "The helper failed."}
+        ]),
+        // its first request goes through and is paid for
+        json!([
+            {"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}],
+             "usage": {"input_tokens": 700, "output_tokens": 30}}
+        ]),
+        1,
+    );
+    // and its second fails
+    model.helper_fails_at.store(2, Ordering::SeqCst);
+    let (agent, log_path) = agent(&ws, model, ToolCtx::new(ws.clone()));
+    agent.run("Ask a helper.").unwrap();
+
+    let logged = EventLog::read(&log_path).unwrap();
+    // the call failed, and is logged as failed
+    assert!(logged.iter().any(|r| matches!(
+        &r.event,
+        Event::ToolResult { tool, ok: false, .. } if tool == "consult"
+    )));
+    // what it used before it failed is in the log and counted against the allowance
+    let spent: Vec<u64> = logged
+        .iter()
+        .filter_map(|r| match &r.event {
+            Event::ToolSpent { tool, usage, .. } if tool == "consult" => Some(usage.total()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(spent, vec![730]);
+    assert_eq!(agent.budget.tokens_used(), 730);
 }

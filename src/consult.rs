@@ -118,9 +118,10 @@ impl Tool for Consult {
             standing: None,
         };
         let mut messages = vec![Message::system(CONSULT_BRIEF)];
-        let outcome = agent.follow_up(&mut messages, task)?;
+        let outcome = agent.follow_up(&mut messages, task);
 
-        // what it used, read from its own record
+        // what it used, read from its own record. also when it failed part
+        // way: the requests before that were paid for.
         let mut usage = Usage::default();
         for record in EventLog::read(&log_path)? {
             if let Event::ModelResponse { usage: used, .. } = record.event {
@@ -130,6 +131,22 @@ impl Tool for Consult {
                 usage.cache_write_tokens += used.cache_write_tokens;
             }
         }
+        let spent = Some(Spent {
+            usage,
+            searches: 0,
+            model: self.model_name.clone(),
+        });
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return Ok(Returned {
+                    text: format!("the consult agent failed: {error:#}"),
+                    image: None,
+                    spent,
+                    failed: true,
+                })
+            }
+        };
         let said = outcome.text.unwrap_or_default();
         let text = match outcome.stop {
             Stop::Done if !said.trim().is_empty() => said,
@@ -147,11 +164,8 @@ impl Tool for Consult {
         Ok(Returned {
             text,
             image: None,
-            spent: Some(Spent {
-                usage,
-                searches: 0,
-                model: self.model_name.clone(),
-            }),
+            spent,
+            failed: false,
         })
     }
 }

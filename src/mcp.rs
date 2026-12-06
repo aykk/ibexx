@@ -408,6 +408,7 @@ impl Tool for McpTool {
             text,
             image,
             spent: None,
+            failed: false,
         })
     }
 }

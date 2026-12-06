@@ -864,6 +864,12 @@ impl Agent {
 
         let started = Instant::now();
         let (ok, content, image, spent) = match tool.run_full(&self.ctx, &call.args) {
+            Ok(returned) if returned.failed => (
+                false,
+                truncate(format!("Error: {}", returned.text)),
+                None,
+                returned.spent,
+            ),
             Ok(returned) => (
                 true,
                 truncate(returned.text),

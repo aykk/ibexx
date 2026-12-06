@@ -80,6 +80,7 @@ fn returned(found: Found) -> Returned {
             searches: found.searches,
             model: found.model,
         }),
+        failed: false,
     }
 }
 

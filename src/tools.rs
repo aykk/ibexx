@@ -45,6 +45,10 @@ pub struct Returned {
     pub image: Option<Image>,
     /// What the tool's own request to a model used, when it made one.
     pub spent: Option<Spent>,
+    /// The call failed, and `text` says why. For a tool that had already
+    /// spent something when it failed: an error alone cannot carry that, and
+    /// what was paid for has to be counted either way.
+    pub failed: bool,
 }
 
 impl From<String> for Returned {
@@ -926,6 +930,7 @@ impl Tool for ReadFile {
                     data: base64(&bytes),
                 }),
                 spent: None,
+                failed: false,
             });
         }
         self.text(&bytes, args).map(Returned::from)
