@@ -32,6 +32,7 @@ Note a choice you made on your own as `decided` on its step.";
 
 /// What a call is answered with when the allowance ran out before it ran.
 const NOT_RUN: &str = "Not run: the allowance for this task is used up.";
+const STOPPED: &str = "Not run: the person stopped the work before this call.";
 
 /// Label of the snapshot taken before the first change in a turn.
 pub const SAVE_POINT: &str = "savepoint";
@@ -770,6 +771,18 @@ impl Agent {
         while i < calls.len() {
             if exceeded.is_some() {
                 outputs.push(self.not_run(&calls[i])?);
+                i += 1;
+                continue;
+            }
+            // said while the calls of this reply ran. the rest are not
+            // started and nothing more is asked: before this a stop waited
+            // for the reply's last call, and questions kept coming after it.
+            let stopped = self
+                .stop
+                .as_ref()
+                .is_some_and(|stop| stop.load(Ordering::Relaxed));
+            if stopped {
+                outputs.push(self.finish(&calls[i], false, STOPPED.to_string(), 0)?);
                 i += 1;
                 continue;
             }

@@ -2366,3 +2366,76 @@ fn a_lookup_that_failed_after_it_was_paid_for_is_marked_failed_and_still_counted
         .any(|r| matches!(&r.event, Event::ToolSpent { tool, usage, .. } if tool == "web_search" && usage.total() == 1000)));
     assert_eq!(rig.agent.budget.tokens_used(), 1000);
 }
+
+/// A tool that presses Stop, as the person would while a reply's calls run.
+struct PressStop(Arc<std::sync::atomic::AtomicBool>);
+
+impl Tool for PressStop {
+    fn name(&self) -> &str {
+        "press_stop"
+    }
+    fn description(&self) -> &str {
+        "Stands in for the person pressing Stop."
+    }
+    fn schema(&self) -> Value {
+        json!({"type": "object", "properties": {}})
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Write
+    }
+    fn run(&self, _ctx: &ToolCtx, _args: &Value) -> anyhow::Result<String> {
+        self.0.store(true, Ordering::SeqCst);
+        Ok("pressed".to_string())
+    }
+}
+
+#[test]
+fn a_stop_ends_the_calls_of_the_reply_under_way_not_only_the_next_reply() {
+    let (_guard, ws) = workspace();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut tools = Registry::builtin();
+    tools.register(Arc::new(PressStop(stop.clone())));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let policy = Policy::allowing([Effect::Read, Effect::Write]).with_approver(Arc::new({
+        let asked = asked.clone();
+        move |_tool, _args, _effect| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }));
+    let mut rig = rig(
+        &ws,
+        script(json!([
+            {"tool_calls": [
+                {"name": "press_stop", "args": {}},
+                {"name": "write_file", "args": {"path": "after.txt", "content": "x"}},
+                {"name": "shell", "args": {"command": "echo y > shell.txt"}}]},
+            {"text": "Done."}
+        ])),
+        policy,
+        tools,
+        Budget::unlimited(),
+    );
+    rig.agent.stop = Some(stop);
+    let outcome = rig.agent.run("go").unwrap();
+    assert_eq!(outcome.stop, Stop::Stopped);
+    assert!(!ws.join("after.txt").exists(), "a call ran after the stop");
+    assert!(!ws.join("shell.txt").exists());
+    // and nothing was asked about once the person had said stop
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        0,
+        "a question came after the stop"
+    );
+    // every call still has its answer, so the conversation stays whole
+    let answers: Vec<String> = events(&rig.log_path)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::ToolResult { tool, output, .. } => Some(format!("{tool}: {output}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers.len(), 3, "{answers:?}");
+    assert!(answers[1].contains("stopped"), "{answers:?}");
+    assert!(answers[2].contains("stopped"), "{answers:?}");
+}
