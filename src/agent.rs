@@ -1124,6 +1124,8 @@ impl Agent {
         let started = Instant::now();
         let ctx = ToolCtx {
             allowance: Some(self.budget.clone()),
+            // a time limit on this work holds for what a tool starts too
+            deadline: self.deadline.or(self.ctx.deadline),
             ..self.ctx.clone()
         };
         let (ok, content, image, spent) = match tool.run_full(&ctx, &call.args) {
