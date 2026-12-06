@@ -6,6 +6,10 @@ import figures from "@/demo/figures.json";
 // the app's own page, 1280 by 860 as its window opens, playing a recorded session. it is drawn
 // at its real size and scaled to the room there is, so nothing in it is laid out anew.
 const WIDE = 1280;
+// where the app's page is. a host that serves plain files gives a folder's own page at the
+// folder's address and, on Vercel, a 404 at /demo/index.html. the dev server knows no folder
+// pages and serves the file only by its full name.
+const PAGE = process.env.NODE_ENV === "development" ? "/demo/index.html" : "/demo/";
 const HIGH = 860;
 
 const MODELS: Record<string, string> = {
@@ -106,7 +110,7 @@ export function Demo() {
           <div className="demo-window" style={{ height: HIGH * scale }}>
             <iframe
               ref={frame}
-              src="/demo/index.html"
+              src={PAGE}
               title="The Ibexx desktop app, playing a recorded session"
               width={WIDE}
               height={HIGH}
