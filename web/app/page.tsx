@@ -34,7 +34,7 @@ export default function Page() {
 
         <section className="band stacked" id="climb">
           <div className="band-text">
-            <h2>Give it a score to climb</h2>
+            <h2>Give your agent a score to climb</h2>
             <p>A change is kept only if the score goes up. The check it never sees says whether the gain is real.</p>
             <pre className="well">{climb.command.replace(/ --/g, " \\\n  --")}</pre>
             <p className="how">{climb.how}</p>
