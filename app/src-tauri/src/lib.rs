@@ -1527,6 +1527,8 @@ pub fn run() {
                         std::thread::sleep(Duration::from_millis(50));
                     }
                 }
+                // background jobs the agent started end with the window
+                ibexx::jobs::end_all();
             }
         })
         .invoke_handler(tauri::generate_handler![

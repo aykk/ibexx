@@ -156,6 +156,7 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 - **Helper agents.** The agent can send helpers to read through the code and report back, several at once. On Anthropic they run on Haiku 5.5 unless you set `--consult-model`.
 - **Memory.** The agent can keep a note about your project for later sessions, after you say yes. `ibexx memory` lists them.
 - **Hooks.** Your own commands, run before and after a tool call, when you send a message, when a session starts and when the agent is about to stop. They go in your settings file in Claude Code's format, so a Claude Code `hooks` block can be pasted in as it is: a hook for `Bash` also catches Ibexx's `shell`. A hook can block a call, change its input, or send the agent back to work.
+- **Background commands.** The agent can start a command that keeps running, such as a dev server or a long test run, read what it prints later and stop it. It is told when one ends, and every one ends when Ibexx does.
 - **Settings.** `~/.ibexx/settings.json` holds your provider, model, effort, what runs without asking, MCP servers and skill folders. `ibexx settings` shows it.
 - **Sandbox for the scorer.** On Linux, `--sandbox` runs the scoring and held-out commands inside bubblewrap, so the code they run can't read hidden files or change protected ones.
 

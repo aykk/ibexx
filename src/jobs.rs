@@ -1,0 +1,362 @@
+//! Shell commands that run in the background: a dev server, a long build, a
+//! watcher. `shell` with `background` starts one and answers at once with
+//! its number; `job_output` reads what it printed since the last look;
+//! `job_stop` ends it. When one ends by itself the agent is told at its next
+//! step. All of them end when Ibexx does, and after each attempt of a climb.
+
+use crate::effects::Effect;
+use crate::tools::{shell, str_arg, tree::Tree, u64_arg, windowless, Tool, ToolCtx};
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// A job's time limit when none is given, as in Claude Code's unattended runs.
+pub const DEFAULT_LIMIT: u64 = 30 * 60;
+/// The longest a job may be given.
+pub const MAX_LIMIT: u64 = 2 * 60 * 60;
+/// How many may run at once.
+pub const MAX_RUNNING: usize = 8;
+/// What is kept of a job's output: the latest this many bytes.
+const KEPT: usize = 1 << 20;
+/// What one read hands the model, at most.
+const SHOWN: usize = 30_000;
+/// The longest `job_output` waits for more.
+const MAX_WAIT: u64 = 60;
+
+struct Job {
+    id: usize,
+    command: String,
+    tree: Option<Arc<Tree>>,
+    output: Arc<Mutex<Output>>,
+    /// the exit code once it ended; None inside for a signal or a stop
+    ended: Arc<Mutex<Option<Option<i32>>>>,
+    /// set when it was ended from here: by job_stop, its limit, or Ibexx ending
+    stopped: Arc<Mutex<Option<&'static str>>>,
+    /// whether the agent has been told it ended
+    told: bool,
+}
+
+#[derive(Default)]
+struct Output {
+    bytes: Vec<u8>,
+    /// how many bytes were dropped from the front to keep within KEPT
+    dropped: usize,
+    /// up to where, counted from the very first byte, the agent has read
+    read_to: usize,
+}
+
+static JOBS: LazyLock<Mutex<Vec<Job>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+fn running(jobs: &[Job]) -> usize {
+    jobs.iter()
+        .filter(|job| job.ended.lock().expect("job lock").is_none())
+        .count()
+}
+
+/// Start `command` in the background in `ctx`'s workspace. Returns its number.
+pub fn start(ctx: &ToolCtx, command: &str, limit: Duration) -> Result<usize> {
+    let mut jobs = JOBS.lock().expect("jobs lock");
+    if running(&jobs) >= MAX_RUNNING {
+        bail!("{MAX_RUNNING} background jobs are running already; stop one with job_stop first");
+    }
+    let mut builder = Command::new(shell());
+    builder
+        .arg("-c")
+        .arg(command)
+        .current_dir(&ctx.workspace)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = windowless(&mut builder).spawn().map_err(|e| {
+        anyhow!(if cfg!(windows) {
+            format!(
+                "starting a shell: on Windows this needs Git for Windows, which brings `sh` ({e})"
+            )
+        } else {
+            format!("starting shell: {e}")
+        })
+    })?;
+    let tree = Tree::of(&child).map(Arc::new);
+    let output = Arc::new(Mutex::new(Output::default()));
+    // how many of the two pipes are read to their end
+    let drained = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for pipe in [
+        Box::new(child.stdout.take().expect("piped")) as Box<dyn Read + Send>,
+        Box::new(child.stderr.take().expect("piped")),
+    ] {
+        let (into, drained) = (output.clone(), drained.clone());
+        let mut pipe = pipe;
+        thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            while let Ok(n) = pipe.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                let mut out = into.lock().expect("output lock");
+                out.bytes.extend_from_slice(&chunk[..n]);
+                if out.bytes.len() > KEPT {
+                    let cut = out.bytes.len() - KEPT;
+                    out.bytes.drain(..cut);
+                    out.dropped += cut;
+                }
+            }
+            drained.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+    let ended = Arc::new(Mutex::new(None));
+    let stopped = Arc::new(Mutex::new(None));
+    let (done, finished) = mpsc::channel::<()>();
+    {
+        let ended = ended.clone();
+        thread::spawn(move || {
+            let code = child.wait().ok().and_then(|status| status.code());
+            // the last of what it printed is read before it counts as ended. a
+            // program it left running can hold a pipe open, so not for long.
+            let until = Instant::now() + Duration::from_millis(500);
+            while drained.load(std::sync::atomic::Ordering::SeqCst) < 2 && Instant::now() < until {
+                thread::sleep(Duration::from_millis(10));
+            }
+            *ended.lock().expect("job lock") = Some(code);
+            let _ = done.send(());
+        });
+    }
+    let id = jobs.len() + 1;
+    // its time limit: ended from here when it passes
+    {
+        let (stopped, pid_tree) = (stopped.clone(), tree.clone());
+        thread::spawn(move || {
+            if let Err(mpsc::RecvTimeoutError::Timeout) = finished.recv_timeout(limit) {
+                *stopped.lock().expect("job lock") = Some("its time limit passed");
+                if let Some(tree) = pid_tree {
+                    tree.kill();
+                }
+            }
+        });
+    }
+    jobs.push(Job {
+        id,
+        command: command.to_string(),
+        tree,
+        output,
+        ended,
+        stopped,
+        told: false,
+    });
+    Ok(id)
+}
+
+/// How a job stands, in words.
+fn state(job: &Job) -> String {
+    let stopped = *job.stopped.lock().expect("job lock");
+    match (*job.ended.lock().expect("job lock"), stopped) {
+        (None, _) => "still running".to_string(),
+        (Some(_), Some(why)) => format!("ended: {why}"),
+        (Some(Some(code)), None) => format!("ended with exit status {code}"),
+        (Some(None), None) => "ended by a signal".to_string(),
+    }
+}
+
+/// What it printed since the agent last looked, the latest part when there is much.
+fn unread(job: &Job) -> String {
+    let mut out = job.output.lock().expect("output lock");
+    let total = out.dropped + out.bytes.len();
+    let from = out.read_to.max(out.dropped) - out.dropped;
+    let mut text = String::new();
+    if out.read_to < out.dropped {
+        text.push_str("[earlier output was not kept]\n");
+    }
+    let new = String::from_utf8_lossy(&out.bytes[from..]).into_owned();
+    out.read_to = total;
+    match new.char_indices().rev().nth(SHOWN) {
+        Some((at, _)) => {
+            text.push_str("[only the latest part]\n");
+            text.push_str(&new[at..]);
+        }
+        None => text.push_str(&new),
+    }
+    text
+}
+
+/// The jobs that ended since the agent was last told, each in a line or a
+/// few, for the agent's next step. Empty when none did.
+pub fn news() -> Option<String> {
+    let mut jobs = JOBS.lock().expect("jobs lock");
+    let mut lines = Vec::new();
+    for job in jobs.iter_mut() {
+        if job.told || job.ended.lock().expect("job lock").is_none() {
+            continue;
+        }
+        job.told = true;
+        let tail: String = {
+            let out = job.output.lock().expect("output lock");
+            let text = String::from_utf8_lossy(&out.bytes).into_owned();
+            let lines: Vec<&str> = text.lines().rev().take(5).collect();
+            lines.into_iter().rev().collect::<Vec<_>>().join("\n")
+        };
+        lines.push(format!(
+            "Background job {} (`{}`) {}.{}",
+            job.id,
+            job.command,
+            state(job),
+            if tail.is_empty() {
+                String::new()
+            } else {
+                format!(" Its last lines:\n{tail}")
+            }
+        ));
+    }
+    (!lines.is_empty()).then(|| {
+        format!(
+            "[From the harness, not typed by the person: {}]",
+            lines.join("\n")
+        )
+    })
+}
+
+/// End every background job. Ibexx does this before it exits, and a climb
+/// after each attempt: a job is the work of the attempt that started it.
+pub fn end_all() {
+    let jobs = JOBS.lock().expect("jobs lock");
+    for job in jobs.iter() {
+        if job.ended.lock().expect("job lock").is_none() {
+            job.stopped
+                .lock()
+                .expect("job lock")
+                .get_or_insert("Ibexx ended it");
+            if let Some(tree) = &job.tree {
+                tree.kill();
+            }
+        }
+    }
+}
+
+fn job_id(args: &Value) -> Result<usize> {
+    u64_arg(args, "id")
+        .map(|id| id as usize)
+        .ok_or_else(|| anyhow!("missing `id`"))
+}
+
+pub struct JobOutput;
+
+impl Tool for JobOutput {
+    fn name(&self) -> &str {
+        "job_output"
+    }
+    fn description(&self) -> &str {
+        "Read what a background job (shell with background: true) printed since you last looked, and whether it is still running. With wait_secs (at most 60), waits that long for it to end first."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer", "minimum": 1},
+                "wait_secs": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT}
+            },
+            "required": ["id"]
+        })
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Read
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let id = job_id(args)?;
+        let wait = Duration::from_secs(u64_arg(args, "wait_secs").unwrap_or(0).min(MAX_WAIT));
+        let until = Instant::now() + wait;
+        loop {
+            let over = {
+                let jobs = JOBS.lock().expect("jobs lock");
+                let job = jobs
+                    .iter()
+                    .find(|job| job.id == id)
+                    .ok_or_else(|| anyhow!("there is no background job {id}"))?;
+                let done = job.ended.lock().expect("job lock").is_some();
+                done
+            };
+            let halted = ctx
+                .stop
+                .as_ref()
+                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
+            if over || halted || Instant::now() >= until {
+                break;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        let mut jobs = JOBS.lock().expect("jobs lock");
+        let job = jobs
+            .iter_mut()
+            .find(|job| job.id == id)
+            .ok_or_else(|| anyhow!("there is no background job {id}"))?;
+        let text = unread(job);
+        if job.ended.lock().expect("job lock").is_some() {
+            job.told = true;
+        }
+        Ok(format!(
+            "Job {id} (`{}`) is {}.\n{}",
+            job.command,
+            state(job),
+            if text.is_empty() {
+                "(nothing new printed)".to_string()
+            } else {
+                text
+            }
+        ))
+    }
+}
+
+pub struct JobStop;
+
+impl Tool for JobStop {
+    fn name(&self) -> &str {
+        "job_stop"
+    }
+    fn description(&self) -> &str {
+        "End a background job and everything it started."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {"id": {"type": "integer", "minimum": 1}},
+            "required": ["id"]
+        })
+    }
+    /// it ends only what the agent itself started in the background
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Write
+    }
+    fn run(&self, _ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let id = job_id(args)?;
+        let jobs = JOBS.lock().expect("jobs lock");
+        let job = jobs
+            .iter()
+            .find(|job| job.id == id)
+            .ok_or_else(|| anyhow!("there is no background job {id}"))?;
+        if job.ended.lock().expect("job lock").is_some() {
+            return Ok(format!("Job {id} had already ended: {}.", state(job)));
+        }
+        job.stopped
+            .lock()
+            .expect("job lock")
+            .get_or_insert("stopped with job_stop");
+        if let Some(tree) = &job.tree {
+            tree.kill();
+        }
+        Ok(format!("Job {id} (`{}`) is stopped.", job.command))
+    }
+}
+
+/// `shell` with `background`: the command's line and its limit from the call.
+pub fn start_from(ctx: &ToolCtx, args: &Value) -> Result<String> {
+    let command = str_arg(args, "command")?;
+    let limit = u64_arg(args, "timeout_secs")
+        .unwrap_or(DEFAULT_LIMIT)
+        .clamp(1, MAX_LIMIT);
+    let id = start(ctx, command, Duration::from_secs(limit))?;
+    Ok(format!(
+        "Started in the background as job {id}, with a time limit of {limit} seconds. Read what it prints with job_output (id {id}); end it with job_stop. You will be told when it ends."
+    ))
+}

@@ -354,6 +354,8 @@ impl Registry {
         registry.register(Arc::new(WriteFile));
         registry.register(Arc::new(EditFile));
         registry.register(Arc::new(Shell));
+        registry.register(Arc::new(crate::jobs::JobOutput));
+        registry.register(Arc::new(crate::jobs::JobStop));
         registry.register(Arc::new(SetPlan));
         registry.register(Arc::new(crate::memory::Remember));
         registry
@@ -567,7 +569,7 @@ pub fn resolve_write(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
 
 /// everything a command started, so one that ran out of time can be stopped whole.
 #[cfg(windows)]
-mod tree {
+pub(crate) mod tree {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
@@ -585,6 +587,10 @@ mod tree {
     /// a job object. on Windows, killing a shell leaves the programs it
     /// started running, and they keep our pipes open; a job holds them all.
     pub struct Tree(Handle);
+
+    // a job object's handle may be used and closed from any thread
+    unsafe impl Send for Tree {}
+    unsafe impl Sync for Tree {}
 
     impl Tree {
         pub fn of(child: &Child) -> Option<Tree> {
@@ -623,7 +629,7 @@ mod tree {
 /// elsewhere only the shell itself is stopped. what it started may run on,
 /// but does not hold the caller up.
 #[cfg(not(windows))]
-mod tree {
+pub(crate) mod tree {
     use std::process::{Child, Command, Stdio};
 
     /// A command and whatever it started, found by who started whom.
@@ -944,13 +950,13 @@ pub fn truncate(text: String) -> String {
     )
 }
 
-fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+pub(crate) fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("missing string argument `{key}`"))
 }
 
-fn u64_arg(args: &Value, key: &str) -> Option<u64> {
+pub(crate) fn u64_arg(args: &Value, key: &str) -> Option<u64> {
     args.get(key).and_then(Value::as_u64)
 }
 
@@ -1531,14 +1537,15 @@ impl Tool for Shell {
         "shell"
     }
     fn description(&self) -> &str {
-        "Run a shell command in the workspace root and return its output. Needs approval: its effects cannot be predicted or undone."
+        "Run a shell command in the workspace root and return its output. Needs approval: its effects cannot be predicted or undone. With background: true it runs on while you work (a dev server, a long build or test run): you get a job number at once, read its output with job_output and end it with job_stop; timeout_secs is then its time limit, 1800 by default, at most 7200."
     }
     fn schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout_secs": {"type": "integer", "minimum": 1}
+                "timeout_secs": {"type": "integer", "minimum": 1},
+                "background": {"type": "boolean"}
             },
             "required": ["command"]
         })
@@ -1549,6 +1556,9 @@ impl Tool for Shell {
         Effect::Irreversible
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        if args["background"].as_bool() == Some(true) {
+            return crate::jobs::start_from(ctx, args);
+        }
         let command = str_arg(args, "command")?;
         let timeout = Duration::from_secs(u64_arg(args, "timeout_secs").unwrap_or(120));
         let out = run_sh_until(

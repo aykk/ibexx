@@ -31,6 +31,8 @@ const TOOLS = {
   web_search: ["Web", "i-search"],
   web_fetch: ["Fetched", "i-file"],
   skill: ["Skill", "i-file"],
+  job_output: ["Job output", "i-shell"],
+  job_stop: ["Stopped job", "i-shell"],
 };
 
 let folder = localStorage.getItem("folder") || "";
