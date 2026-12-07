@@ -1870,3 +1870,130 @@ fn a_gate_row_shows_what_the_engine_holds_not_what_was_clicked() {
     assert_eq!(result["write"], "Auto");
     assert_eq!(result["said"], "The gate could not be changed.");
 }
+
+/// What the engine says it found, for the skills box.
+const SKILLS_FOUND: &str = r#"[
+  { word: "ibexx", name: "Ibexx", count: 1, on: true },
+  { word: "claude-code", name: "Claude Code", count: 23, on: true },
+  { word: "codex", name: "Codex", count: 0, on: true },
+  { word: "antigravity", name: "Antigravity", count: 2, on: ANTIGRAVITY },
+  { word: "project", name: "This project", count: 3, on: true },
+]"#;
+
+#[test]
+fn the_skills_of_other_tools_are_asked_about_once_and_the_choice_is_kept() {
+    let found = SKILLS_FOUND.replace("ANTIGRAVITY", "true");
+    let Some(result) = page(&format!(
+        r#"
+        // the engine remembers the choice once it is kept
+        let chosen = false;
+        replies.skills = () => ({{ chosen, sources: {found} }});
+        replies.keep_skills = () => {{ chosen = true; }};
+        showFolder();
+        for (let n = 0; n < 6; n++) await tick();
+        const box = document.getElementById("skills");
+        const shown = !box.hidden;
+        const rows = [...box.querySelectorAll("dt")].map((dt) => dt.textContent);
+        const counts = [...box.querySelectorAll(".skill-switch span")].map((count) => count.textContent);
+        const panel = document.getElementById("p-skills").textContent;
+        const asked = made("skills").at(-1);
+        // one of them is switched off, and the rest are kept
+        box.querySelector('[data-word="antigravity"]').click();
+        document.getElementById("skills-keep").click();
+        for (let n = 0; n < 6; n++) await tick();
+        return {{ shown, rows, counts, panel, asked, kept: made("keep_skills"), after: box.hidden }};
+        "#
+    )) else {
+        return;
+    };
+    assert_eq!(result["shown"], true);
+    // only the other tools that have skills are asked about
+    assert_eq!(
+        result["rows"],
+        serde_json::json!(["Claude Code", "Antigravity"])
+    );
+    assert_eq!(result["counts"], serde_json::json!(["23", "2"]));
+    assert_eq!(result["panel"], "29");
+    assert_eq!(
+        result["asked"],
+        serde_json::json!({ "workspace": "C:/work" })
+    );
+    // Ibexx's own, the project's and a tool with none yet stay as they were
+    assert_eq!(
+        result["kept"],
+        serde_json::json!([{ "sources": ["ibexx", "codex", "project", "claude-code"] }])
+    );
+    assert_eq!(result["after"], true);
+}
+
+#[test]
+fn a_choice_already_made_is_not_asked_again_and_the_side_panel_row_opens_the_box() {
+    let found = SKILLS_FOUND.replace("ANTIGRAVITY", "false");
+    let Some(result) = page(&format!(
+        r#"
+        replies.skills = () => ({{ chosen: true, sources: {found} }});
+        showFolder();
+        for (let n = 0; n < 6; n++) await tick();
+        const box = document.getElementById("skills");
+        const unasked = box.hidden;
+        // what is read: without the source that is switched off
+        const panel = document.getElementById("p-skills").textContent;
+        document.getElementById("p-skills").click();
+        for (let n = 0; n < 6; n++) await tick();
+        const opened = !box.hidden;
+        const off = box.querySelector('[data-word="antigravity"]').getAttribute("aria-pressed");
+        // a choice that could not be kept is said, and the box stays
+        replies.keep_skills = () => {{ throw "no home folder to keep the choice in"; }};
+        document.getElementById("skills-keep").click();
+        for (let n = 0; n < 6; n++) await tick();
+        const said = box.querySelector(".problem")?.textContent;
+        const stays = !box.hidden;
+        document.getElementById("p-skills").click();
+        return {{ unasked, panel, opened, off, said, stays, closed: box.hidden }};
+        "#
+    )) else {
+        return;
+    };
+    assert_eq!(result["unasked"], true);
+    assert_eq!(result["panel"], "27");
+    assert_eq!(result["opened"], true);
+    assert_eq!(result["off"], "false");
+    assert_eq!(
+        result["said"],
+        "The choice was not kept: no home folder to keep the choice in"
+    );
+    assert_eq!(result["stays"], true);
+    assert_eq!(result["closed"], true);
+}
+
+#[test]
+fn the_skills_box_waits_for_the_key_and_stays_away_when_no_other_tool_has_skills() {
+    let found = SKILLS_FOUND.replace("ANTIGRAVITY", "true");
+    let Some(result) = page(&format!(
+        r#"
+        const box = document.getElementById("skills");
+        // nothing found in another tool: nothing to ask
+        replies.skills = () => ({{ chosen: false, sources: [{{ word: "project", name: "This project", count: 3, on: true }}] }});
+        showFolder();
+        for (let n = 0; n < 6; n++) await tick();
+        const nothing = box.hidden;
+        // found, but the key is not in yet: the key box comes first
+        replies.skills = () => ({{ chosen: false, sources: {found} }});
+        replies.has_key = false;
+        showFolder();
+        for (let n = 0; n < 6; n++) await tick();
+        const waits = box.hidden;
+        // the key is saved: now it asks
+        replies.has_key = true;
+        document.getElementById("key-input").value = "sk-test";
+        document.getElementById("key-save").click();
+        for (let n = 0; n < 8; n++) await tick();
+        return {{ nothing, waits, asks: !box.hidden }};
+        "#
+    )) else {
+        return;
+    };
+    assert_eq!(result["nothing"], true);
+    assert_eq!(result["waits"], true);
+    assert_eq!(result["asks"], true);
+}

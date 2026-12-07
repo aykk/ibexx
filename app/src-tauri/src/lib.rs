@@ -1081,6 +1081,73 @@ fn file_diff(
     compare().map_err(|error| format!("{error:#}"))
 }
 
+/// One of the places skills come from, for the box that asks whose to keep.
+#[derive(Serialize)]
+struct SkillSource {
+    word: &'static str,
+    name: &'static str,
+    count: usize,
+    on: bool,
+}
+
+/// Whose skills were found, and whether the person has said whose to read.
+#[derive(Serialize)]
+struct SkillsFound {
+    chosen: bool,
+    sources: Vec<SkillSource>,
+}
+
+/// The skills on disk, counted by whose they are. Every source is counted,
+/// switched on or not, so the person sees what a switch would bring.
+#[tauri::command]
+fn skills(workspace: Option<String>) -> SkillsFound {
+    use ibexx::skills::Source;
+    let home = ibexx::home::dir();
+    let chosen = ibexx::settings::load(home.as_deref())
+        .ok()
+        .and_then(|set| set.skills_from);
+    let on = chosen
+        .as_deref()
+        .and_then(|words| ibexx::skills::sources(words).ok());
+    // with no folder open there is no project to look in
+    let everywhere: Vec<Source> = Source::ALL
+        .into_iter()
+        .filter(|source| workspace.is_some() || *source != Source::Project)
+        .collect();
+    let found = ibexx::skills::find_from(
+        Path::new(workspace.as_deref().unwrap_or("")),
+        home.as_deref(),
+        ibexx::home::person().as_deref(),
+        Some(&everywhere),
+    );
+    let sources = Source::ALL
+        .into_iter()
+        .map(|source| SkillSource {
+            word: source.word(),
+            name: source.name(),
+            count: found.iter().filter(|skill| skill.source == source).count(),
+            on: on.as_ref().is_none_or(|on| on.contains(&source)),
+        })
+        .collect();
+    SkillsFound {
+        chosen: chosen.is_some(),
+        sources,
+    }
+}
+
+/// Keep whose skills are read, in the person's settings. The next
+/// conversation starts with them.
+#[tauri::command]
+fn keep_skills(sources: Vec<String>) -> Result<(), String> {
+    let keep = || -> Result<()> {
+        ibexx::skills::sources(&sources)?;
+        let home = ibexx::home::dir()
+            .ok_or_else(|| anyhow!("no home folder to keep the choice in"))?;
+        ibexx::settings::keep_skills_from(&home, &sources)
+    };
+    keep().map_err(|error| format!("{error:#}"))
+}
+
 #[tauri::command]
 fn has_key() -> bool {
     api_key().is_some()
@@ -1337,6 +1404,8 @@ pub fn run() {
             browser,
             has_key,
             rules,
+            skills,
+            keep_skills,
             sessions,
             open_session,
             save_key,

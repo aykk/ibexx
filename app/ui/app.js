@@ -224,6 +224,7 @@ function showFolder() {
   $("folder").title = folder || "Choose the project folder";
   showRules();
   showSessions();
+  showSkills(false);
 }
 
 // the folder's earlier sessions, the one worked in most recently first. a click reopens one.
@@ -354,6 +355,39 @@ async function reopen(name) {
   // a note written as the last turn ended, which nobody read: back to the person
   if (opened.unread && !$("message").value.trim()) $("message").value = opened.unread;
   showSessions();
+}
+
+// whose skills are read. the side panel says how many, and the box asks which of the person's
+// other tools to take them from: once, when some are found and they have not chosen, and again
+// whenever they press the row.
+async function showSkills(ask) {
+  const found = await invoke("skills", { workspace: folder || null }).catch(() => null);
+  if (!found || !found.sources) return;
+  const read = found.sources.filter((source) => source.on).reduce((sum, source) => sum + source.count, 0);
+  $("p-skills").textContent = read ? String(read) : "None";
+  const others = found.sources.filter((source) => source.count && !["ibexx", "project"].includes(source.word));
+  if (!others.length || (found.chosen && !ask)) return;
+  // the key comes first: one box at a time
+  if (!ask && !(await invoke("has_key"))) return;
+  const rows = $("skills-rows");
+  rows.replaceChildren();
+  for (const source of others) {
+    const button = el("button", "skill-switch");
+    button.dataset.word = source.word;
+    button.setAttribute("aria-pressed", String(source.on));
+    button.append(el("span", "", String(source.count)), el("i"));
+    button.onclick = () => button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+    const cell = el("dd");
+    cell.append(button);
+    rows.append(el("dt", "", source.name), cell);
+  }
+  // the sources that are not asked about stay as they are
+  $("skills").dataset.rest = found.sources
+    .filter((source) => source.on && !others.includes(source))
+    .map((source) => source.word)
+    .join(" ");
+  $("skills").querySelector(".problem")?.remove();
+  $("skills").hidden = false;
 }
 
 // which rules files a session in this folder starts with, shown before anything is sent
@@ -1491,6 +1525,25 @@ $("key-save").onclick = async () => {
   $("key-input").value = "";
   $("key").hidden = true;
   $("message").focus();
+  showSkills(false);
+};
+$("skills-keep").onclick = async () => {
+  const on = [...$("skills-rows").querySelectorAll('.skill-switch[aria-pressed="true"]')].map((button) => button.dataset.word);
+  const rest = ($("skills").dataset.rest || "").split(" ").filter(Boolean);
+  try {
+    await invoke("keep_skills", { sources: [...rest, ...on] });
+  } catch (problem) {
+    // said in the box, which stays: a choice that was not kept must not look kept
+    const note = $("skills").querySelector(".problem") || $("skills").appendChild(el("div", "problem"));
+    note.textContent = `The choice was not kept: ${problem}`;
+    return;
+  }
+  $("skills").hidden = true;
+  showSkills(false);
+};
+$("p-skills").onclick = () => {
+  if ($("skills").hidden) showSkills(true);
+  else $("skills").hidden = true;
 };
 $("model").value = localStorage.getItem("model") || $("model").value;
 $("model").onchange = () => {
