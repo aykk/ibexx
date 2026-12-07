@@ -32,7 +32,7 @@ It is built for work where you have a number to push up: accuracy, speed, tests 
 
 ## Install
 
-Download the desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.2/Ibexx-0.9.2-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.2/Ibexx-0.9.2-macos.dmg). The Mac build is a bit buggier: if you use it on a Mac, please let me know how it went.
+Download the desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg). The Mac build is a bit buggier: if you use it on a Mac, please let me know how it went.
 
 Or build the command line with Rust's `cargo`. This works on Windows, macOS and Linux:
 
@@ -175,4 +175,4 @@ I have ADHD. I start with a decent brief, then keep having new ideas and steerin
 - No built-in Gemini, Bedrock or Vertex provider. Other providers work only through an OpenAI-style endpoint, and I haven't tested that with Gemini.
 ## License
 
-MIT or Apache-2.0. The name is set in Monaspace Xenon (SIL Open Font License).
+MIT or Apache-2.0. The name is set in Monaspace Xenon (SIL Open Font License). The search tool is built on ripgrep's `ignore` and `regex` crates by Andrew Gallant ([BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep)).

@@ -32,7 +32,7 @@ Ibexx 是一个编程智能体框架，和 Claude Code、Pi 是同一类工具�
 
 ## 安装
 
-下载桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.2/Ibexx-0.9.2-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.2/Ibexx-0.9.2-macos.dmg)。Mac 版的问题会多一些：如果你在 Mac 上用了，请告诉我体验如何。
+下载桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)。Mac 版的问题会多一些：如果你在 Mac 上用了，请告诉我体验如何。
 
 也可以用 Rust 的 `cargo` 构建命令行，Windows、macOS、Linux 都可以：
 
@@ -175,4 +175,4 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 - 没有内置的 Gemini、Bedrock 或 Vertex 服务商。其他服务商只能通过 OpenAI 风格的接口接入，我还没用 Gemini 测过。
 ## 许可证
 
-MIT 或 Apache-2.0。名称使用的字体是 Monaspace Xenon（SIL Open Font License）。
+MIT 或 Apache-2.0。名称使用的字体是 Monaspace Xenon（SIL Open Font License）。搜索工具基于 Andrew Gallant 的 ripgrep 中的 `ignore` 和 `regex` crate（[BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep)）。
