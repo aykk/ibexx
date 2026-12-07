@@ -147,12 +147,15 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 
 - **Rules files.** Ibexx reads `IBEXX.md`, `AGENTS.md` or `CLAUDE.md` in your project folder, and `rules.md` in `~/.ibexx`, and sends them with every request. If you edit one mid-session, the agent gets the new version.
 - **Skills.** Ibexx loads skills (folders with a `SKILL.md`) from its own folder and from the folders of Claude Code, Codex and Antigravity, including the skills inside installed Claude Code plugins. `ibexx skills` lists what it found. The app asks once whose skills to bring over.
-- **MCP servers.** `--mcp name=command` starts a tool server and gives its tools to the agent. Ibexx asks you before each call.
+- **MCP servers.** `--mcp name=command`, or the `mcp` list in your settings, starts a tool server and gives its tools to the agent, in the terminal and in the app. Ibexx asks you before each call.
+- **Your own commands.** A markdown file in `~/.ibexx/commands`, `~/.claude/commands`, `~/.codex/prompts` or the project's `.claude/commands` is a command: `/review src/main.rs` sends that file's text, with `src/main.rs` put where it says `$ARGUMENTS`. Typing `/` and a skill's name asks the agent to use that skill.
+- **Effort.** `--effort low|medium|high|xhigh|max`, or the model menu in the app, sets how hard the model thinks. Left unset, the model's own default applies (medium on Opus 5.5).
+- **A model per job.** `--plan-model` runs planning turns on another model than the work, and `--consult-model` and `--web-model` pick the helpers' models.
 - **Web.** On Anthropic models the agent can search the web and read pages and PDFs. Lookups run on Haiku 5.5 unless you set `--web-model`.
 - **Images.** Paste screenshots into the app, and the agent can open image files itself. Anthropic models only.
-- **Helper agents.** The agent can send helpers to read through the code and report back, several at once. They run on Haiku 5.5 unless you set `--consult-model`.
+- **Helper agents.** The agent can send helpers to read through the code and report back, several at once. On Anthropic they run on Haiku 5.5 unless you set `--consult-model`.
 - **Memory.** The agent can keep a note about your project for later sessions, after you say yes. `ibexx memory` lists them.
-- **Settings.** `~/.ibexx/settings.json` holds your provider, model, what runs without asking, MCP servers and skill folders. `ibexx settings` shows it.
+- **Settings.** `~/.ibexx/settings.json` holds your provider, model, effort, what runs without asking, MCP servers and skill folders. `ibexx settings` shows it.
 - **Sandbox for the scorer.** On Linux, `--sandbox` runs the scoring and held-out commands inside bubblewrap, so the code they run can't read hidden files or change protected ones.
 
 ## Why
@@ -168,10 +171,8 @@ I have ADHD. I start with a decent brief, then keep having new ideas and steerin
 - Helper agents can read files and report back. They can't edit yet.
 - There is no sign-in with a Claude or ChatGPT subscription. You need an API key or a local model.
 - The sandbox covers the scoring commands, on Linux only. The agent's own shell commands are held back by the permission switches, not by a sandbox.
-- No hooks, no slash commands of your own, no language server and no editor plugin yet.
+- No hooks, no language server and no editor plugin yet.
 - No built-in Gemini, Bedrock or Vertex provider. Other providers work only through an OpenAI-style endpoint, and I haven't tested that with Gemini.
-- MCP servers work on the command line, not yet in the app.
-
 ## License
 
 MIT or Apache-2.0. The name is set in Monaspace Xenon (SIL Open Font License).
