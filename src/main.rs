@@ -703,12 +703,16 @@ fn session_in(
         policy: setup.policy.clone(),
         log,
         budget,
-        ctx: ToolCtx::new(workspace).with_rules(setup.rules.clone()),
+        // the flag Ctrl-C sets once a climb takes it: a model call or a
+        // command under way then ends too. never set outside a climb.
+        ctx: ToolCtx::new(workspace)
+            .with_rules(setup.rules.clone())
+            .with_stop(ibexx::interrupt::flag()),
         store: store.cloned(),
         inbox: Some(inbox),
         max_turns: setup.max_turns,
         deadline: None,
-        stop: None,
+        stop: Some(ibexx::interrupt::flag()),
         on_text: None,
         shorten_at: setup.shorten_at,
         keep: None,
@@ -1906,6 +1910,9 @@ fn real_main() -> Result<()> {
                 resume: earlier,
                 holdout_gate,
             };
+            // from here Ctrl-C, or `kill` from another program, stops the
+            // climb and puts the best version back instead of ending it mid-attempt
+            ibexx::interrupt::install();
 
             let total = Budget::new(climb_max_tokens, climb_max_tool_calls);
             type Runner<'a> = Box<dyn FnMut(usize, &str) -> Result<AttemptRun> + 'a>;
@@ -2037,10 +2044,30 @@ fn real_main() -> Result<()> {
                     climb::fmt_num(report.best_score),
                     climb::fmt_num(report.start_score.value)
                 ),
-                None => println!(
-                    "No attempt beat the starting score of {}. The workspace is as it was.",
-                    climb::fmt_num(report.start_score.value)
-                ),
+                None => {
+                    println!(
+                        "No attempt beat the starting score of {}. The workspace is as it was.",
+                        climb::fmt_num(report.start_score.value)
+                    );
+                    // what the agent made and said still reaches the person: when the
+                    // scoring itself is wrong, that is the useful part
+                    if let Some(closest) = report.closest_try(goal) {
+                        let scored = closest
+                            .score
+                            .as_ref()
+                            .map(|s| format!("score {}", climb::fmt_num(s.value)))
+                            .unwrap_or_else(|| "no score".to_string());
+                        println!(
+                            "The attempt that came closest, {} ({scored}), is kept as a save point: ibexx restore {}",
+                            closest.attempt,
+                            short_id(closest.snapshot.as_deref().unwrap_or_default())
+                        );
+                    }
+                    if let Some(said) = report.attempts.iter().rev().find_map(|a| a.note.as_deref())
+                    {
+                        println!("The agent's last words: {said}");
+                    }
+                }
             }
             if let Some(start) = &report.start_holdout {
                 match (report.best_attempt, report.best_holdout) {
@@ -2087,6 +2114,9 @@ fn real_main() -> Result<()> {
             println!("Record: {}", record.display());
             if matches!(report.ended, Ended::AllowanceUsedUp | Ended::OutOfTime) {
                 std::process::exit(2);
+            }
+            if report.ended == Ended::Stopped {
+                std::process::exit(130);
             }
         }
         Cmd::Snapshot => {

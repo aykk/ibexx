@@ -285,6 +285,119 @@ fn climb_keeps_only_the_attempts_that_score_better() {
 }
 
 #[test]
+fn a_climb_with_nothing_kept_offers_the_closest_attempt_and_says_what_the_agent_said() {
+    // the score asks for the wrong thing, so honest work cannot raise it
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "2"}}]},
+          {"text": "A first try."},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "4"}}]},
+          {"text": "The scorer wants a larger number, but 4 is the right answer: the check is wrong."}
+        ]"#,
+    );
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number in value.txt.",
+            "--score",
+            "cat value.txt",
+            "--attempts",
+            "2",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    let said = text(&out.stdout);
+    assert!(out.status.success(), "{said}\n{}", text(&out.stderr));
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "5");
+    assert!(
+        said.contains("No attempt beat the starting score"),
+        "{said}"
+    );
+    assert!(said.contains("the check is wrong"), "{said}");
+    let line = said
+        .lines()
+        .find(|l| l.contains("came closest"))
+        .unwrap_or_else(|| panic!("no closest attempt offered: {said}"));
+    assert!(
+        line.contains("attempt that came closest, 2 (score 4)"),
+        "{line}"
+    );
+    let id = line.rsplit("ibexx restore ").next().unwrap().trim();
+    let back = ibexx(&ws, &["restore", id]);
+    assert!(back.status.success(), "{}", text(&back.stderr));
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "4");
+}
+
+/// `kill` from another program, as `timeout` and a money cap send it, while
+/// an attempt is half made: the climb ends, and the folder holds the best
+/// version, not the half-made one. Before, the program died where it stood.
+#[cfg(unix)]
+#[test]
+fn a_climb_asked_to_end_mid_attempt_puts_the_best_version_back() {
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "half made"}}]},
+          {"tool_calls": [{"name": "shell", "args": {"command": "touch started && sleep 30"}}]},
+          {"text": "Done."}
+        ]"#,
+    );
+    let child = program()
+        .arg("--workspace")
+        .arg(&ws)
+        .args([
+            "climb",
+            "Raise the number in value.txt.",
+            "--score",
+            "cat value.txt",
+            "--attempts",
+            "2",
+            "--yes",
+            "--script",
+            script.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // the attempt has changed the file and is in its long command
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !ws.join("started").exists() {
+        assert!(
+            std::time::Instant::now() < until,
+            "the attempt never got going"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let started = std::time::Instant::now();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "the long command was not cut short"
+    );
+    let said = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(130),
+        "{said}\n{}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("value.txt")).unwrap(),
+        "5",
+        "the half-made attempt is gone: {said}"
+    );
+    assert!(said.contains("stopped from outside"), "{said}");
+}
+
+#[test]
 fn climb_keeps_the_held_out_set_away_from_the_agent() {
     let (_guard, ws, script) = climb_project(
         r#"[

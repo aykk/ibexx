@@ -11,6 +11,7 @@
 //! number nor its output is ever shown to the agent.
 
 use crate::agent::Stop;
+use crate::interrupt;
 use crate::sandbox::Sandbox;
 use crate::snapshot::{Manifest, Store};
 use crate::tools::{run_sh_in, PathRules};
@@ -291,6 +292,8 @@ pub enum Ended {
     OutOfPatience,
     AllowanceUsedUp,
     OutOfTime,
+    /// Ctrl-C, or another program asked this one to end.
+    Stopped,
 }
 
 impl Ended {
@@ -301,6 +304,7 @@ impl Ended {
             Ended::OutOfPatience => "too many attempts in a row without improvement",
             Ended::AllowanceUsedUp => "the allowance for the climb is used up",
             Ended::OutOfTime => "the time limit for the climb is used up",
+            Ended::Stopped => "stopped from outside; the attempt under way was thrown away",
         }
     }
 }
@@ -516,6 +520,30 @@ pub struct Report {
 }
 
 impl Report {
+    /// When no attempt was kept: the one that came closest, of those that
+    /// changed something and kept off the guarded paths, the later of two
+    /// alike. Its save point is offered to the person. When a test itself is
+    /// wrong, honest work cannot raise its score: the climb handed back
+    /// nothing at all, while other tools handed over correct code and said
+    /// the test was at fault.
+    pub fn closest_try(&self, goal: Goal) -> Option<&Attempt> {
+        if self.best_attempt.is_some() {
+            return None;
+        }
+        let value = |a: &Attempt| a.score.as_ref().map(|s| s.value);
+        self.attempts
+            .iter()
+            .filter(|a| a.snapshot.is_some() && a.verdict != Verdict::Tampered)
+            .fold(None, |closest: Option<&Attempt>, a| match closest {
+                None => Some(a),
+                Some(c) => match (value(a), value(c)) {
+                    (Some(new), Some(old)) if goal.improves(old, new, 0.0) => Some(c),
+                    (None, Some(_)) => Some(c),
+                    _ => Some(a),
+                },
+            })
+    }
+
     /// the held-out check spoke against the best-scoring version, so an
     /// earlier one was left in the workspace.
     pub fn handed_back_earlier(&self) -> bool {
@@ -683,6 +711,10 @@ impl Climb<'_> {
                     ended = Ended::OutOfTime;
                     break;
                 }
+                if interrupt::asked() {
+                    ended = Ended::Stopped;
+                    break;
+                }
                 let prompt = self.prompt(n, start_score.value, best_score, &best_tail, &history);
                 let agent_started = Instant::now();
                 let run = match runner(n, &prompt) {
@@ -695,6 +727,14 @@ impl Climb<'_> {
                         )));
                     }
                 };
+                if interrupt::asked() {
+                    // cut off part way: left unscored, and the folder goes
+                    // back to the best version. before, a stopped climb left
+                    // the half-made attempt in the folder.
+                    self.store.restore(&best, ws)?;
+                    ended = Ended::Stopped;
+                    break;
+                }
                 let agent_ms = agent_started.elapsed().as_millis() as u64;
 
                 let after = self.store.snapshot(ws)?;
@@ -880,6 +920,11 @@ impl Climb<'_> {
             while next <= self.attempts {
                 if self.deadline.is_some_and(|d| Instant::now() >= d) {
                     ended = Ended::OutOfTime;
+                    break;
+                }
+                // a round works in copies, so a stop during one leaves the folder alone
+                if interrupt::asked() {
+                    ended = Ended::Stopped;
                     break;
                 }
                 round += 1;
