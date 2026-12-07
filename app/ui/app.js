@@ -30,6 +30,7 @@ const TOOLS = {
   consult: ["Consult", "i-search"],
   web_search: ["Web", "i-search"],
   web_fetch: ["Fetched", "i-file"],
+  skill: ["Skill", "i-file"],
 };
 
 let folder = localStorage.getItem("folder") || "";
@@ -1098,7 +1099,9 @@ function onEvent(event) {
       // the engine's own verdict replaces it when it comes.
       const guess = call.name === "shell" ? "irreversible" : call.name === "write_file" || call.name === "edit_file" ? "write" : "";
       const line = el("li", "step " + guess);
-      const about = String(args.command ?? args.path ?? args.pattern ?? args.query ?? args.url ?? args.task ?? args.element ?? args.text ?? "");
+      // a skill's row names the skill, and the file of it that was read
+      const ofSkill = call.name === "skill" ? [args.name, args.file].filter(Boolean).join(" ") : null;
+      const about = String(ofSkill ?? args.command ?? args.path ?? args.pattern ?? args.query ?? args.url ?? args.task ?? args.element ?? args.text ?? "");
       const target = el("span", "target", inBrowser ? `${did} ${about}`.trim() : about);
       target.title = target.textContent;
       line.append(icon(glyph), el("span", "verb", verb), target, el("span", "took", ""));

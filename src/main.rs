@@ -16,6 +16,7 @@ use ibexx::model::{Anthropic, Cache, Message, Model, OpenAiCompat, ScriptedModel
 use ibexx::sandbox::Sandbox;
 use ibexx::sessions;
 use ibexx::settings::{self, Settings};
+use ibexx::skills;
 use ibexx::snapshot::{Store, Undone, STORE_DIR};
 use ibexx::standing;
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
@@ -134,6 +135,12 @@ struct AgentArgs {
     /// holds for it. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
+    /// Leave the skills on disk out of this run. Without this the agent is
+    /// told of every skill in your own skill folders and the project's,
+    /// those of Claude Code, Codex and Antigravity among them, and reads one
+    /// when the work calls for it. `ibexx skills` lists them.
+    #[arg(long)]
+    no_skills: bool,
     /// The model that consult agents run on. Left out, it is
     /// claude-haiku-5-5, which found the same answers as a larger model in
     /// our tests at a fraction of the cost. With --provider anthropic only.
@@ -345,6 +352,9 @@ enum Cmd {
         #[arg(long)]
         forget: Option<usize>,
     },
+    /// List the skills the agent can load here: yours and the project's,
+    /// from the folders of Ibexx, Claude Code, Codex and Antigravity.
+    Skills,
     /// List the notes kept from earlier sessions in this project, which the
     /// agent saved with your yes. With --forget, take one away.
     Memory {
@@ -474,6 +484,11 @@ fn setup(
         for tool in mcp::tools_of(&server, Effect::Irreversible)? {
             tools.register(tool);
         }
+    }
+    // the skills on disk: one tool that names them, and reads one when asked
+    if !args.no_skills {
+        let found = skills::find(workspace, home::dir().as_deref(), home::person().as_deref());
+        skills::register(&mut tools, &rules, found);
     }
     // searching the web and reading a page, where the model's provider can
     web::register(&mut tools, &model);
@@ -1160,6 +1175,45 @@ fn say_memory(workspace: &Path) {
         "Kept in {}",
         ibexx::memory::file(&home, workspace).display()
     );
+}
+
+/// The skills found for this project, each with where it was found, and
+/// the folders that were looked in.
+fn say_skills(workspace: &Path) {
+    let (home, person) = (home::dir(), home::person());
+    let found = skills::find(workspace, home.as_deref(), person.as_deref());
+    if found.is_empty() {
+        println!("No skills were found. A skill is a folder with a SKILL.md in it.");
+    } else {
+        let width = found
+            .iter()
+            .map(|s| s.name.chars().count())
+            .max()
+            .unwrap_or(0);
+        println!("Skills the agent can load here:");
+        for skill in &found {
+            let line: String = skill.description.chars().take(100).collect();
+            let manual = if skill.manual {
+                " (only when you name it)"
+            } else {
+                ""
+            };
+            println!("  {:<width$}  {}{manual}", skill.name, skill.from);
+            if !line.is_empty() {
+                println!("  {:<width$}  {line}", "");
+            }
+        }
+    }
+    println!("Looked in:");
+    for (folder, said, _) in skills::places(workspace, home.as_deref(), person.as_deref()) {
+        let there = if folder.is_dir() { "" } else { " (not there)" };
+        println!("  {said}{there}");
+    }
+    if person.is_none() {
+        println!(
+            "IBEXX_HOME is set, so the folders of other tools in your home folder are left out."
+        );
+    }
 }
 
 /// What the person allowed for good in this project, as a numbered list.
@@ -1884,6 +1938,9 @@ fn real_main() -> Result<()> {
                 }
             }
             say_memory(&workspace);
+        }
+        Cmd::Skills => {
+            say_skills(&workspace);
         }
         Cmd::Sessions => {
             say_sessions(&workspace);

@@ -513,6 +513,13 @@ fn turn(
     }
     let model: Arc<dyn Model> = Arc::new(model);
     let mut tools = Registry::builtin();
+    // the skills on disk: the person's own and the project's
+    let found = ibexx::skills::find(
+        Path::new(&workspace),
+        ibexx::home::dir().as_deref(),
+        ibexx::home::person().as_deref(),
+    );
+    ibexx::skills::register(&mut tools, &ibexx::tools::PathRules::default(), found);
     // searching the web and reading a page. the gate asks before either.
     ibexx::web::register(&mut tools, &model);
     // consult agents: helpers that read and report. on the small model, like
