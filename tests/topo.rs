@@ -1,0 +1,578 @@
+//! Topo, the map of the code: what it reads from each language, how it
+//! ranks and links files, what it keeps out, and its cache.
+
+use ibexx::effects::Effect;
+use ibexx::tools::{PathRules, Registry, Tool, ToolCtx};
+use ibexx::topo::{tags, Lang, Map, Topo};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime};
+use tempfile::TempDir;
+
+fn places() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().canonicalize().unwrap().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    (dir, ws)
+}
+
+fn write(root: &Path, rel: &str, content: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+/// A context with no Ibexx folder of the person's own, unless a test sets one.
+fn ctx(ws: &Path) -> ToolCtx {
+    let mut ctx = ToolCtx::new(ws);
+    ctx.home = None;
+    ctx
+}
+
+fn topo(ctx: &ToolCtx, args: Value) -> Result<String, String> {
+    Topo.run(ctx, &args).map_err(|error| format!("{error:#}"))
+}
+
+fn age(path: &Path, days: u64) {
+    let then = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+#[test]
+fn the_query_of_every_language_builds() {
+    for lang in Lang::ALL {
+        assert!(lang.build().is_ok(), "{lang:?}: {:?}", lang.build().err());
+    }
+}
+
+#[test]
+fn each_language_gives_its_definitions_and_uses() {
+    // file name, source, a name it defines, a name it uses
+    let cases = [
+        (
+            "a.rs",
+            "pub struct Store {}\npub fn open() -> Store { helper() }\n",
+            "open",
+            "helper",
+        ),
+        (
+            "a.rs",
+            "pub fn open(s: &Store) {}\n",
+            "open",
+            "Store",
+        ),
+        (
+            "a.py",
+            "class Store:\n    def open(self):\n        return helper()\n",
+            "Store",
+            "helper",
+        ),
+        (
+            "a.py",
+            "from shop.store import Store\n\ndef open():\n    pass\n",
+            "open",
+            "Store",
+        ),
+        (
+            "a.js",
+            "import { helper } from './h';\nexport function open() { return helper(); }\n",
+            "open",
+            "helper",
+        ),
+        (
+            "a.ts",
+            "export interface Shape { area(): number }\nexport function open(s: Store): Shape { return helper(); }\n",
+            "Shape",
+            "Store",
+        ),
+        (
+            "a.tsx",
+            "export function View() { return <div>{helper()}</div>; }\n",
+            "View",
+            "helper",
+        ),
+        (
+            "a.go",
+            "package main\n\ntype Store struct{}\n\nfunc Open() Store { return helper() }\n",
+            "Open",
+            "helper",
+        ),
+        (
+            "A.java",
+            "class Store { void open() { Other x = new Other(); helper(); } }\n",
+            "Store",
+            "Other",
+        ),
+        (
+            "a.c",
+            "struct store { int x; };\nint open(void) { return helper(); }\n",
+            "open",
+            "helper",
+        ),
+        (
+            "a.cpp",
+            "class Store {};\nint open() { return helper(); }\n",
+            "Store",
+            "helper",
+        ),
+        (
+            "A.cs",
+            "class Store { void Open() { Helper(); } }\n",
+            "Open",
+            "Helper",
+        ),
+        (
+            "a.rb",
+            "class Store\n  def open\n    helper\n  end\nend\n",
+            "Store",
+            "helper",
+        ),
+        (
+            "a.php",
+            "<?php\nclass Store { function open() { return helper(); } }\n",
+            "Store",
+            "helper",
+        ),
+        (
+            "a.php",
+            "<?php\nfunction open() { return new Other(); }\n",
+            "open",
+            "Other",
+        ),
+    ];
+    for (name, source, defines, uses) in cases {
+        let lang = Lang::of(Path::new(name)).unwrap();
+        let found = tags(lang, source.as_bytes());
+        assert!(
+            found.defs.iter().any(|def| def.name == defines),
+            "{name}: `{defines}` not defined in {found:?}"
+        );
+        assert!(
+            found.refs.contains_key(uses) || found.methods.contains_key(uses),
+            "{name}: `{uses}` not used in {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_definition_keeps_its_line_and_text() {
+    let found = tags(
+        Lang::Rust,
+        b"// top\n\npub fn open(path: &str) -> u32 {\n    1\n}\n",
+    );
+    let open = found.defs.iter().find(|def| def.name == "open").unwrap();
+    assert_eq!(open.line, 3);
+    assert_eq!(open.text, "pub fn open(path: &str) -> u32 {");
+    assert_eq!(open.kind, "function");
+}
+
+#[test]
+fn a_python_function_in_a_class_is_a_method() {
+    let found = tags(
+        Lang::Python,
+        b"class A:\n    def go(self):\n        pass\n\ndef run():\n    pass\n",
+    );
+    let kind = |name: &str| {
+        found
+            .defs
+            .iter()
+            .find(|def| def.name == name)
+            .unwrap()
+            .kind
+            .clone()
+    };
+    assert_eq!(kind("go"), "method");
+    assert_eq!(kind("run"), "function");
+}
+
+#[test]
+fn the_file_the_others_use_ranks_first() {
+    let (_guard, ws) = places();
+    write(&ws, "src/zcore.rs", "pub fn shared_helper() {}\n");
+    write(&ws, "src/a.rs", "pub fn a() { shared_helper(); }\n");
+    write(&ws, "src/b.rs", "pub fn b() { shared_helper(); }\n");
+    write(&ws, "src/alone.rs", "pub fn lonely() {}\n");
+    let map = Map::build(&ctx(&ws)).unwrap();
+    assert_eq!(map.ranked()[0], "src/zcore.rs", "{:?}", map.ranked());
+    let overview = map.overview(10);
+    assert!(
+        overview.contains("src/zcore.rs (used by 2 files)\n  1: pub fn shared_helper() {}"),
+        "{overview}"
+    );
+    assert!(
+        overview.starts_with("4 files mapped: Rust 4."),
+        "{overview}"
+    );
+}
+
+#[test]
+fn a_file_changed_lately_ranks_above_an_equal_one() {
+    let (_guard, ws) = places();
+    write(&ws, "src/core1.rs", "pub fn one() {}\n");
+    write(&ws, "src/core2.rs", "pub fn two() {}\n");
+    write(&ws, "src/user.rs", "pub fn go() { one(); two(); }\n");
+    write(&ws, "src/other.rs", "pub fn other() {}\n");
+    for old in ["src/core1.rs", "src/user.rs", "src/other.rs"] {
+        age(&ws.join(old), 3);
+    }
+    let map = Map::build(&ctx(&ws)).unwrap();
+    let ranked = map.ranked();
+    let at = |path: &str| ranked.iter().position(|p| *p == path).unwrap();
+    assert!(at("src/core2.rs") < at("src/core1.rs"), "{ranked:?}");
+    assert!(
+        map.overview(10)
+            .contains("src/core2.rs (used by 1 file, changed in the last day)"),
+        "{}",
+        map.overview(10)
+    );
+}
+
+#[test]
+fn when_most_files_just_changed_none_counts_as_recent() {
+    let (_guard, ws) = places();
+    write(&ws, "src/core1.rs", "pub fn one() {}\n");
+    write(&ws, "src/core2.rs", "pub fn two() {}\n");
+    write(&ws, "src/user.rs", "pub fn go() { one(); two(); }\n");
+    let overview = Map::build(&ctx(&ws)).unwrap().overview(10);
+    assert!(!overview.contains("changed in the last day)"), "{overview}");
+}
+
+#[test]
+fn a_name_shows_where_it_is_defined_and_used() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "src/store.rs",
+        "pub struct Store {}\n\npub fn open() -> Store { Store {} }\n",
+    );
+    write(
+        &ws,
+        "src/main.rs",
+        "fn main() {\n    let s: Store = open();\n}\n",
+    );
+    let ctx = ctx(&ws);
+    let found = topo(&ctx, json!({"name": "Store"})).unwrap();
+    assert!(
+        found.contains("`Store` is defined in:\n  src/store.rs:1: pub struct Store {} (class)"),
+        "{found}"
+    );
+    assert!(found.contains("Used in 2 files:"), "{found}");
+    assert!(found.contains("src/main.rs: line 2"), "{found}");
+    // a path to it finds it by its last part
+    let pathed = topo(&ctx, json!({"name": "store::open"})).unwrap();
+    assert!(
+        pathed.contains("src/store.rs:3: pub fn open() -> Store"),
+        "{pathed}"
+    );
+    let missing = topo(&ctx, json!({"name": "Stor"})).unwrap();
+    assert!(
+        missing.contains("Names defined here that contain it: Store"),
+        "{missing}"
+    );
+}
+
+#[test]
+fn a_file_shows_what_it_uses_and_what_uses_it() {
+    let (_guard, ws) = places();
+    write(&ws, "src/store.rs", "pub struct Store {}\n");
+    write(&ws, "src/shop.rs", "pub fn sell(s: Store) {}\n");
+    write(&ws, "src/main.rs", "fn main() { sell(make()); }\n");
+    let shop = topo(&ctx(&ws), json!({"file": "src/shop.rs"})).unwrap();
+    assert!(
+        shop.starts_with("src/shop.rs (Rust, used by 1 file)"),
+        "{shop}"
+    );
+    assert!(
+        shop.contains("Defines:\n  1: pub fn sell(s: Store) {}"),
+        "{shop}"
+    );
+    assert!(shop.contains("Uses:\n  src/store.rs: Store"), "{shop}");
+    assert!(shop.contains("Used by:\n  src/main.rs: sell"), "{shop}");
+    let both = topo(&ctx(&ws), json!({"name": "Store", "file": "src/shop.rs"}));
+    assert!(both.is_err());
+}
+
+#[test]
+fn a_private_rust_item_is_used_by_no_other_file() {
+    let (_guard, ws) = places();
+    write(&ws, "tests/a.rs", "fn write(text: &str) {}\n");
+    write(
+        &ws,
+        "src/b.rs",
+        "pub fn save() { std::fs::write(\"x\", \"y\"); }\n",
+    );
+    let a = topo(&ctx(&ws), json!({"file": "tests/a.rs"})).unwrap();
+    assert!(a.contains("Used by: no other file."), "{a}");
+}
+
+#[test]
+fn a_go_name_in_lower_case_is_used_only_in_its_folder() {
+    let (_guard, ws) = places();
+    write(&ws, "pkg/a.go", "package pkg\n\nfunc helper() {}\n");
+    write(&ws, "pkg/b.go", "package pkg\n\nfunc Run() { helper() }\n");
+    write(
+        &ws,
+        "other/c.go",
+        "package other\n\nfunc Go() { helper() }\n",
+    );
+    let a = topo(&ctx(&ws), json!({"file": "pkg/a.go"})).unwrap();
+    assert!(a.contains("Used by:\n  pkg/b.go: helper\n"), "{a}");
+    assert!(!a.contains("other/c.go"), "{a}");
+}
+
+#[test]
+fn a_method_called_on_a_value_does_not_link_to_a_function() {
+    let (_guard, ws) = places();
+    write(&ws, "src/finder.rs", "pub fn find() {}\n");
+    write(
+        &ws,
+        "src/user.rs",
+        "pub fn go(v: Vec<u8>) { v.iter().find(|x| true); }\n",
+    );
+    let finder = topo(&ctx(&ws), json!({"file": "src/finder.rs"})).unwrap();
+    assert!(finder.contains("Used by: no other file."), "{finder}");
+}
+
+#[test]
+fn a_dotted_call_links_only_through_an_imported_module() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "util.py",
+        "def join(parts):\n    pass\n\ndef helper():\n    pass\n",
+    );
+    write(&ws, "a.py", "import util\n\ndef go():\n    util.helper()\n");
+    write(
+        &ws,
+        "b.py",
+        "def go(path):\n    return \",\".join([path])\n",
+    );
+    write(
+        &ws,
+        "c.py",
+        "import pkg.util as u\n\ndef go():\n    u.helper()\n",
+    );
+    let util = topo(&ctx(&ws), json!({"file": "util.py"})).unwrap();
+    assert!(util.contains("Used by:\n"), "{util}");
+    assert!(util.contains("  a.py: helper\n"), "{util}");
+    assert!(util.contains("  c.py: helper\n"), "{util}");
+    assert!(!util.contains("b.py"), "{util}");
+
+    write(
+        &ws,
+        "web/m.ts",
+        "export function map() {}\nexport function run() {}\n",
+    );
+    write(&ws, "web/a.ts", "import * as m from './m';\nm.run();\n");
+    write(&ws, "web/b.ts", "[1].map((x) => x);\n");
+    let m = topo(&ctx(&ws), json!({"file": "web/m.ts"})).unwrap();
+    assert!(m.contains("  web/a.ts: run\n"), "{m}");
+    assert!(!m.contains("web/b.ts"), "{m}");
+}
+
+#[test]
+fn a_file_that_defines_a_name_uses_its_own() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "tests/one.rs",
+        "pub fn text() {}\nfn go() { text(); }\n",
+    );
+    write(
+        &ws,
+        "tests/two.rs",
+        "pub fn text() {}\nfn go() { text(); }\n",
+    );
+    let one = topo(&ctx(&ws), json!({"file": "tests/one.rs"})).unwrap();
+    assert!(one.contains("Used by: no other file."), "{one}");
+}
+
+#[test]
+fn a_name_links_files_of_one_language_only() {
+    let (_guard, ws) = places();
+    write(&ws, "web/format.ts", "export function format() {}\n");
+    write(&ws, "src/main.rs", "fn main() { format!(\"x\"); }\n");
+    let web = topo(&ctx(&ws), json!({"file": "web/format.ts"})).unwrap();
+    assert!(web.contains("Used by: no other file."), "{web}");
+}
+
+#[test]
+fn a_hidden_path_is_left_out_of_the_map_and_its_cache() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "holdout/secret.rs",
+        "pub fn held_out_answer() -> u32 { 42 }\n",
+    );
+    write(&ws, "src/main.rs", "fn main() { held_out_answer(); }\n");
+    // mapped once in the open, so the cache holds the hidden file
+    let open = topo(&ctx(&ws), json!({"name": "held_out_answer"})).unwrap();
+    assert!(open.contains("holdout/secret.rs:1"), "{open}");
+
+    let rules = PathRules::new(&ws, &["holdout".to_string()], &[]).unwrap();
+    let hidden = ctx(&ws).with_rules(rules);
+    for args in [
+        json!({}),
+        json!({"name": "held_out_answer"}),
+        json!({"file": "src/main.rs"}),
+    ] {
+        let out = topo(&hidden, args.clone()).unwrap();
+        assert!(!out.contains("holdout"), "{args}: {out}");
+        assert!(!out.contains("42"), "{args}: {out}");
+    }
+    let refused = topo(&hidden, json!({"file": "holdout/secret.rs"})).unwrap_err();
+    assert!(refused.contains("hidden"), "{refused}");
+    let cache = fs::read_to_string(ws.join(".ibexx/topo/cache.json")).unwrap();
+    assert!(!cache.contains("holdout"), "{cache}");
+}
+
+#[test]
+fn the_store_gits_folder_ignored_files_and_the_persons_folder_are_not_mapped() {
+    let (_guard, ws) = places();
+    write(&ws, "src/main.rs", "fn main() {}\n");
+    write(&ws, ".ibexx/planted.rs", "pub fn in_store() {}\n");
+    write(&ws, ".git/hooks/x.py", "def in_git(): pass\n");
+    write(&ws, ".gitignore", "target/\n");
+    write(&ws, "target/gen.rs", "pub fn generated() {}\n");
+    write(&ws, "mine/own.rs", "pub fn in_home() {}\n");
+    write(&ws, "app.min.js", "function minified(){}\n");
+    let mut ctx = ctx(&ws);
+    ctx.home = Some(ws.join("mine"));
+    let map = Map::build(&ctx).unwrap();
+    assert_eq!(map.ranked(), vec!["src/main.rs"]);
+}
+
+#[test]
+fn the_cache_is_reused_until_a_file_changes() {
+    let (_guard, ws) = places();
+    write(&ws, "src/lib.rs", "pub fn first() {}\n");
+    let ctx = ctx(&ws);
+    Map::build(&ctx).unwrap();
+    let path = ws.join(".ibexx/topo/cache.json");
+    let plant = |cache: &mut Value| {
+        cache["files"]["src/lib.rs"]["defs"][0]["name"] = json!("planted");
+    };
+    let mut cache: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    plant(&mut cache);
+    fs::write(&path, cache.to_string()).unwrap();
+    // read from the cache, not the file: the planted name is there
+    let reused = topo(&ctx, json!({"name": "planted"})).unwrap();
+    assert!(reused.contains("src/lib.rs:1"), "{reused}");
+
+    // a cache made with other queries is read again from the files
+    let mut cache: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    cache["queries"] = json!("other");
+    fs::write(&path, cache.to_string()).unwrap();
+    let fresh = topo(&ctx, json!({"name": "planted"})).unwrap();
+    assert!(!fresh.contains("src/lib.rs:1"), "{fresh}");
+
+    // and a changed file is read again
+    let mut cache: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    plant(&mut cache);
+    fs::write(&path, cache.to_string()).unwrap();
+    write(&ws, "src/lib.rs", "pub fn first() {}\npub fn second() {}\n");
+    let changed = topo(&ctx, json!({"name": "planted"})).unwrap();
+    assert!(!changed.contains("src/lib.rs:1"), "{changed}");
+    assert!(topo(&ctx, json!({"name": "second"}))
+        .unwrap()
+        .contains("src/lib.rs:2"));
+}
+
+#[test]
+fn an_unreadable_cache_is_built_again() {
+    let (_guard, ws) = places();
+    write(&ws, "src/lib.rs", "pub fn first() {}\n");
+    write(&ws, ".ibexx/topo/cache.json", "{ not json");
+    let found = topo(&ctx(&ws), json!({"name": "first"})).unwrap();
+    assert!(found.contains("src/lib.rs:1"), "{found}");
+}
+
+#[test]
+fn no_source_files_says_so() {
+    let (_guard, ws) = places();
+    write(&ws, "notes.md", "# notes\n");
+    let out = topo(&ctx(&ws), json!({})).unwrap();
+    assert!(out.starts_with("No source files were found here"), "{out}");
+}
+
+#[test]
+fn the_tool_only_reads_and_is_off_unless_asked_for() {
+    assert_eq!(Topo.effect(&json!({})), Effect::Read);
+    assert!(Registry::builtin().get("topo").is_none());
+}
+
+fn program() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    command.env(
+        "IBEXX_HOME",
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
+    );
+    command.stdin(Stdio::null());
+    command
+}
+
+#[test]
+fn the_command_prints_the_map_and_the_flag_gives_the_agent_the_tool() {
+    let (_guard, ws) = places();
+    write(&ws, "src/store.rs", "pub struct Store {}\n");
+    write(&ws, "src/main.rs", "fn main() { let s: Store; }\n");
+    let out = program()
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["topo", "--name", "Store"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        said.contains("src/store.rs:1: pub struct Store {}"),
+        "{said}"
+    );
+
+    let script = ws.parent().unwrap().join("script.json");
+    fs::write(
+        &script,
+        r#"[{"tool_calls": [{"name": "topo", "args": {"name": "Store"}}]}, {"text": "done"}]"#,
+    )
+    .unwrap();
+    let run = |flag: Option<&str>| {
+        let mut command = program();
+        command
+            .arg("--workspace")
+            .arg(&ws)
+            .args(["run", "look", "--script"])
+            .arg(&script);
+        command.args(flag);
+        let out = command.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let log = program()
+            .arg("--workspace")
+            .arg(&ws)
+            .arg("log")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&log.stdout).into_owned()
+    };
+    let with = run(Some("--topo"));
+    assert!(
+        with.contains("gate      topo [read] -> AutoAllowed"),
+        "{with}"
+    );
+    let without = run(None);
+    assert!(!without.contains("gate      topo [read]"), "{without}");
+}

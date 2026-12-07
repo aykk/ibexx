@@ -447,7 +447,7 @@ pub fn under(path: &Path, base: &Path) -> bool {
 /// followed, and every name in the spelling it is stored under, which also
 /// turns a short `NAME~1` into the long name. What does not exist yet is
 /// added as given.
-fn resolved(path: &Path) -> PathBuf {
+pub(crate) fn resolved(path: &Path) -> PathBuf {
     resolved_through(path, 0)
 }
 
@@ -960,7 +960,7 @@ pub(crate) fn u64_arg(args: &Value, key: &str) -> Option<u64> {
     args.get(key).and_then(Value::as_u64)
 }
 
-fn rel_display(ctx: &ToolCtx, path: &Path) -> String {
+pub(crate) fn rel_display(ctx: &ToolCtx, path: &Path) -> String {
     path.strip_prefix(&ctx.workspace)
         .or_else(|_| path.strip_prefix(resolved(&ctx.workspace)))
         .unwrap_or(path)
@@ -983,7 +983,7 @@ fn kept_out(ctx: &ToolCtx, home: Option<&Path>, at: &Path) -> bool {
 /// is, so that every entry is met under its own name: started from a link to
 /// a folder, or from its short name, a hidden file in it was found by a
 /// spelling the rules did not know.
-fn walker(root: &Path, ctx: &ToolCtx) -> WalkBuilder {
+pub(crate) fn walker(root: &Path, ctx: &ToolCtx) -> WalkBuilder {
     let (ctx, home) = (ctx.clone(), ctx.home.as_deref().map(resolved));
     let mut builder = WalkBuilder::new(resolved(root));
     builder
