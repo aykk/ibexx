@@ -145,6 +145,15 @@ impl Policy {
         }
     }
 
+    /// Ask the approver, whatever runs without asking: a hook of the
+    /// person's wanted this call asked about.
+    pub fn ask(&self, tool: &str, args: &Value, effect: Effect) -> Decision {
+        match &self.approver {
+            Some(ask) if ask(tool, args, effect) => Decision::Approved,
+            _ => Decision::Denied,
+        }
+    }
+
     pub fn decide(&self, tool: &str, args: &Value, effect: Effect) -> Decision {
         if self.auto_allows(effect) {
             return Decision::AutoAllowed;

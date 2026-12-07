@@ -155,6 +155,7 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 - **图片。** 可以把截图粘贴进桌面应用，智能体也能自己打开图片文件。只支持 Anthropic 模型。
 - **辅助智能体。** 智能体可以派辅助智能体去读代码并汇报，可以同时派好几个。在 Anthropic 上默认用 Haiku 5.5，可以用 `--consult-model` 换。
 - **记忆。** 经你同意后，智能体可以为这个项目记下一条笔记，留给以后的会话。`ibexx memory` 列出这些笔记。
+- **钩子（hooks）。** 你自己的命令，在工具调用前后、你发消息时、会话开始时和智能体准备停下时运行。写在设置文件里，格式和 Claude Code 一样，所以 Claude Code 的 `hooks` 配置可以原样粘贴进来：给 `Bash` 写的钩子也会拦到 Ibexx 的 `shell`。钩子可以拦下一次调用、改它的输入，或者让智能体回去接着干。
 - **设置。** `~/.ibexx/settings.json` 保存你的服务商、模型、思考力度、哪些操作不用问、MCP 服务器和技能目录。`ibexx settings` 显示它。
 - **给评分命令的沙箱。** 在 Linux 上，`--sandbox` 把评分命令和留出集命令放进 bubblewrap 里运行，它们运行的代码读不到隐藏的文件，也改不了受保护的文件。
 
@@ -171,7 +172,7 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 - 辅助智能体可以读文件并汇报，还不能修改文件。
 - 不支持用 Claude 或 ChatGPT 订阅登录。需要 API key 或本地模型。
 - 沙箱只管评分命令，而且只在 Linux 上。智能体自己的 shell 命令靠权限开关拦着，没有沙箱。
-- 还没有钩子（hooks）、语言服务器和编辑器插件。
+- 还没有语言服务器和编辑器插件。钩子只支持命令类型，共五种事件。
 - 没有内置的 Gemini、Bedrock 或 Vertex 服务商。其他服务商只能通过 OpenAI 风格的接口接入，我还没用 Gemini 测过。
 ## 许可证
 

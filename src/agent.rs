@@ -11,7 +11,7 @@ use crate::model::{Completion, Live, Message, Model, Role, ToolSpec};
 use crate::snapshot::Store;
 use crate::standing::Standing;
 use crate::tools::{truncate, Image, Registry, ToolCall, ToolCtx, ToolOutput};
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -132,7 +132,17 @@ pub struct Agent {
     /// larger one to lay out the work and a cheaper one to do it, or the
     /// other way round. None plans on the same model.
     pub plan_model: Option<Arc<dyn Model>>,
+    /// The person's own commands at fixed points of the work. None runs none.
+    pub hooks: Option<Arc<crate::hooks::Hooks>>,
 }
+
+/// How a hook's words reach the model: marked, so it never takes them for the person's.
+fn from_hook(text: &str) -> String {
+    format!("[From a hook of the person's, not typed by them: {text}]")
+}
+
+/// How many times in one turn a Stop hook may send the agent on.
+const STOP_HOOK_ROUNDS: usize = 3;
 
 /// What the agent is told in a planning turn, after the person's words.
 pub const PLAN_FIRST: &str = "[From the harness, not typed by the person: this is a planning turn. If the message asks for nothing to be changed or run (a question, a greeting, a word to reply with), answer it now, with no plan and no tools. Otherwise find out what you need by reading, lay out the plan with set_plan, and say in a few lines what you will do and what you are unsure of. Change nothing and run no command: such calls are declined in this turn. The person will say when to start.]";
@@ -519,6 +529,13 @@ impl Agent {
         task: &str,
         pictures: Vec<Image>,
     ) -> Result<Outcome> {
+        // the person's hooks first: one may stop the message before anything is changed
+        let added = self.hooked_prompt(task)?;
+        let started = self
+            .hooks
+            .as_ref()
+            .map(|hooks| hooks.session_start())
+            .unwrap_or_default();
         let start_point = match &self.store {
             Some(store) => {
                 let id = store.snapshot(&self.ctx.workspace)?;
@@ -553,7 +570,13 @@ impl Agent {
         }
         messages.push(Message::system(brief));
         self.tell_aside(messages);
+        for text in started {
+            messages.push(Message::user(from_hook(&text)));
+        }
         messages.push(Message::user_with(task, pictures));
+        for text in added {
+            messages.push(Message::user(from_hook(&text)));
+        }
         if self.planning.load(Ordering::SeqCst) {
             messages.push(Message::user(PLAN_FIRST));
         }
@@ -575,6 +598,8 @@ impl Agent {
         text: &str,
         pictures: Vec<Image>,
     ) -> Result<Outcome> {
+        // the person's hooks first: one may stop the message before it is sent
+        let added = self.hooked_prompt(text)?;
         // where the conversation stood before this message, should it be declined
         let before = messages.len();
         // the rules on disk are not what this conversation carries: the
@@ -595,11 +620,43 @@ impl Agent {
         })?;
         self.tell_aside(messages);
         messages.push(Message::user_with(text, pictures));
+        for text in added {
+            messages.push(Message::user(from_hook(&text)));
+        }
         if self.planning.load(Ordering::SeqCst) {
             messages.push(Message::user(PLAN_FIRST));
         }
         let outcome = self.work(messages, None);
         self.forget_declined(messages, before, outcome)
+    }
+
+    /// The Stop hooks, as the agent is about to end its turn: a reason to go
+    /// on, a few times a turn at most, so two hooks cannot keep it going for good.
+    fn stop_hook(&self, rounds: &mut usize) -> Option<String> {
+        if *rounds >= STOP_HOOK_ROUNDS {
+            return None;
+        }
+        let reason = self.hooks.as_ref()?.stop(*rounds > 0)?;
+        *rounds += 1;
+        Some(reason)
+    }
+
+    /// The UserPromptSubmit hooks on a message: what they add, or an error
+    /// with their reason when one stops it. Nothing is sent then.
+    fn hooked_prompt(&self, text: &str) -> Result<Vec<String>> {
+        let Some(hooks) = &self.hooks else {
+            return Ok(Vec::new());
+        };
+        hooks.prompt(text).map_err(|reason| {
+            anyhow!(
+                "a hook of yours stopped this message, and it was not sent{}",
+                if reason.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {reason}")
+                }
+            )
+        })
     }
 
     /// One turn of work, closed in the log however it ends. A turn that
@@ -656,6 +713,7 @@ impl Agent {
             .shorten_at
             .map(|at| at.max(self.shorten_wait.load(Ordering::Relaxed)));
         let mut just_shortened = false;
+        let mut stop_rounds = 0usize;
 
         let stop = loop {
             if turns >= self.max_turns {
@@ -784,6 +842,10 @@ impl Agent {
                     messages.push(Message::user(text));
                     continue;
                 }
+                if let Some(reason) = self.stop_hook(&mut stop_rounds) {
+                    messages.push(Message::user(from_hook(&reason)));
+                    continue;
+                }
                 break Stop::Done;
             }
 
@@ -852,6 +914,10 @@ impl Agent {
                         pictures: 0,
                     })?;
                     messages.push(Message::user(text));
+                    continue;
+                }
+                if let Some(reason) = self.stop_hook(&mut stop_rounds) {
+                    messages.push(Message::user(from_hook(&reason)));
                     continue;
                 }
                 break Stop::Done;
@@ -1087,6 +1153,27 @@ impl Agent {
             )?));
         };
 
+        // the person's PreToolUse hooks: they may say no, ask, say yes, or change the input
+        let before = match &self.hooks {
+            Some(hooks) => hooks.before(&call.name, &call.args),
+            None => crate::hooks::Before::default(),
+        };
+        if let Some(crate::hooks::Verdict::Deny(reason)) = &before.decision {
+            let text = format!("Declined by a hook of the person's: {reason}");
+            return Ok(Ok(self.finish(call, false, text, 0)?));
+        }
+        let changed;
+        let call = match before.input.clone() {
+            Some(args) => {
+                changed = ToolCall {
+                    args,
+                    ..call.clone()
+                };
+                &changed
+            }
+            None => call,
+        };
+
         let effect = self.effect_here(tool.effect(&call.args), call);
         // a planning turn changes nothing and runs nothing, whatever is
         // allowed, and nobody is asked: the answer would be no
@@ -1101,7 +1188,11 @@ impl Agent {
             })?;
             return Ok(Ok(self.finish(call, false, PLANNING.to_string(), 0)?));
         }
-        let decision = self.policy.decide(&call.name, &call.args, effect);
+        let decision = match before.decision {
+            Some(crate::hooks::Verdict::Allow) => crate::effects::Decision::Approved,
+            Some(crate::hooks::Verdict::Ask) => self.policy.ask(&call.name, &call.args, effect),
+            _ => self.policy.decide(&call.name, &call.args, effect),
+        };
         self.log.append(Event::GateDecision {
             call_id: call.id.clone(),
             tool: call.name.clone(),
@@ -1153,6 +1244,16 @@ impl Agent {
             Err(error) => (false, truncate(format!("Error: {error:#}")), None, None),
         };
         let ms = started.elapsed().as_millis() as u64;
+        // what the hooks had to say goes to the model with the result, marked as theirs
+        let mut content = content;
+        let after = match &self.hooks {
+            Some(hooks) => hooks.after(&call.name, &call.args, ok, &content),
+            None => Vec::new(),
+        };
+        for said in before.context.iter().chain(after.iter()) {
+            content.push_str("\n\n");
+            content.push_str(&from_hook(said));
+        }
         let mut output = self.finish(call, ok, content, ms)?;
         if let Some(spent) = spent {
             self.log.append(Event::ToolSpent {
