@@ -545,6 +545,15 @@ fn turn(
         only.as_deref(),
         &extra,
     );
+    // `/name`: one of the person's own commands, or a skill by name, stands for its text
+    let commands = ibexx::commands::find(
+        Path::new(&workspace),
+        ibexx::home::dir().as_deref(),
+        ibexx::home::person().as_deref(),
+        &[],
+    );
+    let expanded = ibexx::commands::message_for(text, &commands, &found);
+    let text = expanded.as_deref().unwrap_or(text);
     ibexx::skills::register(&mut tools, &ibexx::tools::PathRules::default(), found);
     // searching the web and reading a page. the gate asks before either.
     ibexx::web::register(&mut tools, &model);
