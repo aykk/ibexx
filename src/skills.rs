@@ -25,15 +25,16 @@ use std::sync::Arc;
 pub const FILE: &str = "SKILL.md";
 /// The person's own, in their Ibexx folder.
 pub const OWN_DIR: &str = "skills";
-/// Where the other tools keep a person's skills, under their home folder:
-/// Codex, Claude Code, then Antigravity's app and command line.
-pub const PERSONAL_DIRS: [&str; 6] = [
-    ".agents/skills",
-    ".claude/skills",
-    ".gemini/config/skills",
-    ".gemini/antigravity/skills",
-    ".gemini/antigravity-cli/skills",
-    ".gemini/skills",
+/// Where the other tools keep a person's skills, under their home folder,
+/// and whose each folder is: Codex, Claude Code, then Antigravity's app and
+/// command line.
+pub const PERSONAL_DIRS: [(&str, Source); 6] = [
+    (".agents/skills", Source::Codex),
+    (".claude/skills", Source::ClaudeCode),
+    (".gemini/config/skills", Source::Antigravity),
+    (".gemini/antigravity/skills", Source::Antigravity),
+    (".gemini/antigravity-cli/skills", Source::Antigravity),
+    (".gemini/skills", Source::Antigravity),
 ];
 /// Where they keep a project's skills: Codex and Antigravity, Claude Code,
 /// and the name Antigravity used before.
@@ -53,6 +54,70 @@ const MAX_BODY: usize = 12_000;
 /// How many of a skill's other files are named with its instructions.
 const MAX_NAMED: usize = 40;
 
+/// Whose a skill is: the tool it was written down for, or the project. The
+/// person switches these on and off, in their settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Source {
+    Ibexx,
+    ClaudeCode,
+    Codex,
+    Antigravity,
+    Project,
+}
+
+impl Source {
+    pub const ALL: [Source; 5] = [
+        Source::Ibexx,
+        Source::ClaudeCode,
+        Source::Codex,
+        Source::Antigravity,
+        Source::Project,
+    ];
+
+    /// As the settings file writes it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Source::Ibexx => "ibexx",
+            Source::ClaudeCode => "claude-code",
+            Source::Codex => "codex",
+            Source::Antigravity => "antigravity",
+            Source::Project => "project",
+        }
+    }
+
+    /// As a person reads it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Ibexx => "Ibexx",
+            Source::ClaudeCode => "Claude Code",
+            Source::Codex => "Codex",
+            Source::Antigravity => "Antigravity",
+            Source::Project => "This project",
+        }
+    }
+}
+
+/// The sources a list of words names. A word that names none is an error
+/// that says which ones there are: taken in silence, a misspelt one would
+/// switch that source off without a sign.
+pub fn sources(words: &[String]) -> Result<Vec<Source>> {
+    words
+        .iter()
+        .map(|word| {
+            Source::ALL
+                .into_iter()
+                .find(|source| source.word() == word.trim())
+                .ok_or_else(|| {
+                    let known: Vec<&str> = Source::ALL.iter().map(|s| s.word()).collect();
+                    anyhow!(
+                        "`{word}` is not a place skills come from. They are: {}",
+                        known.join(", ")
+                    )
+                })
+        })
+        .collect()
+}
+
 /// A skill found on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skill {
@@ -63,29 +128,54 @@ pub struct Skill {
     pub dir: PathBuf,
     /// Where it was found, as the person would write it.
     pub from: String,
+    /// Whose it is.
+    pub source: Source,
     /// Its author asked that it is used only when the person names it, so
     /// the list the agent gets leaves it out.
     pub manual: bool,
+}
+
+/// A place skills are looked for.
+#[derive(Debug, Clone)]
+pub struct Place {
+    /// A folder of skill folders. With `single`, one skill's own folder.
+    pub folder: PathBuf,
+    /// The place as the person would write it.
+    pub said: String,
+    pub source: Source,
+    /// The folder a project's skill file has to really be in.
+    inside: Option<PathBuf>,
+    /// The plugin the skills here came with. Its name goes in front of
+    /// theirs, `plugin:skill`, as Claude Code names them.
+    plugin: Option<String>,
+    single: bool,
 }
 
 /// Every place skills are looked for, in the order they are read. A skill
 /// found earlier keeps its name against one found later: the person's own
 /// come first, so that a project cannot put other instructions under the
 /// name of a skill the person trusts.
-pub fn places(
-    workspace: &Path,
-    home: Option<&Path>,
-    person: Option<&Path>,
-) -> Vec<(PathBuf, String, Option<PathBuf>)> {
+pub fn places(workspace: &Path, home: Option<&Path>, person: Option<&Path>) -> Vec<Place> {
+    let folder = |folder: PathBuf, said: String, source: Source, inside: Option<PathBuf>| Place {
+        folder,
+        said,
+        source,
+        inside,
+        plugin: None,
+        single: false,
+    };
     let mut places = Vec::new();
     if let Some(home) = home {
         let own = home.join(OWN_DIR);
-        places.push((own.clone(), own.to_string_lossy().replace('\\', "/"), None));
+        let said = own.to_string_lossy().replace('\\', "/");
+        places.push(folder(own, said, Source::Ibexx, None));
     }
     if let Some(person) = person {
-        for dir in PERSONAL_DIRS {
-            places.push((person.join(dir), format!("~/{dir}"), None));
+        for (dir, source) in PERSONAL_DIRS {
+            places.push(folder(person.join(dir), format!("~/{dir}"), source, None));
         }
+        places.extend(claude_plugins(person));
+        places.extend(antigravity_plugins(person));
     }
     // the project's folder, then the folders above it up to the top of its
     // repository: a skill for the whole repository sits at its top
@@ -94,16 +184,105 @@ pub fn places(
         .last()
         .and_then(|top| fs::canonicalize(top).ok())
         .unwrap_or_else(|| workspace.to_path_buf());
-    for (above, folder) in folders.iter().enumerate() {
+    for (above, at) in folders.iter().enumerate() {
         for dir in PROJECT_DIRS {
             let said = match above {
                 0 => dir.to_string(),
-                _ => folder.join(dir).to_string_lossy().replace('\\', "/"),
+                _ => at.join(dir).to_string_lossy().replace('\\', "/"),
             };
-            places.push((folder.join(dir), said, Some(top.clone())));
+            places.push(folder(
+                at.join(dir),
+                said,
+                Source::Project,
+                Some(top.clone()),
+            ));
         }
     }
     places
+}
+
+/// The skills that came with the plugins the person installed in Claude
+/// Code and has not switched off: each plugin's `skills` folder, and the
+/// plugin's own folder where the plugin is one skill. Claude Code keeps the
+/// list of installs in one file and the switches in its settings.
+fn claude_plugins(person: &Path) -> Vec<Place> {
+    let base = person.join(".claude");
+    let json = |path: PathBuf| -> Option<Value> {
+        serde_json::from_str(&text_of(&path, MAX_FILE_BYTES)?).ok()
+    };
+    let Some(installed) = json(base.join("plugins/installed_plugins.json")) else {
+        return Vec::new();
+    };
+    let switches = json(base.join("settings.json"));
+    let off = |key: &str| {
+        switches
+            .as_ref()
+            .and_then(|settings| settings.get("enabledPlugins"))
+            .and_then(|enabled| enabled.get(key))
+            .and_then(Value::as_bool)
+            == Some(false)
+    };
+    let mut places = Vec::new();
+    let Some(plugins) = installed.get("plugins").and_then(Value::as_object) else {
+        return places;
+    };
+    for (key, installs) in plugins {
+        // `name@marketplace`
+        let plugin = one_line(key.split('@').next().unwrap_or(key));
+        if off(key) || !is_name(&plugin) {
+            continue;
+        }
+        let installs: Vec<&Value> = match installs {
+            Value::Array(list) => list.iter().collect(),
+            one => vec![one],
+        };
+        for install in installs {
+            let Some(path) = install.get("installPath").and_then(Value::as_str) else {
+                continue;
+            };
+            let path = PathBuf::from(path);
+            if !path.is_dir() {
+                continue;
+            }
+            for single in [false, true] {
+                places.push(Place {
+                    folder: if single {
+                        path.clone()
+                    } else {
+                        path.join("skills")
+                    },
+                    said: format!("Claude Code plugin {plugin}"),
+                    source: Source::ClaudeCode,
+                    inside: None,
+                    plugin: Some(plugin.clone()),
+                    single,
+                });
+            }
+        }
+    }
+    places
+}
+
+/// The skills of Antigravity's plugins: each plugin's `skills` folder.
+fn antigravity_plugins(person: &Path) -> Vec<Place> {
+    let Ok(entries) = fs::read_dir(person.join(".gemini/config/plugins")) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    dirs.sort();
+    dirs.into_iter()
+        .filter_map(|dir| {
+            let plugin = one_line(&dir.file_name()?.to_string_lossy());
+            (dir.is_dir() && is_name(&plugin)).then(|| Place {
+                folder: dir.join("skills"),
+                said: format!("Antigravity plugin {plugin}"),
+                source: Source::Antigravity,
+                inside: None,
+                plugin: Some(plugin),
+                single: false,
+            })
+        })
+        .collect()
 }
 
 /// The project's folder and those above it, as far as the folder that holds
@@ -117,20 +296,40 @@ fn project_folders(workspace: &Path) -> Vec<PathBuf> {
     }
 }
 
-/// The skills on disk for a workspace. `home` is the person's Ibexx folder
-/// and `person` their home folder, where the other tools keep theirs.
+/// The skills on disk for a workspace, from every source. `home` is the
+/// person's Ibexx folder and `person` their home folder, where the other
+/// tools keep theirs.
 pub fn find(workspace: &Path, home: Option<&Path>, person: Option<&Path>) -> Vec<Skill> {
+    find_from(workspace, home, person, None)
+}
+
+/// As [`find`], from the sources in `only` alone. A source left out is not
+/// read at all, so a skill of it does not take a name from one that is.
+pub fn find_from(
+    workspace: &Path,
+    home: Option<&Path>,
+    person: Option<&Path>,
+    only: Option<&[Source]>,
+) -> Vec<Skill> {
     let mut found: Vec<Skill> = Vec::new();
-    for (folder, from, inside) in places(workspace, home, person) {
-        let Ok(entries) = fs::read_dir(&folder) else {
+    for place in places(workspace, home, person) {
+        if only.is_some_and(|only| !only.contains(&place.source)) {
             continue;
+        }
+        let dirs = if place.single {
+            vec![place.folder.clone()]
+        } else {
+            let Ok(entries) = fs::read_dir(&place.folder) else {
+                continue;
+            };
+            let mut dirs: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            // in one order every time: the list is part of every request,
+            // and one that changed would be paid for anew
+            dirs.sort();
+            dirs
         };
-        let mut dirs: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-        // in one order every time: the list is part of every request, and
-        // one that changed would be paid for anew
-        dirs.sort();
         for dir in dirs {
-            let Some(skill) = read(&dir, &from, inside.as_deref()) else {
+            let Some(skill) = read(&dir, &place) else {
                 continue;
             };
             let taken = found
@@ -148,12 +347,12 @@ pub fn find(workspace: &Path, home: Option<&Path>, person: Option<&Path>) -> Vec
 /// file has to really be in: a link that leads out of the project is no
 /// skill of the project's. Followed, it put a private file of the person's
 /// into every request, and so in front of the model's provider.
-fn read(dir: &Path, from: &str, inside: Option<&Path>) -> Option<Skill> {
+fn read(dir: &Path, place: &Place) -> Option<Skill> {
     let file = dir.join(FILE);
     if !fs::metadata(&file).ok()?.is_file() {
         return None;
     }
-    if let Some(top) = inside {
+    if let Some(top) = &place.inside {
         if !fs::canonicalize(&file).ok()?.starts_with(top) {
             return None;
         }
@@ -161,11 +360,20 @@ fn read(dir: &Path, from: &str, inside: Option<&Path>) -> Option<Skill> {
     let text = text_of(&file, MAX_HEAD)?;
     let (fields, body) = front(&text);
     let field = |key: &str| fields.get(key).map(|value| one_line(value));
-    // the folder's name where the file gives none, or one that is no name
+    // the folder's name where the file gives none, or one that is no name.
+    // a plugin that is one skill sits in a folder named for its version.
+    let folder = match (&place.plugin, place.single) {
+        (Some(plugin), true) => plugin.clone(),
+        _ => one_line(&dir.file_name()?.to_string_lossy()),
+    };
     let name = field("name")
         .filter(|name| is_name(name))
-        .or_else(|| Some(one_line(&dir.file_name()?.to_string_lossy())))
+        .or(Some(folder))
         .filter(|name| is_name(name))?;
+    let name = match &place.plugin {
+        Some(plugin) => format!("{plugin}:{name}"),
+        None => name,
+    };
     let mut description = field("description")
         .filter(|line| !line.is_empty())
         .or_else(|| {
@@ -185,7 +393,8 @@ fn read(dir: &Path, from: &str, inside: Option<&Path>) -> Option<Skill> {
         name,
         description,
         dir: dir.to_path_buf(),
-        from: from.to_string(),
+        from: place.said.clone(),
+        source: place.source,
         manual,
     })
 }

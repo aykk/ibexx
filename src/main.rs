@@ -141,6 +141,9 @@ struct AgentArgs {
     /// when the work calls for it. `ibexx skills` lists them.
     #[arg(long)]
     no_skills: bool,
+    /// Whose skills are read, from the settings file. Not a flag.
+    #[arg(skip)]
+    skills_from: Option<Vec<String>>,
     /// The model that consult agents run on. Left out, it is
     /// claude-haiku-5-5, which found the same answers as a larger model in
     /// our tests at a fraction of the cost. With --provider anthropic only.
@@ -177,6 +180,7 @@ impl AgentArgs {
         if self.shorten_at.is_none() {
             self.shorten_at = set.shorten_at;
         }
+        self.skills_from = set.skills_from.clone();
         // a script, or another agent's command, brings its own model and tools
         if self.script.is_some() || self.agent_cmd.is_some() {
             return;
@@ -487,7 +491,17 @@ fn setup(
     }
     // the skills on disk: one tool that names them, and reads one when asked
     if !args.no_skills {
-        let found = skills::find(workspace, home::dir().as_deref(), home::person().as_deref());
+        let only = args
+            .skills_from
+            .as_deref()
+            .map(skills::sources)
+            .transpose()?;
+        let found = skills::find_from(
+            workspace,
+            home::dir().as_deref(),
+            home::person().as_deref(),
+            only.as_deref(),
+        );
         skills::register(&mut tools, &rules, found);
     }
     // searching the web and reading a page, where the model's provider can
@@ -1178,10 +1192,17 @@ fn say_memory(workspace: &Path) {
 }
 
 /// The skills found for this project, each with where it was found, and
-/// the folders that were looked in.
-fn say_skills(workspace: &Path) {
+/// the places that were looked in.
+fn say_skills(workspace: &Path) -> Result<()> {
     let (home, person) = (home::dir(), home::person());
-    let found = skills::find(workspace, home.as_deref(), person.as_deref());
+    let chosen = settings::load(home.as_deref())?.skills_from;
+    let only = chosen.as_deref().map(skills::sources).transpose()?;
+    let found = skills::find_from(
+        workspace,
+        home.as_deref(),
+        person.as_deref(),
+        only.as_deref(),
+    );
     if found.is_empty() {
         println!("No skills were found. A skill is a folder with a SKILL.md in it.");
     } else {
@@ -1205,15 +1226,31 @@ fn say_skills(workspace: &Path) {
         }
     }
     println!("Looked in:");
-    for (folder, said, _) in skills::places(workspace, home.as_deref(), person.as_deref()) {
-        let there = if folder.is_dir() { "" } else { " (not there)" };
-        println!("  {said}{there}");
+    let mut said: Vec<String> = Vec::new();
+    for place in skills::places(workspace, home.as_deref(), person.as_deref()) {
+        // a plugin is two places under one name: its skills folder and itself
+        if said.contains(&place.said) {
+            continue;
+        }
+        let off = only
+            .as_ref()
+            .is_some_and(|only| !only.contains(&place.source));
+        let note = if off {
+            " (switched off in your settings)"
+        } else if place.folder.is_dir() {
+            ""
+        } else {
+            " (not there)"
+        };
+        println!("  {}{note}", place.said);
+        said.push(place.said);
     }
     if person.is_none() {
         println!(
             "IBEXX_HOME is set, so the folders of other tools in your home folder are left out."
         );
     }
+    Ok(())
 }
 
 /// What the person allowed for good in this project, as a numbered list.
@@ -1940,7 +1977,7 @@ fn real_main() -> Result<()> {
             say_memory(&workspace);
         }
         Cmd::Skills => {
-            say_skills(&workspace);
+            say_skills(&workspace)?;
         }
         Cmd::Sessions => {
             say_sessions(&workspace);

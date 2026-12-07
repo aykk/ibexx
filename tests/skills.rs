@@ -1,7 +1,7 @@
 //! Skills: folders of instructions, read from where Claude Code, Codex and
 //! Antigravity keep theirs, and handed to the agent one at a time.
 
-use ibexx::skills::{self, front, Skill, UseSkill};
+use ibexx::skills::{self, front, Skill, Source, UseSkill};
 use ibexx::tools::{PathRules, Registry, Tool, ToolCtx};
 use serde_json::json;
 use std::fs;
@@ -521,4 +521,171 @@ fn a_run_loads_a_skill_the_skills_command_lists_them_and_a_flag_leaves_them_out(
     // left out for a run: there is no such tool, and nothing of the skill is read
     let saved = run(&["--no-skills"]);
     assert!(!saved.contains("Tag from the release branch."), "{saved}");
+}
+
+#[test]
+fn the_skills_of_an_installed_plugin_are_found_under_the_plugins_name() {
+    let (_guard, ws, home, person) = places();
+    let cache = person.join(".claude/plugins/cache");
+    // a plugin with a folder of skills
+    let caveman = cache.join("caveman/caveman/4.0.1");
+    skill(
+        &caveman.join("skills/caveman-commit"),
+        &headed("caveman-commit", "Writes a commit message."),
+    );
+    skill(
+        &caveman.join("skills/caveman"),
+        &headed("caveman", "Terse answers."),
+    );
+    // a copy the plugin carries for its own marketplace is not a second set
+    skill(
+        &caveman.join("plugins/caveman/skills/caveman"),
+        &headed("caveman", "The copy."),
+    );
+    // a plugin that is one skill, in a folder named for its version
+    let humanizer = cache.join("humanizer/humanizer/3.1.0");
+    skill(&humanizer, &headed("humanizer", "Rewrites stiff text."));
+    let solo = cache.join("solo/solo/1.0.0");
+    skill(&solo, "# Solo\n\nNo header at all.\n");
+    // one the person switched off, and one whose folder is gone
+    let off = cache.join("off/off/1.0.0");
+    skill(
+        &off.join("skills/hidden"),
+        &headed("hidden", "Switched off."),
+    );
+    let install = |path: &Path| json!([{"scope": "user", "installPath": path, "version": "1"}]);
+    fs::write(
+        person.join(".claude/plugins/installed_plugins.json"),
+        json!({"version": 2, "plugins": {
+            "caveman@caveman": install(&caveman),
+            "humanizer@humanizer": install(&humanizer),
+            "solo@market": install(&solo),
+            "off@market": install(&off),
+            "gone@market": install(&cache.join("gone/gone/1.0.0")),
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        person.join(".claude/settings.json"),
+        json!({"enabledPlugins": {"caveman@caveman": true, "off@market": false}}).to_string(),
+    )
+    .unwrap();
+    // Antigravity keeps a plugin's skills under the plugin's folder
+    skill(
+        &person.join(".gemini/config/plugins/charts/skills/plot"),
+        &headed("plot", "Draws a chart."),
+    );
+
+    let found = skills::find(&ws, Some(&home), Some(&person));
+    assert_eq!(
+        names(&found),
+        vec![
+            "caveman:caveman",
+            "caveman:caveman-commit",
+            "humanizer:humanizer",
+            "solo:solo",
+            "charts:plot"
+        ]
+    );
+    let of = |name: &str| found.iter().find(|skill| skill.name == name).unwrap();
+    assert_eq!(of("caveman:caveman").description, "Terse answers.");
+    assert_eq!(of("caveman:caveman").from, "Claude Code plugin caveman");
+    assert_eq!(of("caveman:caveman").source, Source::ClaudeCode);
+    assert_eq!(of("solo:solo").description, "Solo");
+    assert_eq!(of("charts:plot").source, Source::Antigravity);
+
+    // it loads like any other skill
+    let tool = UseSkill::new(found);
+    let given = tool
+        .run(&ToolCtx::new(&ws), &json!({"name": "humanizer:humanizer"}))
+        .unwrap();
+    assert!(given.contains("Do the humanizer thing."), "{given}");
+
+    // a list of installs that cannot be read is no plugins, not an error
+    fs::write(
+        person.join(".claude/plugins/installed_plugins.json"),
+        "{ not json",
+    )
+    .unwrap();
+    assert_eq!(
+        names(&skills::find(&ws, Some(&home), Some(&person))),
+        vec!["charts:plot"]
+    );
+}
+
+#[test]
+fn a_source_the_person_switched_off_is_not_read() {
+    let (_guard, ws, home, person) = places();
+    skill(&home.join("skills/own"), &headed("own", "Ibexx's own."));
+    skill(
+        &person.join(".claude/skills/review"),
+        &headed("review", "The person's, for Claude Code."),
+    );
+    skill(
+        &person.join(".agents/skills/codex-one"),
+        &headed("codex-one", "Kept for Codex."),
+    );
+    skill(
+        &ws.join(".claude/skills/review"),
+        &headed("review", "The project's."),
+    );
+    let only = skills::sources(&["ibexx".to_string(), "project".to_string()]).unwrap();
+    assert_eq!(only, vec![Source::Ibexx, Source::Project]);
+    let found = skills::find_from(&ws, Some(&home), Some(&person), Some(&only));
+    assert_eq!(names(&found), vec!["own", "review"]);
+    // the project's now has the name: the person's was never read
+    assert_eq!(found[1].description, "The project's.");
+    // none at all
+    assert!(skills::find_from(&ws, Some(&home), Some(&person), Some(&[])).is_empty());
+
+    // a word that names no source is said, with the ones there are
+    let wrong = skills::sources(&["claud".to_string()]).unwrap_err();
+    assert!(
+        format!("{wrong:#}").contains("ibexx, claude-code, codex, antigravity, project"),
+        "{wrong:#}"
+    );
+}
+
+#[test]
+fn the_choice_of_sources_is_kept_in_the_settings_and_the_commands_follow_it() {
+    let (_guard, ws, home, person) = places();
+    skill(
+        &ws.join(".claude/skills/release"),
+        &headed("release", "Cuts a release."),
+    );
+    skill(&home.join("skills/own"), &headed("own", "Ibexx's own."));
+    fs::write(home.join("settings.json"), r#"{"model": "some-model"}"#).unwrap();
+    ibexx::settings::keep_skills_from(&home, &["ibexx".to_string()]).unwrap();
+    let set = ibexx::settings::load(Some(&home)).unwrap();
+    assert_eq!(set.skills_from, Some(vec!["ibexx".to_string()]));
+    // what else was set is still set
+    assert_eq!(set.model.as_deref(), Some("some-model"));
+
+    let isolated: [(&str, &Path); 3] = [
+        ("HOME", &person),
+        ("USERPROFILE", &person),
+        ("IBEXX_HOME", &home),
+    ];
+    let listed = text(&ibexx(&ws, &isolated, &[], &["skills"]).stdout);
+    assert!(listed.contains("own"), "{listed}");
+    assert!(!listed.contains("Cuts a release"), "{listed}");
+    assert!(
+        listed.contains(".claude/skills (switched off in your settings)"),
+        "{listed}"
+    );
+
+    // a misspelt source stops the command and says which ones there are
+    fs::write(
+        home.join("settings.json"),
+        r#"{"skills_from": ["projekt"]}"#,
+    )
+    .unwrap();
+    let out = ibexx(&ws, &isolated, &[], &["skills"]);
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("`projekt` is not a place skills come from"),
+        "{}",
+        text(&out.stderr)
+    );
 }
