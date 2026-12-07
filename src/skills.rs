@@ -162,7 +162,7 @@ pub fn places(workspace: &Path, home: Option<&Path>, person: Option<&Path>) -> V
 /// Where Claude Code keeps its files for this person: `~/.claude`, or the
 /// folder `CLAUDE_CONFIG_DIR` names. Claude Code itself reads only the one
 /// that variable names when it is set, so the other is left alone.
-fn claude_home(person: &Path) -> (PathBuf, String) {
+pub(crate) fn claude_home(person: &Path) -> (PathBuf, String) {
     match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
         Some(moved) => {
             let said = PathBuf::from(&moved).to_string_lossy().replace('\\', "/");
