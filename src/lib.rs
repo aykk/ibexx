@@ -21,6 +21,7 @@ pub mod diff;
 pub mod effects;
 pub mod eventlog;
 pub mod home;
+pub mod interrupt;
 pub mod mcp;
 pub mod memory;
 pub mod model;
