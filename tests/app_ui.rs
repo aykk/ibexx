@@ -1766,11 +1766,11 @@ fn the_effort_is_picked_in_the_model_menu_shown_on_its_button_and_sent() {
         const offered = words().slice(4);
         button.click();
         await tick();
-        await pick("Extra high effort");
+        await pick("Extra-high");
         const shown = document.getElementById("effort-name").textContent;
         await begin("second");
         const sent = made("send")[1].effort;
-        await pick("Default effort");
+        await pick("Default");
         return { before, offered, shown, sent, kept: localStorage.getItem("effort"), hiddenAgain: document.getElementById("effort-name").hidden };
         "#,
     ) else {
@@ -1785,15 +1785,15 @@ fn the_effort_is_picked_in_the_model_menu_shown_on_its_button_and_sent() {
     assert_eq!(
         result["offered"],
         serde_json::json!([
-            "Default effort",
-            "Low effort",
-            "Medium effort",
-            "High effort",
-            "Extra high effort",
-            "Max effort"
+            "Default",
+            "Low",
+            "Medium",
+            "High",
+            "Extra-high",
+            "Max"
         ])
     );
-    assert_eq!(result["shown"], "Extra high");
+    assert_eq!(result["shown"], "Extra-high");
     assert_eq!(result["sent"], "xhigh");
     assert_eq!(
         result["kept"],
