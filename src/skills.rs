@@ -156,6 +156,30 @@ pub struct Place {
 /// come first, so that a project cannot put other instructions under the
 /// name of a skill the person trusts.
 pub fn places(workspace: &Path, home: Option<&Path>, person: Option<&Path>) -> Vec<Place> {
+    places_with(workspace, home, person, &[])
+}
+
+/// Where Claude Code keeps its files for this person: `~/.claude`, or the
+/// folder `CLAUDE_CONFIG_DIR` names. Claude Code itself reads only the one
+/// that variable names when it is set, so the other is left alone.
+fn claude_home(person: &Path) -> (PathBuf, String) {
+    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
+        Some(moved) => {
+            let said = PathBuf::from(&moved).to_string_lossy().replace('\\', "/");
+            (PathBuf::from(moved), said)
+        }
+        None => (person.join(".claude"), "~/.claude".to_string()),
+    }
+}
+
+/// As [`places`], with the folders the person named in their settings:
+/// each a folder of skill folders, read as their own, after Ibexx's.
+pub fn places_with(
+    workspace: &Path,
+    home: Option<&Path>,
+    person: Option<&Path>,
+    extra: &[PathBuf],
+) -> Vec<Place> {
     let folder = |folder: PathBuf, said: String, source: Source, inside: Option<PathBuf>| Place {
         folder,
         said,
@@ -170,11 +194,25 @@ pub fn places(workspace: &Path, home: Option<&Path>, person: Option<&Path>) -> V
         let said = own.to_string_lossy().replace('\\', "/");
         places.push(folder(own, said, Source::Ibexx, None));
     }
+    for named in extra {
+        let said = named.to_string_lossy().replace('\\', "/");
+        places.push(folder(named.clone(), said, Source::Ibexx, None));
+    }
     if let Some(person) = person {
+        let (claude, claude_said) = claude_home(person);
         for (dir, source) in PERSONAL_DIRS {
-            places.push(folder(person.join(dir), format!("~/{dir}"), source, None));
+            // Claude Code's own folder may have been moved
+            match dir.strip_prefix(".claude/") {
+                Some(rest) => places.push(folder(
+                    claude.join(rest),
+                    format!("{claude_said}/{rest}"),
+                    source,
+                    None,
+                )),
+                None => places.push(folder(person.join(dir), format!("~/{dir}"), source, None)),
+            }
         }
-        places.extend(claude_plugins(person));
+        places.extend(claude_plugins(&claude));
         places.extend(antigravity_plugins(person));
     }
     // the project's folder, then the folders above it up to the top of its
@@ -205,8 +243,7 @@ pub fn places(workspace: &Path, home: Option<&Path>, person: Option<&Path>) -> V
 /// Code and has not switched off: each plugin's `skills` folder, and the
 /// plugin's own folder where the plugin is one skill. Claude Code keeps the
 /// list of installs in one file and the switches in its settings.
-fn claude_plugins(person: &Path) -> Vec<Place> {
-    let base = person.join(".claude");
+fn claude_plugins(base: &Path) -> Vec<Place> {
     let json = |path: PathBuf| -> Option<Value> {
         serde_json::from_str(&text_of(&path, MAX_FILE_BYTES)?).ok()
     };
@@ -311,8 +348,19 @@ pub fn find_from(
     person: Option<&Path>,
     only: Option<&[Source]>,
 ) -> Vec<Skill> {
+    find_with(workspace, home, person, only, &[])
+}
+
+/// As [`find_from`], with the folders the person named in their settings.
+pub fn find_with(
+    workspace: &Path,
+    home: Option<&Path>,
+    person: Option<&Path>,
+    only: Option<&[Source]>,
+    extra: &[PathBuf],
+) -> Vec<Skill> {
     let mut found: Vec<Skill> = Vec::new();
-    for place in places(workspace, home, person) {
+    for place in places_with(workspace, home, person, extra) {
         if only.is_some_and(|only| !only.contains(&place.source)) {
             continue;
         }

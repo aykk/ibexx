@@ -515,17 +515,18 @@ fn turn(
     let mut tools = Registry::builtin();
     // the skills on disk: the person's own and the project's
     // from the sources the person kept switched on, all of them if they never chose
-    let chosen = ibexx::settings::load(ibexx::home::dir().as_deref())
-        .ok()
-        .and_then(|set| set.skills_from);
-    let only = chosen
+    let set = ibexx::settings::load(ibexx::home::dir().as_deref()).unwrap_or_default();
+    let only = set
+        .skills_from
         .as_deref()
         .and_then(|words| ibexx::skills::sources(words).ok());
-    let found = ibexx::skills::find_from(
+    let extra: Vec<PathBuf> = set.skills_dirs.iter().map(PathBuf::from).collect();
+    let found = ibexx::skills::find_with(
         Path::new(&workspace),
         ibexx::home::dir().as_deref(),
         ibexx::home::person().as_deref(),
         only.as_deref(),
+        &extra,
     );
     ibexx::skills::register(&mut tools, &ibexx::tools::PathRules::default(), found);
     // searching the web and reading a page. the gate asks before either.
@@ -1103,9 +1104,9 @@ struct SkillsFound {
 fn skills(workspace: Option<String>) -> SkillsFound {
     use ibexx::skills::Source;
     let home = ibexx::home::dir();
-    let chosen = ibexx::settings::load(home.as_deref())
-        .ok()
-        .and_then(|set| set.skills_from);
+    let set = ibexx::settings::load(home.as_deref()).unwrap_or_default();
+    let chosen = set.skills_from.clone();
+    let extra: Vec<PathBuf> = set.skills_dirs.iter().map(PathBuf::from).collect();
     let on = chosen
         .as_deref()
         .and_then(|words| ibexx::skills::sources(words).ok());
@@ -1114,11 +1115,12 @@ fn skills(workspace: Option<String>) -> SkillsFound {
         .into_iter()
         .filter(|source| workspace.is_some() || *source != Source::Project)
         .collect();
-    let found = ibexx::skills::find_from(
+    let found = ibexx::skills::find_with(
         Path::new(workspace.as_deref().unwrap_or("")),
         home.as_deref(),
         ibexx::home::person().as_deref(),
         Some(&everywhere),
+        &extra,
     );
     let sources = Source::ALL
         .into_iter()
