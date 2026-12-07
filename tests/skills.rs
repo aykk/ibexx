@@ -689,3 +689,88 @@ fn the_choice_of_sources_is_kept_in_the_settings_and_the_commands_follow_it() {
         text(&out.stderr)
     );
 }
+
+#[test]
+fn a_claude_code_folder_that_was_moved_is_followed_and_the_old_place_is_left_alone() {
+    let (_guard, ws, _home, person) = places();
+    let moved = person.parent().unwrap().join("moved");
+    skill(
+        &moved.join("skills/moved-one"),
+        &headed("moved-one", "Kept where Claude Code was moved to."),
+    );
+    let plugin = moved.join("plugins/cache/plug/plug/1.0.0");
+    skill(
+        &plugin.join("skills/x"),
+        &headed("x", "Came with a plugin."),
+    );
+    fs::write(
+        moved.join("plugins/installed_plugins.json"),
+        json!({"version": 2, "plugins": {"plug@market": [{"scope": "user", "installPath": plugin}]}})
+            .to_string(),
+    )
+    .unwrap();
+    // Claude Code reads only the folder the variable names, so this one is not its any more
+    skill(
+        &person.join(".claude/skills/left-behind"),
+        &headed("left-behind", "In the place it was moved away from."),
+    );
+    let envs: [(&str, &Path); 3] = [
+        ("HOME", &person),
+        ("USERPROFILE", &person),
+        ("CLAUDE_CONFIG_DIR", &moved),
+    ];
+    let listed = text(&ibexx(&ws, &envs, &["IBEXX_HOME"], &["skills"]).stdout);
+    assert!(listed.contains("moved-one"), "{listed}");
+    assert!(listed.contains("plug:x"), "{listed}");
+    assert!(!listed.contains("left-behind"), "{listed}");
+    // the place it looked in is said as it is
+    assert!(listed.contains("moved/skills"), "{listed}");
+
+    // without the variable it is the usual place again
+    let usual: [(&str, &Path); 2] = [("HOME", &person), ("USERPROFILE", &person)];
+    let listed = text(
+        &ibexx(
+            &ws,
+            &usual,
+            &["IBEXX_HOME", "CLAUDE_CONFIG_DIR"],
+            &["skills"],
+        )
+        .stdout,
+    );
+    assert!(listed.contains("left-behind"), "{listed}");
+    assert!(!listed.contains("moved-one"), "{listed}");
+}
+
+#[test]
+fn a_folder_named_in_the_settings_is_read_as_the_persons_own() {
+    let (_guard, ws, home, person) = places();
+    let elsewhere = person.parent().unwrap().join("shared skills");
+    skill(
+        &elsewhere.join("team-style"),
+        &headed("team-style", "Kept on a shared drive."),
+    );
+    let found = skills::find_with(
+        &ws,
+        Some(&home),
+        None,
+        None,
+        std::slice::from_ref(&elsewhere),
+    );
+    assert_eq!(names(&found), vec!["team-style"]);
+    assert_eq!(found[0].source, Source::Ibexx);
+
+    // from the settings file, also where the person's home folder is kept out
+    fs::write(
+        home.join("settings.json"),
+        json!({"skills_dirs": [elsewhere]}).to_string(),
+    )
+    .unwrap();
+    let isolated: [(&str, &Path); 3] = [
+        ("HOME", &person),
+        ("USERPROFILE", &person),
+        ("IBEXX_HOME", &home),
+    ];
+    let listed = text(&ibexx(&ws, &isolated, &[], &["skills"]).stdout);
+    assert!(listed.contains("team-style"), "{listed}");
+    assert!(listed.contains("shared skills"), "{listed}");
+}

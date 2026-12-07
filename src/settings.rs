@@ -49,6 +49,10 @@ pub struct Settings {
     /// `antigravity` and `project`. Left out, all of them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skills_from: Option<Vec<String>>,
+    /// More folders of skills, each a folder that holds skill folders, for
+    /// skills kept somewhere none of the tools look. Read as your own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills_dirs: Vec<String>,
 }
 
 /// Where the settings file is, whether or not it exists yet.

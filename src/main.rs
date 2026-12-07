@@ -144,6 +144,9 @@ struct AgentArgs {
     /// Whose skills are read, from the settings file. Not a flag.
     #[arg(skip)]
     skills_from: Option<Vec<String>>,
+    /// More folders of skills, from the settings file. Not a flag.
+    #[arg(skip)]
+    skills_dirs: Vec<String>,
     /// The model that consult agents run on. Left out, it is
     /// claude-haiku-5-5, which found the same answers as a larger model in
     /// our tests at a fraction of the cost. With --provider anthropic only.
@@ -181,6 +184,7 @@ impl AgentArgs {
             self.shorten_at = set.shorten_at;
         }
         self.skills_from = set.skills_from.clone();
+        self.skills_dirs = set.skills_dirs.clone();
         // a script, or another agent's command, brings its own model and tools
         if self.script.is_some() || self.agent_cmd.is_some() {
             return;
@@ -499,11 +503,13 @@ fn setup(
             .as_deref()
             .map(skills::sources)
             .transpose()?;
-        let found = skills::find_from(
+        let extra: Vec<PathBuf> = args.skills_dirs.iter().map(PathBuf::from).collect();
+        let found = skills::find_with(
             workspace,
             home::dir().as_deref(),
             home::person().as_deref(),
             only.as_deref(),
+            &extra,
         );
         skills::register(&mut tools, &rules, found);
     }
@@ -1198,13 +1204,19 @@ fn say_memory(workspace: &Path) {
 /// the places that were looked in.
 fn say_skills(workspace: &Path) -> Result<()> {
     let (home, person) = (home::dir(), home::person());
-    let chosen = settings::load(home.as_deref())?.skills_from;
-    let only = chosen.as_deref().map(skills::sources).transpose()?;
-    let found = skills::find_from(
+    let set = settings::load(home.as_deref())?;
+    let only = set
+        .skills_from
+        .as_deref()
+        .map(skills::sources)
+        .transpose()?;
+    let extra: Vec<PathBuf> = set.skills_dirs.iter().map(PathBuf::from).collect();
+    let found = skills::find_with(
         workspace,
         home.as_deref(),
         person.as_deref(),
         only.as_deref(),
+        &extra,
     );
     if found.is_empty() {
         println!("No skills were found. A skill is a folder with a SKILL.md in it.");
@@ -1230,7 +1242,7 @@ fn say_skills(workspace: &Path) -> Result<()> {
     }
     println!("Looked in:");
     let mut said: Vec<String> = Vec::new();
-    for place in skills::places(workspace, home.as_deref(), person.as_deref()) {
+    for place in skills::places_with(workspace, home.as_deref(), person.as_deref(), &extra) {
         // a plugin is two places under one name: its skills folder and itself
         if said.contains(&place.said) {
             continue;
