@@ -59,6 +59,10 @@ pub struct Settings {
     /// skills kept somewhere none of the tools look. Read as your own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills_dirs: Vec<String>,
+    /// Commands run at fixed points of the work, in Claude Code's shape: see
+    /// [`crate::hooks`].
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub hooks: std::collections::BTreeMap<String, Vec<crate::hooks::Group>>,
 }
 
 /// Where the settings file is, whether or not it exists yet.

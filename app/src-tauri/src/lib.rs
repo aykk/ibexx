@@ -615,6 +615,17 @@ fn turn(
         last_size: Default::default(),
         planning: Default::default(),
         plan_model: None,
+        // the person's hooks from the settings file, as on the command line
+        hooks: ibexx::hooks::Hooks::new(
+            &set.hooks,
+            &workspace,
+            &session_dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        )
+        .context("in the hooks of your settings file")?
+        .map(Arc::new),
         aside: std::sync::Mutex::new(aside),
         // the person's own rules and the project's, read afresh for every message
         standing: Some(ibexx::standing::load(

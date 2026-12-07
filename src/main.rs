@@ -430,6 +430,8 @@ struct Setup {
     own: Arc<Own>,
     /// the model planning turns run on, when another was named
     plan_model: Option<Arc<dyn Model>>,
+    /// the person's hooks, from the settings file, checked
+    hooks: std::collections::BTreeMap<String, Vec<ibexx::hooks::Group>>,
 }
 
 /// The person's slash commands and the skills, each of which `/name` can call.
@@ -557,6 +559,11 @@ fn setup(
         }
     };
     let plan_model = args.plan_model.as_deref().and_then(same_endpoint);
+    // the person's hooks, checked now: a hook for an event there is not, or
+    // of a kind that does not run here, is said before any work starts
+    let hooks = settings::load(home::dir().as_deref())?.hooks;
+    ibexx::hooks::Hooks::new(&hooks, workspace, "")
+        .context("in the hooks of your settings file")?;
     let effects = match &args.allow {
         Some(names) => names
             .iter()
@@ -665,6 +672,7 @@ fn setup(
         allowed,
         own: Arc::new(own),
         plan_model,
+        hooks,
     })
 }
 
@@ -720,6 +728,15 @@ fn session_in(
         last_size: Default::default(),
         planning: Default::default(),
         plan_model: setup.plan_model.clone(),
+        hooks: ibexx::hooks::Hooks::new(
+            &setup.hooks,
+            workspace,
+            &session_dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        )?
+        .map(Arc::new),
         aside: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),
     })
@@ -2015,6 +2032,7 @@ fn real_main() -> Result<()> {
                         allowed: setup.allowed.clone(),
                         own: setup.own.clone(),
                         plan_model: setup.plan_model.clone(),
+                        hooks: setup.hooks.clone(),
                     };
                     let session_dir = new_session(&workspace)?;
                     let mut agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;

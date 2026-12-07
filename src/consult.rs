@@ -128,6 +128,7 @@ impl Tool for Consult {
             last_size: Default::default(),
             planning: Default::default(),
             plan_model: None,
+            hooks: None,
             aside: Default::default(),
             standing: None,
         };
