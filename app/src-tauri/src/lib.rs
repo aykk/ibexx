@@ -89,6 +89,16 @@ struct Shared {
     /// they go in as the record begins, so it shows how the gate stood
     /// from the first call on.
     unwritten: Mutex<Vec<Event>>,
+    /// the person's own tool servers, from the settings file
+    servers: Mutex<Servers>,
+}
+
+/// The tool servers named in the settings file, kept running from one
+/// message to the next, and the folder and list they were started for.
+#[derive(Default)]
+struct Servers {
+    running: Vec<Arc<mcp::Server>>,
+    started_for: Option<(PathBuf, Vec<String>)>,
 }
 
 /// The browser helper: Playwright's own tool server, started by the app when
@@ -563,6 +573,19 @@ fn turn(
             tools.register(tool);
         }
     }
+    // the person's own tool servers. a server can do anything its command
+    // can, so each call is asked about, as on the command line.
+    for server in servers_for(app, shared, &workspace, &set.mcp) {
+        match mcp::tools_of(&server, Effect::Irreversible) {
+            Ok(found) => found.into_iter().for_each(|tool| tools.register(tool)),
+            Err(error) => {
+                let _ = app.emit(
+                    "ibexx-servers",
+                    format!("The tool server {} gave no tools: {error:#}", server.name()),
+                );
+            }
+        }
+    }
     let agent = Agent {
         model,
         tools,
@@ -657,6 +680,58 @@ fn browser_for(
     )?;
     browser.running = Some((helper.clone(), workspace.to_path_buf()));
     Ok(Some(helper))
+}
+
+/// The tool servers of the settings file for this folder, started if they are
+/// not running yet. One that cannot start is said in the window and left
+/// out: the conversation goes on without it rather than not at all.
+fn servers_for(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    workspace: &Path,
+    specs: &[String],
+) -> Vec<Arc<mcp::Server>> {
+    let mut servers = shared.servers.lock().expect("servers lock");
+    let wanted = (workspace.to_path_buf(), specs.to_vec());
+    if servers.started_for.as_ref() == Some(&wanted) {
+        return servers.running.clone();
+    }
+    // another folder or another list: the old ones go
+    servers.running.clear();
+    let mut problems = Vec::new();
+    for spec in specs {
+        match server_spec(spec) {
+            Err(problem) => problems.push(problem),
+            Ok((name, command)) => {
+                let _ = app.emit("ibexx-servers", format!("Starting the tool server {name}"));
+                // started in the project folder, like one typed there
+                match mcp::Server::start(name, command, workspace) {
+                    Ok(server) => servers.running.push(server),
+                    Err(error) => {
+                        problems.push(format!("The tool server {name} did not start: {error:#}"))
+                    }
+                }
+            }
+        }
+    }
+    let _ = app.emit("ibexx-servers", problems.join("\n"));
+    servers.started_for = Some(wanted);
+    servers.running.clone()
+}
+
+/// One `name=command` of the settings file's `mcp` list.
+fn server_spec(spec: &str) -> Result<(&str, &str), String> {
+    let (name, command) = spec
+        .split_once('=')
+        .map(|(name, command)| (name.trim(), command.trim()))
+        .filter(|(name, command)| !name.is_empty() && !command.is_empty())
+        .ok_or_else(|| format!("A tool server in your settings is not name=command: {spec}"))?;
+    // the app's own browser helper has this name, and its tools are let
+    // through by the network switch
+    if name == "browser" {
+        return Err("A tool server in your settings is called browser, which is the app's own browser. Give it another name.".to_string());
+    }
+    Ok((name, command))
 }
 
 /// The file the agent reads notes from, once the conversation has one.
@@ -1600,6 +1675,18 @@ mod tests {
             "{}",
             &long[long.len() - 60..]
         );
+    }
+
+    #[test]
+    fn a_tool_server_of_the_settings_is_name_equals_command_and_not_called_browser() {
+        assert_eq!(
+            server_spec(" files = npx -y server-files . "),
+            Ok(("files", "npx -y server-files ."))
+        );
+        assert!(server_spec("no command here").is_err());
+        assert!(server_spec("=npx thing").is_err());
+        let taken = server_spec("browser=npx other").unwrap_err();
+        assert!(taken.contains("another name"), "{taken}");
     }
 
     #[test]
