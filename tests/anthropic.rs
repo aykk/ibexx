@@ -339,6 +339,33 @@ fn signed_reasoning_goes_back_exactly_as_it_came() {
     assert_eq!(body["messages"][1]["content"], blocks);
 }
 
+#[test]
+fn the_effort_asked_for_is_sent_and_none_is_sent_when_none_was_asked() {
+    let messages = vec![Message::user("look")];
+    let plain = model("http://unused").request_body(&messages, &tools());
+    assert!(plain.get("output_config").is_none(), "{plain}");
+
+    let mut harder = model("http://unused");
+    harder.effort = Some("xhigh".to_string());
+    let body = harder.request_body(&messages, &tools());
+    assert_eq!(body["output_config"], json!({"effort": "xhigh"}));
+}
+
+#[test]
+fn an_openai_style_endpoint_gets_the_effort_as_reasoning_effort() {
+    let messages = vec![Message::user("look")];
+    let mut model = ibexx::model::OpenAiCompat::new("http://unused/v1", "local", None);
+    assert!(model
+        .request_body(&messages, &[])
+        .get("reasoning_effort")
+        .is_none());
+    model.effort = Some("high".to_string());
+    assert_eq!(
+        model.request_body(&messages, &[])["reasoning_effort"],
+        "high"
+    );
+}
+
 /// The turns of a request as one list of blocks, without the cache markers,
 /// which are allowed to move.
 fn blocks_of(body: &Value) -> Vec<(String, Value)> {

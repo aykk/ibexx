@@ -1707,7 +1707,8 @@ fn the_model_menu_is_the_apps_own_and_as_wide_as_its_button() {
         button.click();
         await tick();
         const widths = [Math.round(button.getBoundingClientRect().width), Math.round(menu.getBoundingClientRect().width)];
-        const rows = [...menu.querySelectorAll(".menu-item")];
+        // the models come first; how hard they think follows below a rule
+        const rows = [...menu.querySelectorAll(".menu-item")].slice(0, 4);
         const listed = rows.map((row) => [row.querySelector(".words").textContent, row.classList.contains("current")]);
         rows.find((row) => row.querySelector(".words").textContent === "Haiku 5.5").click();
         await tick();
@@ -1741,6 +1742,65 @@ fn the_model_menu_is_the_apps_own_and_as_wide_as_its_button() {
     assert_eq!(result["shown"], "Haiku 5.5");
     assert_eq!(result["value"], "claude-haiku-5-5");
     assert_eq!(result["kept"], "claude-haiku-5-5");
+}
+
+#[test]
+fn the_effort_is_picked_in_the_model_menu_shown_on_its_button_and_sent() {
+    let Some(result) = page(
+        r#"
+        const button = document.getElementById("model-button");
+        const menu = document.getElementById("model-menu");
+        const words = () => [...menu.querySelectorAll(".menu-item")].map((row) => row.querySelector(".words").textContent);
+        const pick = async (text) => {
+          button.click();
+          await tick();
+          [...menu.querySelectorAll(".menu-item")].find((row) => row.querySelector(".words").textContent === text).click();
+          await tick();
+        };
+        await begin("first");
+        emit("ibexx-finished", { text: "done", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        const before = { sent: made("send")[0].effort, shown: document.getElementById("effort-name").hidden };
+        button.click();
+        await tick();
+        const offered = words().slice(4);
+        button.click();
+        await tick();
+        await pick("Extra high effort");
+        const shown = document.getElementById("effort-name").textContent;
+        await begin("second");
+        const sent = made("send")[1].effort;
+        await pick("Default effort");
+        return { before, offered, shown, sent, kept: localStorage.getItem("effort"), hiddenAgain: document.getElementById("effort-name").hidden };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["before"]["sent"],
+        serde_json::Value::Null,
+        "nothing is sent until one is picked"
+    );
+    assert_eq!(result["before"]["shown"], true);
+    assert_eq!(
+        result["offered"],
+        serde_json::json!([
+            "Default effort",
+            "Low effort",
+            "Medium effort",
+            "High effort",
+            "Extra high effort",
+            "Max effort"
+        ])
+    );
+    assert_eq!(result["shown"], "Extra high");
+    assert_eq!(result["sent"], "xhigh");
+    assert_eq!(
+        result["kept"],
+        serde_json::Value::Null,
+        "default takes the choice away"
+    );
+    assert_eq!(result["hiddenAgain"], true);
 }
 
 #[test]

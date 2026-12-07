@@ -397,6 +397,9 @@ pub struct OpenAiCompat {
     pub base_url: String,
     pub model: String,
     pub api_key: Option<String>,
+    /// How hard the model thinks, sent as `reasoning_effort`. Left out, the
+    /// server's own default.
+    pub effort: Option<String>,
 }
 
 impl OpenAiCompat {
@@ -409,6 +412,7 @@ impl OpenAiCompat {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             model: model.into(),
             api_key,
+            effort: None,
         }
     }
 
@@ -452,6 +456,9 @@ impl OpenAiCompat {
                     })
                     .collect(),
             );
+        }
+        if let Some(effort) = &self.effort {
+            body["reasoning_effort"] = json!(effort);
         }
         body
     }
@@ -793,6 +800,9 @@ pub struct Anthropic {
     drop_reasoning: AtomicBool,
     /// The model that does web lookups, when it is not the conversation's.
     pub web_model: Option<String>,
+    /// How hard the model thinks: low, medium, high, xhigh or max. Left out,
+    /// the API's default, which on Opus 5.5 and Haiku 5.5 is medium.
+    pub effort: Option<String>,
     /// Set from outside when the person says stop, see [`Model::watch`].
     stop: Mutex<Option<Arc<AtomicBool>>>,
 }
@@ -830,6 +840,7 @@ impl Anthropic {
             strict_history: false,
             drop_reasoning: AtomicBool::new(false),
             web_model: None,
+            effort: None,
             stop: Mutex::new(None),
         }
     }
@@ -907,6 +918,11 @@ impl Anthropic {
                 "type": "adaptive",
                 "block_binding": {"prefix_mismatch_behavior": "error"},
             });
+        }
+        if let Some(effort) = &self.effort {
+            // the same for the whole conversation: a change part way would
+            // throw away the prompt cache
+            body["output_config"] = json!({"effort": effort});
         }
         body
     }

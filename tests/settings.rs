@@ -222,6 +222,36 @@ fn a_helper_model_from_the_file_does_not_ride_along_with_an_endpoint_named_by_fl
 }
 
 #[test]
+fn an_effort_word_that_is_not_known_is_refused_from_the_flag_and_from_the_file() {
+    let (_guard, ws, home) = places();
+    let endpoint = ["--base-url", "http://127.0.0.1:9/v1", "--model", "local"];
+    let mut args = vec!["run", "hello", "--effort", "extreme"];
+    args.extend(endpoint);
+    let said = text(&ibexx(&ws, &home, &args).stderr);
+    assert!(
+        said.contains("--effort takes low, medium, high, xhigh, max"),
+        "{said}"
+    );
+
+    fs::write(
+        home.join("settings.json"),
+        r#"{"provider": "anthropic", "model": "big", "effort": "extreme"}"#,
+    )
+    .unwrap();
+    let said = text(&ibexx(&ws, &home, &["run", "hello"]).stderr);
+    assert!(said.contains("--effort takes"), "{said}");
+
+    // a known word gets as far as the endpoint
+    let mut args = vec!["run", "hello", "--effort", "high"];
+    args.extend(endpoint);
+    let said = text(&ibexx(&ws, &home, &args).stderr);
+    assert!(
+        said.contains("127.0.0.1:9") || said.contains("calling model endpoint"),
+        "{said}"
+    );
+}
+
+#[test]
 fn tool_servers_from_the_file_can_be_left_out_for_one_run() {
     let (_guard, ws, home) = places();
     fs::write(ws.join("secret.txt"), "held out").unwrap();
