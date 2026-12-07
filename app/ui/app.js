@@ -1603,6 +1603,11 @@ $("plan-first").onclick = () => {
   button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
 };
 if (localStorage.getItem("browser") === "on") setBrowser(true);
+// the tool servers of the settings file: one starting, or what went wrong. empty when all is well.
+listen("ibexx-servers", (message) => {
+  if (message.payload) $("state").textContent = message.payload;
+  else if (busy) $("state").textContent = "Working";
+});
 listen("ibexx-browser", (message) => {
   if (message.payload === "starting") $("state").textContent = "Starting the browser";
   else if (busy) $("state").textContent = "Working";
