@@ -75,6 +75,7 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
         shorten_wait: Default::default(),
         last_size: Default::default(),
         planning: Default::default(),
+        plan_model: None,
         aside: Default::default(),
         standing: None,
     };
@@ -128,6 +129,33 @@ fn a_follow_up_is_sent_with_everything_said_before_it() {
         ]
     );
     assert_eq!(messages.last().unwrap().content, "Now it is red.");
+}
+
+#[test]
+fn a_planning_turn_runs_on_the_plan_model_and_the_work_on_the_main_one() {
+    let (_guard, ws) = workspace();
+    let main = watched(json!([{"text": "Done the work."}]), |_| {});
+    let planner = watched(json!([{"text": "The plan: two steps."}]), |_| {});
+    let (mut agent, _, _) = agent(&ws, main.clone());
+    agent.plan_model = Some(planner.clone());
+    let mut messages = Vec::new();
+
+    let plan = agent
+        .plan_with(&mut messages, "Tidy the module.", Vec::new())
+        .unwrap();
+    assert_eq!(plan.text.as_deref(), Some("The plan: two steps."));
+    let work = agent.follow_up(&mut messages, "Go ahead.").unwrap();
+    assert_eq!(work.text.as_deref(), Some("Done the work."));
+
+    assert_eq!(
+        planner.seen.lock().unwrap().len(),
+        1,
+        "one request to the planner"
+    );
+    let seen = main.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "one request to the main model");
+    // the main model sees the plan that was laid out
+    assert!(seen[0].iter().any(|m| m.content == "The plan: two steps."));
 }
 
 #[test]

@@ -614,6 +614,7 @@ fn turn(
         shorten_wait: Default::default(),
         last_size: Default::default(),
         planning: Default::default(),
+        plan_model: None,
         aside: std::sync::Mutex::new(aside),
         // the person's own rules and the project's, read afresh for every message
         standing: Some(ibexx::standing::load(

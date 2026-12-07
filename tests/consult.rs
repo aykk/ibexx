@@ -111,6 +111,7 @@ fn agent(ws: &Path, model: Arc<Routed>, ctx: ToolCtx) -> (Agent, PathBuf) {
         shorten_wait: Default::default(),
         last_size: Default::default(),
         planning: Default::default(),
+        plan_model: None,
         aside: Default::default(),
         standing: None,
     };

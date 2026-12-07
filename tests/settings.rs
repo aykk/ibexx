@@ -252,6 +252,36 @@ fn an_effort_word_that_is_not_known_is_refused_from_the_flag_and_from_the_file()
 }
 
 #[test]
+fn helpers_and_planning_can_run_on_other_models_of_an_openai_style_endpoint() {
+    let (_guard, ws, home) = places();
+    let out = ibexx(
+        &ws,
+        &home,
+        &[
+            "run",
+            "hello",
+            "--base-url",
+            "http://127.0.0.1:9/v1",
+            "--model",
+            "local",
+            "--consult-model",
+            "local-small",
+            "--plan-model",
+            "local-big",
+        ],
+    );
+    let said = text(&out.stderr);
+    assert!(
+        !said.contains("works with --provider anthropic only"),
+        "{said}"
+    );
+    assert!(
+        said.contains("127.0.0.1:9") || said.contains("calling model endpoint"),
+        "{said}"
+    );
+}
+
+#[test]
 fn tool_servers_from_the_file_can_be_left_out_for_one_run() {
     let (_guard, ws, home) = places();
     fs::write(ws.join("secret.txt"), "held out").unwrap();
