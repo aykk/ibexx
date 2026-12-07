@@ -52,8 +52,9 @@ struct AgentArgs {
     #[arg(long)]
     script: Option<PathBuf>,
     /// Whose API to speak. `anthropic` is Anthropic's own, with prompt
-    /// caching, and needs only --model. Without this, --base-url names a
-    /// chat-completions endpoint.
+    /// caching, and needs only --model. `gemini` is Google's, through its
+    /// OpenAI-style endpoint, with the key in GEMINI_API_KEY. Without this,
+    /// --base-url names a chat-completions endpoint.
     #[arg(long)]
     provider: Option<String>,
     /// Base URL of a chat-completions endpoint, such as http://localhost:11434/v1.
@@ -63,8 +64,8 @@ struct AgentArgs {
     #[arg(long)]
     model: Option<String>,
     /// Environment variable holding the API key. Defaults to
-    /// ANTHROPIC_API_KEY for `--provider anthropic` and to IBEXX_API_KEY
-    /// otherwise.
+    /// ANTHROPIC_API_KEY for `--provider anthropic`, GEMINI_API_KEY for
+    /// `--provider gemini` and IBEXX_API_KEY otherwise.
     #[arg(long)]
     api_key_env: Option<String>,
     /// With `--provider anthropic`, how long the prompt cache is kept: 5m,
@@ -233,6 +234,13 @@ impl AgentArgs {
             if self.plan_model.is_none() {
                 self.plan_model = set.plan_model.clone();
             }
+        }
+        // Gemini is an OpenAI-style endpoint at a known address, with its own key
+        if self.provider.as_deref() == Some("gemini") {
+            self.base_url
+                .get_or_insert_with(|| ibexx::model::GEMINI_URL.to_string());
+            self.api_key_env
+                .get_or_insert_with(|| "GEMINI_API_KEY".to_string());
         }
         if !none && self.mcp.is_empty() && !set.mcp.is_empty() {
             if self.hide.is_empty() {
@@ -491,8 +499,15 @@ fn setup(
     default_cache: Cache,
 ) -> Result<Setup> {
     let provider = args.provider.as_deref();
-    if !matches!(provider, None | Some("anthropic" | "openai-compat")) {
-        bail!("--provider takes anthropic or openai-compat");
+    if !matches!(
+        provider,
+        None | Some("anthropic" | "openai-compat" | "gemini")
+    ) {
+        bail!("--provider takes anthropic, gemini or openai-compat");
+    }
+    // Gemini's own words for effort stop at xhigh, and only some of its models take that
+    if provider == Some("gemini") && args.effort.as_deref() == Some("max") {
+        bail!("Gemini takes --effort low, medium, high or xhigh, not max");
     }
     if args.cache.is_some() && provider != Some("anthropic") {
         bail!("--cache works with --provider anthropic only");

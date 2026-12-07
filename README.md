@@ -137,7 +137,7 @@ The command line is a single 7.0 MB file that starts in 37 ms on my PC. There is
 
 ### 08 · Any model
 
-Ibexx talks to Anthropic's API, or to any server with an OpenAI-style chat-completions endpoint. That includes a local model, for example through Ollama:
+Ibexx talks to Anthropic's API, to Gemini (`--provider gemini`, with your key in `GEMINI_API_KEY`), or to any server with an OpenAI-style chat-completions endpoint. That includes a local model, for example through Ollama:
 
 ```sh
 ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
@@ -174,7 +174,7 @@ I have ADHD. I start with a decent brief, then keep having new ideas and steerin
 - There is no sign-in with a Claude or ChatGPT subscription. You need an API key or a local model.
 - The sandbox covers the scoring commands, on Linux only. The agent's own shell commands are held back by the permission switches, not by a sandbox.
 - No language server and no editor plugin yet. Hooks are command hooks only, for five events.
-- No built-in Gemini, Bedrock or Vertex provider. Other providers work only through an OpenAI-style endpoint, and I haven't tested that with Gemini.
+- No built-in Bedrock or Vertex provider. `--provider gemini` is new and tested against a stand-in server only, not yet on a real Gemini account; pictures are not passed to Gemini.
 ## License
 
 MIT or Apache-2.0. The name is set in Monaspace Xenon (SIL Open Font License). The search tool is built on ripgrep's `ignore` and `regex` crates by Andrew Gallant ([BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep)).

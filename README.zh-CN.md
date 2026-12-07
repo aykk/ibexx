@@ -137,7 +137,7 @@ Ibexx 把智能体想做的每件事分成四类：读文件、改文件、访�
 
 ### 08 · 任意模型
 
-Ibexx 可以连接 Anthropic 的 API，也可以连接任何提供 OpenAI 风格 chat-completions 接口的服务。本地模型也可以，比如通过 Ollama：
+Ibexx 可以连接 Anthropic 的 API、Gemini（`--provider gemini`，密钥放在 `GEMINI_API_KEY`），也可以连接任何提供 OpenAI 风格 chat-completions 接口的服务。本地模型也可以，比如通过 Ollama：
 
 ```sh
 ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
@@ -174,7 +174,7 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 - 不支持用 Claude 或 ChatGPT 订阅登录。需要 API key 或本地模型。
 - 沙箱只管评分命令，而且只在 Linux 上。智能体自己的 shell 命令靠权限开关拦着，没有沙箱。
 - 还没有语言服务器和编辑器插件。钩子只支持命令类型，共五种事件。
-- 没有内置的 Gemini、Bedrock 或 Vertex 服务商。其他服务商只能通过 OpenAI 风格的接口接入，我还没用 Gemini 测过。
+- 没有内置的 Bedrock 或 Vertex 服务商。`--provider gemini` 是新加的，只在模拟服务器上测过，还没用真实的 Gemini 账号试过；图片不会传给 Gemini。
 ## 许可证
 
 MIT 或 Apache-2.0。名称使用的字体是 Monaspace Xenon（SIL Open Font License）。搜索工具基于 Andrew Gallant 的 ripgrep 中的 `ignore` 和 `regex` crate（[BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep)）。

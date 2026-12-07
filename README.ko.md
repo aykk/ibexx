@@ -137,7 +137,7 @@ Ibexx는 에이전트가 하려는 모든 일을 네 가지로 나눕니다. 파
 
 ### 08 · 어떤 모델이든
 
-Ibexx는 Anthropic API에 연결하거나, OpenAI 방식의 chat-completions 엔드포인트가 있는 어떤 서버에도 연결합니다. Ollama 같은 도구로 돌리는 로컬 모델도 됩니다.
+Ibexx는 Anthropic API, Gemini(`--provider gemini`, 키는 `GEMINI_API_KEY`), 또는 OpenAI 방식의 chat-completions 엔드포인트가 있는 어떤 서버에도 연결합니다. Ollama 같은 도구로 돌리는 로컬 모델도 됩니다.
 
 ```sh
 ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
@@ -174,7 +174,7 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 - Claude나 ChatGPT 구독으로 로그인할 수 없습니다. API 키나 로컬 모델이 필요합니다.
 - 샌드박스는 채점 명령에만, 그것도 Linux에서만 적용됩니다. 에이전트가 직접 실행하는 셸 명령은 샌드박스가 아니라 권한 스위치로 막습니다.
 - 언어 서버와 에디터 플러그인은 아직 없습니다. 훅은 명령 훅만, 다섯 가지 이벤트에서만 됩니다.
-- Gemini, Bedrock, Vertex 제공자는 내장되어 있지 않습니다. 다른 제공자는 OpenAI 방식의 엔드포인트로만 쓸 수 있고, Gemini로는 아직 테스트하지 않았습니다.
+- Bedrock, Vertex 제공자는 내장되어 있지 않습니다. `--provider gemini`는 새로 생겼고, 대역 서버로만 테스트했으며 실제 Gemini 계정으로는 아직 써 보지 않았습니다. Gemini에는 사진이 전달되지 않습니다.
 ## 라이선스
 
 MIT 또는 Apache-2.0. 이름에 쓴 글꼴은 Monaspace Xenon입니다(SIL Open Font License). 검색 도구는 Andrew Gallant의 ripgrep에 있는 `ignore`와 `regex` 크레이트로 만들었습니다([BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep)).
