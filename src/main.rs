@@ -410,10 +410,19 @@ enum Cmd {
 }
 
 fn main() {
-    if let Err(error) = real_main() {
+    let result = real_main();
+    // background jobs end with the program that started them
+    ibexx::jobs::end_all();
+    if let Err(error) = result {
         eprintln!("ibexx: {error:#}");
         std::process::exit(1);
     }
+}
+
+/// Leave with `code`, ending the background jobs first.
+fn leave(code: i32) -> ! {
+    ibexx::jobs::end_all();
+    std::process::exit(code)
 }
 
 /// Everything needed to start agents for one command.
@@ -1773,7 +1782,7 @@ fn real_main() -> Result<()> {
             }
             if outcome.stop != Stop::Done {
                 // Stopped before the model said it was finished.
-                std::process::exit(2);
+                leave(2);
             }
         }
         Cmd::Climb {
@@ -1981,7 +1990,10 @@ fn real_main() -> Result<()> {
                     let (mut agent, session_dir) =
                         start_session(&setup, &workspace, None, budget.clone())?;
                     agent.deadline = deadline;
-                    let outcome = agent.run(prompt)?;
+                    let outcome = agent.run(prompt);
+                    // a job the attempt left running is its work: it ends with it
+                    ibexx::jobs::end_all();
+                    let outcome = outcome?;
                     Ok(AttemptRun {
                         text: outcome.text,
                         stop: outcome.stop,
@@ -2037,7 +2049,10 @@ fn real_main() -> Result<()> {
                     let session_dir = new_session(&workspace)?;
                     let mut agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;
                     agent.deadline = deadline;
-                    let outcome = agent.run(prompt)?;
+                    let outcome = agent.run(prompt);
+                    // a job the attempt left running is its work: it ends with it
+                    ibexx::jobs::end_all();
+                    let outcome = outcome?;
                     Ok(AttemptRun {
                         text: outcome.text,
                         stop: outcome.stop,
@@ -2131,10 +2146,10 @@ fn real_main() -> Result<()> {
             }
             println!("Record: {}", record.display());
             if matches!(report.ended, Ended::AllowanceUsedUp | Ended::OutOfTime) {
-                std::process::exit(2);
+                leave(2);
             }
             if report.ended == Ended::Stopped {
-                std::process::exit(130);
+                leave(130);
             }
         }
         Cmd::Snapshot => {

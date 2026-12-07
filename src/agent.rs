@@ -749,6 +749,13 @@ impl Agent {
                 })?;
                 messages.push(Message::user(text));
             }
+            // a background job that ended since the last step. only the agent
+            // that can run them hears it: a helper agent has no shell
+            if self.tools.get("job_output").is_some() {
+                if let Some(news) = crate::jobs::news() {
+                    messages.push(Message::user(news));
+                }
+            }
 
             if shorten_at.is_some_and(|at| size >= at) {
                 match self.shorten(messages, &specs)? {
