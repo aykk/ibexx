@@ -143,6 +143,18 @@ Ibexx talks to Anthropic's API, or to any server with an OpenAI-style chat-compl
 ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 ```
 
+## What else is in it
+
+- **Rules files.** Ibexx reads `IBEXX.md`, `AGENTS.md` or `CLAUDE.md` in your project folder, and `rules.md` in `~/.ibexx`, and sends them with every request. If you edit one mid-session, the agent gets the new version.
+- **Skills.** Ibexx loads skills (folders with a `SKILL.md`) from its own folder and from the folders of Claude Code, Codex and Antigravity, including the skills inside installed Claude Code plugins. `ibexx skills` lists what it found. The app asks once whose skills to bring over.
+- **MCP servers.** `--mcp name=command` starts a tool server and gives its tools to the agent. Ibexx asks you before each call.
+- **Web.** On Anthropic models the agent can search the web and read pages and PDFs. Lookups run on Haiku 5.5 unless you set `--web-model`.
+- **Images.** Paste screenshots into the app, and the agent can open image files itself. Anthropic models only.
+- **Helper agents.** The agent can send helpers to read through the code and report back, several at once. They run on Haiku 5.5 unless you set `--consult-model`.
+- **Memory.** The agent can keep a note about your project for later sessions, after you say yes. `ibexx memory` lists them.
+- **Settings.** `~/.ibexx/settings.json` holds your provider, model, what runs without asking, MCP servers and skill folders. `ibexx settings` shows it.
+- **Sandbox for the scorer.** On Linux, `--sandbox` runs the scoring and held-out commands inside bubblewrap, so the code they run can't read hidden files or change protected ones.
+
 ## Why
 
 I have ADHD. I start with a decent brief, then keep having new ideas and steering in new directions while the agent works, usually in one long session per project. Other harnesses drifted when I worked like that, and I couldn't tell where they were or what they had decided for me. Ibexx is the harness I always wished I had.
@@ -155,6 +167,10 @@ I have ADHD. I start with a decent brief, then keep having new ideas and steerin
 - Summarising a long conversation to save money is off by default (`--shorten-at` turns it on). In my test it cut the cost of a 155-message session to about an eighth, and the agent broke my rules more often afterwards.
 - Helper agents can read files and report back. They can't edit yet.
 - There is no sign-in with a Claude or ChatGPT subscription. You need an API key or a local model.
+- The sandbox covers the scoring commands, on Linux only. The agent's own shell commands are held back by the permission switches, not by a sandbox.
+- No hooks, no slash commands of your own, no language server and no editor plugin yet.
+- No built-in Gemini, Bedrock or Vertex provider. Other providers work only through an OpenAI-style endpoint, and I haven't tested that with Gemini.
+- MCP servers work on the command line, not yet in the app.
 
 ## License
 
