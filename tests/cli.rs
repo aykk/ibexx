@@ -343,7 +343,7 @@ fn a_climb_asked_to_end_mid_attempt_puts_the_best_version_back() {
           {"text": "Done."}
         ]"#,
     );
-    let mut child = program()
+    let child = program()
         .arg("--workspace")
         .arg(&ws)
         .args([
