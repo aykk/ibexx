@@ -395,6 +395,27 @@ fn search_reports_correct_line_numbers_once_per_line_in_a_stable_order() {
 }
 
 #[test]
+fn search_reads_as_ripgrep_does() {
+    let (_guard, ws) = workspace();
+    write(&ws, "crlf.txt", "first cat\r\nsecond\r\n");
+    write(&ws, "code.rs", "fn a() {\n    body();\n}\nlet x = a\nb;\n");
+    // a file in UTF-16 with its byte-order mark, as Windows tools write it
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend("a needle here\n".encode_utf16().flat_map(u16::to_le_bytes));
+    fs::write(ws.join("wide.txt"), utf16).unwrap();
+    let ctx = ToolCtx::new(ws.clone());
+    let search = Registry::builtin().get("search").unwrap();
+    let run = |pattern: &str| search.run(&ctx, &json!({ "pattern": pattern })).unwrap();
+
+    // `$` is the end of a line that ends in \r\n too
+    assert_eq!(run("cat$"), "crlf.txt:1: first cat");
+    // a match keeps to one line unless the pattern asks for a line break
+    assert_eq!(run(r"a\sb"), "No matches.");
+    assert_eq!(run(r"\{\n\s+body"), "code.rs:1: fn a() {");
+    assert_eq!(run("needle"), "wide.txt:1: a needle here");
+}
+
+#[test]
 fn edit_file_requires_exactly_one_match() {
     let (_guard, ws) = workspace();
     write(&ws, "f.txt", "one two one");

@@ -5,8 +5,9 @@ use crate::model::Usage;
 use crate::sandbox::Sandbox;
 use crate::snapshot::STORE_DIR;
 use anyhow::{anyhow, bail, Context, Result};
+use grep_regex::RegexMatcherBuilder;
+use grep_searcher::{sinks::Lossy, BinaryDetection, SearcherBuilder};
 use ignore::{WalkBuilder, WalkState};
-use regex::bytes::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -996,43 +997,6 @@ pub(crate) fn walker(root: &Path, ctx: &ToolCtx) -> WalkBuilder {
     builder
 }
 
-/// Matches in one file as (line number, line text). Works on raw bytes and
-/// only computes line numbers for lines that match.
-fn search_bytes(re: &regex::bytes::Regex, bytes: &[u8], max: usize) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    let mut line_no = 1usize;
-    let mut counted_to = 0usize;
-    let mut last_line_start = usize::MAX;
-    for found in re.find_iter(bytes) {
-        let start = found.start();
-        let line_start = bytes[..start]
-            .iter()
-            .rposition(|b| *b == b'\n')
-            .map(|p| p + 1)
-            .unwrap_or(0);
-        if line_start == last_line_start {
-            continue;
-        }
-        last_line_start = line_start;
-        line_no += bytes[counted_to..line_start]
-            .iter()
-            .filter(|b| **b == b'\n')
-            .count();
-        counted_to = line_start;
-        let line_end = bytes[start..]
-            .iter()
-            .position(|b| *b == b'\n')
-            .map(|p| start + p)
-            .unwrap_or(bytes.len());
-        let line = String::from_utf8_lossy(&bytes[line_start..line_end]);
-        out.push((line_no, line.trim().chars().take(200).collect()));
-        if out.len() >= max {
-            break;
-        }
-    }
-    out
-}
-
 pub struct ReadFile;
 
 impl Tool for ReadFile {
@@ -1169,7 +1133,7 @@ impl Tool for Search {
         "search"
     }
     fn description(&self) -> &str {
-        "Search file contents with a regular expression. Honours .gitignore. Returns `path:line: text` matches."
+        "Search file contents with a regular expression, with ripgrep's engine. Honours .gitignore. A match stays within one line unless the pattern has `\\n` in it. Returns `path:line: text` matches."
     }
     fn schema(&self) -> Value {
         json!({
@@ -1187,9 +1151,18 @@ impl Tool for Search {
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
         let pattern = str_arg(args, "pattern")?;
-        let re = RegexBuilder::new(pattern)
-            .multi_line(true)
-            .build()
+        // ripgrep's own engine. a match stays within one line, as in `rg`,
+        // unless the pattern asks for a line break, as `rg -U` would
+        let across_lines = pattern.contains("\\n") || pattern.contains('\n');
+        let mut builder = RegexMatcherBuilder::new();
+        builder.multi_line(true);
+        // crlf lets `$` end a line that ends in \r\n. it also makes a line
+        // break a terminator, which a pattern over lines cannot have
+        if !across_lines {
+            builder.crlf(true).line_terminator(Some(b'\n'));
+        }
+        let matcher = builder
+            .build(pattern)
             .with_context(|| format!("invalid pattern `{pattern}`"))?;
         let rel = args.get("path").and_then(Value::as_str).unwrap_or(".");
         let root = resolve_read(ctx, rel)?;
@@ -1206,8 +1179,15 @@ impl Tool for Search {
             .threads(threads)
             .build_parallel()
             .run(|| {
-                let re = re.clone();
+                let matcher = matcher.clone();
                 let found = &found;
+                // as `rg` does: a file with a zero byte is binary, and its
+                // search stops there
+                let mut searcher = SearcherBuilder::new()
+                    .line_number(true)
+                    .multi_line(across_lines)
+                    .binary_detection(BinaryDetection::quit(b'\x00'))
+                    .build();
                 Box::new(move |dent| {
                     let Ok(dent) = dent else {
                         return WalkState::Continue;
@@ -1224,15 +1204,15 @@ impl Tool for Search {
                     {
                         return WalkState::Continue;
                     }
-                    let Ok(bytes) = fs::read(dent.path()) else {
-                        return WalkState::Continue;
-                    };
-                    if bytes.len() as u64 > MAX_SEARCHED_BYTES
-                        || bytes.iter().take(8000).any(|b| *b == 0)
-                    {
-                        return WalkState::Continue;
-                    }
-                    let hits = search_bytes(&re, &bytes, max);
+                    let mut hits: Vec<(usize, String)> = Vec::new();
+                    // a match over several lines is shown by its first
+                    let sink = Lossy(|line_no, text: &str| {
+                        let first = text.lines().next().unwrap_or("");
+                        hits.push((line_no as usize, first.trim().chars().take(200).collect()));
+                        Ok(hits.len() < max)
+                    });
+                    // a file that cannot be read is passed over, as before
+                    let _ = searcher.search_path(&matcher, dent.path(), sink);
                     if !hits.is_empty() {
                         let path = rel_display(ctx, dent.path());
                         let mut all = found.lock().expect("search lock poisoned");
