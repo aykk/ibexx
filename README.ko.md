@@ -32,7 +32,7 @@ Ibexx는 Claude Code나 Pi 같은 코딩 에이전트 하네스입니다. 터미
 
 ## 설치
 
-데스크톱 앱은 [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.2/Ibexx-0.9.2-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.2/Ibexx-0.9.2-macos.dmg)용을 내려받으세요. Mac 빌드는 버그가 조금 더 있습니다. Mac에서 써 보셨다면 어땠는지 알려 주세요.
+데스크톱 앱은 [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)용을 내려받으세요. Mac 빌드는 버그가 조금 더 있습니다. Mac에서 써 보셨다면 어땠는지 알려 주세요.
 
 명령줄은 Rust의 `cargo`로 빌드할 수도 있습니다. Windows, macOS, Linux에서 모두 됩니다.
 
@@ -175,4 +175,4 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 - Gemini, Bedrock, Vertex 제공자는 내장되어 있지 않습니다. 다른 제공자는 OpenAI 방식의 엔드포인트로만 쓸 수 있고, Gemini로는 아직 테스트하지 않았습니다.
 ## 라이선스
 
-MIT 또는 Apache-2.0. 이름에 쓴 글꼴은 Monaspace Xenon입니다(SIL Open Font License).
+MIT 또는 Apache-2.0. 이름에 쓴 글꼴은 Monaspace Xenon입니다(SIL Open Font License). 검색 도구는 Andrew Gallant의 ripgrep에 있는 `ignore`와 `regex` 크레이트로 만들었습니다([BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep)).
