@@ -33,6 +33,9 @@ pub struct Settings {
     /// Effects that run without asking: read, write, network, irreversible.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow: Option<Vec<String>>,
+    /// How hard the model thinks: low, medium, high, xhigh or max.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The model that does web lookups.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub web_model: Option<String>,

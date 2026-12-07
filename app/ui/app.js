@@ -855,7 +855,7 @@ async function begin(text) {
   const { box, model } = open(text, pictures);
   turn.planned = planFirst;
   try {
-    await invoke("send", { workspace: folder, text, model, pictures: pictures.map((picture) => picture.data), planFirst });
+    await invoke("send", { workspace: folder, text, model, effort: effort() || null, pictures: pictures.map((picture) => picture.data), planFirst });
   } catch (problem) {
     box.append(el("div", "problem", String(problem)));
     turn = null;
@@ -1000,26 +1000,52 @@ function folderMenu() {
   showMenu($("folder"), $("folder-menu"), items);
 }
 
-// the models, with the one picked marked. the choice itself is kept by the list in the page.
+// how hard the model thinks. nothing kept is the model's own default, and then nothing is sent.
+const EFFORTS = [
+  ["", "Default effort", ""],
+  ["low", "Low effort", "Low"],
+  ["medium", "Medium effort", "Medium"],
+  ["high", "High effort", "High"],
+  ["xhigh", "Extra high effort", "Extra high"],
+  ["max", "Max effort", "Max"],
+];
+const effort = () => localStorage.getItem("effort") || "";
+
+// the models, with the one picked marked, then how hard it thinks. the model is kept by the
+// list in the page, the effort in local storage.
 function modelMenu() {
   const select = $("model");
-  showMenu(
-    $("model-button"),
-    $("model-menu"),
-    [...select.options].map((option) => ({
-      glyph: option.value === select.value ? "i-check" : "i-model",
-      words: option.textContent,
-      current: option.value === select.value,
+  const items = [...select.options].map((option) => ({
+    glyph: option.value === select.value ? "i-check" : "i-model",
+    words: option.textContent,
+    current: option.value === select.value,
+    act: () => {
+      select.value = option.value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+  }));
+  items.push(null);
+  for (const [value, words] of EFFORTS) {
+    items.push({
+      glyph: value === effort() ? "i-check" : "i-model",
+      words,
+      current: value === effort(),
+      title: value === "max" ? "Slowest and dearest" : value === "" ? "Medium on Opus 5.5 and Haiku 5.5" : "",
       act: () => {
-        select.value = option.value;
-        select.dispatchEvent(new Event("change", { bubbles: true }));
+        if (value) localStorage.setItem("effort", value);
+        else localStorage.removeItem("effort");
+        showModel();
       },
-    })),
-  );
+    });
+  }
+  showMenu($("model-button"), $("model-menu"), items);
 }
 function showModel() {
   const select = $("model");
   $("model-name").textContent = select.selectedOptions[0]?.textContent || select.value;
+  const shown = EFFORTS.find(([value]) => value === effort())?.[2] || "";
+  $("effort-name").textContent = shown;
+  $("effort-name").hidden = !shown;
 }
 
 function onEvent(event) {

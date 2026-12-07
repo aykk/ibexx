@@ -236,6 +236,8 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 
 .select { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; font-weight: 600; color: var(--bright); cursor: pointer; }
 .select:hover, .select:focus-visible, .select[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--line-strong); outline: none; }
+/* the effort beside the model's name, quieter than it */
+.select .effort-name { font-weight: 400; color: var(--label); }
 
 /* a menu of the app's own, on the button that opens it and never narrower than it. the system's
    list opened narrower than its button and in the system's colours. */

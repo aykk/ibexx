@@ -157,7 +157,16 @@ struct AgentArgs {
     /// tests at a quarter of the cost. With --provider anthropic only.
     #[arg(long)]
     web_model: Option<String>,
+    /// How hard the model thinks before it answers: low, medium, high, xhigh
+    /// or max. More is slower and costs more. Left out, the provider's
+    /// default, which for Opus 5.5 and Haiku 5.5 is medium. Sent to an
+    /// OpenAI-style endpoint as `reasoning_effort`.
+    #[arg(long)]
+    effort: Option<String>,
 }
+
+/// The words `--effort` takes.
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 impl AgentArgs {
     /// Fill in from the person's settings what no flag said.
@@ -210,6 +219,9 @@ impl AgentArgs {
             }
             if self.consult_model.is_none() {
                 self.consult_model = set.consult_model.clone();
+            }
+            if self.effort.is_none() {
+                self.effort = set.effort.clone();
             }
         }
         if !none && self.mcp.is_empty() && !set.mcp.is_empty() {
@@ -422,6 +434,11 @@ fn setup(
     if args.web_model.is_some() && provider != Some("anthropic") {
         bail!("--web-model works with --provider anthropic only");
     }
+    if let Some(effort) = &args.effort {
+        if !EFFORTS.contains(&effort.as_str()) {
+            bail!("--effort takes {}, got `{effort}`", EFFORTS.join(", "));
+        }
+    }
     let key = |default: &str| std::env::var(args.api_key_env.as_deref().unwrap_or(default)).ok();
     let model: Arc<dyn Model> = match (&args.script, provider, &args.base_url, &args.model) {
         // an external agent brings its own model; this one is never called.
@@ -448,13 +465,14 @@ fn setup(
                 (url.is_none() && name != Anthropic::LOOKUP_MODEL)
                     .then(|| Anthropic::LOOKUP_MODEL.to_string())
             });
+            model.effort = args.effort.clone();
             Arc::new(model)
         }
-        (None, _, Some(url), Some(name)) => Arc::new(OpenAiCompat::new(
-            url.clone(),
-            name.clone(),
-            key("IBEXX_API_KEY"),
-        )),
+        (None, _, Some(url), Some(name)) => {
+            let mut model = OpenAiCompat::new(url.clone(), name.clone(), key("IBEXX_API_KEY"));
+            model.effort = args.effort.clone();
+            Arc::new(model)
+        }
         _ => bail!(
             "give --script <file>, or --provider anthropic and --model, or both --base-url and --model, or (for climb) --agent <command>"
         ),

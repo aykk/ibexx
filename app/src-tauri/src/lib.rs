@@ -169,9 +169,8 @@ fn kinds_of(row: &str) -> Option<&'static [&'static str]> {
 
 fn gate_of(shared: &Shared) -> Gate {
     let allowed = shared.allowed.lock().expect("allowed lock");
-    let open = |row| {
-        kinds_of(row).is_some_and(|kinds| kinds.iter().any(|kind| allowed.contains(kind)))
-    };
+    let open =
+        |row| kinds_of(row).is_some_and(|kinds| kinds.iter().any(|kind| allowed.contains(kind)));
     Gate {
         write: !shared.write_asks.load(Ordering::SeqCst),
         network: open("network"),
@@ -311,14 +310,20 @@ fn detail_of(tool: &str, args: &Value) -> String {
     let all = text.chars().count();
     let mut shown: String = printable_lines(&text).chars().take(4000).collect();
     if all > 4000 {
-        shown.push_str(&format!("\n[goes on: {} more characters are not shown]", all - 4000));
+        shown.push_str(&format!(
+            "\n[goes on: {} more characters are not shown]",
+            all - 4000
+        ));
     }
     shown
 }
 
 /// [`printable`], with the line breaks of what is shown kept as line breaks.
 fn printable_lines(text: &str) -> String {
-    text.split('\n').map(printable).collect::<Vec<_>>().join("\n")
+    text.split('\n')
+        .map(printable)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Where the browser helper is started: a folder of the person's own, never
@@ -347,13 +352,18 @@ fn stamped(dir: &Path) -> Result<PathBuf> {
 /// How many pictures go with one message.
 const MAX_PICTURES: usize = 5;
 
+/// The efforts a model can be asked to think at.
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
 /// Run one message from the person to its end.
+#[allow(clippy::too_many_arguments)] // each is one thing the message came with
 fn turn(
     app: &AppHandle,
     shared: &Arc<Shared>,
     workspace: &str,
     text: &str,
     model: &str,
+    effort: Option<&str>,
     pictures: Vec<Image>,
     planning: bool,
 ) -> Result<Finished> {
@@ -455,11 +465,7 @@ fn turn(
             move |tool: &str, args: &Value, effect: Effect| {
                 let kind = session_kind(tool);
                 if kind.is_some_and(|kind| {
-                    shared
-                        .allowed
-                        .lock()
-                        .expect("allowed lock")
-                        .contains(&kind)
+                    shared.allowed.lock().expect("allowed lock").contains(&kind)
                 }) {
                     return true;
                 }
@@ -506,6 +512,7 @@ fn turn(
 
     // a person pauses between messages, so the cache is kept for an hour
     let mut model = Anthropic::new(Anthropic::DEFAULT_URL, model, Some(key), Cache::OneHour);
+    model.effort = effort.map(str::to_string);
     // lookups go to the small model: as good at them in our tests, at a quarter of the cost
     let consult_on_small = model.model != Anthropic::LOOKUP_MODEL;
     if consult_on_small {
@@ -664,16 +671,32 @@ fn inbox_of(shared: &Shared) -> Option<PathBuf> {
 /// Send a message from the person, with the pictures pasted beside it, each
 /// in base64. Answers at once; what happens arrives as events.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // the page names each one
 fn send(
     app: AppHandle,
     state: State<'_, Arc<Shared>>,
     workspace: String,
     text: String,
     model: String,
+    effort: Option<String>,
     pictures: Option<Vec<String>>,
     plan_first: Option<bool>,
 ) -> Result<(), String> {
     let planning = plan_first.unwrap_or(false);
+    // what the menu picked, else what the settings file says, else the model's default
+    let effort = effort.or_else(|| {
+        ibexx::settings::load(ibexx::home::dir().as_deref())
+            .ok()
+            .and_then(|set| set.effort)
+    });
+    if let Some(word) = &effort
+        && !EFFORTS.contains(&word.as_str())
+    {
+        return Err(format!(
+            "Effort is one of {}, not {word}.",
+            EFFORTS.join(", ")
+        ));
+    }
     // checked before anything starts: a picture that cannot go is said at once
     let pictures = pictures.unwrap_or_default();
     if pictures.len() > MAX_PICTURES {
@@ -697,8 +720,18 @@ fn send(
             // the pictures go with the message they were pasted beside, not
             // with a note that is carried on as the next one
             let with = std::mem::take(&mut pictures);
-            let mut finished =
-                guarded(|| turn(&app, &shared, &workspace, &text, &model, with, planning));
+            let mut finished = guarded(|| {
+                turn(
+                    &app,
+                    &shared,
+                    &workspace,
+                    &text,
+                    &model,
+                    effort.as_deref(),
+                    with,
+                    planning,
+                )
+            });
             let (left, unread) = leftover(inbox_of(&shared).as_deref(), &finished);
             finished.unread = unread;
             let Some(next) = left else {
@@ -1041,8 +1074,7 @@ fn restore(
 /// The save points of a folder, with the person's own Ibexx folder to
 /// remember in what its files looked like when they were last read.
 fn store_of(workspace: &Path) -> Result<Store> {
-    Ok(Store::for_workspace(workspace)?
-        .remembering_for(ibexx::home::dir().as_deref(), workspace))
+    Ok(Store::for_workspace(workspace)?.remembering_for(ibexx::home::dir().as_deref(), workspace))
 }
 
 /// The files that are not as they were at a save point: changed, new or
@@ -1143,8 +1175,8 @@ fn skills(workspace: Option<String>) -> SkillsFound {
 fn keep_skills(sources: Vec<String>) -> Result<(), String> {
     let keep = || -> Result<()> {
         ibexx::skills::sources(&sources)?;
-        let home = ibexx::home::dir()
-            .ok_or_else(|| anyhow!("no home folder to keep the choice in"))?;
+        let home =
+            ibexx::home::dir().ok_or_else(|| anyhow!("no home folder to keep the choice in"))?;
         ibexx::settings::keep_skills_from(&home, &sources)
     };
     keep().map_err(|error| format!("{error:#}"))
@@ -1217,7 +1249,11 @@ fn run_own(
         let mut conversation = state.conversation.lock().expect("conversation lock");
         // told to the agent of this folder's conversation, and written into
         // its log when there is one, so that it shows again when reopened
-        if conversation.workspace.as_deref().is_none_or(|at| at == workspace) {
+        if conversation
+            .workspace
+            .as_deref()
+            .is_none_or(|at| at == workspace)
+        {
             conversation
                 .aside
                 .push(ibexx::agent::own_command(&command, &ran));
@@ -1440,7 +1476,10 @@ mod tests {
         // as a session starts: file changes run on their own, the rest asks
         assert_eq!(gate_of(&shared), gate(true, false, false));
         // commands allowed for the session: the shell and nothing else
-        assert_eq!(change_gate(&shared, "shell", true), Ok(gate(true, false, true)));
+        assert_eq!(
+            change_gate(&shared, "shell", true),
+            Ok(gate(true, false, true))
+        );
         assert_eq!(*shared.allowed.lock().unwrap(), vec!["commands"]);
         // the network row is web lookups and the browser
         change_gate(&shared, "network", true).unwrap();
@@ -1448,10 +1487,16 @@ mod tests {
             assert!(shared.allowed.lock().unwrap().contains(&kind), "{kind}");
         }
         // taken back: that row asks again, the other is left as it was
-        assert_eq!(change_gate(&shared, "shell", false), Ok(gate(true, true, false)));
+        assert_eq!(
+            change_gate(&shared, "shell", false),
+            Ok(gate(true, true, false))
+        );
         assert!(!shared.allowed.lock().unwrap().contains(&"commands"));
         // ask before every file change
-        assert_eq!(change_gate(&shared, "write", false), Ok(gate(false, true, false)));
+        assert_eq!(
+            change_gate(&shared, "write", false),
+            Ok(gate(false, true, false))
+        );
         assert!(shared.write_asks.load(Ordering::SeqCst));
         // reading has no switch, and no other row exists
         assert!(change_gate(&shared, "read", false).is_err());
@@ -1463,7 +1508,10 @@ mod tests {
         // found in the real window: Write was switched to Ask, then the first message was
         // sent, and the file was written unasked while the row still said Ask
         let here = Path::new("C:/work/a");
-        assert!(!left_a_folder(None, here), "a new conversation has left no folder");
+        assert!(
+            !left_a_folder(None, here),
+            "a new conversation has left no folder"
+        );
         assert!(!left_a_folder(Some(here), here));
         assert!(left_a_folder(Some(Path::new("C:/work/b")), here));
     }
@@ -1520,7 +1568,10 @@ mod tests {
     fn a_yes_for_the_session_covers_the_kind_of_tool_that_asked_and_no_other() {
         assert_eq!(session_kind("shell"), Some("commands"));
         assert_eq!(session_kind("web_search"), session_kind("web_fetch"));
-        assert_ne!(session_kind("web_search"), session_kind("browser__navigate"));
+        assert_ne!(
+            session_kind("web_search"),
+            session_kind("browser__navigate")
+        );
         // asked about every time: a note to keep, a write to the rules or to
         // a file no save point holds
         for tool in ["remember", "write_file", "edit_file", "files__delete"] {
@@ -1544,14 +1595,22 @@ mod tests {
             "write_file",
             &serde_json::json!({"path": "a", "content": "x".repeat(5000)}),
         );
-        assert!(long.ends_with("more characters are not shown]"), "{}", &long[long.len() - 60..]);
+        assert!(
+            long.ends_with("more characters are not shown]"),
+            "{}",
+            &long[long.len() - 60..]
+        );
     }
 
     #[test]
     fn the_browser_helper_does_not_start_in_a_project_folder() {
         let dir = helper_dir();
         assert!(dir.is_dir());
-        assert!(dir.ends_with("browser") || dir.ends_with("ibexx-browser"), "{}", dir.display());
+        assert!(
+            dir.ends_with("browser") || dir.ends_with("ibexx-browser"),
+            "{}",
+            dir.display()
+        );
     }
 
     #[test]
