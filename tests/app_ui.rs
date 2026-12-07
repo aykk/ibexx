@@ -1784,14 +1784,7 @@ fn the_effort_is_picked_in_the_model_menu_shown_on_its_button_and_sent() {
     assert_eq!(result["before"]["shown"], true);
     assert_eq!(
         result["offered"],
-        serde_json::json!([
-            "Default",
-            "Low",
-            "Medium",
-            "High",
-            "Extra-high",
-            "Max"
-        ])
+        serde_json::json!(["Default", "Low", "Medium", "High", "Extra-high", "Max"])
     );
     assert_eq!(result["shown"], "Extra-high");
     assert_eq!(result["sent"], "xhigh");
