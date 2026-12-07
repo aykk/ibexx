@@ -11,7 +11,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aykk/ibexx/actions"><img src="https://img.shields.io/github/actions/workflow/status/aykk/ibexx/ci.yml?style=flat&colorA=222222&colorB=3FB950" alt="CI"></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-58A6FF?style=flat&colorA=222222" alt="License"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-DEA584?style=flat&colorA=222222&logo=rust&logoColor=white" alt="Rust"></a>
   <a href="https://tauri.app"><img src="https://img.shields.io/badge/Tauri-24C8DB?style=flat&colorA=222222&logo=tauri&logoColor=white" alt="Tauri"></a>
