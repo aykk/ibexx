@@ -43,7 +43,7 @@ pub struct Standing {
 /// A file's words, whatever it was saved as. Windows PowerShell writes two
 /// bytes a letter with a mark in front, and a rules file saved that way was
 /// taken for no rules at all, without a word.
-fn decoded(bytes: &[u8]) -> String {
+pub(crate) fn decoded(bytes: &[u8]) -> String {
     let wide = |bytes: &[u8], little: bool| {
         let units: Vec<u16> = bytes
             .as_chunks::<2>()

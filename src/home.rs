@@ -18,3 +18,17 @@ pub fn dir() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".ibexx"))
 }
+
+/// The person's home folder, where other tools keep what they wrote down for
+/// every project: their skills for Claude Code, Codex and Antigravity. None
+/// when `IBEXX_HOME` names the Ibexx folder: a test or a measured run says
+/// that to keep the person's real files out, and those skills are such files.
+pub fn person() -> Option<PathBuf> {
+    if std::env::var_os("IBEXX_HOME").is_some_and(|value| !value.is_empty()) {
+        return None;
+    }
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
