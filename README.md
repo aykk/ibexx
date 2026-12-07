@@ -72,7 +72,7 @@ ibexx climb "raise the validation accuracy of train.py" \
   --hide data/heldout --protect score.py --attempts 10
 ```
 
-`--score` is your command that prints the number. After every attempt Ibexx runs it and keeps the change only if the number went up. If it didn't, the files go back to how they were. `--holdout` is a second command that scores on data the agent can't open (`--hide` keeps that folder out of its sight, and `--protect` stops it editing the scorer). If the score the agent sees went up and the hidden one went down, Ibexx hands you the earlier version.
+`--score` is your command that prints the number. After every attempt Ibexx runs it and keeps the change only if the number went up. If it didn't, the files go back to how they were. `--holdout` is a second command that scores on data the agent can't open (`--hide` keeps that folder out of its sight, and `--protect` stops it editing the scorer). If the score the agent sees went up and the hidden one did not go up with it, Ibexx hands you the earlier version.
 
 This is a real record of one climb, printed by `ibexx log --climb` and trimmed:
 

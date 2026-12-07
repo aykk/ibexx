@@ -237,7 +237,7 @@ pub enum Verdict {
     /// A hidden or protected path was changed. The changes were thrown away
     /// without being scored.
     Tampered,
-    /// The score improved but the held-out check got worse, and the climb was
+    /// The score improved but the held-out check did not, and the climb was
     /// told to throw such attempts away.
     HeldBack,
 }
@@ -428,7 +428,7 @@ pub fn describe(event: &ClimbEvent) -> String {
             if sound_snapshot.as_ref().is_some_and(|s| s != best_snapshot) {
                 let _ = write!(
                     line,
-                    "; the held-out check got worse, so {} is handed back",
+                    "; the held-out check did not improve with it, so {} is handed back",
                     match sound_attempt {
                         Some(n) => format!("attempt {n}"),
                         None => "the starting version".to_string(),
@@ -504,8 +504,8 @@ pub struct Report {
     pub best_attempt: Option<usize>,
     pub best_holdout: Option<f64>,
     /// the version left in the workspace. it is the best-scoring one unless
-    /// the held-out check got worse on the way there; then it is the last
-    /// version before that happened.
+    /// the held-out check did not improve with the score on the way there;
+    /// then it is the last version it did improve for.
     pub sound_snapshot: String,
     /// `None` when that version is the starting one.
     pub sound_attempt: Option<usize>,
@@ -558,13 +558,15 @@ pub struct Climb<'a> {
     /// The record of a climb that was cut off, to carry on from. Empty for a
     /// new climb. See [`read_unfinished`].
     pub resume: Vec<ClimbEvent>,
-    /// throw an attempt away when the held-out check gets worse, instead of
-    /// only handing back an earlier version at the end. the agent then learns
-    /// one thing per attempt about the held-out check: that it got worse.
+    /// throw an attempt away when the held-out check does not improve with
+    /// it, instead of only handing back an earlier version at the end. the
+    /// agent then learns one thing per attempt about the held-out check:
+    /// that it did not improve.
     pub holdout_gate: bool,
 }
 
-/// the best version so far that the held-out check does not speak against.
+/// the best version so far that the held-out check confirms: the last kept
+/// one whose held-out score improved too.
 struct Sound {
     snapshot: String,
     attempt: Option<usize>,
@@ -765,7 +767,7 @@ impl Climb<'_> {
                                     // for the person and the record only: the
                                     // agent is never shown this line
                                     attempt.reason.get_or_insert(format!(
-                                        "the held-out check got worse: {} after {}",
+                                        "the held-out check did not improve: {} after {}",
                                         held_value.map(fmt_num).unwrap_or_default(),
                                         sound.holdout.map(fmt_num).unwrap_or_default()
                                     ));
@@ -1111,7 +1113,7 @@ impl Climb<'_> {
                 // for the person and the record only: the agent is never
                 // shown this line. the next best of the round gets its turn.
                 attempts[at].reason.get_or_insert(format!(
-                    "the held-out check got worse: {} after {}",
+                    "the held-out check did not improve: {} after {}",
                     held_value.map(fmt_num).unwrap_or_default(),
                     standing.sound.holdout.map(fmt_num).unwrap_or_default()
                 ));
@@ -1288,7 +1290,7 @@ impl Climb<'_> {
         } = standing;
         if sound.snapshot != best {
             // the held-out check never reaches the agent, but it does decide
-            // what the person is handed: not a version it speaks against.
+            // what the person is handed: only a version it confirms.
             self.store.restore(&sound.snapshot, self.workspace)?;
         }
         self.emit(
@@ -1320,15 +1322,19 @@ impl Climb<'_> {
         })
     }
 
-    /// whether a kept version's held-out score holds up against that of the
-    /// last version that did. without a held-out command every version does.
-    /// a kept version with no held-out score cannot be vouched for.
+    /// whether the held-out check confirms a kept version: its held-out
+    /// score is better than that of the last version it confirmed. one that
+    /// only stays where it was is not confirmed. a program that knew the
+    /// scored answers by heart took the score to the top, left the held-out
+    /// score exactly where it was, and was handed over as the best version.
+    /// without a held-out command every version is confirmed. a kept version
+    /// with no held-out score cannot be vouched for.
     fn holds_up(&self, before: Option<f64>, now: Option<f64>) -> bool {
         if self.holdout.is_none() {
             return true;
         }
         match (before, now) {
-            (Some(before), Some(now)) => !self.goal.improves(before, now, self.min_delta),
+            (Some(before), Some(now)) => self.goal.improves(now, before, 0.0),
             (None, Some(_)) => true,
             (_, None) => false,
         }
@@ -1528,7 +1534,7 @@ impl Climb<'_> {
                     // the reason on record holds held-out numbers, so the
                     // agent gets fixed words instead
                     Verdict::HeldBack => {
-                        "thrown away, it did worse on a check that is kept from you".to_string()
+                        "thrown away, it did no better on a check that is kept from you".to_string()
                     }
                 };
                 let _ = write!(text, "- attempt {}: {what}", a.attempt);

@@ -257,7 +257,9 @@ enum Cmd {
         #[arg(long)]
         score: String,
         /// A second scoring command the agent never sees. It is measured at
-        /// the start and for each kept attempt, and reported at the end.
+        /// the start and for each kept attempt, and reported at the end. The
+        /// version you are handed is the best one whose held-out score
+        /// improved too: a gain it does not show is not handed over.
         #[arg(long)]
         holdout: Option<String>,
         /// Whether a higher or a lower score is better: max or min.
@@ -298,10 +300,11 @@ enum Cmd {
         /// time and allowance limits count from now.
         #[arg(long)]
         resume: bool,
-        /// Throw an attempt away when the held-out check gets worse. Without
-        /// this the attempt is kept and an earlier version is handed back at
-        /// the end. With it the agent learns one thing per attempt about the
-        /// held-out check: that it got worse. Needs --holdout.
+        /// Throw an attempt away when the held-out check does not improve
+        /// with it. Without this the attempt is kept and an earlier version
+        /// is handed back at the end. With it the agent learns one thing per
+        /// attempt about the held-out check: that it did not improve. Needs
+        /// --holdout.
         #[arg(long)]
         holdout_gate: bool,
         /// Try this many changes at the same time in each round. Every one
@@ -1865,7 +1868,7 @@ fn real_main() -> Result<()> {
                 }
             }
             if report.handed_back_earlier() {
-                // a version the held-out check speaks against is not handed over
+                // only a version the held-out check confirms is handed over
                 let which = match report.sound_attempt {
                     Some(n) => {
                         format!("attempt {n} (score {})", climb::fmt_num(report.sound_score))
@@ -1873,7 +1876,7 @@ fn real_main() -> Result<()> {
                     None => "the starting version".to_string(),
                 };
                 println!(
-                    "The score improved but the held-out check got worse, so the gain may be fitted to the scoring command. The workspace holds {which}, the best version the held-out check does not speak against. The best-scoring version is kept as a save point: ibexx restore {}",
+                    "The score improved but the held-out check did not improve with it, so the gain may be fitted to the scoring command. The workspace holds {which}, the best version the held-out check confirms. The best-scoring version is kept as a save point: ibexx restore {}",
                     short_id(&report.best_snapshot)
                 );
             } else if report.holdout_got_worse(goal) {

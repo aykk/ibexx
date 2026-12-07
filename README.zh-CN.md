@@ -72,7 +72,7 @@ ibexx climb "raise the validation accuracy of train.py" \
   --hide data/heldout --protect score.py --attempts 10
 ```
 
-`--score` 是你那条输出数字的命令。每次尝试之后，Ibexx 都会运行它，只有数字上升才保留改动。没有上升，文件就恢复原样。`--holdout` 是第二条命令，用智能体打不开的数据打分（`--hide` 让它看不到那个目录，`--protect` 不让它修改打分脚本）。如果智能体看得见的分数上升了，而隐藏的分数下降了，Ibexx 会把更早的版本交还给你。
+`--score` 是你那条输出数字的命令。每次尝试之后，Ibexx 都会运行它，只有数字上升才保留改动。没有上升，文件就恢复原样。`--holdout` 是第二条命令，用智能体打不开的数据打分（`--hide` 让它看不到那个目录，`--protect` 不让它修改打分脚本）。如果智能体看得见的分数上升了，而隐藏的分数没有跟着上升，Ibexx 会把更早的版本交还给你。
 
 下面是一次 climb 的真实记录，由 `ibexx log --climb` 输出，有删节：
 
