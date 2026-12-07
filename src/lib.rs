@@ -35,4 +35,5 @@ pub mod snapshot;
 pub mod standing;
 pub mod status;
 pub mod tools;
+pub mod topo;
 pub mod web;

@@ -143,6 +143,12 @@ struct AgentArgs {
     /// when the work calls for it. `ibexx skills` lists them.
     #[arg(long)]
     no_skills: bool,
+    /// Give the agent a map of the code, the `topo` tool: the files the rest
+    /// of the code uses most, where a name is defined and used, what a file
+    /// uses. `ibexx topo` shows the same map. Off unless asked for, until a
+    /// test shows that it helps.
+    #[arg(long)]
+    topo: bool,
     /// Whose skills are read, from the settings file. Not a flag.
     #[arg(skip)]
     skills_from: Option<Vec<String>>,
@@ -396,6 +402,19 @@ enum Cmd {
     /// List the skills the agent can load here: yours and the project's,
     /// from the folders of Ibexx, Claude Code, Codex and Antigravity.
     Skills,
+    /// Show a map of the code: the files the rest of the code uses most,
+    /// each with its main definitions. The agent gets the same map with --topo.
+    Topo {
+        /// Where this function, type or class is defined and which files use it.
+        #[arg(long, conflicts_with = "file")]
+        name: Option<String>,
+        /// What this file defines, which files it uses and which use it.
+        #[arg(long)]
+        file: Option<String>,
+        /// How many files the overview shows.
+        #[arg(long, default_value_t = ibexx::topo::DEFAULT_LIMIT)]
+        limit: usize,
+    },
     /// List the notes kept from earlier sessions in this project, which the
     /// agent saved with your yes. With --forget, take one away.
     Memory {
@@ -651,6 +670,10 @@ fn setup(
         );
         own.skills = found.clone();
         skills::register(&mut tools, &rules, found);
+    }
+    // it keeps out of hidden paths as the file tools do, so it stays with --hide
+    if args.topo {
+        tools.register(Arc::new(ibexx::topo::Topo));
     }
     // searching the web and reading a page, where the model's provider can
     web::register(&mut tools, &model);
@@ -2211,6 +2234,12 @@ fn real_main() -> Result<()> {
         }
         Cmd::Skills => {
             say_skills(&workspace)?;
+        }
+        Cmd::Topo { name, file, limit } => {
+            use ibexx::tools::Tool;
+            let args = serde_json::json!({"name": name, "file": file, "limit": limit});
+            let map = ibexx::topo::Topo.run(&ToolCtx::new(&workspace), &args)?;
+            println!("{}", map.trim_end());
         }
         Cmd::Sessions => {
             say_sessions(&workspace);

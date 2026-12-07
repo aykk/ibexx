@@ -1,0 +1,1348 @@
+//! Topo: a map of the code, read from its syntax.
+//!
+//! Each source file in a language the map knows is parsed with tree-sitter,
+//! and the names it defines and the names it uses are taken from it. A file
+//! that uses a name another file defines depends on that file. Files are
+//! ranked by how much of the rest depends on them, as a page is ranked by
+//! the links to it, and a file changed in the last day starts higher: the
+//! work at hand is likely near it.
+//!
+//! Names are matched by spelling, not by type. Two unrelated functions of
+//! the same name link the files that use either; a name defined in many
+//! files counts for little in the ranking, so the common ones do not tie
+//! everything together.
+//!
+//! What was read from each file is kept in `.ibexx/topo`, so a file is parsed
+//! again only once its size or its time of change differ. The files are
+//! walked as `search` walks them: `.gitignore` honoured, and hidden paths,
+//! the store, git's folder and the person's own Ibexx folder left out.
+
+use crate::effects::Effect;
+use crate::snapshot::STORE_DIR;
+use crate::tools::{rel_display, resolve_read, walker, Tool, ToolCtx};
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tree_sitter_tags::{TagsConfiguration, TagsContext};
+
+/// Raised when the cache's shape or what is kept of a file changes, so
+/// that a cache an older build wrote is read again from the files. A
+/// change of the queries needs no raise: they are hashed into the cache.
+const CACHE_VERSION: u32 = 1;
+/// A larger file is left out: at that size it is most likely generated or
+/// bundled, and parsing it costs much for little.
+const MAX_FILE_BYTES: u64 = 512 * 1024;
+/// The most files one map reads.
+const MAX_FILES: usize = 20_000;
+/// A file changed within this long is recent.
+const RECENT: Duration = Duration::from_secs(24 * 60 * 60);
+/// How much more weight a recent file starts the ranking with.
+const RECENT_BOOST: f64 = 10.0;
+/// A name defined in more files than this is generic. A link through it
+/// counts a tenth.
+const GENERIC_DEFINERS: usize = 5;
+/// Definitions shown for each file in the overview.
+const DEFS_SHOWN: usize = 8;
+/// Files the overview shows when no limit is given.
+pub const DEFAULT_LIMIT: usize = 25;
+/// Lines listed for each file where a name is used.
+const LINES_SHOWN: usize = 10;
+/// Files listed where a name is used, or in what a file uses.
+const FILES_SHOWN: usize = 40;
+/// Names listed for each file in what a file uses and what uses it.
+const NAMES_SHOWN: usize = 8;
+/// Definitions listed for one file.
+const FILE_DEFS_SHOWN: usize = 200;
+/// The longest line of source shown, in characters.
+const MAX_TEXT: usize = 140;
+
+const LANGUAGES: &str = "Rust, Python, JavaScript, TypeScript, Go, Java, C, C++, C#, Ruby and PHP";
+
+/// The languages the map reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Lang {
+    Rust,
+    Python,
+    JavaScript,
+    TypeScript,
+    Tsx,
+    Go,
+    Java,
+    C,
+    Cpp,
+    CSharp,
+    Ruby,
+    Php,
+}
+
+// put before the grammar's query, so it wins where both match a name: an
+// associated type such as `type Err = String;` defined `Err` for every file
+// that returns `Err(..)`
+// and `x.find()` calls a method, never the free function `find`
+const RUST_FIRST: &str = r#"
+(declaration_list (type_item name: (type_identifier) @ignore))
+(call_expression function: (field_expression field: (field_identifier) @name)) @reference.method
+"#;
+
+// a function in a class is a method, called on a value of the class
+const PYTHON_FIRST: &str = r#"
+(class_definition body: (block (function_definition name: (identifier) @name) @definition.method))
+(class_definition body: (block (decorated_definition definition: (function_definition name: (identifier) @name) @definition.method)))
+"#;
+
+const PHP_FIRST: &str = r#"
+(method_declaration name: (name) @name) @definition.method
+"#;
+
+// its query takes a call or a `new` only by a qualified name
+const PHP_MORE: &str = r#"
+(function_call_expression function: (name) @name) @reference.call
+(object_creation_expression (name) @name) @reference.class
+"#;
+
+// what the grammars' own queries leave out: the uses of types, imports,
+// constants, and for C and C++ any use at all
+const RUST_MORE: &str = r#"
+(const_item name: (identifier) @name) @definition.constant
+(static_item name: (identifier) @name) @definition.constant
+(type_identifier) @name @reference.type
+(scoped_identifier path: (identifier) @name) @reference.type
+(call_expression function: (scoped_identifier name: (identifier) @name)) @reference.call
+(use_declaration argument: (scoped_identifier name: (identifier) @name)) @reference.import
+(use_list (identifier) @name) @reference.import
+(use_list (scoped_identifier name: (identifier) @name)) @reference.import
+(use_as_clause path: (scoped_identifier name: (identifier) @name)) @reference.import
+"#;
+
+const PYTHON_MORE: &str = r#"
+(import_statement name: (dotted_name (identifier) @name)) @reference.module
+(import_statement name: (aliased_import alias: (identifier) @name)) @reference.module
+(import_from_statement name: (aliased_import alias: (identifier) @name)) @reference.module
+(import_from_statement name: (dotted_name (identifier) @name)) @reference.import
+(import_from_statement name: (aliased_import name: (dotted_name (identifier) @name))) @reference.import
+(class_definition superclasses: (argument_list (identifier) @name)) @reference.class
+(type (identifier) @name) @reference.type
+"#;
+
+const JS_MORE: &str = r#"
+(import_specifier name: (identifier) @name) @reference.import
+(import_clause (identifier) @name) @reference.module
+(namespace_import (identifier) @name) @reference.module
+"#;
+
+const TS_MORE: &str = r#"
+(type_alias_declaration name: (type_identifier) @name) @definition.type
+(enum_declaration name: (identifier) @name) @definition.type
+(type_identifier) @name @reference.type
+"#;
+
+const JAVA_MORE: &str = r#"
+(enum_declaration name: (identifier) @name) @definition.type
+(record_declaration name: (identifier) @name) @definition.class
+(type_identifier) @name @reference.type
+(import_declaration (scoped_identifier name: (identifier) @name)) @reference.import
+"#;
+
+const C_MORE: &str = r#"
+(preproc_function_def name: (identifier) @name) @definition.macro
+(call_expression function: (identifier) @name) @reference.call
+(call_expression function: (field_expression field: (field_identifier) @name)) @reference.call
+(type_identifier) @name @reference.type
+"#;
+
+const CPP_MORE: &str = r#"
+(namespace_definition name: (namespace_identifier) @name) @definition.module
+(call_expression function: (qualified_identifier name: (identifier) @name)) @reference.call
+(call_expression function: (template_function name: (identifier) @name)) @reference.call
+"#;
+
+const CSHARP_MORE: &str = r#"
+(struct_declaration name: (identifier) @name) @definition.class
+(enum_declaration name: (identifier) @name) @definition.type
+(record_declaration name: (identifier) @name) @definition.class
+(invocation_expression function: (identifier) @name) @reference.call
+"#;
+
+impl Lang {
+    pub const ALL: [Lang; 12] = [
+        Lang::Rust,
+        Lang::Python,
+        Lang::JavaScript,
+        Lang::TypeScript,
+        Lang::Tsx,
+        Lang::Go,
+        Lang::Java,
+        Lang::C,
+        Lang::Cpp,
+        Lang::CSharp,
+        Lang::Ruby,
+        Lang::Php,
+    ];
+
+    /// The language of a file, by its name.
+    pub fn of(path: &Path) -> Option<Lang> {
+        let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+        // minified code is made by a tool, for no one to read
+        if name.contains(".min.") {
+            return None;
+        }
+        Some(match name.rsplit_once('.')?.1 {
+            "rs" => Lang::Rust,
+            "py" | "pyi" => Lang::Python,
+            "js" | "mjs" | "cjs" | "jsx" => Lang::JavaScript,
+            "ts" | "mts" | "cts" => Lang::TypeScript,
+            "tsx" => Lang::Tsx,
+            "go" => Lang::Go,
+            "java" => Lang::Java,
+            "c" | "h" => Lang::C,
+            "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Lang::Cpp,
+            "cs" => Lang::CSharp,
+            "rb" => Lang::Ruby,
+            "php" => Lang::Php,
+            _ => return None,
+        })
+    }
+
+    /// Languages whose files can use each other's names: a Rust file calling
+    /// `format!` does not use a `format` some TypeScript defines.
+    fn family(self) -> u8 {
+        match self {
+            Lang::JavaScript | Lang::TypeScript | Lang::Tsx => 0,
+            Lang::C | Lang::Cpp => 1,
+            other => other as u8 + 2,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::Rust => "Rust",
+            Lang::Python => "Python",
+            Lang::JavaScript => "JavaScript",
+            Lang::TypeScript | Lang::Tsx => "TypeScript",
+            Lang::Go => "Go",
+            Lang::Java => "Java",
+            Lang::C => "C",
+            Lang::Cpp => "C++",
+            Lang::CSharp => "C#",
+            Lang::Ruby => "Ruby",
+            Lang::Php => "PHP",
+        }
+    }
+
+    /// The grammar and the queries that take names out of a file.
+    pub fn build(self) -> Result<TagsConfiguration, tree_sitter_tags::Error> {
+        let (language, tags, locals) = self.parts();
+        TagsConfiguration::new(language, &tags, locals)
+    }
+
+    /// The grammar, the tags query and the locals query.
+    fn parts(self) -> (tree_sitter::Language, String, &'static str) {
+        let mut locals = "";
+        let (language, queries): (tree_sitter::Language, Vec<String>) = match self {
+            Lang::Rust => (
+                tree_sitter_rust::LANGUAGE.into(),
+                vec![
+                    RUST_FIRST.into(),
+                    tree_sitter_rust::TAGS_QUERY.into(),
+                    RUST_MORE.into(),
+                ],
+            ),
+            Lang::Python => (
+                tree_sitter_python::LANGUAGE.into(),
+                vec![
+                    PYTHON_FIRST.into(),
+                    tree_sitter_python::TAGS_QUERY.into(),
+                    PYTHON_MORE.into(),
+                ],
+            ),
+            Lang::JavaScript => (
+                tree_sitter_javascript::LANGUAGE.into(),
+                vec![tree_sitter_javascript::TAGS_QUERY.into(), JS_MORE.into()],
+            ),
+            // typescript's own query has only what javascript lacks
+            Lang::TypeScript | Lang::Tsx => (
+                if self == Lang::Tsx {
+                    tree_sitter_typescript::LANGUAGE_TSX.into()
+                } else {
+                    tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+                },
+                vec![
+                    tree_sitter_javascript::TAGS_QUERY.into(),
+                    tree_sitter_typescript::TAGS_QUERY.into(),
+                    JS_MORE.into(),
+                    TS_MORE.into(),
+                ],
+            ),
+            Lang::Go => (
+                tree_sitter_go::LANGUAGE.into(),
+                vec![tree_sitter_go::TAGS_QUERY.into()],
+            ),
+            Lang::Java => (
+                tree_sitter_java::LANGUAGE.into(),
+                vec![tree_sitter_java::TAGS_QUERY.into(), JAVA_MORE.into()],
+            ),
+            Lang::C => (
+                tree_sitter_c::LANGUAGE.into(),
+                vec![tree_sitter_c::TAGS_QUERY.into(), C_MORE.into()],
+            ),
+            Lang::Cpp => (
+                tree_sitter_cpp::LANGUAGE.into(),
+                vec![
+                    tree_sitter_cpp::TAGS_QUERY.into(),
+                    C_MORE.into(),
+                    CPP_MORE.into(),
+                ],
+            ),
+            // the shipped query captures `@module`, which the tags reader refuses
+            Lang::CSharp => (
+                tree_sitter_c_sharp::LANGUAGE.into(),
+                vec![
+                    tree_sitter_c_sharp::TAGS_QUERY
+                        .lines()
+                        .filter(|line| !line.trim_end().ends_with("@module"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    CSHARP_MORE.into(),
+                ],
+            ),
+            // its query leaves out the names a method binds, which this marks
+            Lang::Ruby => {
+                locals = tree_sitter_ruby::LOCALS_QUERY;
+                (
+                    tree_sitter_ruby::LANGUAGE.into(),
+                    vec![tree_sitter_ruby::TAGS_QUERY.into()],
+                )
+            }
+            Lang::Php => (
+                tree_sitter_php::LANGUAGE_PHP.into(),
+                vec![
+                    PHP_FIRST.into(),
+                    tree_sitter_php::TAGS_QUERY.into(),
+                    PHP_MORE.into(),
+                ],
+            ),
+        };
+        (language, queries.join("\n"), locals)
+    }
+
+    /// Built once. A query that does not build leaves the language unread.
+    fn config(self) -> Option<&'static TagsConfiguration> {
+        static CONFIGS: [OnceLock<Option<TagsConfiguration>>; 12] = [const { OnceLock::new() }; 12];
+        CONFIGS[self as usize]
+            .get_or_init(|| self.build().ok())
+            .as_ref()
+    }
+}
+
+/// A name a file defines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Def {
+    pub name: String,
+    /// `function`, `class`, `method` and so on, as the grammar's query says.
+    pub kind: String,
+    pub line: u32,
+    /// The line it is on, trimmed.
+    pub text: String,
+}
+
+/// What was read from one file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tags {
+    pub defs: Vec<Def>,
+    /// Each name used, with the lines it is used on.
+    pub refs: BTreeMap<String, Vec<u32>>,
+    /// Each method called on a value, where the syntax says that is what a
+    /// call is, with its lines. It can only be a method's name.
+    pub methods: BTreeMap<String, Vec<u32>>,
+}
+
+/// The names a file of this language defines and uses.
+pub fn tags(lang: Lang, source: &[u8]) -> Tags {
+    thread_local! {
+        static CONTEXT: std::cell::RefCell<TagsContext> = std::cell::RefCell::new(TagsContext::new());
+    }
+    CONTEXT.with(|context| tags_with(&mut context.borrow_mut(), lang, source))
+}
+
+fn tags_with(context: &mut TagsContext, lang: Lang, source: &[u8]) -> Tags {
+    let mut out = Tags::default();
+    let Some(config) = lang.config() else {
+        return out;
+    };
+    let Ok((found, _)) = context.generate_tags(config, source, None) else {
+        return out;
+    };
+    // the names this file imports, and its uses, held until those are known
+    let mut imported: HashSet<String> = HashSet::new();
+    let mut uses: Vec<(String, u32, &str, usize)> = Vec::new();
+    for tag in found.flatten() {
+        let Some(name) = source
+            .get(tag.name_range.clone())
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .map(str::trim)
+        else {
+            continue;
+        };
+        // a name is one word. some queries take more, such as a whole import path
+        if name.is_empty()
+            || name.len() > 100
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '?' | '!'))
+        {
+            continue;
+        }
+        let line = tag.span.start.row as u32 + 1;
+        if tag.is_definition {
+            let text = source
+                .get(tag.line_range.clone())
+                .map(String::from_utf8_lossy)
+                .unwrap_or_default();
+            out.defs.push(Def {
+                name: name.to_string(),
+                kind: config.syntax_type_name(tag.syntax_type_id).to_string(),
+                line,
+                text: shorten(text.trim()),
+            });
+        } else {
+            let kind = config.syntax_type_name(tag.syntax_type_id);
+            if matches!(kind, "module" | "import") {
+                imported.insert(name.to_string());
+            }
+            // a module's name is a handle for calls, not a use of anything here
+            if kind != "module" {
+                uses.push((name.to_string(), line, kind, tag.name_range.start));
+            }
+        }
+    }
+    let by_receiver = matches!(
+        lang,
+        Lang::Python | Lang::JavaScript | Lang::TypeScript | Lang::Tsx
+    );
+    for (name, line, kind, at) in uses {
+        // `x.join()` calls a method of `x`, unless `x` is a module the file
+        // imports: then it may be a function of that module
+        let method = kind == "method"
+            || (by_receiver
+                && kind == "call"
+                && receiver(source, at).is_some_and(|recv| !imported.contains(recv)));
+        let into = if method {
+            &mut out.methods
+        } else {
+            &mut out.refs
+        };
+        into.entry(name).or_default().push(line);
+    }
+    out.defs
+        .sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
+    out.defs
+        .dedup_by(|a, b| a.line == b.line && a.name == b.name);
+    // a definition's own name, where the use query took it too, is no use
+    let defined: HashSet<(u32, &str)> = out
+        .defs
+        .iter()
+        .map(|def| (def.line, def.name.as_str()))
+        .collect();
+    for refs in [&mut out.refs, &mut out.methods] {
+        for (name, lines) in refs.iter_mut() {
+            lines.sort_unstable();
+            lines.dedup();
+            lines.retain(|line| !defined.contains(&(*line, name.as_str())));
+        }
+        refs.retain(|_, lines| !lines.is_empty());
+    }
+    out
+}
+
+/// For a name reached with a dot, as in `paths.join`, what is just before
+/// the dot: `paths`, or nothing when that is a call or a string. None when
+/// the name is not reached with a dot.
+fn receiver(source: &[u8], at: usize) -> Option<&str> {
+    let before = source[..at].trim_ascii_end();
+    let before = before.strip_suffix(b".")?.trim_ascii_end();
+    let start = before
+        .iter()
+        .rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$')))
+        .map_or(0, |i| i + 1);
+    Some(std::str::from_utf8(&before[start..]).unwrap_or(""))
+}
+
+fn shorten(text: &str) -> String {
+    if text.chars().count() <= MAX_TEXT {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(MAX_TEXT).collect();
+    format!("{cut}...")
+}
+
+/// One file as the cache keeps it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Entry {
+    lang: Lang,
+    size: u64,
+    /// Time of change, in nanoseconds since 1970.
+    modified: u64,
+    #[serde(default)]
+    defs: Vec<Def>,
+    #[serde(default)]
+    refs: BTreeMap<String, Vec<u32>>,
+    #[serde(default)]
+    methods: BTreeMap<String, Vec<u32>>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Cache {
+    version: u32,
+    /// What the queries were, hashed: a cache read with other queries is
+    /// read again from the files.
+    #[serde(default)]
+    queries: String,
+    files: BTreeMap<String, Entry>,
+}
+
+fn cache_file(workspace: &Path) -> PathBuf {
+    workspace.join(STORE_DIR).join("topo").join("cache.json")
+}
+
+fn queries_hash() -> &'static str {
+    static HASH: OnceLock<String> = OnceLock::new();
+    HASH.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        for lang in Lang::ALL {
+            let (_, tags, locals) = lang.parts();
+            hasher.update(tags.as_bytes());
+            hasher.update(locals.as_bytes());
+        }
+        hasher
+            .finalize()
+            .iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    })
+}
+
+/// The cache, or none: one that cannot be read is built again.
+fn load(path: &Path) -> Cache {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Cache>(&bytes).ok())
+        .filter(|cache| cache.version == CACHE_VERSION && cache.queries == queries_hash())
+        .unwrap_or_default()
+}
+
+/// Written whole and then moved into place, so another run reading it at
+/// the same time never sees half of it. A cache that cannot be written only
+/// costs the next map its parsing again.
+fn save(path: &Path, cache: &Cache) {
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    if fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let Ok(text) = serde_json::to_vec(cache) else {
+        return;
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let temp = dir.join(format!("cache.{}.{nanos}.tmp", std::process::id()));
+    if fs::write(&temp, text).is_ok() && fs::rename(&temp, path).is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+}
+
+fn nanos(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos().min(u64::MAX as u128) as u64)
+        .unwrap_or(0)
+}
+
+/// A file found on the walk.
+struct Found {
+    rel: String,
+    path: PathBuf,
+    lang: Lang,
+    size: u64,
+    modified: u64,
+    recent: bool,
+}
+
+struct MapFile {
+    path: String,
+    lang: Lang,
+    recent: bool,
+    defs: Vec<Def>,
+    refs: BTreeMap<String, Vec<u32>>,
+    methods: BTreeMap<String, Vec<u32>>,
+}
+
+impl MapFile {
+    /// The lines a name is used on, as a name or as a method called.
+    fn lines_of(&self, name: &str) -> Vec<u32> {
+        let mut lines: Vec<u32> = self
+            .refs
+            .get(name)
+            .into_iter()
+            .chain(self.methods.get(name))
+            .flatten()
+            .copied()
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
+        lines
+    }
+}
+
+/// The files, what each defines and uses, and how they rank.
+pub struct Map {
+    files: Vec<MapFile>,
+    /// name to the files that define it
+    definers: HashMap<String, Vec<usize>>,
+    /// name to the files that use it
+    users: HashMap<String, Vec<usize>>,
+    /// the family and name of each name whose uses are trusted as links
+    strong: HashSet<(u8, String)>,
+    /// for each file, the other files it uses, with the names it takes from
+    /// each, by strong links
+    uses: Vec<BTreeMap<usize, BTreeSet<String>>>,
+    /// for each file, the other files that use it, by strong links
+    used_by: Vec<BTreeSet<usize>>,
+    rank: Vec<f64>,
+    /// file indices, best ranked first
+    order: Vec<usize>,
+    /// files found past the most one map reads
+    left_out: usize,
+}
+
+impl Map {
+    /// Walk the workspace, read what changed since the cache was written,
+    /// and rank the files.
+    pub fn build(ctx: &ToolCtx) -> Result<Map> {
+        let now = SystemTime::now();
+        let mut found = Vec::new();
+        let mut left_out = 0;
+        let mut walk = walker(&ctx.workspace, ctx);
+        // in the same order every time, so the files past the limit are too
+        walk.sort_by_file_name(|a, b| a.cmp(b));
+        for dent in walk.build() {
+            let Ok(dent) = dent else {
+                continue;
+            };
+            // a link is not followed: it can lead out of the project
+            if !dent.file_type().is_some_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let Some(lang) = Lang::of(dent.path()) else {
+                continue;
+            };
+            let Ok(meta) = dent.metadata() else {
+                continue;
+            };
+            if meta.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            if found.len() >= MAX_FILES {
+                left_out += 1;
+                continue;
+            }
+            let modified = meta.modified().ok();
+            found.push(Found {
+                rel: rel_display(ctx, dent.path()),
+                path: dent.path().to_path_buf(),
+                lang,
+                size: meta.len(),
+                modified: modified.map(nanos).unwrap_or(0),
+                // a time ahead of the clock is a file just changed on a clock that runs fast
+                recent: modified
+                    .is_some_and(|at| now.duration_since(at).map_or(true, |age| age <= RECENT)),
+            });
+        }
+        found.sort_by(|a, b| a.rel.cmp(&b.rel));
+
+        let cache_path = cache_file(&ctx.workspace);
+        let mut old = load(&cache_path);
+        let mut entries: Vec<Option<Entry>> = Vec::with_capacity(found.len());
+        let mut to_read = Vec::new();
+        for (i, file) in found.iter().enumerate() {
+            match old.files.remove(&file.rel) {
+                Some(entry)
+                    if entry.lang == file.lang
+                        && entry.size == file.size
+                        && entry.modified == file.modified =>
+                {
+                    entries.push(Some(entry))
+                }
+                _ => {
+                    to_read.push(i);
+                    entries.push(None);
+                }
+            }
+        }
+        // what is left in the old cache is gone from the project, or hidden now
+        let changed = !to_read.is_empty() || !old.files.is_empty();
+        for (i, tags) in read_all(&found, &to_read) {
+            let file = &found[i];
+            entries[i] = Some(Entry {
+                lang: file.lang,
+                size: file.size,
+                modified: file.modified,
+                defs: tags.defs,
+                refs: tags.refs,
+                methods: tags.methods,
+            });
+        }
+        let cache = Cache {
+            version: CACHE_VERSION,
+            queries: queries_hash().to_string(),
+            files: found
+                .iter()
+                .zip(entries)
+                .filter_map(|(file, entry)| Some((file.rel.clone(), entry?)))
+                .collect(),
+        };
+        if changed {
+            save(&cache_path, &cache);
+        }
+        let recent: HashSet<&str> = found
+            .iter()
+            .filter(|file| file.recent)
+            .map(|file| file.rel.as_str())
+            .collect();
+        let files = cache
+            .files
+            .into_iter()
+            .map(|(path, entry)| MapFile {
+                recent: recent.contains(path.as_str()),
+                path,
+                lang: entry.lang,
+                defs: entry.defs,
+                refs: entry.refs,
+                methods: entry.methods,
+            })
+            .collect();
+        Ok(Map::from_files(files, left_out))
+    }
+
+    fn from_files(mut files: Vec<MapFile>, left_out: usize) -> Map {
+        let n = files.len();
+        // a checkout or a fresh clone changes most files at once: that says
+        // nothing of where the work is
+        if files.iter().filter(|file| file.recent).count() * 2 > n {
+            for file in &mut files {
+                file.recent = false;
+            }
+        }
+        let mut definers: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut users: HashMap<String, Vec<usize>> = HashMap::new();
+        // for each family and name: how many files define it, and whether
+        // any defines it as something other than a method
+        let mut defined: HashMap<(u8, &str), (usize, bool)> = HashMap::new();
+        // the names each file defines as a method, and as anything else
+        let mut method_names: Vec<HashSet<&str>> = vec![HashSet::new(); n];
+        let mut plain_names: Vec<HashSet<&str>> = vec![HashSet::new(); n];
+        // the names each file keeps to itself, and those it shares only
+        // with its own folder
+        let mut private: Vec<HashSet<&str>> = vec![HashSet::new(); n];
+        let mut folder_only: Vec<HashSet<&str>> = vec![HashSet::new(); n];
+        for (i, file) in files.iter().enumerate() {
+            let mut names: BTreeMap<&str, bool> = BTreeMap::new();
+            let mut shared: HashMap<&str, Reach> = HashMap::new();
+            for def in &file.defs {
+                *names.entry(def.name.as_str()).or_default() |= def.kind != "method";
+                if def.kind == "method" {
+                    method_names[i].insert(def.name.as_str());
+                } else {
+                    plain_names[i].insert(def.name.as_str());
+                }
+                let reach = shared.entry(def.name.as_str()).or_insert(Reach::File);
+                *reach = (*reach).max(reach_of(file.lang, def));
+            }
+            for (name, reach) in shared {
+                match reach {
+                    Reach::File => private[i].insert(name),
+                    Reach::Folder => folder_only[i].insert(name),
+                    Reach::All => false,
+                };
+            }
+            for (name, not_method) in names {
+                definers.entry(name.to_string()).or_default().push(i);
+                let seen = defined.entry((file.lang.family(), name)).or_default();
+                seen.0 += 1;
+                seen.1 |= not_method;
+            }
+            let used: BTreeSet<&String> = file.refs.keys().chain(file.methods.keys()).collect();
+            for name in used {
+                users.entry(name.clone()).or_default().push(i);
+            }
+        }
+        // a strong link is one a name can be trusted to make. a method is
+        // called on a value whose type the map does not know, and a name
+        // defined in many files could be any of them.
+        let strong: HashSet<(u8, String)> = defined
+            .iter()
+            .filter(|(_, &(count, not_method))| not_method && count <= GENERIC_DEFINERS)
+            .map(|(&(family, name), _)| (family, name.to_string()))
+            .collect();
+        let mut uses: Vec<BTreeMap<usize, BTreeSet<String>>> = vec![BTreeMap::new(); n];
+        let mut used_by: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
+        let mut edges: Vec<BTreeMap<usize, f64>> = vec![BTreeMap::new(); n];
+        for (i, file) in files.iter().enumerate() {
+            let family = file.lang.family();
+            // a name the file defines itself is, where it uses it, its own
+            let own: HashSet<&str> = file.defs.iter().map(|def| def.name.as_str()).collect();
+            let as_name = file.refs.iter().map(|(name, lines)| (name, lines, false));
+            let as_method = file.methods.iter().map(|(name, lines)| (name, lines, true));
+            for (name, lines, method) in as_name.chain(as_method) {
+                if own.contains(name.as_str()) {
+                    continue;
+                }
+                let Some(defined_in) = definers.get(name) else {
+                    continue;
+                };
+                let strong_name = !method && strong.contains(&(family, name.clone()));
+                // used often counts for more, though not in proportion
+                let mut weight = (lines.len() as f64).sqrt();
+                // a leading underscore says private, in several languages
+                if name.starts_with('_') {
+                    weight *= 0.1;
+                }
+                for &j in defined_in.iter().filter(|&&j| {
+                    j != i
+                        && files[j].lang.family() == family
+                        && (!method || method_names[j].contains(name.as_str()))
+                        && !private[j].contains(name.as_str())
+                        && (!folder_only[j].contains(name.as_str())
+                            || folder(&files[j].path) == folder(&file.path))
+                }) {
+                    // where the name is only a method, the use may be of another
+                    let is_strong = strong_name && plain_names[j].contains(name.as_str());
+                    *edges[i].entry(j).or_default() +=
+                        if is_strong { weight } else { weight * 0.1 };
+                    if is_strong {
+                        uses[i].entry(j).or_default().insert(name.clone());
+                        used_by[j].insert(i);
+                    }
+                }
+            }
+        }
+        let start: Vec<f64> = files
+            .iter()
+            .map(|file| if file.recent { RECENT_BOOST } else { 1.0 })
+            .collect();
+        let rank = page_rank(&edges, &start);
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&a, &b| {
+            rank[b]
+                .total_cmp(&rank[a])
+                .then_with(|| files[a].path.cmp(&files[b].path))
+        });
+        Map {
+            files,
+            definers,
+            users,
+            strong,
+            uses,
+            used_by,
+            rank,
+            order,
+            left_out,
+        }
+    }
+
+    /// How many files were read.
+    pub fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// The files, best ranked first.
+    pub fn ranked(&self) -> Vec<&str> {
+        self.order
+            .iter()
+            .map(|&i| self.files[i].path.as_str())
+            .collect()
+    }
+
+    fn used_by_words(&self, i: usize) -> String {
+        match self.used_by[i].len() {
+            0 => "used by no other file".to_string(),
+            1 => "used by 1 file".to_string(),
+            n => format!("used by {n} files"),
+        }
+    }
+
+    fn header(&self, i: usize) -> String {
+        let file = &self.files[i];
+        let recent = if file.recent {
+            ", changed in the last day"
+        } else {
+            ""
+        };
+        format!("{} ({}{recent})", file.path, self.used_by_words(i))
+    }
+
+    /// The files most of the code depends on, each with its most used definitions.
+    pub fn overview(&self, limit: usize) -> String {
+        if self.files.is_empty() {
+            return format!(
+                "No source files were found here in a language the map reads: {LANGUAGES}."
+            );
+        }
+        let mut langs: BTreeMap<&str, usize> = BTreeMap::new();
+        for file in &self.files {
+            *langs.entry(file.lang.name()).or_default() += 1;
+        }
+        let mut langs: Vec<(&str, usize)> = langs.into_iter().collect();
+        langs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let langs: Vec<String> = langs
+            .iter()
+            .map(|(lang, n)| format!("{lang} {n}"))
+            .collect();
+        let mut out = format!(
+            "{} files mapped: {}. Files the rest of the code uses most come first; files changed in the last day rank higher.\n",
+            self.files.len(),
+            langs.join(", ")
+        );
+        let with_defs: Vec<usize> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&i| !self.files[i].defs.is_empty())
+            .collect();
+        for &i in with_defs.iter().take(limit) {
+            out.push('\n');
+            out.push_str(&self.header(i));
+            out.push('\n');
+            let file = &self.files[i];
+            // the definitions other files use most, by strong links first,
+            // shown in the order of the file
+            let family = file.lang.family();
+            let mut defs: Vec<(DefKey, &Def)> = file
+                .defs
+                .iter()
+                .map(|def| {
+                    let reach = reach_of(file.lang, def);
+                    // the users of another thing of the same name, where this one is private
+                    let users = if reach == Reach::File {
+                        0
+                    } else {
+                        self.other_users(&def.name, i)
+                    };
+                    let strong = self.strong.contains(&(family, def.name.clone()));
+                    let key = (
+                        if strong { users } else { 0 },
+                        reach,
+                        def.kind != "method",
+                        users,
+                    );
+                    (key, def)
+                })
+                .collect();
+            defs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.line.cmp(&b.1.line)));
+            let mut shown: Vec<&Def> = defs.iter().take(DEFS_SHOWN).map(|(_, def)| *def).collect();
+            shown.sort_by_key(|def| def.line);
+            for def in shown {
+                out.push_str(&format!("  {}: {}\n", def.line, def.text));
+            }
+            if file.defs.len() > DEFS_SHOWN {
+                out.push_str(&format!("  and {} more\n", file.defs.len() - DEFS_SHOWN));
+            }
+        }
+        if with_defs.len() > limit {
+            out.push_str(&format!(
+                "\n{} more files define something; a larger `limit` shows more.\n",
+                with_defs.len() - limit
+            ));
+        }
+        if self.left_out > 0 {
+            out.push_str(&format!(
+                "\n{} files were left out: one map reads {MAX_FILES} at most.\n",
+                self.left_out
+            ));
+        }
+        out
+    }
+
+    /// How many files other than `i`, of its family, use `name` without
+    /// defining it themselves.
+    fn other_users(&self, name: &str, i: usize) -> usize {
+        let family = self.files[i].lang.family();
+        let defining = self.definers.get(name);
+        self.users
+            .get(name)
+            .map(|files| {
+                files
+                    .iter()
+                    .filter(|&&j| {
+                        j != i
+                            && self.files[j].lang.family() == family
+                            && !defining.is_some_and(|d| d.contains(&j))
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    fn by_rank(&self, files: &[usize]) -> Vec<usize> {
+        let mut files = files.to_vec();
+        files.sort_by(|&a, &b| {
+            self.rank[b]
+                .total_cmp(&self.rank[a])
+                .then_with(|| self.files[a].path.cmp(&self.files[b].path))
+        });
+        files
+    }
+
+    /// Where a name is defined and where it is used.
+    pub fn find(&self, name: &str) -> String {
+        let name = name.trim();
+        let known = |want: &str| self.definers.contains_key(want) || self.users.contains_key(want);
+        // as written, then its last part: `Store::open` or `store.open` is `open`
+        let last = name
+            .rsplit(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '?' | '!')))
+            .find(|part| !part.is_empty())
+            .unwrap_or(name);
+        for want in [name, last] {
+            if known(want) {
+                return self.describe_name(want);
+            }
+        }
+        let lower = last.to_lowercase();
+        let mut names: Vec<&String> = self.definers.keys().chain(self.users.keys()).collect();
+        names.sort();
+        names.dedup();
+        if let Some(found) = names.iter().find(|n| n.to_lowercase() == lower) {
+            return self.describe_name(found);
+        }
+        let mut close: Vec<&str> = self
+            .definers
+            .keys()
+            .filter(|n| n.to_lowercase().contains(&lower))
+            .map(String::as_str)
+            .collect();
+        close.sort();
+        if close.is_empty() {
+            return format!(
+                "`{name}` is not defined or used in the {} files the map reads. Names are taken from {LANGUAGES} code; `search` finds any text.",
+                self.files.len()
+            );
+        }
+        let more = close.len().saturating_sub(20);
+        close.truncate(20);
+        let mut out = format!(
+            "`{name}` is not defined or used here. Names defined here that contain it: {}",
+            close.join(", ")
+        );
+        if more > 0 {
+            out.push_str(&format!(", and {more} more"));
+        }
+        out.push('.');
+        out
+    }
+
+    fn describe_name(&self, name: &str) -> String {
+        let mut out = String::new();
+        let defined_in = self.by_rank(self.definers.get(name).map(Vec::as_slice).unwrap_or(&[]));
+        if defined_in.is_empty() {
+            out.push_str(&format!(
+                "`{name}` is not defined in the files the map reads; it may come from a library.\n"
+            ));
+        } else {
+            out.push_str(&format!("`{name}` is defined in:\n"));
+            for &i in &defined_in {
+                let file = &self.files[i];
+                for def in file.defs.iter().filter(|def| def.name == name) {
+                    out.push_str(&format!(
+                        "  {}:{}: {} ({})\n",
+                        file.path, def.line, def.text, def.kind
+                    ));
+                }
+            }
+        }
+        // a use in a language it is not defined in is of another thing of that name
+        let families: BTreeSet<u8> = defined_in
+            .iter()
+            .map(|&i| self.files[i].lang.family())
+            .collect();
+        let used_in: Vec<usize> = self
+            .by_rank(self.users.get(name).map(Vec::as_slice).unwrap_or(&[]))
+            .into_iter()
+            .filter(|&i| families.is_empty() || families.contains(&self.files[i].lang.family()))
+            .collect();
+        match used_in.len() {
+            0 => out.push_str("No file uses it.\n"),
+            1 => out.push_str("Used in 1 file:\n"),
+            n => out.push_str(&format!("Used in {n} files:\n")),
+        }
+        for &i in used_in.iter().take(FILES_SHOWN) {
+            let file = &self.files[i];
+            let lines = file.lines_of(name);
+            let shown: Vec<String> = lines.iter().take(LINES_SHOWN).map(u32::to_string).collect();
+            let more = if lines.len() > LINES_SHOWN {
+                format!(" and {} more", lines.len() - LINES_SHOWN)
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                "  {}: line {}{more}\n",
+                file.path,
+                shown.join(", ")
+            ));
+        }
+        if used_in.len() > FILES_SHOWN {
+            out.push_str(&format!(
+                "  and {} more files\n",
+                used_in.len() - FILES_SHOWN
+            ));
+        }
+        out
+    }
+
+    fn index_of(&self, path: &str) -> Option<usize> {
+        let path = path.replace('\\', "/");
+        let path = path.trim_start_matches("./");
+        if let Some(i) = self.files.iter().position(|file| file.path == path) {
+            return Some(i);
+        }
+        // on a file system that ignores case, so may the person
+        if cfg!(any(windows, target_os = "macos")) {
+            let lower = path.to_lowercase();
+            return self
+                .files
+                .iter()
+                .position(|file| file.path.to_lowercase() == lower);
+        }
+        None
+    }
+
+    /// What a file defines, which files it uses and which use it.
+    pub fn describe_file(&self, path: &str) -> String {
+        let Some(i) = self.index_of(path) else {
+            return match Lang::of(Path::new(path)) {
+                None => format!(
+                    "{path} is not in a language the map reads: {LANGUAGES}."
+                ),
+                Some(_) => format!(
+                    "{path} is not in the map: it does not exist, is ignored by .gitignore, or is over {} KB.",
+                    MAX_FILE_BYTES / 1024
+                ),
+            };
+        };
+        let file = &self.files[i];
+        let mut out = format!(
+            "{} ({}, {})\n",
+            file.path,
+            file.lang.name(),
+            self.used_by_words(i)
+        );
+        if file.defs.is_empty() {
+            out.push_str("\nDefines nothing the map reads.\n");
+        } else {
+            out.push_str("\nDefines:\n");
+            for def in file.defs.iter().take(FILE_DEFS_SHOWN) {
+                out.push_str(&format!("  {}: {}\n", def.line, def.text));
+            }
+            if file.defs.len() > FILE_DEFS_SHOWN {
+                out.push_str(&format!(
+                    "  and {} more\n",
+                    file.defs.len() - FILE_DEFS_SHOWN
+                ));
+            }
+        }
+        let uses: Vec<usize> = self.uses[i].keys().copied().collect();
+        out.push_str(&self.links("Uses", &self.by_rank(&uses), |j| &self.uses[i][&j]));
+        let used_by: Vec<usize> = self.used_by[i].iter().copied().collect();
+        out.push_str(&self.links("Used by", &self.by_rank(&used_by), |j| &self.uses[j][&i]));
+        out
+    }
+
+    fn links<'a>(
+        &'a self,
+        title: &str,
+        files: &[usize],
+        names: impl Fn(usize) -> &'a BTreeSet<String>,
+    ) -> String {
+        if files.is_empty() {
+            return format!("\n{title}: no other file.\n");
+        }
+        let mut out = format!("\n{title}:\n");
+        for &j in files.iter().take(FILES_SHOWN) {
+            let names = names(j);
+            let shown: Vec<&str> = names.iter().take(NAMES_SHOWN).map(String::as_str).collect();
+            let more = if names.len() > NAMES_SHOWN {
+                format!(" and {} more", names.len() - NAMES_SHOWN)
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                "  {}: {}{more}\n",
+                self.files[j].path,
+                shown.join(", ")
+            ));
+        }
+        if files.len() > FILES_SHOWN {
+            out.push_str(&format!("  and {} more files\n", files.len() - FILES_SHOWN));
+        }
+        out
+    }
+}
+
+/// How the overview picks a file's definitions, most wanted first: users by
+/// strong links, reach, not a method, users by any link.
+type DefKey = (usize, Reach, bool, usize);
+
+/// Which other files can use a definition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Reach {
+    File,
+    Folder,
+    All,
+}
+
+/// Where the language says so plainly. A Rust item without `pub` stays in
+/// its file, and a Go name in lower case in its package, which is its
+/// folder. A method is left open: what can call it depends on its type.
+fn reach_of(lang: Lang, def: &Def) -> Reach {
+    if def.kind == "method" {
+        return Reach::All;
+    }
+    match lang {
+        Lang::Rust if def.kind != "macro" && !def.text.starts_with("pub") => Reach::File,
+        Lang::Go if !def.name.starts_with(|c: char| c.is_uppercase()) => Reach::Folder,
+        _ => Reach::All,
+    }
+}
+
+fn folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// Read the files at `which`, on several threads.
+fn read_all(found: &[Found], which: &[usize]) -> Vec<(usize, Tags)> {
+    if which.is_empty() {
+        return Vec::new();
+    }
+    let threads = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .min(8)
+        .min(which.len());
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(Vec::with_capacity(which.len()));
+    thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let mut context = TagsContext::new();
+                while let Some(&i) = which.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let file = &found[i];
+                    // one that cannot be read now is kept as empty until it changes
+                    let tags = fs::read(&file.path)
+                        .map(|source| tags_with(&mut context, file.lang, &source))
+                        .unwrap_or_default();
+                    done.lock().expect("topo lock poisoned").push((i, tags));
+                }
+            });
+        }
+    });
+    done.into_inner().expect("topo lock poisoned")
+}
+
+/// Rank by links, as pages are: a file used by files that are themselves
+/// used much ranks high. `start` is where a reader is likely to begin.
+fn page_rank(edges: &[BTreeMap<usize, f64>], start: &[f64]) -> Vec<f64> {
+    const DAMPING: f64 = 0.85;
+    const ROUNDS: usize = 60;
+    let n = edges.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let total: f64 = start.iter().sum();
+    let start: Vec<f64> = start.iter().map(|w| w / total).collect();
+    let out: Vec<f64> = edges.iter().map(|to| to.values().sum()).collect();
+    let mut rank = start.clone();
+    for _ in 0..ROUNDS {
+        let mut next = vec![0.0; n];
+        // a file that uses nothing hands its rank back to where readers begin
+        let mut dangling = 0.0;
+        for (i, to) in edges.iter().enumerate() {
+            if out[i] > 0.0 {
+                for (&j, &weight) in to {
+                    next[j] += DAMPING * rank[i] * weight / out[i];
+                }
+            } else {
+                dangling += rank[i];
+            }
+        }
+        for (j, value) in next.iter_mut().enumerate() {
+            *value += ((1.0 - DAMPING) + DAMPING * dangling) * start[j];
+        }
+        rank = next;
+    }
+    rank
+}
+
+/// The `topo` tool.
+pub struct Topo;
+
+impl Tool for Topo {
+    fn name(&self) -> &str {
+        "topo"
+    }
+    fn description(&self) -> &str {
+        "A map of the code, read from its syntax. With no arguments: the files the rest of the code uses most, each with its main definitions, files changed in the last day ranked higher. With `name`: where that function, type or class is defined and which files use it, by line. With `file`: what the file defines, which files it uses and which use it. Reads Rust, Python, JavaScript, TypeScript, Go, Java, C, C++, C#, Ruby and PHP. Names are matched by spelling, not by type, so a common name can link files that are not related."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "A function, type, class or other name: where it is defined and which files use it."},
+                "file": {"type": "string", "description": "A file, relative to the workspace root: what it defines, which files it uses and which use it."},
+                "limit": {"type": "integer", "minimum": 1, "description": "How many files the overview shows. Defaults to 25."}
+            }
+        })
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Read
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+        };
+        let (name, file) = (text("name"), text("file"));
+        if name.is_some() && file.is_some() {
+            bail!("give `name` or `file`, not both");
+        }
+        // a hidden file is refused by name, as `read_file` refuses it
+        let file = match file {
+            Some(rel) => Some(rel_display(ctx, &resolve_read(ctx, rel)?)),
+            None => None,
+        };
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(DEFAULT_LIMIT, |n| n.clamp(1, 500) as usize);
+        let map = Map::build(ctx)?;
+        Ok(match (name, file) {
+            (Some(name), _) => map.find(name),
+            (None, Some(path)) => map.describe_file(&path),
+            (None, None) => map.overview(limit),
+        })
+    }
+}
