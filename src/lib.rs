@@ -15,6 +15,7 @@ pub mod agent;
 pub mod allowed;
 pub mod budget;
 pub mod climb;
+pub mod commands;
 pub mod consult;
 pub mod diff;
 pub mod effects;

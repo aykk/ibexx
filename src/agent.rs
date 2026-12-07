@@ -128,6 +128,10 @@ pub struct Agent {
     /// agent reads and lays out a plan, and no call that changes or runs
     /// anything goes through, whatever is allowed.
     pub planning: AtomicBool,
+    /// The model planning turns run on, when it is not [`Agent::model`]: a
+    /// larger one to lay out the work and a cheaper one to do it, or the
+    /// other way round. None plans on the same model.
+    pub plan_model: Option<Arc<dyn Model>>,
 }
 
 /// What the agent is told in a planning turn, after the person's words.
@@ -633,6 +637,9 @@ impl Agent {
         // a press of Stop is seen while a reply comes in, not only between steps
         if let Some(stop) = &self.stop {
             self.model.watch(stop.clone());
+            if let Some(planner) = &self.plan_model {
+                planner.watch(stop.clone());
+            }
         }
         // how large the next request will be, going by the last one: the one
         // before this message too. counted from nothing with every message,
@@ -921,11 +928,13 @@ impl Agent {
     }
 
     fn ask(&self, messages: &[Message], specs: &[ToolSpec]) -> Result<Completion> {
+        let model = match &self.plan_model {
+            Some(planner) if self.planning.load(Ordering::SeqCst) => planner,
+            _ => &self.model,
+        };
         match &self.on_text {
-            Some(sink) => self
-                .model
-                .complete_live(messages, specs, &|piece| sink(piece)),
-            None => self.model.complete(messages, specs),
+            Some(sink) => model.complete_live(messages, specs, &|piece| sink(piece)),
+            None => model.complete(messages, specs),
         }
     }
 

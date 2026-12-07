@@ -147,12 +147,15 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 
 - **규칙 파일.** Ibexx는 프로젝트 폴더의 `IBEXX.md`, `AGENTS.md` 또는 `CLAUDE.md`와 `~/.ibexx`의 `rules.md`를 읽어서 요청할 때마다 함께 보냅니다. 세션 도중에 파일을 고치면 에이전트는 새 버전을 받습니다.
 - **스킬.** Ibexx는 자기 폴더와 Claude Code, Codex, Antigravity의 폴더에서 스킬(`SKILL.md`가 있는 폴더)을 불러옵니다. 설치된 Claude Code 플러그인 안의 스킬도 포함합니다. `ibexx skills`로 찾은 스킬을 볼 수 있습니다. 앱은 어느 도구의 스킬을 가져올지 한 번 물어봅니다.
-- **MCP 서버.** `--mcp name=command`로 도구 서버를 띄우고 그 도구를 에이전트에게 줍니다. 호출할 때마다 Ibexx가 먼저 물어봅니다.
+- **MCP 서버.** `--mcp name=command`나 설정의 `mcp` 목록으로 도구 서버를 띄우고 그 도구를 에이전트에게 줍니다. 명령줄과 앱 모두에서 됩니다. 호출할 때마다 Ibexx가 먼저 물어봅니다.
+- **직접 만드는 명령.** `~/.ibexx/commands`, `~/.claude/commands`, `~/.codex/prompts` 또는 프로젝트의 `.claude/commands`에 있는 markdown 파일이 명령이 됩니다. `/review src/main.rs`는 그 파일의 내용을 보내고, `$ARGUMENTS` 자리에 `src/main.rs`를 넣습니다. `/` 뒤에 스킬 이름을 쓰면 에이전트에게 그 스킬을 쓰라고 합니다.
+- **사고 강도.** `--effort low|medium|high|xhigh|max`나 앱의 모델 메뉴로 모델이 얼마나 깊이 생각할지 정합니다. 정하지 않으면 모델 기본값을 씁니다(Opus 5.5에서는 medium).
+- **작업별 모델.** `--plan-model`은 계획 단계를 다른 모델로 돌리고, `--consult-model`과 `--web-model`은 보조 에이전트가 쓸 모델을 고릅니다.
 - **웹.** Anthropic 모델에서는 에이전트가 웹을 검색하고 웹 페이지와 PDF를 읽을 수 있습니다. 검색은 기본으로 Haiku 5.5가 하고, `--web-model`로 바꿀 수 있습니다.
 - **이미지.** 앱에 스크린샷을 붙여 넣을 수 있고, 에이전트가 이미지 파일을 직접 열 수도 있습니다. Anthropic 모델에서만 됩니다.
-- **보조 에이전트.** 에이전트가 보조 에이전트를 여러 개 한꺼번에 보내 코드를 읽고 보고하게 할 수 있습니다. 기본으로 Haiku 5.5에서 돌고, `--consult-model`로 바꿀 수 있습니다.
+- **보조 에이전트.** 에이전트가 보조 에이전트를 여러 개 한꺼번에 보내 코드를 읽고 보고하게 할 수 있습니다. Anthropic에서는 기본으로 Haiku 5.5에서 돌고, `--consult-model`로 바꿀 수 있습니다.
 - **메모리.** 허락하면 에이전트가 다음 세션을 위해 프로젝트에 대한 메모를 남깁니다. `ibexx memory`로 볼 수 있습니다.
-- **설정.** `~/.ibexx/settings.json`에 제공자, 모델, 묻지 않고 실행할 것, MCP 서버, 스킬 폴더를 적어 둡니다. `ibexx settings`로 볼 수 있습니다.
+- **설정.** `~/.ibexx/settings.json`에 제공자, 모델, 사고 강도, 묻지 않고 실행할 것, MCP 서버, 스킬 폴더를 적어 둡니다. `ibexx settings`로 볼 수 있습니다.
 - **채점 명령용 샌드박스.** Linux에서는 `--sandbox`가 채점 명령과 홀드아웃 명령을 bubblewrap 안에서 실행해서, 그 코드가 숨긴 파일을 읽거나 보호된 파일을 고치지 못하게 합니다.
 
 ## 왜 만들었나
@@ -168,10 +171,8 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 - 보조 에이전트는 파일을 읽고 보고할 수 있습니다. 아직 수정은 못 합니다.
 - Claude나 ChatGPT 구독으로 로그인할 수 없습니다. API 키나 로컬 모델이 필요합니다.
 - 샌드박스는 채점 명령에만, 그것도 Linux에서만 적용됩니다. 에이전트가 직접 실행하는 셸 명령은 샌드박스가 아니라 권한 스위치로 막습니다.
-- 훅(hooks), 직접 만드는 슬래시 명령, 언어 서버, 에디터 플러그인은 아직 없습니다.
+- 훅(hooks), 언어 서버, 에디터 플러그인은 아직 없습니다.
 - Gemini, Bedrock, Vertex 제공자는 내장되어 있지 않습니다. 다른 제공자는 OpenAI 방식의 엔드포인트로만 쓸 수 있고, Gemini로는 아직 테스트하지 않았습니다.
-- MCP 서버는 명령줄에서만 되고, 앱에서는 아직 안 됩니다.
-
 ## 라이선스
 
 MIT 또는 Apache-2.0. 이름에 쓴 글꼴은 Monaspace Xenon입니다(SIL Open Font License).

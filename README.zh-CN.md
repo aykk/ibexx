@@ -147,12 +147,15 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 
 - **规则文件。** Ibexx 读取项目目录里的 `IBEXX.md`、`AGENTS.md` 或 `CLAUDE.md`，以及 `~/.ibexx` 里的 `rules.md`，每次请求都会一起发送。会话中途改了文件，智能体拿到的就是新版本。
 - **技能。** Ibexx 从自己的目录，以及 Claude Code、Codex 和 Antigravity 的目录里加载技能（带 `SKILL.md` 的文件夹），包括已安装的 Claude Code 插件里的技能。`ibexx skills` 列出找到了哪些。桌面应用会问你一次要带上哪些工具的技能。
-- **MCP 服务器。** `--mcp name=command` 启动一个工具服务器，把它的工具交给智能体。每次调用前 Ibexx 都会先问你。
+- **MCP 服务器。** `--mcp name=command`，或设置里的 `mcp` 列表，会启动一个工具服务器，把它的工具交给智能体，命令行和桌面应用里都可以。每次调用前 Ibexx 都会先问你。
+- **自定义命令。** `~/.ibexx/commands`、`~/.claude/commands`、`~/.codex/prompts` 或项目的 `.claude/commands` 里的 markdown 文件就是一条命令：`/review src/main.rs` 会发送这个文件的内容，并把 `src/main.rs` 放在 `$ARGUMENTS` 的位置。输入 `/` 加技能名，会让智能体使用那个技能。
+- **思考力度。** `--effort low|medium|high|xhigh|max`，或桌面应用的模型菜单，设定模型想得多深。不设置时用模型自己的默认值（Opus 5.5 上是 medium）。
+- **按任务选模型。** `--plan-model` 让规划轮次用另一个模型，`--consult-model` 和 `--web-model` 选辅助智能体用的模型。
 - **网络。** 用 Anthropic 模型时，智能体可以搜索网页、读取网页和 PDF。查找默认用 Haiku 5.5，可以用 `--web-model` 换。
 - **图片。** 可以把截图粘贴进桌面应用，智能体也能自己打开图片文件。只支持 Anthropic 模型。
-- **辅助智能体。** 智能体可以派辅助智能体去读代码并汇报，可以同时派好几个。默认用 Haiku 5.5，可以用 `--consult-model` 换。
+- **辅助智能体。** 智能体可以派辅助智能体去读代码并汇报，可以同时派好几个。在 Anthropic 上默认用 Haiku 5.5，可以用 `--consult-model` 换。
 - **记忆。** 经你同意后，智能体可以为这个项目记下一条笔记，留给以后的会话。`ibexx memory` 列出这些笔记。
-- **设置。** `~/.ibexx/settings.json` 保存你的服务商、模型、哪些操作不用问、MCP 服务器和技能目录。`ibexx settings` 显示它。
+- **设置。** `~/.ibexx/settings.json` 保存你的服务商、模型、思考力度、哪些操作不用问、MCP 服务器和技能目录。`ibexx settings` 显示它。
 - **给评分命令的沙箱。** 在 Linux 上，`--sandbox` 把评分命令和留出集命令放进 bubblewrap 里运行，它们运行的代码读不到隐藏的文件，也改不了受保护的文件。
 
 ## 为什么做这个
@@ -168,10 +171,8 @@ ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder
 - 辅助智能体可以读文件并汇报，还不能修改文件。
 - 不支持用 Claude 或 ChatGPT 订阅登录。需要 API key 或本地模型。
 - 沙箱只管评分命令，而且只在 Linux 上。智能体自己的 shell 命令靠权限开关拦着，没有沙箱。
-- 还没有钩子（hooks）、自定义斜杠命令、语言服务器和编辑器插件。
+- 还没有钩子（hooks）、语言服务器和编辑器插件。
 - 没有内置的 Gemini、Bedrock 或 Vertex 服务商。其他服务商只能通过 OpenAI 风格的接口接入，我还没用 Gemini 测过。
-- MCP 服务器只能在命令行里用，桌面应用里还不行。
-
 ## 许可证
 
 MIT 或 Apache-2.0。名称使用的字体是 Monaspace Xenon（SIL Open Font License）。

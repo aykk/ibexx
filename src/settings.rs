@@ -39,6 +39,9 @@ pub struct Settings {
     /// The model that does web lookups.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub web_model: Option<String>,
+    /// The model planning turns run on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_model: Option<String>,
     /// The model that consult agents run on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consult_model: Option<String>,

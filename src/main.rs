@@ -7,6 +7,7 @@ use ibexx::agent::{
 use ibexx::allowed::{printable, Allowed, Rule};
 use ibexx::budget::Budget;
 use ibexx::climb::{self, AttemptRun, Climb, Ended, Goal, Scorer};
+use ibexx::commands;
 use ibexx::consult;
 use ibexx::effects::{Approver, Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
@@ -147,9 +148,10 @@ struct AgentArgs {
     /// More folders of skills, from the settings file. Not a flag.
     #[arg(skip)]
     skills_dirs: Vec<String>,
-    /// The model that consult agents run on. Left out, it is
-    /// claude-haiku-5-5, which found the same answers as a larger model in
-    /// our tests at a fraction of the cost. With --provider anthropic only.
+    /// The model that consult agents run on, at the same endpoint as
+    /// --model. Left out, on Anthropic it is claude-haiku-5-5, which found
+    /// the same answers as a larger model in our tests at a fraction of the
+    /// cost, and elsewhere it is --model.
     #[arg(long)]
     consult_model: Option<String>,
     /// The model that does web searches and reads pages. Left out, it is
@@ -163,6 +165,11 @@ struct AgentArgs {
     /// OpenAI-style endpoint as `reasoning_effort`.
     #[arg(long)]
     effort: Option<String>,
+    /// The model planning turns run on (`/plan first` in a chat), when it is
+    /// not --model: say a larger one to lay out the work and a cheaper one
+    /// to do it. The same provider and endpoint as --model.
+    #[arg(long)]
+    plan_model: Option<String>,
 }
 
 /// The words `--effort` takes.
@@ -222,6 +229,9 @@ impl AgentArgs {
             }
             if self.effort.is_none() {
                 self.effort = set.effort.clone();
+            }
+            if self.plan_model.is_none() {
+                self.plan_model = set.plan_model.clone();
             }
         }
         if !none && self.mcp.is_empty() && !set.mcp.is_empty() {
@@ -416,6 +426,51 @@ struct Setup {
     shorten_at: Option<u64>,
     /// what the person allowed for good in this project
     allowed: Arc<Allowed>,
+    /// what `/name` stands for in a chat: the person's commands, and the skills
+    own: Arc<Own>,
+    /// the model planning turns run on, when another was named
+    plan_model: Option<Arc<dyn Model>>,
+}
+
+/// The person's slash commands and the skills, each of which `/name` can call.
+#[derive(Default)]
+struct Own {
+    commands: Vec<commands::Command>,
+    skills: Vec<skills::Skill>,
+}
+
+impl Own {
+    fn message_for(&self, line: &str) -> Option<String> {
+        // the chat's own commands keep their names, whatever a skill is called
+        if !matches!(typed_line(line), Typed::Words | Typed::NoSuch(_)) {
+            return None;
+        }
+        commands::message_for(line, &self.commands, &self.skills)
+    }
+
+    /// The lines `/help` adds for them.
+    fn help(&self) -> String {
+        let mut lines = Vec::new();
+        for command in &self.commands {
+            lines.push(format!(
+                "  /{:<11} {} ({})",
+                command.name, command.description, command.from
+            ));
+        }
+        if !self.skills.is_empty() {
+            lines.push(format!(
+                "  /<skill>     ask the agent to use one of the {} skills `ibexx skills` lists",
+                self.skills.len()
+            ));
+        }
+        if lines.is_empty() {
+            return "Your own commands are markdown files in ~/.ibexx/commands, ~/.claude/commands, ~/.codex/prompts or .claude/commands.".to_string();
+        }
+        format!(
+            "Your own commands, sent to the agent:\n{}",
+            lines.join("\n")
+        )
+    }
 }
 
 fn setup(
@@ -477,6 +532,31 @@ fn setup(
             "give --script <file>, or --provider anthropic and --model, or both --base-url and --model, or (for climb) --agent <command>"
         ),
     };
+    // another model of the same endpoint, for one job: planning turns, helpers
+    let same_endpoint = |name: &str| -> Option<Arc<dyn Model>> {
+        if args.script.is_some() || args.agent_cmd.is_some() {
+            return None;
+        }
+        match (provider, &args.base_url) {
+            (Some("anthropic"), url) => {
+                let mut other = Anthropic::new(
+                    url.as_deref().unwrap_or(Anthropic::DEFAULT_URL),
+                    name,
+                    key("ANTHROPIC_API_KEY"),
+                    args.cache.unwrap_or(default_cache),
+                );
+                other.effort = args.effort.clone();
+                Some(Arc::new(other))
+            }
+            (_, Some(url)) => {
+                let mut other = OpenAiCompat::new(url.clone(), name, key("IBEXX_API_KEY"));
+                other.effort = args.effort.clone();
+                Some(Arc::new(other))
+            }
+            _ => None,
+        }
+    };
+    let plan_model = args.plan_model.as_deref().and_then(same_endpoint);
     let effects = match &args.allow {
         Some(names) => names
             .iter()
@@ -515,6 +595,15 @@ fn setup(
         }
     }
     // the skills on disk: one tool that names them, and reads one when asked
+    let mut own = Own {
+        commands: commands::find(
+            workspace,
+            home::dir().as_deref(),
+            home::person().as_deref(),
+            &COMMANDS,
+        ),
+        skills: Vec::new(),
+    };
     if !args.no_skills {
         let only = args
             .skills_from
@@ -529,6 +618,7 @@ fn setup(
             only.as_deref(),
             &extra,
         );
+        own.skills = found.clone();
         skills::register(&mut tools, &rules, found);
     }
     // searching the web and reading a page, where the model's provider can
@@ -541,19 +631,29 @@ fn setup(
         let small = args.model.as_deref() == Some(Anthropic::LOOKUP_MODEL);
         (ours && args.script.is_none() && !small).then(|| Anthropic::LOOKUP_MODEL.to_string())
     });
-    match (&consult_model, provider) {
-        (None, _) => consult::register(&mut tools, &model, None),
-        (Some(name), Some("anthropic")) => {
-            let helper = Anthropic::new(
-                args.base_url.as_deref().unwrap_or(Anthropic::DEFAULT_URL),
-                name.clone(),
-                key("ANTHROPIC_API_KEY"),
-                args.cache.unwrap_or(default_cache),
-            );
-            let helper: Arc<dyn Model> = Arc::new(helper);
-            consult::register(&mut tools, &helper, Some(name.clone()));
+    match &consult_model {
+        None => consult::register(&mut tools, &model, None),
+        Some(name) => {
+            // helpers read and report: the effort of the main model is not theirs
+            let helper: Option<Arc<dyn Model>> = match (provider, &args.base_url) {
+                (Some("anthropic"), url) => Some(Arc::new(Anthropic::new(
+                    url.as_deref().unwrap_or(Anthropic::DEFAULT_URL),
+                    name.clone(),
+                    key("ANTHROPIC_API_KEY"),
+                    args.cache.unwrap_or(default_cache),
+                ))),
+                (_, Some(url)) => Some(Arc::new(OpenAiCompat::new(
+                    url.clone(),
+                    name.clone(),
+                    key("IBEXX_API_KEY"),
+                ))),
+                _ => None,
+            };
+            match helper {
+                Some(helper) => consult::register(&mut tools, &helper, Some(name.clone())),
+                None => consult::register(&mut tools, &model, None),
+            }
         }
-        (Some(_), _) => bail!("--consult-model works with --provider anthropic only"),
     }
     Ok(Setup {
         model,
@@ -563,6 +663,8 @@ fn setup(
         max_turns: args.max_turns,
         shorten_at: args.shorten_at.filter(|at| *at > 0),
         allowed,
+        own: Arc::new(own),
+        plan_model,
     })
 }
 
@@ -613,6 +715,7 @@ fn session_in(
         shorten_wait: Default::default(),
         last_size: Default::default(),
         planning: Default::default(),
+        plan_model: setup.plan_model.clone(),
         aside: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),
     })
@@ -855,11 +958,12 @@ fn chat(
     };
     let inbox = session_dir.join("inbox");
     let allowed = setup.allowed.clone();
+    let own = setup.own.clone();
     let ear = Arc::new(Mutex::new(Ear::Idle));
     let (said_tx, said_rx) = mpsc::channel::<String>();
     let (answer_tx, answer_rx) = mpsc::channel::<String>();
     {
-        let (ear, inbox) = (ear.clone(), inbox.clone());
+        let (ear, inbox, own) = (ear.clone(), inbox.clone(), own.clone());
         thread::spawn(move || {
             for line in io::stdin().lock().lines() {
                 let Ok(line) = line else { break };
@@ -871,6 +975,13 @@ fn chat(
                 match *now {
                     Ear::Asking => {
                         let _ = answer_tx.send(line);
+                    }
+                    Ear::Working if own.message_for(&line).is_some() => {
+                        // one of the person's commands: what it stands for is the note
+                        let note = own.message_for(&line).unwrap_or_default();
+                        if let Err(error) = leave_note(&inbox, &note) {
+                            eprintln!("ibexx: could not pass that on: {error}");
+                        }
                     }
                     Ear::Working if line.trim_start().starts_with('!') => {
                         // a command of the person's own. as a note, the model
@@ -1103,9 +1214,15 @@ fn chat(
             }
             continue;
         }
-        let typed = typed_line(line);
+        // one of the person's own commands, or a skill by name: what it stands for goes
+        let expanded = own.message_for(line);
+        let typed = if expanded.is_some() {
+            Typed::Words
+        } else {
+            typed_line(line)
+        };
         // what goes to the agent: the line, or the go-ahead that `/go` stands for
-        let mut said = line;
+        let mut said = expanded.as_deref().unwrap_or(line);
         // only a plan that was laid out can be gone ahead with
         let go = matches!(typed, Typed::Command("go", _)) && plan_first && planned;
         if go {
@@ -1142,6 +1259,9 @@ fn chat(
                         &mut points,
                     ) {
                         eprintln!("ibexx: {error:#}");
+                    }
+                    if name == "help" {
+                        println!("{}", own.help());
                     }
                 }
                 Typed::NotQuite(name) => println!(
@@ -1886,6 +2006,8 @@ fn real_main() -> Result<()> {
                         max_turns: setup.max_turns,
                         shorten_at: setup.shorten_at,
                         allowed: setup.allowed.clone(),
+                        own: setup.own.clone(),
+                        plan_model: setup.plan_model.clone(),
                     };
                     let session_dir = new_session(&workspace)?;
                     let mut agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;

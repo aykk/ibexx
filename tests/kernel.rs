@@ -68,6 +68,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         shorten_wait: Default::default(),
         last_size: Default::default(),
         planning: Default::default(),
+        plan_model: None,
         aside: Default::default(),
         standing: None,
     };

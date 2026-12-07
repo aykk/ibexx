@@ -1002,12 +1002,12 @@ function folderMenu() {
 
 // how hard the model thinks. nothing kept is the model's own default, and then nothing is sent.
 const EFFORTS = [
-  ["", "Default effort", ""],
-  ["low", "Low effort", "Low"],
-  ["medium", "Medium effort", "Medium"],
-  ["high", "High effort", "High"],
-  ["xhigh", "Extra high effort", "Extra high"],
-  ["max", "Max effort", "Max"],
+  ["", "Default", ""],
+  ["low", "Low", "Low"],
+  ["medium", "Medium", "Medium"],
+  ["high", "High", "High"],
+  ["xhigh", "Extra-high", "Extra-high"],
+  ["max", "Max", "Max"],
 ];
 const effort = () => localStorage.getItem("effort") || "";
 
@@ -1603,6 +1603,11 @@ $("plan-first").onclick = () => {
   button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
 };
 if (localStorage.getItem("browser") === "on") setBrowser(true);
+// the tool servers of the settings file: one starting, or what went wrong. empty when all is well.
+listen("ibexx-servers", (message) => {
+  if (message.payload) $("state").textContent = message.payload;
+  else if (busy) $("state").textContent = "Working";
+});
 listen("ibexx-browser", (message) => {
   if (message.payload === "starting") $("state").textContent = "Starting the browser";
   else if (busy) $("state").textContent = "Working";
