@@ -514,10 +514,18 @@ fn turn(
     let model: Arc<dyn Model> = Arc::new(model);
     let mut tools = Registry::builtin();
     // the skills on disk: the person's own and the project's
-    let found = ibexx::skills::find(
+    // from the sources the person kept switched on, all of them if they never chose
+    let chosen = ibexx::settings::load(ibexx::home::dir().as_deref())
+        .ok()
+        .and_then(|set| set.skills_from);
+    let only = chosen
+        .as_deref()
+        .and_then(|words| ibexx::skills::sources(words).ok());
+    let found = ibexx::skills::find_from(
         Path::new(&workspace),
         ibexx::home::dir().as_deref(),
         ibexx::home::person().as_deref(),
+        only.as_deref(),
     );
     ibexx::skills::register(&mut tools, &ibexx::tools::PathRules::default(), found);
     // searching the web and reading a page. the gate asks before either.
