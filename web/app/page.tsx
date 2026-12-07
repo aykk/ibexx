@@ -1,4 +1,4 @@
-import { Benchmarks, Charts } from "@/components/Benchmarks";
+import { Benchmarks } from "@/components/Benchmarks";
 import { Demo } from "@/components/Demo";
 import { Buttons, Command } from "@/components/Download";
 import { Foot } from "@/components/Foot";
@@ -6,7 +6,7 @@ import { Mark } from "@/components/Icons";
 import { Nav, StarButton } from "@/components/Nav";
 import { Route } from "@/components/Route";
 import { Summit } from "@/components/Summit";
-import { climb, climbCharts, release } from "@/lib/release";
+import { climb, release } from "@/lib/release";
 
 export default function Page() {
   return (
@@ -39,7 +39,6 @@ export default function Page() {
             <pre className="well">{climb.command.replace(/ --/g, " \\\n  --")}</pre>
             <p className="how">{climb.how}</p>
           </div>
-          <Charts charts={climbCharts} />
         </section>
 
         <section className="band stacked" id="benchmarks">

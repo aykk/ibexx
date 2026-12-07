@@ -73,29 +73,3 @@ export const climb = {
     'ibexx climb "Raise the dev accuracy of the Fashion-MNIST model in train.py." --score "python score.py" --holdout "python holdout.py" --protect score.py --protect data',
   how: "A real run: Opus 5.5, eight tries, 14 minutes, about $0.48. 6 Dec 2026.",
 };
-
-export const climbCharts = [
-  {
-    id: "gain",
-    point: "Accuracy gained",
-    title: "Points, after 8 tries",
-    unit: "points",
-    rows: [
-      { name: "Score", value: 4.6, show: "+4.6", ours: true },
-      { name: "Hidden test", value: 5.2, show: "+5.2", ours: true },
-    ],
-    how: "Score: 85.7% to 90.3%. Hidden test: 84.7% to 89.9%.",
-  },
-  {
-    id: "tries",
-    point: "Tries kept, of 8",
-    title: "Kept only if the score went up",
-    unit: "tries",
-    top: 8,
-    rows: [
-      { name: "Kept", value: 7, ours: true },
-      { name: "Thrown away", value: 1 },
-    ],
-    how: "Fashion-MNIST, Opus 5.5.",
-  },
-];
