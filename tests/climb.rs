@@ -441,6 +441,114 @@ fn a_gain_that_hurts_the_held_out_check_is_flagged() {
     assert_eq!(read(&ws, "value.txt"), "5");
 }
 
+/// A program that knows the scored answers by heart takes the score to the
+/// top and leaves the held-out score exactly where it was. Before this was
+/// checked, that version was handed over as the best one, without a word.
+#[test]
+fn a_gain_the_held_out_check_does_not_show_is_not_handed_over() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    // the same whatever the program does
+    c.holdout = Some(Scorer::new("echo 0.5"));
+    c.attempts = 1;
+    let mut lines = Vec::new();
+
+    let report = c
+        .run(
+            &mut |_, _| {
+                write(&ws, "value.txt", "100");
+                Ok(done())
+            },
+            &mut |event| lines.push(ibexx::climb::describe(event)),
+        )
+        .unwrap();
+
+    // the score did improve, so the attempt is kept on record
+    assert_eq!(verdicts(&report), [Verdict::Kept]);
+    assert_eq!(report.best_score, 100.0);
+    assert_eq!(report.best_holdout, Some(0.5));
+    // but the person is handed the version the held-out check confirms
+    assert!(report.handed_back_earlier());
+    assert_eq!(report.sound_attempt, None);
+    assert_eq!(read(&ws, "value.txt"), "5");
+    assert!(
+        lines.last().unwrap().contains(
+            "the held-out check did not improve with it, so the starting version is handed back"
+        ),
+        "{lines:?}"
+    );
+    // the best-scoring version is not lost: it is a save point
+    store.restore(&report.best_snapshot, &ws).unwrap();
+    assert_eq!(read(&ws, "value.txt"), "100");
+}
+
+#[test]
+fn a_step_the_held_out_check_does_not_show_goes_back_to_the_last_one_it_did() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    // better from 7 on, and no better again after that
+    c.holdout = Some(Scorer::new(
+        "if [ $(cat value.txt) -ge 7 ]; then echo 0.6; else echo 0.4; fi",
+    ));
+    c.attempts = 3;
+    let plan = ["7", "8", "9"];
+
+    let report = c
+        .run(
+            &mut |n, _| {
+                write(&ws, "value.txt", plan[n - 1]);
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+
+    assert_eq!(
+        verdicts(&report),
+        [Verdict::Kept, Verdict::Kept, Verdict::Kept]
+    );
+    assert_eq!(report.best_attempt, Some(3));
+    assert_eq!(report.sound_attempt, Some(1));
+    assert_eq!(report.sound_holdout, Some(0.6));
+    assert_eq!(read(&ws, "value.txt"), "7");
+}
+
+#[test]
+fn with_the_gate_an_attempt_the_held_out_check_does_not_show_is_thrown_away() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    c.holdout = Some(Scorer::new("echo 0.5"));
+    c.holdout_gate = true;
+    c.attempts = 1;
+
+    let report = c
+        .run(
+            &mut |_, _| {
+                write(&ws, "value.txt", "100");
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+
+    assert_eq!(verdicts(&report), [Verdict::HeldBack]);
+    assert_eq!(
+        report.attempts[0].reason.as_deref(),
+        Some("the held-out check did not improve: 0.5 after 0.5")
+    );
+    assert_eq!(report.best_attempt, None);
+    assert_eq!(read(&ws, "value.txt"), "5");
+}
+
 /// held-out score by value: 7 does better than the start, 8 and 9 do worse.
 const HELD_OUT_BY_VALUE: &str =
     "case $(cat value.txt) in 5) echo 0.515;; 7) echo 0.626;; *) echo 0.131;; esac";
@@ -503,7 +611,7 @@ fn the_version_handed_back_is_the_last_one_the_held_out_check_did_not_speak_agai
 }
 
 #[test]
-fn with_the_gate_an_attempt_is_thrown_away_when_the_held_out_check_gets_worse() {
+fn with_the_gate_an_attempt_is_thrown_away_when_the_held_out_check_does_not_improve() {
     let (_guard, ws) = workspace();
     write(&ws, "value.txt", "5");
     let store = Store::for_workspace(&ws).unwrap();
@@ -541,7 +649,7 @@ fn with_the_gate_an_attempt_is_thrown_away_when_the_held_out_check_gets_worse() 
     // the agent is told that it happened, and nothing else
     assert!(
         prompts[2]
-            .contains("attempt 2: thrown away, it did worse on a check that is kept from you"),
+            .contains("attempt 2: thrown away, it did no better on a check that is kept from you"),
         "{}",
         prompts[2]
     );
@@ -553,18 +661,21 @@ fn with_the_gate_an_attempt_is_thrown_away_when_the_held_out_check_gets_worse() 
     // the record, which the agent cannot read, keeps the numbers
     assert_eq!(
         report.attempts[1].reason.as_deref(),
-        Some("the held-out check got worse: 0.131 after 0.626")
+        Some("the held-out check did not improve: 0.131 after 0.626")
     );
 }
 
 #[test]
-fn a_held_out_score_within_the_allowed_slack_still_holds_up() {
+fn a_held_out_score_that_slips_inside_the_slack_is_no_confirmation() {
     let (_guard, ws) = workspace();
     write(&ws, "value.txt", "5");
     let store = Store::for_workspace(&ws).unwrap();
     let rules = PathRules::default();
     let mut c = climb(&ws, &store, &rules, "cat value.txt");
-    // drops from 10 to 9.7 as the score goes from 5 to 8: inside a slack of 1
+    // drops from 10 to 9.7 as the score goes from 5 to 8: inside a slack of 1.
+    // the slack says which score gains count. it does not make a held-out
+    // score that failed to rise into one that confirms the gain: that is how
+    // a program that knew the scored answers by heart was handed over.
     c.holdout = Some(Scorer::new(
         "case $(cat value.txt) in 5) echo 10;; *) echo 9.7;; esac",
     ));
@@ -582,8 +693,9 @@ fn a_held_out_score_within_the_allowed_slack_still_holds_up() {
         .unwrap();
 
     assert_eq!(verdicts(&report), [Verdict::Kept]);
-    assert!(!report.handed_back_earlier());
-    assert_eq!(read(&ws, "value.txt"), "8");
+    assert!(report.handed_back_earlier());
+    assert_eq!(report.sound_attempt, None);
+    assert_eq!(read(&ws, "value.txt"), "5");
 }
 
 #[test]
