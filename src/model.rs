@@ -392,6 +392,9 @@ impl Model for ScriptedModel {
     }
 }
 
+/// Google's OpenAI-style endpoint for Gemini, which `--provider gemini` uses.
+pub const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+
 /// Any endpoint that accepts `POST {base_url}/chat/completions`.
 pub struct OpenAiCompat {
     pub base_url: String,
@@ -509,11 +512,18 @@ impl OpenAiCompat {
                 .unwrap_or(0),
             ..Usage::default()
         };
+        // the calls as the server sent them, to send back as they were. Gemini
+        // puts a signature of its reasoning beside its calls and refuses the
+        // next request when it is missing; other servers take their own back.
+        let raw = message
+            .get("tool_calls")
+            .filter(|calls| calls.as_array().is_some_and(|calls| !calls.is_empty()))
+            .map(|calls| json!({ "tool_calls": calls }));
         Ok(Completion {
             text,
             tool_calls,
             usage,
-            raw: None,
+            raw,
         })
     }
 }
@@ -633,19 +643,36 @@ fn wire_message(message: &Message) -> Value {
                 Value::String(message.content.clone())
             };
             if !message.tool_calls.is_empty() {
+                // the calls as the server sent them, where they were kept,
+                // with whatever it put beside them; else rebuilt
+                let kept = match &message.raw {
+                    Some(Value::Object(raw)) => raw
+                        .get("tool_calls")
+                        .and_then(Value::as_array)
+                        .filter(|calls| calls.len() == message.tool_calls.len()),
+                    _ => None,
+                };
                 out["tool_calls"] = Value::Array(
                     message
                         .tool_calls
                         .iter()
-                        .map(|call| {
-                            json!({
+                        .enumerate()
+                        .map(|(n, call)| match kept.map(|calls| &calls[n]) {
+                            Some(Value::Object(sent)) => {
+                                let mut sent = Value::Object(sent.clone());
+                                // the id the tool's result names, which is ours
+                                // when the server gave none
+                                sent["id"] = json!(call.id);
+                                sent
+                            }
+                            _ => json!({
                                 "id": call.id,
                                 "type": "function",
                                 "function": {
                                     "name": call.name,
                                     "arguments": call.args.to_string(),
                                 }
-                            })
+                            }),
                         })
                         .collect(),
                 );

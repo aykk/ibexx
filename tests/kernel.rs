@@ -1045,6 +1045,40 @@ fn the_chat_completions_adapter_sends_and_parses_the_expected_shapes() {
 }
 
 #[test]
+fn what_a_server_put_beside_its_tool_calls_goes_back_to_it_unchanged() {
+    // Gemini signs its reasoning beside a call, and refuses the next request
+    // when the signature is missing
+    let body = json!({"choices": [{"message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+            {"id": "c1", "type": "function",
+             "function": {"name": "read_file", "arguments": "{\"path\":\"a.txt\"}"},
+             "extra_content": {"google": {"thought_signature": "SIG-1"}}},
+            {"type": "function",
+             "function": {"name": "list_dir", "arguments": "{}"}}
+        ]
+    }}]});
+    let completion = OpenAiCompat::parse_response(&body).unwrap();
+    let messages = vec![
+        Message::user("look"),
+        Message::reply(&completion),
+        Message::tool("c1", "text"),
+        Message::tool("call_1", "a.txt"),
+    ];
+    let sent = OpenAiCompat::new("http://unused/v1", "m", None).request_body(&messages, &[]);
+    let calls = &sent["messages"][1]["tool_calls"];
+    assert_eq!(
+        calls[0]["extra_content"]["google"]["thought_signature"],
+        "SIG-1"
+    );
+    assert_eq!(calls[0]["function"]["arguments"], "{\"path\":\"a.txt\"}");
+    // a call the server sent no id for gets the one its result names
+    assert_eq!(calls[1]["id"], "call_1");
+    assert_eq!(sent["messages"][3]["tool_call_id"], "call_1");
+}
+
+#[test]
 fn a_plain_text_reply_parses_without_tool_calls() {
     let body = json!({"choices": [{"message": {"role": "assistant", "content": "All done."}}]});
     let completion = OpenAiCompat::parse_response(&body).unwrap();

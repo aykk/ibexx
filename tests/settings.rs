@@ -282,6 +282,35 @@ fn helpers_and_planning_can_run_on_other_models_of_an_openai_style_endpoint() {
 }
 
 #[test]
+fn gemini_is_a_provider_and_refuses_an_effort_it_does_not_have() {
+    let (_guard, ws, home) = places();
+    let at = [
+        "--provider",
+        "gemini",
+        "--base-url",
+        "http://127.0.0.1:9/v1",
+        "--model",
+        "g",
+    ];
+    let mut args = vec!["run", "hello", "--effort", "max"];
+    args.extend(at);
+    let said = text(&ibexx(&ws, &home, &args).stderr);
+    assert!(
+        said.contains("Gemini takes --effort low, medium, high or xhigh"),
+        "{said}"
+    );
+
+    let mut args = vec!["run", "hello", "--effort", "high"];
+    args.extend(at);
+    let said = text(&ibexx(&ws, &home, &args).stderr);
+    assert!(!said.contains("--provider takes"), "{said}");
+    assert!(
+        said.contains("127.0.0.1:9") || said.contains("calling model endpoint"),
+        "{said}"
+    );
+}
+
+#[test]
 fn tool_servers_from_the_file_can_be_left_out_for_one_run() {
     let (_guard, ws, home) = places();
     fs::write(ws.join("secret.txt"), "held out").unwrap();
