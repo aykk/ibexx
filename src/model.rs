@@ -733,9 +733,7 @@ impl Model for OpenAiCompat {
             match request.send_json(&body) {
                 Ok(response) => break response,
                 Err(ureq::Error::Status(code, response)) => {
-                    let wait = response
-                        .header("retry-after")
-                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    let wait = retry_after(&response);
                     let detail = response.into_string().unwrap_or_default();
                     // out of credit answers 429 too, and waiting does not help
                     let spent = detail.contains("insufficient_quota");
@@ -802,6 +800,13 @@ fn streaming_client(read_secs: u64) -> ureq::Agent {
         .timeout_read(Duration::from_secs(read_secs))
         .timeout_write(Duration::from_secs(120))
         .build()
+}
+
+/// How many seconds a refusal asked to be waited before asking again.
+fn retry_after(response: &ureq::Response) -> Option<u64> {
+    response
+        .header("retry-after")
+        .and_then(|s| s.trim().parse::<u64>().ok())
 }
 
 /// Whether a request failed on a kept connection the server had closed in
@@ -1216,9 +1221,7 @@ impl Anthropic {
                     Err(Broken::Halted) => return Err(anyhow::Error::new(Halted)),
                 },
                 Err(ureq::Error::Status(code, response)) => {
-                    let wait = response
-                        .header("retry-after")
-                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    let wait = retry_after(&response);
                     let detail = response.into_string().unwrap_or_default();
                     if RETRYABLE.contains(&code) && !spend_capped(&detail) && tries < MAX_TRIES {
                         std::thread::sleep(Duration::from_secs(wait.unwrap_or(1 << tries).min(60)));
@@ -1729,9 +1732,7 @@ impl Model for Anthropic {
                     }));
                 }
                 Err(ureq::Error::Status(code, response)) => {
-                    let wait = response
-                        .header("retry-after")
-                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    let wait = retry_after(&response);
                     let detail = response.into_string().unwrap_or_default();
                     if RETRYABLE.contains(&code) && !spend_capped(&detail) && tries < MAX_TRIES {
                         std::thread::sleep(Duration::from_secs(wait.unwrap_or(1 << tries).min(60)));
@@ -1825,9 +1826,7 @@ impl Model for Anthropic {
                     }
                 }
                 Err(ureq::Error::Status(code, response)) => {
-                    let wait = response
-                        .header("retry-after")
-                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    let wait = retry_after(&response);
                     (code, wait, response.into_string().unwrap_or_default())
                 }
                 Err(ref error) if tries < 2 && closed_under_it(error) => continue,
@@ -2186,9 +2185,7 @@ impl Model for ChatGpt {
                     Err(e) => return Err(e),
                 },
                 Err(ureq::Error::Status(code, response)) => {
-                    let wait = response
-                        .header("retry-after")
-                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    let wait = retry_after(&response);
                     (code, wait, response.into_string().unwrap_or_default())
                 }
                 Err(ref error) if tries < 2 && closed_under_it(error) => continue,

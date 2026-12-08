@@ -58,6 +58,23 @@ function span(seconds) {
   return seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
 }
 
+// a request's tokens and its price, added to the turn and to the whole session. no price: the
+// model has none here, so what the session cost is not known
+function spend(used, dollars) {
+  const read = used.cache_read_tokens || 0;
+  turn.input += used.input_tokens || 0;
+  turn.output += used.output_tokens || 0;
+  turn.read += read;
+  all.input += used.input_tokens || 0;
+  all.output += used.output_tokens || 0;
+  all.read += read;
+  if (dollars === null) all.priced = false;
+  else {
+    turn.dollars += dollars;
+    all.dollars += dollars;
+  }
+}
+
 function money(dollars) {
   return "$" + dollars.toFixed(dollars < 0.01 ? 4 : 2);
 }
@@ -256,12 +273,7 @@ function showFolder() {
 async function showSessions() {
   const list = $("p-sessions");
   const asked = folder;
-  let past = [];
-  try {
-    past = folder ? await invoke("sessions", { workspace: folder }) : [];
-  } catch {
-    past = [];
-  }
+  const past = folder ? await invoke("sessions", { workspace: folder }).catch(() => []) : [];
   // asked of another folder, the list is that folder's
   if (folder !== asked) return;
   list.replaceChildren();
@@ -823,13 +835,7 @@ const number = (value) => (value === null || value === undefined ? "" : String(N
 
 async function refreshClimb() {
   if (!folder) return showClimb(null);
-  let events = null;
-  try {
-    events = await invoke("climb_record", { workspace: folder });
-  } catch {
-    events = null;
-  }
-  showClimb(events);
+  showClimb(await invoke("climb_record", { workspace: folder }).catch(() => null));
 }
 
 function showClimb(events) {
@@ -936,12 +942,7 @@ async function refreshFiles() {
   const since = all.saves[0]?.id;
   if (!since || !folder || replaying) return;
   const asked = folder;
-  let now;
-  try {
-    now = await invoke("changed_files", { workspace: folder, id: since });
-  } catch {
-    return;
-  }
+  const now = await invoke("changed_files", { workspace: folder, id: since }).catch(() => null);
   // an answer that came after the window moved on belongs to what it left
   if (!Array.isArray(now) || folder !== asked || all.saves[0]?.id !== since) return;
   all.files.clear();
@@ -1033,7 +1034,7 @@ function fillEmpty(empty) {
 }
 function showGlance(card, seen) {
   const top = el("div", "top");
-  top.append(icon("i-folder", "dim"), el("span", "", leaf(folder)), el("span", "dim", "· " + modelName($("model").value)));
+  top.append(icon("i-folder", "dim"), el("span", "", fileName(folder)), el("span", "dim", "· " + modelName($("model").value)));
   const count = seen ? seen.changed.length + seen.more : 0;
   if (seen) {
     const branch = el("span", "branch");
@@ -1355,6 +1356,9 @@ function keepFolders(list) {
   localStorage.setItem("folders", JSON.stringify(list.slice(0, KEPT_FOLDERS)));
 }
 
+// a folder used now goes to the top of the list
+const rememberFolder = (one) => keepFolders([one, ...recentFolders().filter((other) => other !== one)]);
+
 async function useFolder(picked) {
   if (busy || !picked) return;
   // a folder on the list may have been moved or deleted since. the engine is asked; an engine
@@ -1362,10 +1366,10 @@ async function useFolder(picked) {
   const there = await invoke("is_folder", { path: picked }).catch(() => undefined);
   if (there === false) {
     keepFolders(recentFolders().filter((one) => one !== picked));
-    $("state").textContent = `${leaf(picked)} is gone. It is off the list`;
+    $("state").textContent = `${fileName(picked)} is gone. It is off the list`;
     return;
   }
-  keepFolders([picked, ...recentFolders().filter((one) => one !== picked)]);
+  rememberFolder(picked);
   if (picked === folder) return;
   folder = picked;
   localStorage.setItem("folder", folder);
@@ -1440,7 +1444,6 @@ document.addEventListener(
   true,
 );
 
-const leaf = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 const above = (path) => path.replace(/[\\/]+$/, "").replace(/[\\/][^\\/]*$/, "");
 // the end of a long path is what tells two folders apart, so the end is the part that is shown
 const tail = (path, most = 42) => (path.length > most ? "…" + path.slice(1 - most) : path);
@@ -1455,8 +1458,8 @@ function folderMenu() {
   if (!folder && !others.length) return chooseFolder();
   const wait = busy ? "Wait for the work under way to end" : "";
   const items = [];
-  if (folder) items.push({ glyph: "i-check", words: leaf(folder), sub: tail(above(folder)), current: true, title: folder, act: () => {} });
-  for (const one of others) items.push({ glyph: "i-folder", words: leaf(one), sub: tail(above(one)), off: busy, title: wait || one, act: () => useFolder(one) });
+  if (folder) items.push({ glyph: "i-check", words: fileName(folder), sub: tail(above(folder)), current: true, title: folder, act: () => {} });
+  for (const one of others) items.push({ glyph: "i-folder", words: fileName(one), sub: tail(above(one)), off: busy, title: wait || one, act: () => useFolder(one) });
   items.push(null);
   items.push({ glyph: "i-plus", words: "Open another folder", off: busy, title: wait, act: chooseFolder });
   if (folder) {
@@ -1551,19 +1554,7 @@ function onEvent(event) {
     turn.steps.append(line);
     // writing the summary is a request like any other, and is counted like one
     const used = event.usage || {};
-    const read = used.cache_read_tokens || 0;
-    turn.input += used.input_tokens || 0;
-    turn.output += used.output_tokens || 0;
-    turn.read += read;
-    all.input += used.input_tokens || 0;
-    all.output += used.output_tokens || 0;
-    all.read += read;
-    const dollars = used.input_tokens ? cost(turn.model, used) : 0;
-    if (dollars === null) all.priced = false;
-    else {
-      turn.dollars += dollars;
-      all.dollars += dollars;
-    }
+    spend(used, used.input_tokens ? cost(turn.model, used) : 0);
     showPanel();
     follow();
   }
@@ -1573,24 +1564,12 @@ function onEvent(event) {
     // a tool's own request to the model, as a web lookup makes: counted like a reply, and a
     // search is paid for apiece on top
     const used = event.usage || {};
-    const read = used.cache_read_tokens || 0;
-    turn.input += used.input_tokens || 0;
-    turn.output += used.output_tokens || 0;
-    turn.read += read;
-    all.input += used.input_tokens || 0;
-    all.output += used.output_tokens || 0;
-    all.read += read;
     // a lookup may be done by another model than the conversation's, at that model's price
     const tokens = cost(event.model || turn.model, used, true);
-    if (tokens === null) all.priced = false;
-    else {
-      const dollars = tokens + (event.searches || 0) * SEARCH_PRICE;
-      turn.dollars += dollars;
-      all.dollars += dollars;
-      const helper = camp.helpers.get(event.call_id);
-      if (helper) helper.dollars += dollars;
-    }
+    const dollars = tokens === null ? null : tokens + (event.searches || 0) * SEARCH_PRICE;
+    spend(used, dollars);
     const helper = camp.helpers.get(event.call_id);
+    if (helper && dollars !== null) helper.dollars += dollars;
     if (helper && event.model) helper.model = event.model;
     showPanel();
   }
@@ -1598,19 +1577,7 @@ function onEvent(event) {
   if (event.type === "model_response") {
     turn.replyStart = turn.facts.length;
     const usage = event.usage;
-    const read = usage.cache_read_tokens || 0;
-    turn.input += usage.input_tokens;
-    turn.output += usage.output_tokens;
-    turn.read += read;
-    all.input += usage.input_tokens;
-    all.output += usage.output_tokens;
-    all.read += read;
-    const dollars = cost(turn.model, usage);
-    if (dollars === null) all.priced = false;
-    else {
-      turn.dollars += dollars;
-      all.dollars += dollars;
-    }
+    spend(usage, cost(turn.model, usage));
     const full = Math.min(100, (100 * usage.input_tokens) / WINDOW);
     $("context").textContent = (full > 0 && full < 1 ? "<1" : Math.round(full)) + "%";
     $("context-bar").style.width = Math.max(full, full > 0 ? 4 : 0) + "%";
@@ -2243,7 +2210,7 @@ function showSetupFolder() {
   $("setup-open").hidden = Boolean(folder);
   $("setup-picked").hidden = !folder;
   if (folder) {
-    $("setup-folder").textContent = leaf(folder);
+    $("setup-folder").textContent = fileName(folder);
     $("setup-path").textContent = tail(above(folder));
     $("setup-picked").title = folder;
   }
@@ -2415,7 +2382,7 @@ if (localStorage.getItem("panel") === "hidden") $("panel-toggle").click();
 showFolder();
 showPanel();
 // the folder in use is on the list of folders worked in, whichever way it was first chosen
-if (folder) keepFolders([folder, ...recentFolders().filter((one) => one !== folder)]);
+if (folder) rememberFolder(folder);
 if (folder) fillEmpty($("empty"));
 $("message").focus();
 
@@ -2424,7 +2391,7 @@ invoke("opening").then((opening) => {
   if (!opening) return firstRun();
   const [startFolder, task, model, withBrowser] = opening;
   folder = startFolder;
-  keepFolders([folder, ...recentFolders().filter((one) => one !== folder)]);
+  rememberFolder(folder);
   showFolder();
   if (model) $("model").value = model;
   showModel();

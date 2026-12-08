@@ -8,7 +8,6 @@
 use anyhow::{Context, Result, anyhow, bail};
 use ibexx::agent::{Agent, Stop, keep_in, leave_note, own_brief, save_conversation, take_note};
 use ibexx::allowed::{Allowed, Rule, printable};
-use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::mcp;
@@ -23,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// One conversation in one project folder.
@@ -272,15 +271,13 @@ struct Finished {
     unread: Option<String>,
 }
 
-fn key_file() -> Option<PathBuf> {
-    Some(ibexx::home::dir()?.join("anthropic.key"))
-}
-
 /// The Anthropic key: the one saved from the window, or else the one in the
 /// environment.
 fn api_key() -> Option<String> {
-    let saved = key_file().and_then(|file| fs::read_to_string(file).ok());
-    pick_key(saved, std::env::var("ANTHROPIC_API_KEY").ok())
+    pick_key(
+        saved_text("anthropic.key"),
+        std::env::var("ANTHROPIC_API_KEY").ok(),
+    )
 }
 
 /// The key entered in the window comes first. The other way round, a stale
@@ -387,10 +384,7 @@ fn helper_dir() -> PathBuf {
 }
 
 fn stamped(dir: &Path) -> Result<PathBuf> {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let millis = ibexx::eventlog::now_ms();
     let path = dir.join(format!("{millis}-{}", std::process::id()));
     fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
     Ok(path)
@@ -472,10 +466,7 @@ fn turn(
         let (app, shared) = (app.clone(), shared.clone());
         move |event| {
             let _ = app.emit("ibexx-event", event.clone());
-            let at = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0);
+            let at = ibexx::eventlog::now_ms();
             let mut tracker = shared.status.lock().expect("status lock");
             if tracker.take(event, at) {
                 let _ = app.emit("ibexx-status", tracker.status().clone());
@@ -625,12 +616,6 @@ fn turn(
         }
     }
     let agent = Agent {
-        model,
-        tools,
-        policy,
-        log,
-        budget: Budget::unlimited(),
-        ctx: ToolCtx::new(&workspace).with_stop(shared.stop.clone()),
         store: Some(Arc::new(store_of(&workspace)?)),
         inbox: Some(inbox),
         max_turns: 200,
@@ -640,11 +625,6 @@ fn turn(
         // written down at every step, so a turn cut short by closing the window
         // can be carried on
         keep: Some(keep_in(&session_dir)),
-        shorten_wait: Default::default(),
-        last_size: Default::default(),
-        shortened: Default::default(),
-        planning: Default::default(),
-        plan_model: None,
         // the person's hooks from the settings file, as on the command line
         hooks: ibexx::hooks::Hooks::new(
             &set.hooks,
@@ -662,7 +642,6 @@ fn turn(
             &workspace,
             ibexx::home::dir().as_deref(),
         )),
-        deadline: None,
         stop: Some(shared.stop.clone()),
         // the reply shows on screen while it is written
         on_text: Some(Arc::new({
@@ -674,6 +653,13 @@ fn turn(
                 };
             }
         })),
+        ..Agent::new(
+            model,
+            tools,
+            policy,
+            log,
+            ToolCtx::new(&workspace).with_stop(shared.stop.clone()),
+        )
     };
     let outcome = if planning {
         // answered with a plan: the agent reads, and changes and runs nothing
@@ -1027,10 +1013,7 @@ fn sessions(state: State<'_, Arc<Shared>>, workspace: String) -> Vec<Past> {
         .expect("conversation lock")
         .session_dir
         .clone();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = ibexx::eventlog::now_ms();
     ibexx::sessions::list(ibexx::home::dir().as_deref(), &workspace)
         .into_iter()
         .map(|entry| Past {
@@ -1587,7 +1570,8 @@ fn connect(
                 let models = ibexx::providers::anthropic(&using)?;
                 if let Some(key) = &key {
                     write_private(
-                        &key_file().ok_or_else(|| anyhow!("no home folder to keep the key in"))?,
+                        &in_home("anthropic.key")
+                            .ok_or_else(|| anyhow!("no home folder to keep the key in"))?,
                         key,
                     )?;
                 }
@@ -1919,14 +1903,8 @@ fn web_address(url: &str) -> Result<String, String> {
 /// has set up for it. Started and left to itself: the window does not wait.
 fn hand_to_the_system(program: &str, before: &[&str], what: &str) -> Result<()> {
     let mut command = std::process::Command::new(program);
-    command.args(before).arg(what);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // no console window flashes up beside the app
-        command.creation_flags(0x0800_0000);
-    }
-    let mut child = command
+    // no console window flashes up beside the app
+    let mut child = ibexx::tools::windowless(command.args(before).arg(what))
         .spawn()
         .with_context(|| format!("{program} could not be started"))?;
     // waited for off to the side, so it leaves nothing behind when it ends

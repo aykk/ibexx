@@ -19,7 +19,6 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What a consult agent is told before its question.
 pub const CONSULT_BRIEF: &str = "You are a consult agent. Another agent sent you to find \
@@ -98,10 +97,6 @@ impl Tool for Consult {
         // its record is kept beside the sessions, under a name of its own
         let log_path = consult_dir(ctx).join("events.jsonl");
         let agent = Agent {
-            model: self.model.clone(),
-            tools: reading_tools(),
-            policy: Policy::read_only(),
-            log: Arc::new(EventLog::open(&log_path)?),
             // what is left of the task's allowance is all it may use. with
             // none of its own, a consult agent on a task allowed a thousand
             // tokens made four requests of fifty thousand. its spending is
@@ -111,27 +106,20 @@ impl Tool for Consult {
                 Some(left) => Budget::new(Some(left), None),
                 None => Budget::unlimited(),
             },
-            // the same folder and the same paths kept out of reach
-            ctx: ctx.clone(),
-            store: None,
-            inbox: None,
             max_turns: MAX_TURNS,
             // the time limit of the work it is part of. with none of its
             // own it ran on for up to its turn limit, past a climb's limit.
             deadline: ctx.deadline,
             // the person's stop reaches the consult agent too: it ends at its next step
             stop: ctx.stop.clone(),
-            on_text: None,
-            shorten_at: None,
-            keep: None,
-            shorten_wait: Default::default(),
-            last_size: Default::default(),
-            shortened: Default::default(),
-            planning: Default::default(),
-            plan_model: None,
-            hooks: None,
-            aside: Default::default(),
-            standing: None,
+            ..Agent::new(
+                self.model.clone(),
+                reading_tools(),
+                Policy::read_only(),
+                Arc::new(EventLog::open(&log_path)?),
+                // the same folder and the same paths kept out of reach
+                ctx.clone(),
+            )
         };
         let mut messages = vec![Message::system(CONSULT_BRIEF)];
         let outcome = agent.follow_up(&mut messages, task);
@@ -191,10 +179,7 @@ impl Tool for Consult {
 
 /// A folder of its own for one consult agent's record.
 fn consult_dir(ctx: &ToolCtx) -> PathBuf {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let millis = crate::eventlog::now_ms();
     let n = SENT.fetch_add(1, Ordering::Relaxed);
     ctx.workspace
         .join(STORE_DIR)

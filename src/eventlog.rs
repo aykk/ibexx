@@ -147,6 +147,14 @@ struct State {
 
 type Observer = Box<dyn Fn(&Event) + Send + Sync>;
 
+/// Now, in milliseconds since 1970, as every record and folder name has it.
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 pub struct EventLog {
     path: PathBuf,
     state: Mutex<State>,
@@ -192,10 +200,7 @@ impl EventLog {
     pub fn append(&self, event: Event) -> Result<u64> {
         let mut state = self.state.lock().expect("event log lock poisoned");
         let seq = state.next_seq;
-        let ts_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let ts_ms = now_ms();
         let record = Record { seq, ts_ms, event };
         let mut line = serde_json::to_string(&record)?;
         line.push('\n');

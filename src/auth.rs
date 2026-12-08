@@ -247,46 +247,10 @@ fn encode(text: &str) -> String {
     out
 }
 
-fn hex(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let pair = (
-            bytes.get(i + 1).copied().and_then(hex),
-            bytes.get(i + 2).copied().and_then(hex),
-        );
-        match (bytes[i], pair) {
-            (b'+', _) => out.push(b' '),
-            (b'%', (Some(high), Some(low))) => {
-                out.push(high * 16 + low);
-                i += 2;
-            }
-            (other, _) => out.push(other),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// The pairs of a query string, decoded.
 pub fn query_pairs(query: &str) -> Vec<(String, String)> {
-    query
-        .split('&')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let (key, value) = part.split_once('=').unwrap_or((part, ""));
-            (decode(key), decode(value))
-        })
+    url::form_urlencoded::parse(query.as_bytes())
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect()
 }
 
@@ -794,7 +758,10 @@ mod tests {
         assert!(coded
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-._~%".contains(&b)));
-        assert_eq!(decode(&coded), value);
+        assert_eq!(
+            query_pairs(&format!("v={coded}")),
+            vec![("v".to_string(), value.to_string())]
+        );
         assert_eq!(
             query_pairs("code=a%2Fb&state=x+y&empty=&bare"),
             vec![
@@ -805,8 +772,9 @@ mod tests {
             ]
         );
         // a stray percent sign must not panic or eat what follows
-        assert_eq!(decode("100%"), "100%");
-        assert_eq!(decode("%zz1"), "%zz1");
+        let one = |query: &str| query_pairs(query).remove(0).1;
+        assert_eq!(one("v=100%"), "100%");
+        assert_eq!(one("v=%zz1"), "%zz1");
     }
 
     #[test]

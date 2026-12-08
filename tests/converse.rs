@@ -2,7 +2,6 @@
 //! and `chat`. A scripted model stands in, so these tests need no network.
 
 use ibexx::agent::{leave_note, take_note, Agent, Stop};
-use ibexx::budget::Budget;
 use ibexx::effects::Policy;
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::model::{Completion, Message, Model, Role, ScriptedModel, ToolSpec};
@@ -58,28 +57,15 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
     let log_path = dir.join("events.jsonl");
     let inbox = dir.join("inbox");
     let agent = Agent {
-        model,
-        tools: Registry::builtin(),
-        policy: Policy::read_only(),
-        log: Arc::new(EventLog::open(&log_path).unwrap()),
-        budget: Budget::unlimited(),
-        ctx: ToolCtx::new(ws.to_path_buf()),
-        store: None,
         inbox: Some(inbox.clone()),
         max_turns: 20,
-        deadline: None,
-        stop: None,
-        on_text: None,
-        shorten_at: None,
-        keep: None,
-        shorten_wait: Default::default(),
-        last_size: Default::default(),
-        shortened: Default::default(),
-        planning: Default::default(),
-        plan_model: None,
-        hooks: None,
-        aside: Default::default(),
-        standing: None,
+        ..Agent::new(
+            model,
+            Registry::builtin(),
+            Policy::read_only(),
+            Arc::new(EventLog::open(&log_path).unwrap()),
+            ToolCtx::new(ws.to_path_buf()),
+        )
     };
     (agent, log_path, inbox)
 }

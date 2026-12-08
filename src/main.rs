@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 #[derive(Parser)]
 #[command(
@@ -216,15 +216,9 @@ impl AgentArgs {
         if none {
             self.mcp.clear();
         }
-        if self.shorten_at.is_none() {
-            self.shorten_at = set.shorten_at;
-        }
-        if !self.topo {
-            self.topo = set.topo.unwrap_or(false);
-        }
-        if !self.scripting {
-            self.scripting = set.scripting.unwrap_or(false);
-        }
+        self.shorten_at = self.shorten_at.or(set.shorten_at);
+        self.topo |= set.topo.unwrap_or(false);
+        self.scripting |= set.scripting.unwrap_or(false);
         self.skills_from = set.skills_from.clone();
         self.skills_dirs = set.skills_dirs.clone();
         // a script, or another agent's command, brings its own model and tools
@@ -238,27 +232,20 @@ impl AgentArgs {
         if self.provider.is_none() && self.base_url.is_none() {
             self.provider = set.provider.clone();
             self.base_url = set.base_url.clone();
-            if self.model.is_none() {
-                self.model = set.model.clone();
-            }
-            if self.api_key_env.is_none() {
-                self.api_key_env = set.api_key_env.clone();
-            }
+            let or_set = |given: &mut Option<String>, kept: &Option<String>| {
+                if given.is_none() {
+                    *given = kept.clone();
+                }
+            };
+            or_set(&mut self.model, &set.model);
+            or_set(&mut self.api_key_env, &set.api_key_env);
             // the helper models are models of that endpoint. with another
             // one named for this run they were sent there all the same, and
             // the run failed with nothing on the command line to leave them out.
-            if self.web_model.is_none() {
-                self.web_model = set.web_model.clone();
-            }
-            if self.consult_model.is_none() {
-                self.consult_model = set.consult_model.clone();
-            }
-            if self.effort.is_none() {
-                self.effort = set.effort.clone();
-            }
-            if self.plan_model.is_none() {
-                self.plan_model = set.plan_model.clone();
-            }
+            or_set(&mut self.web_model, &set.web_model);
+            or_set(&mut self.consult_model, &set.consult_model);
+            or_set(&mut self.effort, &set.effort);
+            or_set(&mut self.plan_model, &set.plan_model);
         }
         // Gemini is an OpenAI-style endpoint at a known address, with its own key
         if self.provider.as_deref() == Some("gemini") {
@@ -511,6 +498,7 @@ fn leave(code: i32) -> ! {
 }
 
 /// Everything needed to start agents for one command.
+#[derive(Clone)]
 struct Setup {
     model: Arc<dyn Model>,
     policy: Policy,
@@ -584,12 +572,15 @@ fn setup(
     ) {
         bail!("--provider takes anthropic, chatgpt, gemini or openai-compat");
     }
-    // Gemini's own words for effort stop at xhigh, and only some of its models take that
-    if provider == Some("gemini") && args.effort.as_deref() == Some("max") {
-        bail!("Gemini takes --effort low, medium, high or xhigh, not max");
-    }
-    if provider == Some("chatgpt") && args.effort.as_deref() == Some("max") {
-        bail!("ChatGPT takes --effort low, medium, high or xhigh, not max");
+    // Gemini's and ChatGPT's own words for effort stop at xhigh, and only
+    // some of Gemini's models take that
+    let short_of_max = match provider {
+        Some("gemini") => Some("Gemini"),
+        Some("chatgpt") => Some("ChatGPT"),
+        _ => None,
+    };
+    if let (Some(name), Some("max")) = (short_of_max, args.effort.as_deref()) {
+        bail!("{name} takes --effort low, medium, high or xhigh, not max");
     }
     if args.cache.is_some() && provider != Some("anthropic") {
         bail!("--cache works with --provider anthropic only");
@@ -656,11 +647,9 @@ fn setup(
             "give --script <file>, or --provider anthropic or chatgpt and --model, or both --base-url and --model, or --agent <command>"
         ),
     };
-    // another model of the same endpoint, for one job: planning turns, helpers
-    let same_endpoint = |name: &str| -> Option<Arc<dyn Model>> {
-        if args.script.is_some() || args.agent_cmd.is_some() {
-            return None;
-        }
+    // another model of the same endpoint, for one job: planning turns, helpers.
+    // the effort is the job's: a helper reads and reports, and takes none
+    let same_endpoint = |name: &str, effort: Option<String>| -> Option<Arc<dyn Model>> {
         match (provider, &args.base_url) {
             (Some("anthropic"), url) => {
                 let mut other = Anthropic::new(
@@ -669,24 +658,29 @@ fn setup(
                     key("ANTHROPIC_API_KEY"),
                     args.cache.unwrap_or(default_cache),
                 );
-                other.effort = args.effort.clone();
+                other.effort = effort;
                 Some(Arc::new(other))
             }
             // the plan's other models, on the same sign-in
             (Some("chatgpt"), _) => {
                 let mut other = ChatGpt::new(name, auth::auth_file().ok()?);
-                other.effort = args.effort.clone();
+                other.effort = effort;
                 Some(Arc::new(other))
             }
             (_, Some(url)) => {
                 let mut other = OpenAiCompat::new(url.clone(), name, key("IBEXX_API_KEY"));
-                other.effort = args.effort.clone();
+                other.effort = effort;
                 Some(Arc::new(other))
             }
             _ => None,
         }
     };
-    let plan_model = args.plan_model.as_deref().and_then(same_endpoint);
+    // a script or another agent's command brings its own model
+    let plan_model = args
+        .plan_model
+        .as_deref()
+        .filter(|_| args.script.is_none() && args.agent_cmd.is_none())
+        .and_then(|name| same_endpoint(name, args.effort.clone()));
     // the person's hooks, checked now: a hook for an event there is not, or
     // of a kind that does not run here, is said before any work starts
     let hooks = settings::load(home::dir().as_deref())?.hooks;
@@ -809,24 +803,7 @@ fn setup(
         None => consult::register(&mut tools, &model, None),
         Some(name) => {
             // helpers read and report: the effort of the main model is not theirs
-            let helper: Option<Arc<dyn Model>> = match (provider, &args.base_url) {
-                (Some("anthropic"), url) => Some(Arc::new(Anthropic::new(
-                    url.as_deref().unwrap_or(Anthropic::DEFAULT_URL),
-                    name.clone(),
-                    key("ANTHROPIC_API_KEY"),
-                    args.cache.unwrap_or(default_cache),
-                ))),
-                (Some("chatgpt"), _) => auth::auth_file()
-                    .ok()
-                    .map(|file| Arc::new(ChatGpt::new(name.clone(), file)) as Arc<dyn Model>),
-                (_, Some(url)) => Some(Arc::new(OpenAiCompat::new(
-                    url.clone(),
-                    name.clone(),
-                    key("IBEXX_API_KEY"),
-                ))),
-                _ => None,
-            };
-            match helper {
+            match same_endpoint(name, None) {
                 Some(helper) => consult::register(&mut tools, &helper, Some(name.clone())),
                 None => consult::register(&mut tools, &model, None),
             }
@@ -877,29 +854,12 @@ fn session_in(
         .append(true)
         .open(&inbox)?;
     Ok(Agent {
-        model: setup.model.clone(),
-        tools: setup.tools.clone(),
-        policy: setup.policy.clone(),
-        log,
         budget,
-        // the flag Ctrl-C sets once a climb takes it: a model call or a
-        // command under way then ends too. never set outside a climb.
-        ctx: ToolCtx::new(workspace)
-            .with_rules(setup.rules.clone())
-            .with_sandbox(setup.sandbox.clone())
-            .with_stop(ibexx::interrupt::flag()),
         store: store.cloned(),
         inbox: Some(inbox),
         max_turns: setup.max_turns,
-        deadline: None,
         stop: Some(ibexx::interrupt::flag()),
-        on_text: None,
         shorten_at: setup.shorten_at,
-        keep: None,
-        shorten_wait: Default::default(),
-        last_size: Default::default(),
-        shortened: Default::default(),
-        planning: Default::default(),
         plan_model: setup.plan_model.clone(),
         hooks: ibexx::hooks::Hooks::new(
             &setup.hooks,
@@ -910,9 +870,109 @@ fn session_in(
                 .unwrap_or_default(),
         )?
         .map(Arc::new),
-        aside: Default::default(),
         standing: Some(standing::load(workspace, home::dir().as_deref())),
+        ..Agent::new(
+            setup.model.clone(),
+            setup.tools.clone(),
+            setup.policy.clone(),
+            log,
+            // the flag Ctrl-C sets once a climb takes it: a model call or a
+            // command under way then ends too. never set outside a climb.
+            ToolCtx::new(workspace)
+                .with_rules(setup.rules.clone())
+                .with_sandbox(setup.sandbox.clone())
+                .with_stop(ibexx::interrupt::flag()),
+        )
     })
+}
+
+/// One attempt of a climb by Ibexx's own agent, and what it came to.
+fn run_attempt(
+    mut agent: Agent,
+    session_dir: &Path,
+    budget: &Budget,
+    total: &Budget,
+    deadline: Option<Instant>,
+    prompt: &str,
+) -> Result<AttemptRun> {
+    agent.deadline = deadline;
+    let outcome = agent.run(prompt);
+    // a job the attempt left running is its work: it ends with it, and
+    // attempts running beside it keep theirs
+    ibexx::jobs::end_in(&agent.ctx.workspace);
+    let outcome = outcome?;
+    Ok(AttemptRun {
+        text: outcome.text,
+        stop: outcome.stop,
+        tokens: budget.tokens_used(),
+        tool_calls: budget.tool_calls_used(),
+        session: session_dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
+        climb_allowance_used_up: total.used_up(),
+    })
+}
+
+/// Say which hidden or protected paths a run changed anyway: the file tools
+/// refuse them, but a command the person allowed is not bound by them.
+fn warn_guarded(rules: &PathRules, workspace: &Path, diff: &ibexx::snapshot::Diff) {
+    let touched = rules.guarded(
+        workspace,
+        diff.added
+            .iter()
+            .chain(diff.removed.iter())
+            .chain(diff.changed.iter()),
+    );
+    if !touched.is_empty() {
+        eprintln!(
+            "ibexx: warning: {} guarded path(s) changed during this run: {}. `ibexx undo` puts them back.",
+            touched.len(),
+            touched.join(", ")
+        );
+    }
+}
+
+/// The OS sandbox `--sandbox` asks for, with `rules`'s paths, `store` and
+/// `--sandbox-hide`'s kept out of reach. None without `--sandbox`.
+fn sandbox_of(args: &AgentArgs, rules: &PathRules, store: &Path) -> Result<Option<Sandbox>> {
+    if !args.sandbox && !args.sandbox_hide.is_empty() {
+        bail!("--sandbox-hide needs --sandbox");
+    }
+    if !args.sandbox {
+        return Ok(None);
+    }
+    if !Sandbox::available() {
+        bail!(
+            "--sandbox needs {}: {}, or drop --sandbox",
+            Sandbox::backend(),
+            Sandbox::how_to_get()
+        );
+    }
+    let mut sandbox = rules.sandbox();
+    sandbox.hidden.push(store.to_path_buf());
+    for path in &args.sandbox_hide {
+        sandbox.masked.push(
+            path.canonicalize()
+                .with_context(|| format!("--sandbox-hide {} not found", path.display()))?,
+        );
+    }
+    Ok(Some(sandbox))
+}
+
+/// `sandbox`, with the paths of `--agent-writable` open to an outside agent.
+fn with_writable(sandbox: Option<Sandbox>, args: &AgentArgs) -> Result<Option<Sandbox>> {
+    sandbox
+        .map(|mut sandbox| {
+            for path in &args.agent_writable {
+                sandbox.writable.push(
+                    path.canonicalize().with_context(|| {
+                        format!("--agent-writable {} not found", path.display())
+                    })?,
+                );
+            }
+            Ok(sandbox)
+        })
+        .transpose()
 }
 
 /// `run --agent`: another agent's command line does the task. Ibexx takes a
@@ -935,36 +995,8 @@ fn run_outside_agent(
     if !args.sandbox && rules.has_hidden() {
         bail!("--agent with --hide needs --sandbox, because an external agent is not bound by Ibexx's own tools");
     }
-    if !args.sandbox && !args.sandbox_hide.is_empty() {
-        bail!("--sandbox-hide needs --sandbox");
-    }
-    let sandbox = if args.sandbox {
-        if !Sandbox::available() {
-            bail!(
-                "--sandbox needs {}: {}, or drop --sandbox",
-                Sandbox::backend(),
-                Sandbox::how_to_get()
-            );
-        }
-        let mut sandbox = rules.sandbox();
-        // the save points are what `undo` restores from. the agent must not reach them.
-        sandbox.hidden.push(workspace.join(STORE_DIR));
-        for path in &args.sandbox_hide {
-            sandbox.masked.push(
-                path.canonicalize()
-                    .with_context(|| format!("--sandbox-hide {} not found", path.display()))?,
-            );
-        }
-        for path in &args.agent_writable {
-            sandbox.writable.push(
-                path.canonicalize()
-                    .with_context(|| format!("--agent-writable {} not found", path.display()))?,
-            );
-        }
-        Some(sandbox)
-    } else {
-        None
-    };
+    // the save points are what `undo` restores from. the agent must not reach them.
+    let sandbox = with_writable(sandbox_of(args, &rules, &workspace.join(STORE_DIR))?, args)?;
 
     let store = store_of(workspace)?;
     let session_dir = new_session(workspace)?;
@@ -1027,20 +1059,7 @@ fn run_outside_agent(
     );
     if !rules.is_empty() {
         // without the sandbox nothing held the agent to --protect. say so if it went through.
-        let touched = rules.guarded(
-            workspace,
-            diff.added
-                .iter()
-                .chain(diff.removed.iter())
-                .chain(diff.changed.iter()),
-        );
-        if !touched.is_empty() {
-            eprintln!(
-                "ibexx: warning: {} guarded path(s) changed during this run: {}. `ibexx undo` puts them back.",
-                touched.len(),
-                touched.join(", ")
-            );
-        }
+        warn_guarded(&rules, workspace, &diff);
     }
     if let Some(failure) = failure {
         // the end of what it wrote to standard error is usually the reason
@@ -1156,9 +1175,9 @@ fn chat(
     let (session_dir, mut messages, _held) = match carried {
         Some(carried) => carried,
         None => {
+            // a new session is claimed as it is made
             let dir = new_session(workspace)?;
             let held = sessions::hold(&dir)?;
-            sessions::claim(home::dir().as_deref(), workspace, &dir)?;
             (dir, Vec::new(), held)
         }
     };
@@ -1303,10 +1322,7 @@ fn chat(
             let mut moved = Vec::new();
             {
                 let mut plan = plan.lock().expect("plan lock poisoned");
-                let at = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0);
+                let at = ibexx::eventlog::now_ms();
                 if plan.0.take(event, at) {
                     let lines = plan.0.status().lines();
                     moved = lines
@@ -1636,10 +1652,7 @@ fn say_sessions(workspace: &Path) {
         println!("There is no session to carry on in this workspace yet.");
         return;
     }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = ibexx::eventlog::now_ms();
     let (ours, came): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| entry.ours);
     for (n, entry) in ours.iter().enumerate() {
         println!(
@@ -1874,7 +1887,6 @@ fn real_main() -> Result<()> {
                     let (agent, dir) =
                         start_session(&setup, &workspace, Some(&store), budget.clone())?;
                     let held = sessions::hold(&dir)?;
-                    sessions::claim(home::dir().as_deref(), &workspace, &dir)?;
                     (agent, dir, Vec::new(), held)
                 }
             };
@@ -1941,20 +1953,7 @@ fn real_main() -> Result<()> {
                 // command is not bound by them. Say so if one got through.
                 let now = store.snapshot(&workspace)?;
                 let diff = Store::diff(&store.manifest(start)?, &store.manifest(&now)?);
-                let touched = setup.rules.guarded(
-                    &workspace,
-                    diff.added
-                        .iter()
-                        .chain(diff.removed.iter())
-                        .chain(diff.changed.iter()),
-                );
-                if !touched.is_empty() {
-                    eprintln!(
-                        "ibexx: warning: {} guarded path(s) changed during this run: {}. `ibexx undo` puts them back.",
-                        touched.len(),
-                        touched.join(", ")
-                    );
-                }
+                warn_guarded(&setup.rules, &workspace, &diff);
             }
             if outcome.stop != Stop::Done {
                 // Stopped before the model said it was finished.
@@ -2024,31 +2023,9 @@ fn real_main() -> Result<()> {
                     bail!("token and tool-call limits cannot be enforced on an external agent; use --agent-timeout and --attempts");
                 }
             }
-            if !args.sandbox && !args.sandbox_hide.is_empty() {
-                bail!("--sandbox-hide needs --sandbox");
-            }
             let store_dir = workspace.join(STORE_DIR);
-            let sandbox =
-                if args.sandbox {
-                    if !Sandbox::available() {
-                        bail!(
-                            "--sandbox needs {}: {}, or drop --sandbox",
-                            Sandbox::backend(),
-                            Sandbox::how_to_get()
-                        );
-                    }
-                    let mut sandbox = setup.rules.sandbox();
-                    // the climb record holds the held-out numbers.
-                    sandbox.hidden.push(store_dir.clone());
-                    for path in &args.sandbox_hide {
-                        sandbox.masked.push(path.canonicalize().with_context(|| {
-                            format!("--sandbox-hide {} not found", path.display())
-                        })?);
-                    }
-                    Some(sandbox)
-                } else {
-                    None
-                };
+            // the climb record holds the held-out numbers.
+            let sandbox = sandbox_of(&args, &setup.rules, &store_dir)?;
             // The score command runs agent-influenced code, so it must not see
             // the held-out set. The held-out command is the trusted evaluator;
             // its whole job is to read that set, so only the grader is protected.
@@ -2057,18 +2034,7 @@ fn real_main() -> Result<()> {
                 protected: s.protected.clone(),
                 ..Sandbox::default()
             });
-            let agent_sandbox = match &sandbox {
-                Some(s) => {
-                    let mut s = s.clone();
-                    for path in &args.agent_writable {
-                        s.writable.push(path.canonicalize().with_context(|| {
-                            format!("--agent-writable {} not found", path.display())
-                        })?);
-                    }
-                    Some(s)
-                }
-                None => None,
-            };
+            let agent_sandbox = with_writable(sandbox.clone(), &args)?;
             // A climb tracks ignored files too, so an attempt cannot leave a
             // poisoned grader or other state in a path a restore would skip.
             let store = Arc::new(store_of(&workspace)?.tracking_ignored(true));
@@ -2180,24 +2146,9 @@ fn real_main() -> Result<()> {
                 }),
                 None => Box::new(|_attempt: usize, prompt: &str| {
                     let budget = total.child(args.max_tokens, args.max_tool_calls);
-                    let (mut agent, session_dir) =
+                    let (agent, session_dir) =
                         start_session(&setup, &workspace, None, budget.clone())?;
-                    agent.deadline = deadline;
-                    let outcome = agent.run(prompt);
-                    // a job the attempt left running is its work: it ends with
-                    // it, and attempts running beside it keep theirs
-                    ibexx::jobs::end_in(&agent.ctx.workspace);
-                    let outcome = outcome?;
-                    Ok(AttemptRun {
-                        text: outcome.text,
-                        stop: outcome.stop,
-                        tokens: budget.tokens_used(),
-                        tool_calls: budget.tool_calls_used(),
-                        session: session_dir
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned()),
-                        climb_allowance_used_up: total.used_up(),
-                    })
+                    run_attempt(agent, &session_dir, &budget, &total, deadline, prompt)
                 }),
             };
             let mut show = |event: &climb::ClimbEvent| println!("{}", climb::describe(event));
@@ -2239,36 +2190,13 @@ fn real_main() -> Result<()> {
                         copy
                     });
                     let place = Setup {
-                        model: setup.model.clone(),
-                        policy: setup.policy.clone(),
-                        tools: setup.tools.clone(),
                         rules,
                         sandbox,
-                        max_turns: setup.max_turns,
-                        shorten_at: setup.shorten_at,
-                        allowed: setup.allowed.clone(),
-                        own: setup.own.clone(),
-                        plan_model: setup.plan_model.clone(),
-                        hooks: setup.hooks.clone(),
+                        ..setup.clone()
                     };
                     let session_dir = new_session(&workspace)?;
-                    let mut agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;
-                    agent.deadline = deadline;
-                    let outcome = agent.run(prompt);
-                    // a job the attempt left running is its work: it ends with
-                    // it, and attempts running beside it keep theirs
-                    ibexx::jobs::end_in(&agent.ctx.workspace);
-                    let outcome = outcome?;
-                    Ok(AttemptRun {
-                        text: outcome.text,
-                        stop: outcome.stop,
-                        tokens: budget.tokens_used(),
-                        tool_calls: budget.tool_calls_used(),
-                        session: session_dir
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned()),
-                        climb_allowance_used_up: total.used_up(),
-                    })
+                    let agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;
+                    run_attempt(agent, &session_dir, &budget, &total, deadline, prompt)
                 };
                 drop(runner);
                 climb.run_rounds(parallel, &in_copy, &mut show)?
@@ -2817,10 +2745,7 @@ fn new_session(workspace: &Path) -> Result<PathBuf> {
 
 fn stamped_dir(parent: &Path) -> Result<PathBuf> {
     fs::create_dir_all(parent)?;
-    let mut ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let mut ms = ibexx::eventlog::now_ms();
     loop {
         let dir = parent.join(format!("{ms:013}-{}", std::process::id()));
         match fs::create_dir(&dir) {

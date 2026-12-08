@@ -3,7 +3,6 @@
 //! These need Python 3; where it is missing they skip.
 
 use ibexx::agent::Agent;
-use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::EventLog;
 use ibexx::model::{Model, ScriptedModel};
@@ -40,28 +39,15 @@ fn agent_running(ws: &Path, code: &str, allow: &[Effect]) -> (Agent, PathBuf) {
     tools.register(Arc::new(ibexx::script::ScriptTool));
     let log_path = ws.join(".ibexx/sessions/test/events.jsonl");
     let agent = Agent {
-        model,
-        tools,
-        policy: Policy::allowing(allow.iter().copied()),
-        log: Arc::new(EventLog::open(&log_path).unwrap()),
-        budget: Budget::unlimited(),
-        ctx: ToolCtx::new(ws.to_path_buf()),
         store: Some(Arc::new(Store::for_workspace(ws).unwrap())),
-        inbox: None,
         max_turns: 10,
-        deadline: None,
-        stop: None,
-        on_text: None,
-        shorten_at: None,
-        keep: None,
-        shorten_wait: Default::default(),
-        last_size: Default::default(),
-        shortened: Default::default(),
-        planning: Default::default(),
-        plan_model: None,
-        hooks: None,
-        aside: Default::default(),
-        standing: None,
+        ..Agent::new(
+            model,
+            tools,
+            Policy::allowing(allow.iter().copied()),
+            Arc::new(EventLog::open(&log_path).unwrap()),
+            ToolCtx::new(ws.to_path_buf()),
+        )
     };
     (agent, log_path)
 }
