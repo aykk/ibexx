@@ -91,10 +91,55 @@ jobs:
           name: ibexx-macos
           path: out/
 
+  linux:
+    # one program that runs on any Linux of its kind: built against musl, so it leans on no
+    # system library. for install.sh, which picks the one for the machine it runs on.
+    name: linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x64
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust and musl
+        run: |
+          # the Arm runners may come without Rust
+          if ! command -v cargo > /dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup target add ${{ matrix.target }}
+          sudo apt-get update -q
+          sudo apt-get install -y -q musl-tools
+      - name: Test
+        run: cargo test --locked
+      - name: Build the command line
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Collect the files
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          mkdir out
+          cp target/${{ matrix.target }}/release/ibexx "out/ibexx-$version-linux-${{ matrix.arch }}"
+          # it runs on its own: no system library is asked for
+          file "out/ibexx-$version-linux-${{ matrix.arch }}"
+          "out/ibexx-$version-linux-${{ matrix.arch }}" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibexx-linux-${{ matrix.arch }}
+          path: out/
+
   draft:
-    # one draft with the files of both, and their checksums
+    # one draft with the files of all of them, and their checksums
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     permissions:
       # to create the draft release
