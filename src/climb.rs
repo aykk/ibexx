@@ -223,6 +223,58 @@ impl Scorer {
     }
 }
 
+/// The `score` tool of a climb's own agent: the climb's scoring command,
+/// run on the files as they are, so the agent can check a change before it
+/// finishes. Without it an agent with no shell worked blind: in one test
+/// every attempt to run the tests was declined, and the climb kept nothing
+/// in 23 tasks of 23. It runs the scoring command only, never the held-out
+/// one.
+pub struct ScoreTool {
+    pub scorer: Scorer,
+    pub goal: Goal,
+}
+
+impl crate::tools::Tool for ScoreTool {
+    fn name(&self) -> &str {
+        "score"
+    }
+    fn description(&self) -> &str {
+        "Run this climb's scoring command on the files as they are now, and see the score it gives and the last lines it printed. This is how the attempt is scored when you finish, so use it to check a change before you reply. Only the score you are climbing is shown: the held-out check is never run here."
+    }
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object", "properties": {}})
+    }
+    /// it runs the person's own scoring command, which the climb runs after
+    /// every attempt anyway, and which can write files as any command can
+    fn effect(&self, _args: &serde_json::Value) -> crate::effects::Effect {
+        crate::effects::Effect::Write
+    }
+    fn run(&self, ctx: &crate::tools::ToolCtx, _args: &serde_json::Value) -> Result<String> {
+        // the folder the attempt works in, which in a round is a copy of its own
+        Ok(match self.scorer.measure(&ctx.workspace) {
+            Ok(measured) => {
+                let runs = if measured.runs.len() > 1 {
+                    let all: Vec<String> = measured.runs.iter().map(|r| fmt_num(*r)).collect();
+                    format!(", the median of {}", all.join(", "))
+                } else {
+                    String::new()
+                };
+                let mut out = format!(
+                    "Score: {} ({} is better{runs}).",
+                    fmt_num(measured.value),
+                    self.goal.better()
+                );
+                if !measured.tail.trim().is_empty() {
+                    out.push_str("\n\nWhat it printed (last lines):\n");
+                    out.push_str(measured.tail.trim_end());
+                }
+                out
+            }
+            Err(why) => format!("No score: {why}."),
+        })
+    }
+}
+
 /// What became of an attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -398,6 +398,53 @@ fn a_climb_asked_to_end_mid_attempt_puts_the_best_version_back() {
 }
 
 #[test]
+fn a_climbing_agent_can_score_its_change_but_never_run_the_held_out_check() {
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "7"}}]},
+          {"tool_calls": [{"name": "score", "args": {}}]},
+          {"text": "Raised the number and checked it."}
+        ]"#,
+    );
+    // the held-out command counts its own runs, outside the workspace
+    let counter = ws.parent().unwrap().join("held-out-runs.txt");
+    let holdout = format!(
+        "echo run >> '{}'; cat holdout/answers.txt",
+        counter.to_string_lossy().replace('\\', "/")
+    );
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number in value.txt.",
+            "--score",
+            "cat value.txt",
+            "--holdout",
+            &holdout,
+            "--hide",
+            "holdout",
+            "--attempts",
+            "1",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{}\n{stdout}", text(&out.stderr));
+    assert!(stdout.contains("1  kept"), "{stdout}");
+    let events = all_session_events(&ws);
+    // allowed without asking under a climb's own allowance, and the score came back
+    assert!(
+        events.contains(r#""tool":"score","effect":"write","decision":"auto_allowed""#),
+        "{events}"
+    );
+    assert!(events.contains("Score: 7 (higher is better)."), "{events}");
+    assert!(!events.contains("HELD-OUT-SENTINEL"), "{events}");
+    // the held-out check ran for the start and for the kept attempt, never for the tool
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 2);
+}
+
+#[test]
 fn climb_keeps_the_held_out_set_away_from_the_agent() {
     let (_guard, ws, script) = climb_project(
         r#"[
