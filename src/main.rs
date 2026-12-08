@@ -323,6 +323,12 @@ enum Cmd {
         /// Run each scoring command this many times and use the median.
         #[arg(long, default_value_t = 1)]
         repeat: usize,
+        /// Score the unchanged start this many times first, to learn how far
+        /// the score moves when nothing changed. An attempt is then kept only
+        /// if it beats the best by more than that spread (or --min-delta,
+        /// whichever is more). 1 skips it, for a slow scoring command.
+        #[arg(long, default_value_t = 3)]
+        noise_runs: usize,
         /// Stop after this many attempts in a row that were not kept.
         #[arg(long)]
         patience: Option<usize>,
@@ -1847,6 +1853,7 @@ fn real_main() -> Result<()> {
             attempts,
             min_delta,
             repeat,
+            noise_runs,
             patience,
             target,
             score_timeout,
@@ -1972,8 +1979,13 @@ fn real_main() -> Result<()> {
                 timeout: Duration::from_secs(score_timeout),
                 repeat: repeat.max(1),
                 sandbox,
+                noise_runs: 1,
             };
-            let visible = scorer(score, sandbox.clone());
+            // only the score that decides is measured for its noise
+            let visible = Scorer {
+                noise_runs: noise_runs.max(1),
+                ..scorer(score, sandbox.clone())
+            };
             // the agent can run the scoring command itself. an attempt that
             // cannot check its own change works blind. an outside agent
             // brings its own tools.
