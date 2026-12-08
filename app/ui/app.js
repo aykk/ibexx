@@ -426,7 +426,7 @@ function setBusy(now, state) {
   $("go-icon").setAttribute("href", now ? "#i-stop" : "#i-send");
   $("go").classList.toggle("stop", now);
   $("go").title = now ? "Stop. A reply being written is cut off and a command that is running is ended, at once" : "Send (Enter)";
-  $("message").placeholder = now ? "Add a note for its next step" : "What should be done";
+  $("message").placeholder = now ? "Add a note for its next step" : "Ask anything, ! to run a command.";
   $("state").textContent = state || (now ? "Working" : "Ready");
   $("tab").classList.toggle("working", now);
   $("tab").classList.toggle("done", !now && any);
@@ -998,7 +998,7 @@ function disarm() {
 function emptyState() {
   const empty = el("div");
   empty.id = "empty";
-  empty.append(mark("mark big"), el("p", "", folder ? "Say what you want done" : "Choose a folder and say what you want done"));
+  empty.append(mark("mark big"), el("p", "", folder ? "Say what you want done" : "Choose a folder as your workspace."));
   return empty;
 }
 
