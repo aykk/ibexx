@@ -20,6 +20,8 @@
 use crate::effects::Effect;
 use crate::snapshot::STORE_DIR;
 use crate::tools::{rel_display, resolve_read, walker, Tool, ToolCtx};
+
+pub mod git;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -35,7 +37,7 @@ use tree_sitter_tags::{TagsConfiguration, TagsContext};
 /// Raised when the cache's shape or what is kept of a file changes, so
 /// that a cache an older build wrote is read again from the files. A
 /// change of the queries needs no raise: they are hashed into the cache.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 /// A larger file is left out: at that size it is most likely generated or
 /// bundled, and parsing it costs much for little.
 const MAX_FILE_BYTES: u64 = 512 * 1024;
@@ -348,6 +350,9 @@ pub struct Def {
     /// `function`, `class`, `method` and so on, as the grammar's query says.
     pub kind: String,
     pub line: u32,
+    /// The last line of the definition, its body included.
+    #[serde(default)]
+    pub end: u32,
     /// The line it is on, trimmed.
     pub text: String,
 }
@@ -379,6 +384,12 @@ fn tags_with(context: &mut TagsContext, lang: Lang, source: &[u8]) -> Tags {
     let Ok((found, _)) = context.generate_tags(config, source, None) else {
         return out;
     };
+    let newlines: Vec<usize> = source
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| **b == b'\n')
+        .map(|(i, _)| i)
+        .collect();
     // the names this file imports, and its uses, held until those are known
     let mut imported: HashSet<String> = HashSet::new();
     let mut uses: Vec<(String, u32, &str, usize)> = Vec::new();
@@ -405,10 +416,14 @@ fn tags_with(context: &mut TagsContext, lang: Lang, source: &[u8]) -> Tags {
                 .get(tag.line_range.clone())
                 .map(String::from_utf8_lossy)
                 .unwrap_or_default();
+            // the range is the whole definition: where it ends is its last byte's line
+            let last = tag.range.end.saturating_sub(1).min(source.len());
+            let end = line_of(&newlines, last).max(line);
             out.defs.push(Def {
                 name: name.to_string(),
                 kind: config.syntax_type_name(tag.syntax_type_id).to_string(),
                 line,
+                end,
                 text: shorten(text.trim()),
             });
         } else {
@@ -459,6 +474,11 @@ fn tags_with(context: &mut TagsContext, lang: Lang, source: &[u8]) -> Tags {
         refs.retain(|_, lines| !lines.is_empty());
     }
     out
+}
+
+/// The 1-based line of a byte, from where the line breaks are.
+fn line_of(newlines: &[usize], at: usize) -> u32 {
+    newlines.partition_point(|&n| n < at) as u32 + 1
 }
 
 /// For a name reached with a dot, as in `paths.join`, what is just before
@@ -585,9 +605,19 @@ struct MapFile {
     defs: Vec<Def>,
     refs: BTreeMap<String, Vec<u32>>,
     methods: BTreeMap<String, Vec<u32>>,
+    /// commits in the history read that changed it
+    changes: u32,
 }
 
 impl MapFile {
+    /// The innermost definition a line is in, if any: who makes a call on it.
+    fn enclosing(&self, line: u32) -> Option<&Def> {
+        self.defs
+            .iter()
+            .filter(|def| def.line <= line && line <= def.end)
+            .min_by_key(|def| def.end - def.line)
+    }
+
     /// The lines a name is used on, as a name or as a method called.
     fn lines_of(&self, name: &str) -> Vec<u32> {
         let mut lines: Vec<u32> = self
@@ -623,6 +653,8 @@ pub struct Map {
     order: Vec<usize>,
     /// files found past the most one map reads
     left_out: usize,
+    /// what git's history says, empty outside a repository
+    history: git::History,
 }
 
 impl Map {
@@ -719,11 +751,13 @@ impl Map {
             .filter(|file| file.recent)
             .map(|file| file.rel.as_str())
             .collect();
+        let history = git::history(&ctx.workspace).unwrap_or_default();
         let files = cache
             .files
             .into_iter()
             .map(|(path, entry)| MapFile {
                 recent: recent.contains(path.as_str()),
+                changes: history.changes.get(&path).copied().unwrap_or(0),
                 path,
                 lang: entry.lang,
                 defs: entry.defs,
@@ -731,10 +765,10 @@ impl Map {
                 methods: entry.methods,
             })
             .collect();
-        Ok(Map::from_files(files, left_out))
+        Ok(Map::from_files(files, left_out, history))
     }
 
-    fn from_files(mut files: Vec<MapFile>, left_out: usize) -> Map {
+    fn from_files(mut files: Vec<MapFile>, left_out: usize, history: git::History) -> Map {
         let n = files.len();
         // a checkout or a fresh clone changes most files at once: that says
         // nothing of where the work is
@@ -836,9 +870,15 @@ impl Map {
                 }
             }
         }
+        // where a reader likely begins: a file changed today, and one that
+        // changes often, though a file changed a hundred times does not
+        // start a hundred times higher
         let start: Vec<f64> = files
             .iter()
-            .map(|file| if file.recent { RECENT_BOOST } else { 1.0 })
+            .map(|file| {
+                let recent = if file.recent { RECENT_BOOST } else { 1.0 };
+                recent * (1.0 + (file.changes as f64).ln_1p())
+            })
             .collect();
         let rank = page_rank(&edges, &start);
         let mut order: Vec<usize> = (0..n).collect();
@@ -857,7 +897,22 @@ impl Map {
             rank,
             order,
             left_out,
+            history,
         }
+    }
+
+    /// How many other files depend on file `i`, directly or through others.
+    fn depend_in_all(&self, i: usize) -> usize {
+        let mut seen: HashSet<usize> = HashSet::from([i]);
+        let mut next: Vec<usize> = vec![i];
+        while let Some(at) = next.pop() {
+            for &user in &self.used_by[at] {
+                if seen.insert(user) {
+                    next.push(user);
+                }
+            }
+        }
+        seen.len() - 1
     }
 
     /// How many files were read.
@@ -878,10 +933,15 @@ impl Map {
     }
 
     fn used_by_words(&self, i: usize) -> String {
-        match self.used_by[i].len() {
-            0 => "used by no other file".to_string(),
+        let direct = match self.used_by[i].len() {
+            0 => return "used by no other file".to_string(),
             1 => "used by 1 file".to_string(),
             n => format!("used by {n} files"),
+        };
+        // the files that use those, and so on: what a change here can reach
+        match self.depend_in_all(i) {
+            all if all > self.used_by[i].len() => format!("{direct}, {all} in all"),
+            _ => direct,
         }
     }
 
@@ -1091,17 +1151,31 @@ impl Map {
         for &i in used_in.iter().take(FILES_SHOWN) {
             let file = &self.files[i];
             let lines = file.lines_of(name);
-            let shown: Vec<String> = lines.iter().take(LINES_SHOWN).map(u32::to_string).collect();
+            // by the definition each use is in: who calls it, and where
+            let mut callers: Vec<(String, Vec<u32>)> = Vec::new();
+            for &line in lines.iter().take(LINES_SHOWN) {
+                let caller = match file.enclosing(line) {
+                    Some(def) => format!("in {}", def.name),
+                    None => "at top level".to_string(),
+                };
+                match callers.iter_mut().find(|(name, _)| *name == caller) {
+                    Some((_, at)) => at.push(line),
+                    None => callers.push((caller, vec![line])),
+                }
+            }
+            let groups: Vec<String> = callers
+                .iter()
+                .map(|(caller, at)| {
+                    let at: Vec<String> = at.iter().map(u32::to_string).collect();
+                    format!("{caller} ({})", at.join(", "))
+                })
+                .collect();
             let more = if lines.len() > LINES_SHOWN {
-                format!(" and {} more", lines.len() - LINES_SHOWN)
+                format!(", and {} more lines", lines.len() - LINES_SHOWN)
             } else {
                 String::new()
             };
-            out.push_str(&format!(
-                "  {}: line {}{more}\n",
-                file.path,
-                shown.join(", ")
-            ));
+            out.push_str(&format!("  {}: {}{more}\n", file.path, groups.join(", ")));
         }
         if used_in.len() > FILES_SHOWN {
             out.push_str(&format!(
@@ -1130,7 +1204,7 @@ impl Map {
     }
 
     /// What a file defines, which files it uses and which use it.
-    pub fn describe_file(&self, path: &str) -> String {
+    pub fn describe_file(&self, path: &str, visible: impl Fn(&str) -> bool) -> String {
         let Some(i) = self.index_of(path) else {
             return match Lang::of(Path::new(path)) {
                 None => format!(
@@ -1167,6 +1241,35 @@ impl Map {
         out.push_str(&self.links("Uses", &self.by_rank(&uses), |j| &self.uses[i][&j]));
         let used_by: Vec<usize> = self.used_by[i].iter().copied().collect();
         out.push_str(&self.links("Used by", &self.by_rank(&used_by), |j| &self.uses[j][&i]));
+        out.push_str(&self.history_of(&file.path, file.changes, visible));
+        out
+    }
+
+    /// How often a file changed, and the files that change with it, that
+    /// the agent may see.
+    fn history_of(&self, path: &str, changes: u32, visible: impl Fn(&str) -> bool) -> String {
+        let commits = self.history.commits;
+        if commits == 0 {
+            return String::new();
+        }
+        let mut out = format!("\nChanged in {changes} of the last {commits} commits.\n");
+        let partners: Vec<&git::Partner> = self
+            .history
+            .partners
+            .get(path)
+            .map(|list| list.iter().filter(|p| visible(&p.path)).collect())
+            .unwrap_or_default();
+        if partners.is_empty() {
+            out.push_str("Changes with: no file more often than chance.\n");
+            return out;
+        }
+        out.push_str("Changes with:\n");
+        for partner in partners {
+            out.push_str(&format!(
+                "  {}: {} times together\n",
+                partner.path, partner.together
+            ));
+        }
         out
     }
 
@@ -1341,7 +1444,10 @@ impl Tool for Topo {
         let map = Map::build(ctx)?;
         Ok(match (name, file) {
             (Some(name), _) => map.find(name),
-            (None, Some(path)) => map.describe_file(&path),
+            (None, Some(path)) => map.describe_file(&path, |rel| {
+                // what git names that is gone, hidden or kept out is not shown
+                resolve_read(ctx, rel).is_ok_and(|at| at.exists())
+            }),
             (None, None) => map.overview(limit),
         })
     }
