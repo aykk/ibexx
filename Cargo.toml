@@ -2,6 +2,8 @@
 name = "ibexx"
 version = "0.9.3"
 edition = "2021"
+# the oldest rust the dependencies build with: ripgrep's search crates need 1.96
+rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 description = "An agent harness built for hill-climbing: effect-typed tools, content-addressed save points, allowances, an event log, and a loop that keeps a change only if it scores better."
 readme = "README.md"
