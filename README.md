@@ -30,6 +30,7 @@
   - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
   - `curl -fsSL https://www.ibexx.dev/install.sh | sh` for the command line on Mac and Linux
   - `irm https://www.ibexx.dev/install.ps1 | iex` in PowerShell for the command line on Windows
+  - `ibexx update` installs a newer release; it says once a day when one is out, unless `"update_check": false` is in your settings
 - Shows the agent's plan, checked against what actually ran.
   - `ibexx log --plan` prints it in the terminal
 - Steer it mid-task: your message reaches the agent before its next step.

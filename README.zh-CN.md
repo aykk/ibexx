@@ -30,6 +30,7 @@
   - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
   - Mac 和 Linux 命令行：`curl -fsSL https://www.ibexx.dev/install.sh | sh`
   - Windows 命令行：在 PowerShell 中运行 `irm https://www.ibexx.dev/install.ps1 | iex`
+  - `ibexx update` 安装更新的版本；有新版本时每天提示一次，在设置中写 `"update_check": false` 即可关闭
 - 显示智能体的计划，并和实际运行的内容逐项核对。
   - `ibexx log --plan` 在终端里显示计划
 - 任务进行中随时转向：你的消息会在智能体下一步之前送达。

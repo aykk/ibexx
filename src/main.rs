@@ -448,6 +448,10 @@ enum Cmd {
         #[arg(long)]
         forget: Option<usize>,
     },
+    /// Put the latest release in the place of this program, checked against
+    /// the release's checksums. Ibexx says once a day when one is out;
+    /// `"update_check": false` in your settings stops that.
+    Update,
     /// Show what a session did. Defaults to the latest session.
     Log {
         #[arg(long)]
@@ -1829,6 +1833,13 @@ fn chat_command(
 
 fn real_main() -> Result<()> {
     let mut cli = Cli::parse();
+    if let Ok(program) = std::env::current_exe() {
+        // what an earlier update set aside, now that it no longer runs
+        ibexx::update::tidy(&program);
+    }
+    if !matches!(cli.command, Cmd::Update) {
+        ibexx::update::check(home::dir().as_deref());
+    }
     // what the person set once, for whatever no flag says this time
     let climb = matches!(cli.command, Cmd::Climb { .. });
     if let Cmd::Chat { agent, .. } | Cmd::Run { agent, .. } | Cmd::Climb { agent, .. } =
@@ -2425,6 +2436,17 @@ fn real_main() -> Result<()> {
             }
         }
         Cmd::Sandbox { action } => sandbox_cmd(action)?,
+        Cmd::Update => {
+            let program = std::env::current_exe().context("finding this program")?;
+            match ibexx::update::update(&program)? {
+                ibexx::update::Updated::Latest(version) => {
+                    println!("Ibexx {version} is the latest.")
+                }
+                ibexx::update::Updated::To { from, to } => {
+                    println!("Ibexx {to} is installed, in place of {from}.")
+                }
+            }
+        }
         Cmd::Login { provider } => {
             if provider != "chatgpt" {
                 bail!("`login` takes chatgpt; other providers take an API key");
