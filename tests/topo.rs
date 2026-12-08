@@ -264,7 +264,7 @@ fn a_name_shows_where_it_is_defined_and_used() {
         "{found}"
     );
     assert!(found.contains("Used in 2 files:"), "{found}");
-    assert!(found.contains("src/main.rs: line 2"), "{found}");
+    assert!(found.contains("src/main.rs: in main (2)"), "{found}");
     // a path to it finds it by its last part
     let pathed = topo(&ctx, json!({"name": "store::open"})).unwrap();
     assert!(
@@ -500,6 +500,157 @@ fn no_source_files_says_so() {
     write(&ws, "notes.md", "# notes\n");
     let out = topo(&ctx(&ws), json!({})).unwrap();
     assert!(out.starts_with("No source files were found here"), "{out}");
+}
+
+#[test]
+fn a_definition_knows_where_it_ends() {
+    let found = tags(
+        Lang::Rust,
+        b"pub fn open() {\n    let a = 1;\n    a\n}\n\npub struct S;\n",
+    );
+    let end = |name: &str| found.defs.iter().find(|def| def.name == name).unwrap().end;
+    assert_eq!(end("open"), 4);
+    assert_eq!(end("S"), 6);
+    let found = tags(
+        Lang::Python,
+        b"class A:\n    def go(self):\n        return 1\n\nx = 2\n",
+    );
+    let end = |name: &str| found.defs.iter().find(|def| def.name == name).unwrap().end;
+    assert_eq!(end("A"), 3);
+    assert_eq!(end("go"), 3);
+}
+
+#[test]
+fn a_name_shows_who_calls_it() {
+    let (_guard, ws) = places();
+    write(&ws, "src/store.rs", "pub fn open() {}\n");
+    write(
+        &ws,
+        "src/main.rs",
+        "fn setup() {\n    open();\n}\n\nfn run() {\n    open();\n    open();\n}\n",
+    );
+    write(&ws, "app.py", "x = 1\n");
+    let found = topo(&ctx(&ws), json!({"name": "open"})).unwrap();
+    assert!(
+        found.contains("  src/main.rs: in setup (2), in run (6, 7)\n"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_file_counts_what_depends_on_it_through_others() {
+    let (_guard, ws) = places();
+    write(&ws, "src/a.rs", "pub fn base() {}\n");
+    write(&ws, "src/b.rs", "pub fn middle() { base(); }\n");
+    write(&ws, "src/c.rs", "pub fn top() { middle(); }\n");
+    let a = topo(&ctx(&ws), json!({"file": "src/a.rs"})).unwrap();
+    assert!(
+        a.starts_with("src/a.rs (Rust, used by 1 file, 2 in all)"),
+        "{a}"
+    );
+    let b = topo(&ctx(&ws), json!({"file": "src/b.rs"})).unwrap();
+    assert!(b.starts_with("src/b.rs (Rust, used by 1 file)"), "{b}");
+}
+
+#[test]
+fn the_git_log_is_read_with_renames_and_without_large_commits() {
+    use ibexx::topo::git::parse;
+    // newest commit first, as `git log` prints
+    let mut log = String::new();
+    log.push_str("\x1e\n\nM\tsrc/new.rs\nM\tsrc/user.rs\n");
+    log.push_str("\x1e\n\nR100\tsrc/old.rs\tsrc/new.rs\nM\tsrc/user.rs\n");
+    log.push_str("\x1e\n\nM\tsrc/old.rs\nM\tsrc/user.rs\n");
+    log.push_str("\x1e\n\nM\tdocs/a.md\n");
+    log.push_str("\x1e\n\nM\tdocs/b.md\n");
+    // a commit of 60 files says nothing about any pair in it
+    log.push('\x1e');
+    log.push_str("\n\n");
+    for i in 0..60 {
+        log.push_str(&format!("M\tgen/{i}.rs\n"));
+    }
+    log.push_str("M\tsrc/user.rs\n");
+    let history = parse(&log);
+    assert_eq!(history.commits, 5);
+    // the old name's change counts for the new name
+    assert_eq!(history.changes["src/new.rs"], 3);
+    assert!(!history.changes.contains_key("src/old.rs"));
+    assert_eq!(history.changes["src/user.rs"], 3);
+    let partners = &history.partners["src/new.rs"];
+    assert_eq!(partners[0].path, "src/user.rs");
+    assert_eq!(partners[0].together, 3);
+    assert!(!history.changes.contains_key("gen/0.rs"));
+}
+
+fn git(ws: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(ws)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_file_shows_how_often_it_changed_and_what_changes_with_it() {
+    let (_guard, ws) = places();
+    git(&ws, &["init", "-q"]);
+    write(&ws, "src/a.rs", "pub fn a() {}\n");
+    write(&ws, "src/b.rs", "pub fn b() {}\n");
+    write(&ws, "src/c.rs", "pub fn c() {}\n");
+    write(&ws, "holdout/h.rs", "pub fn h() {}\n");
+    git(&ws, &["add", "."]);
+    git(&ws, &["commit", "-qm", "start"]);
+    for round in 0..3 {
+        write(&ws, "src/a.rs", &format!("pub fn a() {{}}\n// {round}\n"));
+        write(&ws, "src/b.rs", &format!("pub fn b() {{}}\n// {round}\n"));
+        write(
+            &ws,
+            "holdout/h.rs",
+            &format!("pub fn h() {{}}\n// {round}\n"),
+        );
+        git(&ws, &["commit", "-qam", "a and b"]);
+        write(&ws, "src/c.rs", &format!("pub fn c() {{}}\n// {round}\n"));
+        git(&ws, &["commit", "-qam", "c alone"]);
+    }
+    let a = topo(&ctx(&ws), json!({"file": "src/a.rs"})).unwrap();
+    assert!(a.contains("Changed in 4 of the last 7 commits."), "{a}");
+    assert!(
+        a.contains(
+            "Changes with:\n  holdout/h.rs: 4 times together\n  src/b.rs: 4 times together\n"
+        ),
+        "{a}"
+    );
+    assert!(!a.contains("src/c.rs"), "{a}");
+
+    // a file hidden from the agent is not named, though git names it
+    let rules = PathRules::new(&ws, &["holdout".to_string()], &[]).unwrap();
+    let hidden = topo(&ctx(&ws).with_rules(rules), json!({"file": "src/a.rs"})).unwrap();
+    assert!(
+        hidden.contains("Changes with:\n  src/b.rs: 4 times together\n"),
+        "{hidden}"
+    );
+    assert!(!hidden.contains("holdout"), "{hidden}");
+}
+
+#[test]
+fn outside_a_repository_there_is_no_history() {
+    let (_guard, ws) = places();
+    write(&ws, "src/a.rs", "pub fn a() {}\n");
+    let a = topo(&ctx(&ws), json!({"file": "src/a.rs"})).unwrap();
+    assert!(!a.contains("Changed in"), "{a}");
 }
 
 #[test]
