@@ -11,8 +11,12 @@ export const release = {
   notes: `${repo}/releases/tag/v${version}`,
   windows: `${files}/Ibexx-${version}-windows-x64-setup.exe`,
   mac: `${files}/Ibexx-${version}-macos.dmg`,
-  windowsCli: `${files}/ibexx-${version}-windows-x64.exe`,
-  macCli: `${files}/ibexx-${version}-macos`,
+  // one line installs the latest command line, checked against the release's checksums.
+  // the scripts are in public/
+  install: {
+    unix: "curl -fsSL https://ibexx.dev/install.sh | sh",
+    windows: "irm https://ibexx.dev/install.ps1 | iex",
+  },
   // builds the command line from source on Windows, macOS and Linux. checked on Windows.
   cargo: `cargo install --git ${repo} ibexx`,
 };

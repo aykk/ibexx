@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { release } from "@/lib/release";
 import { AppleLogo, WindowsLogo } from "./Icons";
 
@@ -39,11 +39,27 @@ export function Buttons() {
   );
 }
 
+// the command line in one line, for the system the visitor is on
 export function Command() {
+  const [os, setOs] = useState<"unix" | "windows">("unix");
+  useEffect(() => {
+    if (/windows/i.test(navigator.userAgent)) setOs("windows");
+  }, []);
+  const line = release.install[os];
   return (
-    <div className="command">
-      <code>{release.cargo}</code>
-      <Copy text={release.cargo} />
+    <div className="install">
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={os === "unix"} onClick={() => setOs("unix")}>
+          Mac and Linux
+        </button>
+        <button role="tab" aria-selected={os === "windows"} onClick={() => setOs("windows")}>
+          Windows
+        </button>
+      </div>
+      <div className={os === "windows" ? "command powershell" : "command"}>
+        <code>{line}</code>
+        <Copy text={line} />
+      </div>
     </div>
   );
 }
