@@ -2228,9 +2228,10 @@ fn a_part_the_person_hides_stays_hidden_after_a_restart() {
     ) else {
         return;
     };
+    // a part added since the order was kept comes at its end
     assert_eq!(
         result["order"],
-        serde_json::json!(["done", "now", "choices", "agents", "history"])
+        serde_json::json!(["done", "now", "choices", "agents", "history", "dashboard"])
     );
     // now cannot be hidden, even by an old setting that says so
     assert_eq!(result["hidden"], serde_json::json!(["agents"]));
@@ -2241,7 +2242,7 @@ fn a_part_the_person_hides_stays_hidden_after_a_restart() {
     );
     assert_eq!(
         result["moved"],
-        serde_json::json!(["now", "done", "choices", "agents", "history"])
+        serde_json::json!(["now", "done", "choices", "agents", "history", "dashboard"])
     );
     assert_eq!(result["kept"]["order"], result["moved"]);
 }
@@ -2319,4 +2320,78 @@ fn at_the_bottom_nothing_is_unread_and_scrolling_down_clears_the_line() {
     assert_eq!(result["quiet"], true, "the person saw it finish");
     assert_eq!(result["raised"], true);
     assert_eq!(result["cleared"], true);
+}
+
+/// A climb record as `ibexx climb` writes it: the start, attempts, and the end.
+const CLIMB: &str = r#"[
+  { "type": "start", "task": "raise the accuracy", "score_command": "python score.py", "holdout_command": "python score.py held",
+    "goal": "max", "attempts": 4, "min_delta": 0, "hidden": [], "protected": [], "snapshot": "s0",
+    "score": { "value": 0.8573, "runs": [0.8571, 0.8573, 0.8579], "ms": 9000 }, "holdout": { "value": 0.8512, "runs": [0.8512], "ms": 9000 }, "noise": 0.0008 },
+  { "type": "attempt", "attempt": 1, "verdict": "kept", "reason": null, "score": { "value": 0.8854, "runs": [0.8854], "ms": 9000 },
+    "holdout": { "value": 0.8801, "runs": [0.8801], "ms": 9000 }, "snapshot": "s1", "files_changed": 1, "tokens": 100, "tool_calls": 3, "agent_ms": 40000, "stop": "done", "session": null, "note": null },
+  { "type": "attempt", "attempt": 2, "verdict": "rejected", "reason": null, "score": { "value": 0.8611, "runs": [0.8611], "ms": 9000 },
+    "holdout": null, "snapshot": "s2", "files_changed": 1, "tokens": 100, "tool_calls": 3, "agent_ms": 40000, "stop": "done", "session": null, "note": null },
+  { "type": "attempt", "attempt": 3, "verdict": "no_score", "reason": "no number", "score": null,
+    "holdout": null, "snapshot": "s3", "files_changed": 1, "tokens": 100, "tool_calls": 3, "agent_ms": 40000, "stop": "done", "session": null, "note": null }
+]"#;
+
+#[test]
+fn the_dashboard_shows_the_climb_in_this_folder_as_its_record_says() {
+    let Some(result) = page(&format!(
+        r##"
+        replies.climb_record = {CLIMB};
+        document.querySelector('#parts [data-part="dashboard"]').click();
+        for (let n = 0; n < 4; n++) await tick();
+        const rects = [...document.querySelectorAll("#climb-chart rect")];
+        return {{
+          asked: made("climb_record"),
+          shown: !document.getElementById("climb-shown").hidden,
+          kinds: rects.map((rect) => rect.getAttribute("class")),
+          stub: Number(rects[3].getAttribute("height")),
+          held: document.querySelectorAll("#climb-chart polyline.held").length,
+          rows: [...document.querySelectorAll("#climb-rows dt, #climb-rows dd")].map((node) => node.textContent),
+          tips: rects.map((rect) => rect.querySelector("title").textContent),
+        }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{ "workspace": "C:/work" }])
+    );
+    assert_eq!(result["shown"], true);
+    assert_eq!(
+        result["kinds"],
+        serde_json::json!(["start", "kept", "other", "other"])
+    );
+    assert!(
+        result["stub"].as_f64().unwrap() <= 3.0,
+        "an attempt with no score is a stub"
+    );
+    assert_eq!(result["held"], 1, "the held-out score is one dashed line");
+    assert_eq!(
+        result["rows"],
+        serde_json::json!([
+            "Best", "0.8854", "Kept", "1 of 3", "Noise", "0.0008", "Held-out", "0.8801", "Running",
+            "3 of 4"
+        ])
+    );
+    assert_eq!(result["tips"][3], "Attempt 3, no score: no score");
+}
+
+#[test]
+fn with_no_climb_the_dashboard_says_so() {
+    let Some(result) = page(
+        r##"
+        replies.climb_record = null;
+        document.querySelector('#parts [data-part="dashboard"]').click();
+        for (let n = 0; n < 4; n++) await tick();
+        return { none: !document.getElementById("climb-none").hidden, chart: !document.getElementById("climb-shown").hidden };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["none"], true);
+    assert_eq!(result["chart"], false);
 }

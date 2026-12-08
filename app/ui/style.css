@@ -333,6 +333,18 @@ body.no-panel #panel { display: none; }
 #unplanned .show:hover, #unplanned .show:focus-visible { text-decoration: underline; outline: none; }
 .choices input { flex-basis: 100%; margin-top: 4px; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--block); color: var(--bright); }
 
+/* the climb dashboard: a bar for each attempt, kept ones in the accent, the held-out score as a dashed line */
+#climb-chart { display: block; width: 100%; height: auto; margin: 4px 0 12px; }
+#climb-chart .axis { stroke: var(--line-strong); }
+#climb-chart .start { fill: var(--label); }
+#climb-chart .kept { fill: var(--peach); }
+#climb-chart .other { fill: var(--line-strong); }
+#climb-chart .held { fill: none; stroke: var(--blue); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.climb-rows { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; margin: 0; }
+.climb-rows dt { font-size: 14px; color: var(--body); }
+.climb-rows dd { margin: 0; font: 13px var(--mono); color: var(--bright); text-align: right; }
+.climb-rows dt.held::before { content: ""; display: inline-block; width: 12px; margin: 0 6px 3px 0; border-top: 1.5px dashed var(--blue); }
+
 /* agents: the session's own, and the helpers it sent */
 .agents li { display: flex; gap: 10px; padding: 4px 0; font-size: 13px; }
 .agents .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bright); }

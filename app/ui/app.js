@@ -565,7 +565,7 @@ function showPanel() {
 // ------------------------------------------------------------ basecamp's parts
 
 // the parts of the side panel, one shown at a time, in the order the person keeps
-const CAMP_PARTS = { now: "Now", done: "Done", choices: "Choices", agents: "Agents", history: "History" };
+const CAMP_PARTS = { now: "Now", done: "Done", choices: "Choices", agents: "Agents", history: "History", dashboard: "Dashboard" };
 const layout = (() => {
   const all = Object.keys(CAMP_PARTS);
   try {
@@ -596,6 +596,7 @@ function showPart(name) {
     button.setAttribute("aria-pressed", String(on));
   }
   for (const pane of document.querySelectorAll("#panel .pane")) pane.hidden = pane.dataset.part !== name;
+  if (name === "dashboard") refreshClimb();
 }
 
 function placeParts() {
@@ -804,6 +805,95 @@ function showChoices() {
     unplanned.append(row);
   }
 }
+
+// ------------------------------------------------------------ the climb dashboard
+
+// a climb run on the command line writes its record as it goes; while the dashboard is open the
+// app reads it every few seconds, so the climb is watched here as it runs
+const number = (value) => (value === null || value === undefined ? "" : String(Number(value.toFixed(4))));
+
+async function refreshClimb() {
+  if (!folder) return showClimb(null);
+  let events = null;
+  try {
+    events = await invoke("climb_record", { workspace: folder });
+  } catch {
+    events = null;
+  }
+  showClimb(events);
+}
+
+function showClimb(events) {
+  const start = (events || []).find((event) => event.type === "start");
+  $("climb-none").hidden = !!start;
+  $("climb-shown").hidden = !start;
+  if (!start) return;
+  const attempts = events.filter((event) => event.type === "attempt");
+  const end = events.find((event) => event.type === "end");
+  $("climb-title").title = start.task;
+  const bars = [
+    { value: start.score.value, kind: "start", held: start.holdout ? start.holdout.value : null, name: "Start" },
+    ...attempts.map((attempt) => ({
+      value: attempt.score ? attempt.score.value : null,
+      kind: attempt.verdict === "kept" ? "kept" : "other",
+      held: attempt.holdout ? attempt.holdout.value : null,
+      name: `Attempt ${attempt.attempt}, ${attempt.verdict.replace(/_/g, " ")}`,
+    })),
+  ];
+  const values = bars.flatMap((bar) => [bar.value, bar.held]).filter((value) => value !== null);
+  const high = Math.max(...values);
+  const low = Math.min(...values);
+  // the lowest value keeps a short bar, so a bar is never mistaken for a missing score
+  const floor = low - (high - low || Math.abs(high) || 1) * 0.2;
+  const top = 12;
+  const base = 130;
+  const y = (value) => (high === floor ? base - 60 : base - ((value - floor) / (high - floor)) * (base - top));
+  const width = 296;
+  const step = width / bars.length;
+  const bar = Math.max(2, Math.min(20, step - 6));
+  const svg = $("climb-chart");
+  const made = (tag, attrs) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    return node;
+  };
+  svg.replaceChildren(made("line", { class: "axis", x1: 0, y1: base, x2: width, y2: base }));
+  const held = [];
+  bars.forEach((one, at) => {
+    const x = at * step + (step - bar) / 2;
+    // an attempt with no score gets a stub, not a height
+    const height = one.value === null ? 3 : Math.max(3, base - y(one.value));
+    const rect = made("rect", { class: one.kind, x, y: base - height, width: bar, height, rx: 2 });
+    const tip = made("title", {});
+    tip.textContent = one.value === null ? `${one.name}: no score` : `${one.name}: ${number(one.value)}`;
+    rect.append(tip);
+    svg.append(rect);
+    if (one.held !== null) held.push(`${x + bar / 2},${y(one.held)}`);
+  });
+  if (held.length > 1) svg.append(made("polyline", { class: "held", points: held.join(" ") }));
+  const kept = attempts.filter((attempt) => attempt.verdict === "kept");
+  const better = (a, b) => (start.goal === "min" ? a < b : a > b);
+  const best = end
+    ? end.best_score
+    : kept.reduce((so, attempt) => (better(attempt.score.value, so) ? attempt.score.value : so), start.score.value);
+  const lastHeld = [...bars].reverse().find((one) => one.held !== null);
+  svg.setAttribute(
+    "aria-label",
+    `Score by attempt: ${kept.length} of ${attempts.length} kept, best ${number(best)}${lastHeld ? `, held-out ${number(lastHeld.held)}` : ""}`,
+  );
+  const rows = $("climb-rows");
+  rows.replaceChildren();
+  const row = (name, value, kind) => rows.append(el("dt", kind || "", name), el("dd", "", value));
+  row("Best", number(best));
+  row("Kept", `${kept.length} of ${attempts.length}`);
+  if (start.noise !== undefined && start.noise !== null) row("Noise", number(start.noise));
+  if (lastHeld) row("Held-out", number(lastHeld.held), "held");
+  if (!end) row("Running", `${attempts.length} of ${start.attempts}`);
+}
+
+setInterval(() => {
+  if (camp.part === "dashboard" && !document.hidden) refreshClimb();
+}, 3000);
 
 const modelName = (model) => [...$("model").options].find((option) => option.value === model)?.textContent || model || "";
 
@@ -1205,6 +1295,7 @@ async function useFolder(picked) {
   folder = picked;
   localStorage.setItem("folder", folder);
   showFolder();
+  if (camp.part === "dashboard") refreshClimb();
   // another folder is another conversation
   await invoke("new_conversation");
   resetConversation();
