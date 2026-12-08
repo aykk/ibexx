@@ -79,3 +79,7 @@ jobs:
         run: cargo build --locked --manifest-path app/src-tauri/Cargo.toml
       - name: Test
         run: cargo test --locked --manifest-path app/src-tauri/Cargo.toml
+      - name: Lint
+        run: |
+          cargo fmt --check --manifest-path app/src-tauri/Cargo.toml
+          cargo clippy --all-targets --locked --manifest-path app/src-tauri/Cargo.toml -- -D warnings

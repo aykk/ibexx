@@ -224,7 +224,8 @@ impl Hooks {
         }
         Ok(Some(Hooks {
             events,
-            workspace: workspace.to_path_buf(),
+            // hooks are written for paths as people type them
+            workspace: crate::tools::plain_path(workspace),
             session: session.to_string(),
         }))
     }
@@ -295,8 +296,13 @@ impl Hooks {
             Err(e) => return failed(format!("the hook did not start: {e}")),
         };
         if let Some(mut stdin) = child.stdin.take() {
-            // a hook that does not read its input must not hold the agent up
-            let _ = stdin.write_all(input.as_bytes());
+            // a hook that does not read its input must not hold the agent up:
+            // past the pipe's buffer the write waits for the reader, so it gets
+            // a thread of its own and the time limit below still runs
+            let input = input.to_owned();
+            thread::spawn(move || {
+                let _ = stdin.write_all(input.as_bytes());
+            });
         }
         let id = child.id();
         let (done, waited) = mpsc::channel();

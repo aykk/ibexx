@@ -3218,3 +3218,48 @@ fn a_conversation_of_short_exchanges_is_shortened_too() {
         "twelve requests of twice the limit, and no summary was asked for"
     );
 }
+
+#[test]
+fn a_file_no_save_point_holds_is_asked_about_however_its_path_is_written() {
+    let (_guard, ws) = workspace();
+    write(&ws, ".gitignore", ".env\n");
+    write(&ws, ".env", "REAL KEYS");
+    write(&ws, "src/a.txt", "a");
+    let absolute = ibexx::tools::plain_path(&ws).join(".env");
+    let mut calls = vec![
+        json!({"tool_calls": [{"name": "write_file", "args": {"path": "src/../.env", "content": "gone"}}]}),
+        json!({"tool_calls": [{"name": "write_file", "args": {"path": "./.env", "content": "gone"}}]}),
+        json!({"tool_calls": [{"name": "write_file", "args": {"path": absolute.to_string_lossy(), "content": "gone"}}]}),
+    ];
+    if cfg!(any(windows, target_os = "macos")) {
+        // one file under any case of its letters there
+        calls.push(json!({"tool_calls": [{"name": "write_file", "args": {"path": ".ENV", "content": "gone"}}]}));
+        calls.push(json!({"tool_calls": [{"name": "write_file", "args": {"path": ".GITIGNORE", "content": "*\n"}}]}));
+    }
+    let tries = calls.len();
+    calls.push(json!({"text": "done"}));
+    let rig = rig(
+        &ws,
+        script(Value::Array(calls)),
+        Policy::allowing([Effect::Read, Effect::Write]),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.run("tidy up").unwrap();
+    assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "REAL KEYS");
+    assert_eq!(fs::read_to_string(ws.join(".gitignore")).unwrap(), ".env\n");
+    let declined = events(&rig.log_path)
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::GateDecision {
+                    effect: Effect::Irreversible,
+                    decision: Decision::Denied,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(declined, tries);
+}

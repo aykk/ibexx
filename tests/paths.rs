@@ -264,3 +264,44 @@ fn a_long_chain_of_links_does_not_lead_a_write_out_of_the_project() {
     assert!(wrote.is_err(), "{wrote:?}");
     assert!(!outside.exists(), "a file was made outside the project");
 }
+
+#[test]
+fn an_absolute_path_inside_the_project_is_taken_however_it_is_written() {
+    let (_dir, root, ws) = places();
+    write(&ws, "src/a.txt", "inside");
+    write(&root, "outside.txt", "outside");
+    let ctx = ctx(&ws);
+    // as a person or a model writes it, with no `\\?\` before it on Windows
+    let plain = ibexx::tools::plain_path(&ws);
+    let given = plain.join("src").join("a.txt");
+    assert_eq!(
+        run_tool(&ctx, "read_file", json!({"path": given.to_string_lossy()})).unwrap(),
+        "inside"
+    );
+    let slashed = given.to_string_lossy().replace('\\', "/");
+    assert_eq!(
+        run_tool(&ctx, "read_file", json!({"path": slashed})).unwrap(),
+        "inside"
+    );
+    if cfg!(any(windows, target_os = "macos")) {
+        // the file system takes no notice of case there
+        let shouted = given.to_string_lossy().to_uppercase();
+        assert!(run_tool(&ctx, "read_file", json!({"path": shouted})).is_ok());
+    }
+    // a path outside stays outside, written either way
+    for outside in [
+        root.join("outside.txt"),
+        ibexx::tools::plain_path(&root).join("outside.txt"),
+    ] {
+        let error = run_tool(
+            &ctx,
+            "read_file",
+            json!({"path": outside.to_string_lossy()}),
+        )
+        .unwrap_err();
+        assert!(error.contains("outside the workspace"), "{error}");
+    }
+    // nor does a way out through `..` after the project's own name
+    let back_out = format!("{}/../outside.txt", plain.to_string_lossy());
+    assert!(run_tool(&ctx, "read_file", json!({"path": back_out})).is_err());
+}

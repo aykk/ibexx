@@ -243,6 +243,28 @@ fn held_elsewhere(error: &anyhow::Error) -> bool {
     })
 }
 
+/// Do `step` again for a moment while another program holds the file on
+/// Windows. A program that was just stopped, such as a server an attempt
+/// left running, lets go of its files a little after it is told to end; an
+/// undo that met one of them stopped half way, with the rest not put back.
+fn patiently<T>(mut step: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut tries = 0;
+    loop {
+        match step() {
+            Err(error)
+                if cfg!(windows)
+                    && tries < 20
+                    // 5 also answers for a file that is on its way out
+                    && matches!(error.raw_os_error(), Some(5) | Some(32) | Some(33)) =>
+            {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+}
+
 /// Whether an error says the file is not there.
 fn gone(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
@@ -907,30 +929,38 @@ impl Store {
             Ok(meta) if meta.is_dir() => {
                 fs::remove_dir_all(dest).with_context(|| format!("removing {}", dest.display()))?
             }
-            Ok(_) => {
-                fs::remove_file(dest).with_context(|| format!("rewriting {}", dest.display()))?
+            // a file stays until its replacement is whole: it is written
+            // beside it and put in its place in one step
+            Ok(_) | Err(_) => {}
+        }
+        let name = dest.file_name().unwrap_or_default().to_string_lossy();
+        let fresh = dest.with_file_name(format!(".{name}.ibexx-restore"));
+        let made = (|| -> Result<()> {
+            fs::copy(self.object_path(&entry.hash), &fresh)
+                .with_context(|| format!("writing {}", dest.display()))?;
+            // what was written is what the save point named, or it does not stay
+            if !hash_file(&fresh).is_ok_and(|(found, _)| found == entry.hash) {
+                bail!(
+                    "the store holds other content under the name of what {} was: it was not put back",
+                    dest.display()
+                );
             }
-            Err(_) => {}
+            set_mode(&fresh, entry)?;
+            // put back now, so changed now. where a copy keeps the time of
+            // what it copied, the file came back with the time it had when it
+            // was stored: older than what had been built since, and a build
+            // that goes by times did not take it up again.
+            if let Ok(file) = File::options().write(true).open(&fresh) {
+                let _ = file.set_modified(SystemTime::now());
+            }
+            patiently(|| fs::rename(&fresh, dest))
+                .with_context(|| format!("rewriting {}", dest.display()))?;
+            Ok(())
+        })();
+        if made.is_err() {
+            let _ = fs::remove_file(&fresh);
         }
-        fs::copy(self.object_path(&entry.hash), dest)
-            .with_context(|| format!("writing {}", dest.display()))?;
-        // what was written is what the save point named, or it does not stay
-        if !hash_file(dest).is_ok_and(|(found, _)| found == entry.hash) {
-            let _ = fs::remove_file(dest);
-            bail!(
-                "the store holds other content under the name of what {} was: it was not put back",
-                dest.display()
-            );
-        }
-        set_mode(dest, entry)?;
-        // put back now, so changed now. where a copy keeps the time of what
-        // it copied, the file came back with the time it had when it was
-        // stored: older than what had been built since, and a build that
-        // goes by times did not take it up again.
-        if let Ok(file) = File::options().write(true).open(dest) {
-            let _ = file.set_modified(SystemTime::now());
-        }
-        Ok(())
+        made
     }
 
     /// Fork: write a snapshot out as a fresh workspace at `dest`, which must
@@ -974,6 +1004,11 @@ impl Store {
             if !lands_inside(workspace, &workspace.join(key)) {
                 bail!("`{key}` would be written outside the folder, through a link in it. Nothing was changed.");
             }
+            // every file it takes is in the store, or nothing starts: one
+            // found missing half way left the folder half put back
+            if !self.object_path(&target.files[key].hash).is_file() {
+                bail!("the store no longer holds what `{key}` was in save point `{id}`. Nothing was changed.");
+            }
         }
         // what has to go goes first, so that a file can take the place of a
         // folder and a folder the place of a file
@@ -982,7 +1017,8 @@ impl Store {
             if path.is_dir() {
                 continue;
             }
-            fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+            patiently(|| fs::remove_file(&path))
+                .with_context(|| format!("removing {}", path.display()))?;
             let mut dir = path.parent();
             while let Some(d) = dir {
                 if d == workspace || fs::remove_dir(d).is_err() {

@@ -485,10 +485,26 @@ impl Agent {
     /// as a command is.
     fn effect_here(&self, effect: Effect, call: &ToolCall) -> Effect {
         let path = call.args.get("path").and_then(serde_json::Value::as_str);
-        let (Effect::Write, Some(store), Some(path)) = (effect, &self.store, path) else {
+        let (Effect::Write, Some(store), Some(given)) = (effect, &self.store, path) else {
             return effect;
         };
-        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        // judged by the file the write lands on, as the tool finds it: on
+        // Windows `.ENV` is the ignored `.env`, and `src/../.env` and an
+        // absolute path are the same file too. spelled as given, each passed
+        // as a file a save point holds, and was written unasked.
+        let Ok(full) = crate::tools::resolve_path(&self.ctx, given) else {
+            // the tool refuses it, with nothing to ask about
+            return effect;
+        };
+        let real = crate::tools::resolved(&full);
+        let path = match real.strip_prefix(crate::tools::resolved(&self.ctx.workspace)) {
+            Ok(inside) => inside.to_string_lossy().replace('\\', "/"),
+            Err(_) => return effect,
+        };
+        let path = path.as_str();
+        let name = crate::tools::folded(std::ffi::OsStr::new(
+            path.rsplit('/').next().unwrap_or(path),
+        ));
         let ignore_file = name == ".gitignore" || name == ".ignore";
         if ignore_file
             || !store.holds(&self.ctx.workspace, path)
