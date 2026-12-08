@@ -3406,3 +3406,101 @@ fn a_file_no_save_point_holds_is_asked_about_however_its_path_is_written() {
         .count();
     assert_eq!(declined, tries);
 }
+
+#[test]
+fn a_connection_closed_under_a_request_is_asked_again_at_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let done =
+        json!({"choices": [{"message": {"role": "assistant", "content": "hi"}}]}).to_string();
+    thread::spawn(move || {
+        for answer in [None, Some(done)] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut sent = vec![0u8; length];
+            reader.read_exact(&mut sent).unwrap();
+            // the first time the server hangs up with no answer, as one that
+            // closed a kept connection during a pause does
+            let Some(body) = answer else { continue };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+    let began = Instant::now();
+    let completion = OpenAiCompat::new(url, "m", None)
+        .complete(&[Message::user("hello")], &[])
+        .unwrap();
+    assert_eq!(completion.text.as_deref(), Some("hi"));
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn one_connection_carries_request_after_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let connections = Arc::new(AtomicUsize::new(0));
+    let counted = connections.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            counted.fetch_add(1, Ordering::SeqCst);
+            thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                // every request on this connection, until the client leaves
+                loop {
+                    let mut length = 0usize;
+                    let mut first = true;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        if line == "\r\n" && !first {
+                            break;
+                        }
+                        first = false;
+                        if let Some(value) =
+                            line.to_ascii_lowercase().strip_prefix("content-length:")
+                        {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    let mut sent = vec![0u8; length];
+                    reader.read_exact(&mut sent).unwrap();
+                    let body =
+                        json!({"choices": [{"message": {"role": "assistant", "content": "hi"}}]})
+                            .to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).unwrap();
+                }
+            });
+        }
+    });
+    let model = OpenAiCompat::new(url, "m", None);
+    for _ in 0..3 {
+        model.complete(&[Message::user("hello")], &[]).unwrap();
+    }
+    // each new connection is a handshake more with a real provider
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+}

@@ -415,3 +415,28 @@ while true; do sleep 1; done
         .success();
     assert!(!alive, "the server that did not start is still running");
 }
+
+#[test]
+fn servers_are_started_side_by_side_and_answered_in_order() {
+    // each takes two seconds to come up; one after another that was four
+    let one = fake(&format!("sleep 2\n{NEWER}"));
+    let two = fake(&format!("sleep 2\n{NEWER}"));
+    let began = std::time::Instant::now();
+    let started = ibexx::mcp::start_all(
+        &[
+            ("one", one.command.as_str()),
+            ("broken", "exit 0"),
+            ("two", two.command.as_str()),
+        ],
+        &one.ws,
+    );
+    assert!(
+        began.elapsed() < std::time::Duration::from_millis(3500),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(started.len(), 3);
+    assert_eq!(started[0].as_ref().unwrap().name(), "one");
+    assert!(format!("{:#}", started[1].as_ref().err().unwrap()).contains("`broken`"));
+    assert_eq!(started[2].as_ref().unwrap().name(), "two");
+}

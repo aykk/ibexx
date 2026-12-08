@@ -193,6 +193,39 @@ fn a_python_function_in_a_class_is_a_method() {
 }
 
 #[test]
+fn the_map_kept_between_calls_is_made_again_when_a_file_changes() {
+    let (_guard, ws) = places();
+    write(&ws, "src/zcore.rs", "pub fn shared_helper() {}\n");
+    write(&ws, "src/a.rs", "pub fn a() { shared_helper(); }\n");
+    // one map is kept, and other tests running beside this one make theirs:
+    // two calls in a row with none between them get the same one
+    let kept = (0..50).any(|_| {
+        let first = Map::build(&ctx(&ws)).unwrap();
+        let again = Map::build(&ctx(&ws)).unwrap();
+        std::sync::Arc::ptr_eq(&first, &again)
+    });
+    assert!(kept, "nothing changed, so it is kept");
+    // a file changes, and one is added: the map that comes next says so
+    write(
+        &ws,
+        "src/a.rs",
+        "pub fn a() { shared_helper(); renamed(); }\n",
+    );
+    write(&ws, "src/b.rs", "pub fn renamed() {}\n");
+    let after = Map::build(&ctx(&ws)).unwrap();
+    assert!(
+        after.find("renamed").contains("src/b.rs"),
+        "{}",
+        after.find("renamed")
+    );
+    assert_eq!(after.len(), 3);
+    // a path hidden from the agent makes another map, not the kept one
+    let rules = PathRules::new(&ws, &["src/b.rs".to_string()], &[]).unwrap();
+    let hidden = Map::build(&ctx(&ws).with_rules(rules)).unwrap();
+    assert_eq!(hidden.len(), 2);
+}
+
+#[test]
 fn the_file_the_others_use_ranks_first() {
     let (_guard, ws) = places();
     write(&ws, "src/zcore.rs", "pub fn shared_helper() {}\n");

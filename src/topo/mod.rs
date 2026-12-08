@@ -70,11 +70,13 @@ fn visible(ctx: &ToolCtx, rel: &str) -> bool {
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tree_sitter_tags::{TagsConfiguration, TagsContext};
@@ -702,10 +704,31 @@ pub struct Map {
     history: git::History,
 }
 
+/// The map made last, and what it was made from: the workspace and a hash of
+/// its files as found. One is kept, for the project the program works in.
+static LAST: Mutex<Option<(MadeFrom, Arc<Map>)>> = Mutex::new(None);
+
+/// What a map was made from: its workspace, and a hash of its files as found.
+type MadeFrom = (PathBuf, u64);
+
+/// One file that defines a name, and what it says of that name.
+struct Definer {
+    file: usize,
+    family: u8,
+    /// it defines the name as a method
+    method: bool,
+    /// it keeps the name to itself
+    private: bool,
+    /// it shares the name with its own folder only
+    folder_only: bool,
+    /// it defines the name as something other than a method
+    plain: bool,
+}
+
 impl Map {
     /// Walk the workspace, read what changed since the cache was written,
     /// and rank the files.
-    pub fn build(ctx: &ToolCtx) -> Result<Map> {
+    pub fn build(ctx: &ToolCtx) -> Result<Arc<Map>> {
         let now = SystemTime::now();
         let mut found = Vec::new();
         let mut left_out = 0;
@@ -746,6 +769,23 @@ impl Map {
             });
         }
         found.sort_by(|a, b| a.rel.cmp(&b.rel));
+
+        // the map made last in this program, when nothing it was made from
+        // has changed: the same files, sizes, times and recent marks, and the
+        // same commit. made afresh for every call, it took seconds each time
+        // on a large project
+        let head = git::head(&ctx.workspace);
+        let mut seen = DefaultHasher::new();
+        for file in &found {
+            (&file.rel, file.lang, file.size, file.modified, file.recent).hash(&mut seen);
+        }
+        (left_out, &head).hash(&mut seen);
+        let made_from = (ctx.workspace.clone(), seen.finish());
+        if let Some((from, map)) = LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            if *from == made_from {
+                return Ok(map.clone());
+            }
+        }
 
         let cache_path = cache_file(&ctx.workspace);
         let mut old = load(&cache_path);
@@ -796,7 +836,9 @@ impl Map {
             .filter(|file| file.recent)
             .map(|file| file.rel.as_str())
             .collect();
-        let history = git::history(&ctx.workspace).unwrap_or_default();
+        let history = head
+            .and_then(|head| git::history_at(&ctx.workspace, head))
+            .unwrap_or_default();
         let files = cache
             .files
             .into_iter()
@@ -810,7 +852,9 @@ impl Map {
                 methods: entry.methods,
             })
             .collect();
-        Ok(Map::from_files(files, left_out, history))
+        let map = Arc::new(Map::from_files(files, left_out, history));
+        *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((made_from, map.clone()));
+        Ok(map)
     }
 
     fn from_files(mut files: Vec<MapFile>, left_out: usize, history: git::History) -> Map {
@@ -876,8 +920,29 @@ impl Map {
         let mut uses: Vec<BTreeMap<usize, BTreeSet<String>>> = vec![BTreeMap::new(); n];
         let mut used_by: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         let mut edges: Vec<BTreeMap<usize, f64>> = vec![BTreeMap::new(); n];
+        // what each file that defines a name says of it, worked out once per
+        // name. asked afresh for every file that uses the name, a common one
+        // such as `get` cost millions of lookups, and the map seconds
+        let mut said: HashMap<&str, Vec<Definer>> = HashMap::new();
+        for (name, defined_in) in &definers {
+            let name = name.as_str();
+            let of = |j: usize| Definer {
+                file: j,
+                family: files[j].lang.family(),
+                method: method_names[j].contains(name),
+                private: private[j].contains(name),
+                folder_only: folder_only[j].contains(name),
+                plain: plain_names[j].contains(name),
+            };
+            said.insert(name, defined_in.iter().map(|&j| of(j)).collect());
+        }
+        let strong_names: HashSet<(u8, &str)> = strong
+            .iter()
+            .map(|(family, name)| (*family, name.as_str()))
+            .collect();
         for (i, file) in files.iter().enumerate() {
             let family = file.lang.family();
+            let here = folder(&file.path);
             // a name the file defines itself is, where it uses it, its own
             let own: HashSet<&str> = file.defs.iter().map(|def| def.name.as_str()).collect();
             let as_name = file.refs.iter().map(|(name, lines)| (name, lines, false));
@@ -886,26 +951,26 @@ impl Map {
                 if own.contains(name.as_str()) {
                     continue;
                 }
-                let Some(defined_in) = definers.get(name) else {
+                let Some(defined_in) = said.get(name.as_str()) else {
                     continue;
                 };
-                let strong_name = !method && strong.contains(&(family, name.clone()));
+                let strong_name = !method && strong_names.contains(&(family, name.as_str()));
                 // used often counts for more, though not in proportion
                 let mut weight = (lines.len() as f64).sqrt();
                 // a leading underscore says private, in several languages
                 if name.starts_with('_') {
                     weight *= 0.1;
                 }
-                for &j in defined_in.iter().filter(|&&j| {
-                    j != i
-                        && files[j].lang.family() == family
-                        && (!method || method_names[j].contains(name.as_str()))
-                        && !private[j].contains(name.as_str())
-                        && (!folder_only[j].contains(name.as_str())
-                            || folder(&files[j].path) == folder(&file.path))
+                for definer in defined_in.iter().filter(|d| {
+                    d.file != i
+                        && d.family == family
+                        && (!method || d.method)
+                        && !d.private
+                        && (!d.folder_only || folder(&files[d.file].path) == here)
                 }) {
+                    let j = definer.file;
                     // where the name is only a method, the use may be of another
-                    let is_strong = strong_name && plain_names[j].contains(name.as_str());
+                    let is_strong = strong_name && definer.plain;
                     *edges[i].entry(j).or_default() +=
                         if is_strong { weight } else { weight * 0.1 };
                     if is_strong {
@@ -1133,9 +1198,12 @@ impl Map {
                 files
                     .iter()
                     .filter(|&&j| {
+                        // the files that define a name are in order and once
+                        // each: looked through one by one, a common name such
+                        // as `get` took seconds on a large project
                         j != i
                             && self.files[j].lang.family() == family
-                            && !defining.is_some_and(|d| d.contains(&j))
+                            && !defining.is_some_and(|d| d.binary_search(&j).is_ok())
                     })
                     .count()
             })
@@ -1460,16 +1528,31 @@ fn page_rank(edges: &[BTreeMap<usize, f64>], start: &[f64]) -> Vec<f64> {
     }
     let total: f64 = start.iter().sum();
     let start: Vec<f64> = start.iter().map(|w| w / total).collect();
-    let out: Vec<f64> = edges.iter().map(|to| to.values().sum()).collect();
+    // the links laid out flat, file after file, in the order the trees hold
+    // them, so every sum is made in the same order as before. walked sixty
+    // times as trees, they took most of a large project's map time
+    let mut row = Vec::with_capacity(n + 1);
+    let (mut to, mut weights) = (Vec::new(), Vec::new());
+    row.push(0);
+    for links in edges {
+        for (&j, &weight) in links {
+            to.push(j);
+            weights.push(weight);
+        }
+        row.push(to.len());
+    }
+    let out: Vec<f64> = (0..n)
+        .map(|i| weights[row[i]..row[i + 1]].iter().sum())
+        .collect();
     let mut rank = start.clone();
     for _ in 0..ROUNDS {
         let mut next = vec![0.0; n];
         // a file that uses nothing hands its rank back to where readers begin
         let mut dangling = 0.0;
-        for (i, to) in edges.iter().enumerate() {
+        for i in 0..n {
             if out[i] > 0.0 {
-                for (&j, &weight) in to {
-                    next[j] += DAMPING * rank[i] * weight / out[i];
+                for k in row[i]..row[i + 1] {
+                    next[to[k]] += DAMPING * rank[i] * weights[k] / out[i];
                 }
             } else {
                 dangling += rank[i];

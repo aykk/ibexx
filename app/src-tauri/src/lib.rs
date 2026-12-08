@@ -737,20 +737,25 @@ fn servers_for(
     }
     // another folder or another list: the old ones go
     servers.running.clear();
+    let read: Vec<Result<(&str, &str), String>> =
+        specs.iter().map(|spec| server_spec(spec)).collect();
+    let wanted_now: Vec<(&str, &str)> = read.iter().filter_map(|spec| spec.clone().ok()).collect();
+    for (name, _) in &wanted_now {
+        let _ = app.emit("ibexx-servers", format!("Starting the tool server {name}"));
+    }
+    // started side by side, in the project folder, like ones typed there, and
+    // said in the order the settings list them
+    let mut started = mcp::start_all(&wanted_now, workspace).into_iter();
     let mut problems = Vec::new();
-    for spec in specs {
-        match server_spec(spec) {
+    for spec in read {
+        match spec {
             Err(problem) => problems.push(problem),
-            Ok((name, command)) => {
-                let _ = app.emit("ibexx-servers", format!("Starting the tool server {name}"));
-                // started in the project folder, like one typed there
-                match mcp::Server::start(name, command, workspace) {
-                    Ok(server) => servers.running.push(server),
-                    Err(error) => {
-                        problems.push(format!("The tool server {name} did not start: {error:#}"))
-                    }
+            Ok((name, _)) => match started.next().expect("one start for each server") {
+                Ok(server) => servers.running.push(server),
+                Err(error) => {
+                    problems.push(format!("The tool server {name} did not start: {error:#}"))
                 }
-            }
+            },
         }
     }
     let _ = app.emit("ibexx-servers", problems.join("\n"));
