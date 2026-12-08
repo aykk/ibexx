@@ -16,10 +16,15 @@
     $assets = @{}
     foreach ($asset in $release.assets) { $assets[$asset.name] = $asset.browser_download_url }
 
+    # Windows on Arm gets its own build when the release has one, and the x64 one otherwise,
+    # which Windows runs in emulation
+    $arch = try { [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture } catch { $env:PROCESSOR_ARCHITECTURE }
+    $arm = "ibexx-$version-windows-arm64.zip"
     # the program and its grammars, zipped; a release before 0.9.4 has the program alone
     $zip = "ibexx-$version-windows-x64.zip"
     $exe = "ibexx-$version-windows-x64.exe"
-    if ($assets.ContainsKey($zip)) { $name = $zip }
+    if ($arch -match "arm64" -and $assets.ContainsKey($arm)) { $name = $arm; $zip = $arm }
+    elseif ($assets.ContainsKey($zip)) { $name = $zip }
     elseif ($assets.ContainsKey($exe)) { $name = $exe }
     else { throw "Ibexx $version has no command line for Windows." }
 
