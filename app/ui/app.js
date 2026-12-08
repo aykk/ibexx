@@ -215,10 +215,29 @@ function prose(node, text) {
 let pinned = true;
 transcript.addEventListener("scroll", () => {
   pinned = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+  // back at the bottom, what finished is in view
+  if (pinned) hideUnread();
 });
 function follow(always = false) {
-  if (always) pinned = true;
+  if (always) {
+    pinned = true;
+    hideUnread();
+  }
   if (pinned) transcript.scrollTop = transcript.scrollHeight;
+}
+
+// the unread guard: work that finished while the person read further up is said in one line
+// above the message box, so the view does not move and nothing goes by unseen
+function showUnread(text, open) {
+  $("unread-text").textContent = text;
+  $("unread").hidden = false;
+  $("unread-open").onclick = () => {
+    hideUnread();
+    open();
+  };
+}
+function hideUnread() {
+  $("unread").hidden = true;
 }
 
 function showFolder() {
@@ -1641,6 +1660,15 @@ function onFinished(finished) {
     turn.box.append(go);
   }
   addCard(turn, finished);
+  if (!pinned && !replaying) {
+    const card = camp.cards[0];
+    const what = card.title.length > 48 ? card.title.slice(0, 47) + "…" : card.title;
+    showUnread(`${what.charAt(0).toUpperCase()}${what.slice(1)} finished while this reply was unread`, () => {
+      card.unread = false;
+      showCards();
+      card.box.scrollIntoView({ block: "start" });
+    });
+  }
   turn = null;
   // a note the agent never read, because the work was stopped or broke off. it is not sent on by
   // itself: it goes back into the message box, for the person to send again or to drop.

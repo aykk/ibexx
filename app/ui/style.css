@@ -215,6 +215,12 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 
 .composer { flex: none; margin: 0 28px 16px; padding: 12px 12px 10px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--well); box-shadow: 0 12px 28px -18px #000; }
 .composer:focus-within { border-color: var(--peach); }
+/* the unread guard: one grey line above the message box */
+.unread { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 28px 8px; font-size: 13px; color: var(--label); }
+.unread[hidden] { display: none; }
+.unread #unread-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unread button { flex: none; color: var(--peach); }
+.unread button:hover, .unread button:focus-visible { text-decoration: underline; outline: none; }
 .composer textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: none; font-size: 14.5px; line-height: 22px; color: var(--bright); }
 .composer .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .pasted { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
