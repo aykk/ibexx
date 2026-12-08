@@ -294,9 +294,11 @@ impl Lang {
     /// The grammar, the tags query and the locals query.
     fn parts(self) -> (tree_sitter::Language, String, &'static str) {
         let mut locals = "";
+        // every grammar comes through `grammar`, which knows where they are
+        let grammar = |lang: Lang| grammar(lang).expect("the grammars were found before reading");
         let (language, queries): (tree_sitter::Language, Vec<String>) = match self {
             Lang::Rust => (
-                tree_sitter_rust::LANGUAGE.into(),
+                grammar(Lang::Rust),
                 vec![
                     RUST_FIRST.into(),
                     tree_sitter_rust::TAGS_QUERY.into(),
@@ -304,7 +306,7 @@ impl Lang {
                 ],
             ),
             Lang::Python => (
-                tree_sitter_python::LANGUAGE.into(),
+                grammar(Lang::Python),
                 vec![
                     PYTHON_FIRST.into(),
                     tree_sitter_python::TAGS_QUERY.into(),
@@ -312,15 +314,15 @@ impl Lang {
                 ],
             ),
             Lang::JavaScript => (
-                tree_sitter_javascript::LANGUAGE.into(),
+                grammar(Lang::JavaScript),
                 vec![tree_sitter_javascript::TAGS_QUERY.into(), JS_MORE.into()],
             ),
             // typescript's own query has only what javascript lacks
             Lang::TypeScript | Lang::Tsx => (
                 if self == Lang::Tsx {
-                    tree_sitter_typescript::LANGUAGE_TSX.into()
+                    grammar(Lang::Tsx)
                 } else {
-                    tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+                    grammar(Lang::TypeScript)
                 },
                 vec![
                     tree_sitter_javascript::TAGS_QUERY.into(),
@@ -329,20 +331,17 @@ impl Lang {
                     TS_MORE.into(),
                 ],
             ),
-            Lang::Go => (
-                tree_sitter_go::LANGUAGE.into(),
-                vec![tree_sitter_go::TAGS_QUERY.into()],
-            ),
+            Lang::Go => (grammar(Lang::Go), vec![tree_sitter_go::TAGS_QUERY.into()]),
             Lang::Java => (
-                tree_sitter_java::LANGUAGE.into(),
+                grammar(Lang::Java),
                 vec![tree_sitter_java::TAGS_QUERY.into(), JAVA_MORE.into()],
             ),
             Lang::C => (
-                tree_sitter_c::LANGUAGE.into(),
+                grammar(Lang::C),
                 vec![tree_sitter_c::TAGS_QUERY.into(), C_MORE.into()],
             ),
             Lang::Cpp => (
-                tree_sitter_cpp::LANGUAGE.into(),
+                grammar(Lang::Cpp),
                 vec![
                     tree_sitter_cpp::TAGS_QUERY.into(),
                     C_MORE.into(),
@@ -351,7 +350,7 @@ impl Lang {
             ),
             // the shipped query captures `@module`, which the tags reader refuses
             Lang::CSharp => (
-                tree_sitter_c_sharp::LANGUAGE.into(),
+                grammar(Lang::CSharp),
                 vec![
                     tree_sitter_c_sharp::TAGS_QUERY
                         .lines()
@@ -365,12 +364,12 @@ impl Lang {
             Lang::Ruby => {
                 locals = tree_sitter_ruby::LOCALS_QUERY;
                 (
-                    tree_sitter_ruby::LANGUAGE.into(),
+                    grammar(Lang::Ruby),
                     vec![tree_sitter_ruby::TAGS_QUERY.into()],
                 )
             }
             Lang::Php => (
-                tree_sitter_php::LANGUAGE_PHP.into(),
+                grammar(Lang::Php),
                 vec![
                     PHP_FIRST.into(),
                     tree_sitter_php::TAGS_QUERY.into(),
@@ -388,6 +387,83 @@ impl Lang {
             .get_or_init(|| self.build().ok())
             .as_ref()
     }
+}
+
+/// The grammar for a language, from inside the program.
+#[cfg(not(feature = "split-grammars"))]
+fn grammar(lang: Lang) -> Result<tree_sitter::Language, String> {
+    Ok(match lang {
+        Lang::Rust => tree_sitter_rust::LANGUAGE.into(),
+        Lang::Python => tree_sitter_python::LANGUAGE.into(),
+        Lang::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+        Lang::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+        Lang::Go => tree_sitter_go::LANGUAGE.into(),
+        Lang::Java => tree_sitter_java::LANGUAGE.into(),
+        Lang::C => tree_sitter_c::LANGUAGE.into(),
+        Lang::Cpp => tree_sitter_cpp::LANGUAGE.into(),
+        Lang::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
+        Lang::Ruby => tree_sitter_ruby::LANGUAGE.into(),
+        Lang::Php => tree_sitter_php::LANGUAGE_PHP.into(),
+    })
+}
+
+/// The grammar for a language, from the grammars' own file beside the
+/// program, opened the first time the map needs one.
+#[cfg(feature = "split-grammars")]
+fn grammar(lang: Lang) -> Result<tree_sitter::Language, String> {
+    use tree_sitter_language::LanguageFn;
+    type Pick = unsafe extern "C" fn(u32) -> *const ();
+    static FILE: OnceLock<Result<libloading::Library, String>> = OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        // beside the program, unless IBEXX_GRAMMARS names the file
+        let name = libloading::library_filename("ibexx_grammars");
+        let at = std::env::var_os("IBEXX_GRAMMARS")
+            .filter(|given| !given.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| Some(std::env::current_exe().ok()?.parent()?.join(&name)))
+            .ok_or_else(|| "the program's own folder is not known".to_string())?;
+        let shown = at.display().to_string();
+        // SAFETY: the file is the one built beside this program, from grammars/
+        let file = unsafe { libloading::Library::new(&at) }.map_err(|error| {
+            format!("the code map reads code with the grammars in {shown}, which did not open: {error}. It comes with this program; put it back beside it")
+        })?;
+        // SAFETY: a function of no arguments, as grammars/lib.rs defines it
+        let revision = unsafe { file.get::<unsafe extern "C" fn() -> u32>(b"ibexx_grammars_revision") }
+            .map(|revision| unsafe { revision() })
+            .map_err(|_| format!("{shown} is not the grammars of this program"))?;
+        if revision != GRAMMARS_REVISION {
+            return Err(format!("{shown} is from another build of this program"));
+        }
+        Ok(file)
+    });
+    let file = file.as_ref().map_err(Clone::clone)?;
+    // SAFETY: as grammars/lib.rs defines it, and the revision matched
+    let pick = unsafe { file.get::<Pick>(b"ibexx_grammar") }.map_err(|e| e.to_string())?;
+    let table = unsafe { pick(lang as u32) };
+    if table.is_null() {
+        return Err(format!("the grammars have no {}", lang.name()));
+    }
+    // a function that hands back the table the file already gave
+    thread_local! {
+        static HANDED: std::cell::Cell<*const ()> = const { std::cell::Cell::new(std::ptr::null()) };
+    }
+    unsafe extern "C" fn handed() -> *const () {
+        HANDED.with(|handed| handed.get())
+    }
+    HANDED.with(|handed| handed.set(table));
+    // SAFETY: `handed` returns the grammar's static table, set just above
+    Ok(unsafe { LanguageFn::from_raw(handed) }.into())
+}
+
+/// The revision of grammars/lib.rs this program reads.
+#[cfg(feature = "split-grammars")]
+const GRAMMARS_REVISION: u32 = 1;
+
+/// Whether the grammars can be had: always from inside the program, and from
+/// the file beside it when it is there. Said before the map is made.
+pub fn grammars_ready() -> Result<(), String> {
+    grammar(Lang::Rust).map(|_| ())
 }
 
 /// A name a file defines.
@@ -729,6 +805,8 @@ impl Map {
     /// Walk the workspace, read what changed since the cache was written,
     /// and rank the files.
     pub fn build(ctx: &ToolCtx) -> Result<Arc<Map>> {
+        // said once and plainly, not as a file that failed to read
+        grammars_ready().map_err(anyhow::Error::msg)?;
         let now = SystemTime::now();
         let mut found = Vec::new();
         let mut left_out = 0;

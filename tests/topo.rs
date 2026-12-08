@@ -1116,3 +1116,23 @@ fn a_carried_on_session_gets_its_code_map_made_anew() {
         "{brief}"
     );
 }
+
+#[cfg(feature = "split-grammars")]
+#[test]
+fn without_its_grammars_file_the_map_says_where_it_belongs() {
+    let (_guard, ws) = places();
+    write(&ws, "src/a.rs", "pub fn a() {}\n");
+    let out = program()
+        .arg("--workspace")
+        .arg(&ws)
+        .arg("topo")
+        .env("IBEXX_GRAMMARS", ws.join("not-here.dll"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        said.contains("not-here.dll") && said.contains("put it back"),
+        "{said}"
+    );
+}

@@ -54,6 +54,12 @@ jobs:
           # the app's page is tested in a headless browser, which every runner has.
           # without this a missing browser would let those tests pass by skipping.
           IBEXX_REQUIRE_BROWSER: 1
+      - name: Test the grammars in a file of their own
+        # how the Windows release is built: the code map reads the grammars from beside the program
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --locked -p ibexx-grammars
+          IBEXX_GRAMMARS="$(cygpath -w "$PWD/target/debug/ibexx_grammars.dll")" cargo test --locked --features split-grammars --test topo --test cli
 
   lint:
     runs-on: ubuntu-latest

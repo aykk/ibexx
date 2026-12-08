@@ -8,6 +8,18 @@ license = "MIT OR Apache-2.0"
 description = "An agent harness built for hill-climbing: effect-typed tools, content-addressed save points, allowances, an event log, and a loop that keeps a change only if it scores better."
 readme = "README.md"
 
+# the grammars of the code map can be built as a file of their own, see
+# grammars/. the app has a lockfile of its own and stays outside.
+[workspace]
+members = [".", "grammars"]
+exclude = ["app/src-tauri"]
+
+[features]
+# the code map's grammars from grammars/'s file beside the program, not
+# inside it: Windows reads the whole of a program's file at each start, and
+# the grammars are two thirds of it. the Windows release is built this way.
+split-grammars = ["dep:libloading", "dep:tree-sitter-language"]
+
 [lib]
 name = "ibexx"
 path = "src/lib.rs"
@@ -41,6 +53,8 @@ tree-sitter-rust = "0.24.2"
 tree-sitter-tags = "0.27.2"
 tree-sitter-typescript = "0.23.2"
 ureq = { version = "2", features = ["json"] }
+libloading = { version = "0.8", optional = true }
+tree-sitter-language = { version = "0.1", optional = true }
 # the address parser ureq itself uses, so a redirect is judged the way it is followed
 url = "2"
 
