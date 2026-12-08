@@ -255,12 +255,15 @@ function showFolder() {
 // below the person's own, and opens on a second press, which the first one explains.
 async function showSessions() {
   const list = $("p-sessions");
+  const asked = folder;
   let past = [];
   try {
     past = folder ? await invoke("sessions", { workspace: folder }) : [];
   } catch {
     past = [];
   }
+  // asked of another folder, the list is that folder's
+  if (folder !== asked) return;
   list.replaceChildren();
   if (!past || !past.length) list.append(el("li", "none", "None yet"));
   for (const session of past || []) {
@@ -932,13 +935,15 @@ function showAgents() {
 async function refreshFiles() {
   const since = all.saves[0]?.id;
   if (!since || !folder || replaying) return;
+  const asked = folder;
   let now;
   try {
     now = await invoke("changed_files", { workspace: folder, id: since });
   } catch {
     return;
   }
-  if (!Array.isArray(now)) return;
+  // an answer that came after the window moved on belongs to what it left
+  if (!Array.isArray(now) || folder !== asked || all.saves[0]?.id !== since) return;
   all.files.clear();
   for (const path of now) all.files.add(path);
   showPanel();

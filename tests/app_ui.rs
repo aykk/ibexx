@@ -953,6 +953,26 @@ fn plan_first_sends_a_planning_turn_and_one_press_starts_the_work() {
 }
 
 #[test]
+fn a_late_list_of_sessions_from_the_folder_left_behind_is_not_shown() {
+    let Some(result) = page(
+        r##"
+        let answer;
+        replies.sessions = () => new Promise((done) => { answer = done; });
+        const asked = showSessions();
+        await tick();
+        // the person picks another folder before the first one's list comes
+        folder = "D:/other";
+        answer([{ name: "old", first: "work in C:/work", last: null, ago: "1 h ago", current: false, ours: true }]);
+        await asked;
+        return [...document.querySelectorAll("#p-sessions li")].map((row) => row.textContent);
+        "##,
+    ) else {
+        return;
+    };
+    assert!(!result.to_string().contains("work in C:/work"), "{result}");
+}
+
+#[test]
 fn a_message_waits_while_an_earlier_session_is_being_opened() {
     let Some(result) = page(
         r##"

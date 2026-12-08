@@ -1216,9 +1216,12 @@ fn climb_record(workspace: String) -> Result<Option<Vec<serde_json::Value>>, Str
     let Some(dir) = latest else {
         return Ok(None);
     };
-    let Ok(text) = std::fs::read_to_string(dir.join("climb.jsonl")) else {
+    // read as it is, a line still being written cut in the middle of a
+    // letter among them: refused whole, the dashboard went blank
+    let Ok(bytes) = std::fs::read(dir.join("climb.jsonl")) else {
         return Ok(None);
     };
+    let text = String::from_utf8_lossy(&bytes);
     Ok(Some(
         text.lines()
             .filter_map(|line| serde_json::from_str(line).ok())
