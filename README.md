@@ -40,8 +40,9 @@
 - You decide what runs without asking: file edits, network, shell commands.
   - `--allow read,write` reads and edits without asking, and still asks before commands and the network
 - Agent telemetry: context used, tokens, cache hits, cost and time.
-- Runs on Claude or any OpenAI-style endpoint, local models included.
+- Runs on Claude, your ChatGPT plan, or any OpenAI-style endpoint, local models included.
   - `ibexx chat --provider anthropic --model claude-opus-5-5` with `ANTHROPIC_API_KEY` set
+  - `ibexx login chatgpt`, then `ibexx chat --provider chatgpt --model <one it lists>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder` for a local model through Ollama
 - Uses your Claude Code skills and slash commands, takes hooks in Claude Code's format, and runs MCP servers.
   - `ibexx skills` lists the skills it found

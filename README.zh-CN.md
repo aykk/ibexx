@@ -40,8 +40,9 @@
 - 由你决定哪些操作无需询问：改文件、联网、运行 shell 命令。
   - `--allow read,write` 读写文件不再询问，运行命令和联网前仍会询问
 - 智能体遥测：上下文占用、token、缓存命中、花费和耗时。
-- 可用 Claude 或任何 OpenAI 风格的接口，包括本地模型。
+- 可用 Claude、你的 ChatGPT 订阅，或任何 OpenAI 风格的接口，包括本地模型。
   - `ibexx chat --provider anthropic --model claude-opus-5-5`，需设置 `ANTHROPIC_API_KEY`
+  - `ibexx login chatgpt`，然后 `ibexx chat --provider chatgpt --model <它列出的一个模型>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder`，通过 Ollama 用本地模型
 - 沿用你的 Claude Code 技能和斜杠命令，钩子用 Claude Code 的格式，还能运行 MCP 服务器。
   - `ibexx skills` 列出找到的技能

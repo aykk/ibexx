@@ -40,8 +40,9 @@
 - 묻지 않고 실행할 것을 직접 정합니다: 파일 수정, 네트워크, 셸 명령.
   - `--allow read,write`는 읽기와 수정을 묻지 않고 하고, 명령 실행과 네트워크는 여전히 묻습니다
 - 에이전트 텔레메트리: 컨텍스트 사용량, 토큰, 캐시 적중, 비용, 시간.
-- Claude나 OpenAI 방식의 엔드포인트라면 로컬 모델까지 무엇이든 쓸 수 있습니다.
+- Claude, ChatGPT 구독, OpenAI 방식의 엔드포인트라면 로컬 모델까지 무엇이든 쓸 수 있습니다.
   - `ibexx chat --provider anthropic --model claude-opus-5-5` (`ANTHROPIC_API_KEY` 설정 필요)
+  - `ibexx login chatgpt` 후 `ibexx chat --provider chatgpt --model <목록에 나온 모델>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder` (Ollama로 로컬 모델 사용)
 - Claude Code의 스킬과 슬래시 명령을 그대로 쓰고, 훅은 Claude Code 형식으로 받으며, MCP 서버도 실행합니다.
   - `ibexx skills`는 찾은 스킬을 보여 줍니다
