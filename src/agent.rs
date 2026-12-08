@@ -504,7 +504,7 @@ impl Agent {
     /// as a command is.
     fn effect_here(&self, effect: Effect, call: &ToolCall) -> Effect {
         let path = call.args.get("path").and_then(serde_json::Value::as_str);
-        let (Effect::Write, Some(store), Some(given)) = (effect, &self.store, path) else {
+        let (Effect::Write, Some(given)) = (effect, path) else {
             return effect;
         };
         // judged by the file the write lands on, as the tool finds it: on
@@ -516,7 +516,17 @@ impl Agent {
             return effect;
         };
         let real = crate::tools::resolved(&full);
-        let path = match real.strip_prefix(crate::tools::resolved(&self.ctx.workspace)) {
+        let workspace = crate::tools::resolved(&self.ctx.workspace);
+        // the person's own settings, when the workspace holds their home
+        // folder: a write there can make another program run code, and no
+        // undo of this project's reaches it
+        if crate::tools::persons_own(&real, &workspace) {
+            return Effect::Irreversible;
+        }
+        let Some(store) = &self.store else {
+            return effect;
+        };
+        let path = match real.strip_prefix(&workspace) {
             Ok(inside) => inside.to_string_lossy().replace('\\', "/"),
             Err(_) => return effect,
         };

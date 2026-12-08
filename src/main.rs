@@ -603,6 +603,10 @@ fn setup(
         }
     }
     let key = |default: &str| std::env::var(args.api_key_env.as_deref().unwrap_or(default)).ok();
+    // a variable of the person's naming holds a key as much as the usual ones do
+    if let Some(name) = &args.api_key_env {
+        ibexx::tools::hide_key_var(name);
+    }
     let model: Arc<dyn Model> = match (&args.script, provider, &args.base_url, &args.model) {
         // an external agent brings its own model; this one is never called.
         _ if args.agent_cmd.is_some() => Arc::new(ScriptedModel::new(Vec::new())),

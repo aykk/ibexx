@@ -2723,3 +2723,146 @@ fn a_new_session_card_shows_the_branch_the_changes_and_ways_to_start() {
     assert_eq!(result["plainTries"], 2);
     assert_eq!(result["none"], "Choose a folder as your workspace.");
 }
+
+/// The page under the window's own content policy, from tauri.conf.json,
+/// served from one origin as the app serves its files, with every script a
+/// file of its own as the policy wants. Runs `scenario` and hands back what
+/// the policy blocked, with what the scenario returned.
+fn under_policy(scenario: &str) -> Option<Value> {
+    use std::io::{BufRead, BufReader, Write};
+    let browser = browser()?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("app");
+    let conf: Value =
+        serde_json::from_str(&fs::read_to_string(root.join("src-tauri/tauri.conf.json")).unwrap())
+            .unwrap();
+    let policy = conf["app"]["security"]["csp"]
+        .as_str()
+        .expect("the window has a content policy")
+        .to_string();
+    let ui = root.join("ui");
+    let html = fs::read_to_string(ui.join("index.html"))
+        .unwrap()
+        .replacen(
+            "<head>",
+            &format!("<head><meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">"),
+            1,
+        )
+        .replace(
+            r#"<script src="app.js"></script>"#,
+            r#"<script src="stub.js"></script><script src="app.js"></script><script src="scenario.js"></script>"#,
+        );
+    let stub = format!(
+        "window.breaches = [];\ndocument.addEventListener('securitypolicyviolation', (e) => window.breaches.push(e.violatedDirective + ' ' + e.blockedURI));\n{STUB}"
+    );
+    let run = format!(
+        r#"(async () => {{
+  let out;
+  try {{ out = await (async () => {{ {scenario} }})(); }} catch (problem) {{ out = {{ failed: String(problem && problem.stack || problem) }}; }}
+  await new Promise((done) => setTimeout(done, 300));
+  const result = document.createElement("script");
+  result.id = "result";
+  result.type = "application/json";
+  result.textContent = JSON.stringify({{ out: out === undefined ? null : out, breaches: window.breaches }});
+  document.body.append(result);
+}})();"#
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/page.html", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut line = String::new();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
+                    break;
+                }
+            }
+            let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let path = path
+                .split('?')
+                .next()
+                .unwrap_or("/")
+                .trim_start_matches('/');
+            let body: Option<Vec<u8>> = match path {
+                "page.html" => Some(html.clone().into_bytes()),
+                "stub.js" => Some(stub.clone().into_bytes()),
+                "scenario.js" => Some(run.clone().into_bytes()),
+                other if !other.contains("..") => fs::read(ui.join(other)).ok(),
+                _ => None,
+            };
+            let kind = match path.rsplit('.').next() {
+                Some("html") => "text/html",
+                Some("js") => "text/javascript",
+                Some("css") => "text/css",
+                Some("svg") => "image/svg+xml",
+                Some("woff2") => "font/woff2",
+                _ => "application/octet-stream",
+            };
+            let head = match &body {
+                Some(body) => format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                ),
+                None => "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
+            };
+            let _ = stream.write_all(head.as_bytes());
+            if let Some(body) = body {
+                let _ = stream.write_all(&body);
+            }
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = Command::new(browser);
+    command
+        .arg("--headless=new")
+        .arg("--disable-gpu")
+        .arg("--no-first-run")
+        .arg(format!(
+            "--user-data-dir={}",
+            dir.path().join("profile").display()
+        ))
+        .arg("--virtual-time-budget=6000")
+        .arg("--dump-dom");
+    if cfg!(target_os = "linux") {
+        command.arg("--no-sandbox");
+    }
+    let out = command.arg(&address).output().expect("the browser starts");
+    let dom = String::from_utf8_lossy(&out.stdout);
+    let open = r#"<script id="result" type="application/json">"#;
+    let from = dom.find(open).unwrap_or_else(|| {
+        panic!(
+            "the page gave no result: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    }) + open.len();
+    let to = from + dom[from..].find("</script>").unwrap();
+    Some(serde_json::from_str(&dom[from..to]).unwrap())
+}
+
+#[test]
+fn the_window_runs_whole_under_its_content_policy() {
+    let Some(result) = under_policy(
+        r##"
+        // what the window draws: the first-run card, a reply with a link and code,
+        // a pasted picture, the menus and the side panel
+        await settle();
+        await begin("hello");
+        emit("ibexx-text", { text: "See [the docs](https://example.com) and `code`:\n\n```\nfn main() {}\n```" });
+        await tick();
+        pasted = [{ url: "data:image/png;base64,iVBORw0KGgo=", data: "iVBORw0KGgo=" }];
+        showPasted();
+        document.getElementById("model-button").click();
+        await tick();
+        return document.querySelectorAll("img").length;
+        "##,
+    ) else {
+        return;
+    };
+    assert!(result["out"].get("failed").is_none(), "{result}");
+    assert_eq!(result["breaches"], serde_json::json!([]), "{result}");
+}

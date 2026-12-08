@@ -77,7 +77,8 @@ pub fn start(ctx: &ToolCtx, command: &str, limit: Duration) -> Result<usize> {
             plain
         }
     };
-    builder
+    // the agent's command: started without the provider's key
+    crate::tools::without_keys(&mut builder)
         .current_dir(&ctx.workspace)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

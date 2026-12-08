@@ -15,7 +15,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -529,6 +529,37 @@ fn resolved_through(path: &Path, links: usize) -> PathBuf {
     }
 }
 
+/// Whether `real` is one of the person's own settings, when `workspace` holds
+/// their home folder: a dot-file or dot-folder at the top of it (`~/.ssh`,
+/// `~/.claude`, `~/.gitconfig`, `~/.bashrc`), or where programs are set to
+/// start, `AppData` and `Library`, and the PowerShell profile folders. A
+/// project kept under a dot-folder, such as `~/.dotfiles`, does not hold the
+/// home folder, and its files are its own.
+pub(crate) fn persons_own(real: &Path, workspace: &Path) -> bool {
+    let Some(home) = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE"))
+    else {
+        return false;
+    };
+    let home = resolved(Path::new(&home));
+    if !under(&home, workspace) || !under(real, &home) {
+        return false;
+    }
+    let mut parts = real
+        .components()
+        .skip(home.components().count())
+        .map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase());
+    match (parts.next(), parts.next()) {
+        (Some(first), _) if first.starts_with('.') => true,
+        (Some(first), _) if first == "appdata" || first == "library" => true,
+        (Some(first), Some(second)) => {
+            first == "documents" && (second == "powershell" || second == "windowspowershell")
+        }
+        _ => false,
+    }
+}
+
 /// Whether a path has a part of this name below `base`, by the names the
 /// file system here treats as the same.
 fn has_part_below(path: &Path, base: &Path, name: &str) -> bool {
@@ -837,6 +868,59 @@ pub fn windowless(command: &mut Command) -> &mut Command {
     command
 }
 
+/// The environment variables that hold a model provider's key. What the
+/// agent runs starts without them: a test the agent wrote and then ran, a
+/// script in a project, could read the key from its environment and send it
+/// anywhere. The person's own commands and an outside agent keep them.
+static KEY_VARS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| {
+    Mutex::new(
+        [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "IBEXX_API_KEY",
+        ]
+        .map(String::from)
+        .to_vec(),
+    )
+});
+
+/// Treat `name` as holding a key too: the variable `--api-key-env` names.
+pub fn hide_key_var(name: &str) {
+    let mut vars = KEY_VARS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !vars.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+        vars.push(name.to_string());
+    }
+}
+
+/// Start `command` without the variables that hold a provider's key.
+pub fn without_keys(command: &mut Command) -> &mut Command {
+    let vars = KEY_VARS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for name in vars.iter() {
+        command.env_remove(name);
+    }
+    command
+}
+
+/// As [`run_sh_until`], for a command the agent runs, or one that runs code
+/// the agent wrote, such as a score: started without the provider's key.
+pub fn run_agent_sh(
+    dir: &Path,
+    command: &str,
+    timeout: Duration,
+    sandbox: Option<&Sandbox>,
+    envs: &[(&str, &str)],
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<ShOutput> {
+    run_sh_keyed(dir, command, timeout, sandbox, envs, stop, false)
+}
+
 /// As [`run_sh_in`], with extra environment variables for the command. An
 /// external agent gets its prompt this way, so no quoting can mangle it.
 pub fn run_sh_env(
@@ -861,6 +945,18 @@ pub fn run_sh_until(
     envs: &[(&str, &str)],
     stop: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<ShOutput> {
+    run_sh_keyed(dir, command, timeout, sandbox, envs, stop, true)
+}
+
+fn run_sh_keyed(
+    dir: &Path,
+    command: &str,
+    timeout: Duration,
+    sandbox: Option<&Sandbox>,
+    envs: &[(&str, &str)],
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    keys: bool,
+) -> Result<ShOutput> {
     let mut builder = match sandbox {
         Some(sb) => sb.wrap(dir, command),
         None => {
@@ -869,6 +965,9 @@ pub fn run_sh_until(
             c
         }
     };
+    if !keys {
+        without_keys(&mut builder);
+    }
     for (key, value) in envs {
         builder.env(key, value);
     }
@@ -1584,7 +1683,7 @@ impl Tool for Shell {
         }
         let command = str_arg(args, "command")?;
         let timeout = Duration::from_secs(u64_arg(args, "timeout_secs").unwrap_or(120));
-        let out = run_sh_until(
+        let out = run_agent_sh(
             &ctx.workspace,
             command,
             timeout,

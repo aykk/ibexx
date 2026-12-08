@@ -281,7 +281,8 @@ impl Hooks {
             stderr: why,
         };
         let mut command = Command::new(shell());
-        command
+        // what a hook reads, the call's input, comes from the agent, and so may its code
+        crate::tools::without_keys(&mut command)
             .arg("-c")
             .arg(&handler.command)
             .current_dir(&self.workspace)
