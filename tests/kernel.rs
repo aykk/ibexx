@@ -51,28 +51,11 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
     let log = Arc::new(EventLog::open(&log_path).unwrap());
     let inbox = ws.join(".ibexx/sessions/test/inbox");
     let agent = Agent {
-        model,
-        tools,
-        policy,
-        log,
         budget,
-        ctx: ToolCtx::new(ws.to_path_buf()),
         store: Some(store.clone()),
         inbox: Some(inbox),
         max_turns: 20,
-        deadline: None,
-        stop: None,
-        on_text: None,
-        shorten_at: None,
-        keep: None,
-        shorten_wait: Default::default(),
-        last_size: Default::default(),
-        shortened: Default::default(),
-        planning: Default::default(),
-        plan_model: None,
-        hooks: None,
-        aside: Default::default(),
-        standing: None,
+        ..Agent::new(model, tools, policy, log, ToolCtx::new(ws.to_path_buf()))
     };
     Rig {
         agent,

@@ -437,6 +437,42 @@ pub fn own_brief(messages: &mut Vec<Message>, notes: &str) {
 }
 
 impl Agent {
+    /// An agent with what it cannot do without, and nothing else: no
+    /// allowance, store, inbox, hooks or rules, and fifty turns. Set what a
+    /// caller needs with `Agent { inbox: Some(..), ..Agent::new(..) }`.
+    pub fn new(
+        model: Arc<dyn Model>,
+        tools: Registry,
+        policy: Policy,
+        log: Arc<EventLog>,
+        ctx: ToolCtx,
+    ) -> Agent {
+        Agent {
+            model,
+            tools,
+            policy,
+            log,
+            budget: Budget::unlimited(),
+            ctx,
+            store: None,
+            inbox: None,
+            max_turns: 50,
+            deadline: None,
+            stop: None,
+            on_text: None,
+            shorten_at: None,
+            keep: None,
+            shorten_wait: Default::default(),
+            standing: None,
+            last_size: Default::default(),
+            aside: Default::default(),
+            planning: Default::default(),
+            plan_model: None,
+            hooks: None,
+            shortened: Default::default(),
+        }
+    }
+
     pub fn run(&self, task: &str) -> Result<Outcome> {
         self.start(&mut Vec::new(), task)
     }

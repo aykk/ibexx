@@ -94,28 +94,14 @@ fn agent(ws: &Path, model: Arc<Routed>, ctx: ToolCtx) -> (Agent, PathBuf) {
     let run_by: Arc<dyn Model> = model.clone();
     consult::register(&mut tools, &run_by, Some("a-small-model".to_string()));
     let agent = Agent {
-        model,
-        tools,
-        policy: Policy::read_only(),
-        log: Arc::new(EventLog::open(&log_path).unwrap()),
-        budget: Budget::unlimited(),
-        ctx,
-        store: None,
-        inbox: None,
         max_turns: 20,
-        deadline: None,
-        stop: None,
-        on_text: None,
-        shorten_at: None,
-        keep: None,
-        shorten_wait: Default::default(),
-        last_size: Default::default(),
-        shortened: Default::default(),
-        planning: Default::default(),
-        plan_model: None,
-        hooks: None,
-        aside: Default::default(),
-        standing: None,
+        ..Agent::new(
+            model,
+            tools,
+            Policy::read_only(),
+            Arc::new(EventLog::open(&log_path).unwrap()),
+            ctx,
+        )
     };
     (agent, log_path)
 }
