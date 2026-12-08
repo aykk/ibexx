@@ -9,6 +9,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+/// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
+/// never in the folder itself.
+fn data(ws: &std::path::Path) -> std::path::PathBuf {
+    ibexx::allowed::project_dir(&ws.parent().unwrap().join("home"), ws).join("store")
+}
+
 fn workspace() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().canonicalize().unwrap().join("ws");
@@ -128,7 +134,7 @@ fn a_command_is_answered_by_the_harness_and_never_sent_to_the_model() {
     assert_eq!(said.matches("Hello back.").count(), 1, "{said}");
 
     // only the one real message is in the conversation
-    let session = fs::read_dir(ws.join(".ibexx/sessions"))
+    let session = fs::read_dir(data(&ws).join("sessions"))
         .unwrap()
         .next()
         .unwrap()
@@ -170,7 +176,7 @@ fn a_command_of_the_persons_own_sends_its_text_with_what_followed_the_name() {
     wait_for(&chat.said, "nothing to undo");
     chat.end();
 
-    let session = fs::read_dir(ws.join(".ibexx/sessions"))
+    let session = fs::read_dir(data(&ws).join("sessions"))
         .unwrap()
         .next()
         .unwrap()
@@ -224,7 +230,7 @@ fn undo_in_a_chat_puts_the_files_back_and_tells_the_agent_so() {
     chat.say("what now?");
     wait_for(&chat.said, "Understood, they are gone.");
     chat.end();
-    let session = fs::read_dir(ws.join(".ibexx/sessions"))
+    let session = fs::read_dir(data(&ws).join("sessions"))
         .unwrap()
         .next()
         .unwrap()
@@ -258,7 +264,7 @@ fn a_command_typed_while_it_works_is_not_handed_to_the_agent_as_a_note() {
     chat.say("/usage");
     wait_for(&chat.said, "Done.");
     let (_, _) = chat.end();
-    let session = fs::read_dir(ws.join(".ibexx/sessions"))
+    let session = fs::read_dir(data(&ws).join("sessions"))
         .unwrap()
         .next()
         .unwrap()
@@ -270,7 +276,7 @@ fn a_command_typed_while_it_works_is_not_handed_to_the_agent_as_a_note() {
 
 /// The one session's saved conversation.
 fn conversation(ws: &Path) -> String {
-    let session = fs::read_dir(ws.join(".ibexx/sessions"))
+    let session = fs::read_dir(data(ws).join("sessions"))
         .unwrap()
         .next()
         .unwrap()
@@ -509,8 +515,8 @@ fn go_with_nothing_planned_sends_nothing_to_the_model() {
     let (out, _) = chat.end();
     assert!(!out.contains("should not be asked"), "{out}");
     assert!(
-        !ws.join(".ibexx/sessions").exists()
-            || fs::read_dir(ws.join(".ibexx/sessions"))
+        !data(&ws).join("sessions").exists()
+            || fs::read_dir(data(&ws).join("sessions"))
                 .unwrap()
                 .all(|dir| !dir.unwrap().path().join("messages.json").exists()),
         "a go-ahead for no plan was sent as a message"

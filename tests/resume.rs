@@ -12,6 +12,16 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+/// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
+/// never in the folder itself.
+fn data(ws: &std::path::Path) -> std::path::PathBuf {
+    ibexx::allowed::project_dir(
+        &std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
+        ws,
+    )
+    .join("store")
+}
+
 /// What attempt N writes: 3, 7, 6, 9, 8, 12. So attempts 1, 2, 4 and 6 are kept.
 /// The sleep is the window in which the run gets killed.
 const AGENT: &str =
@@ -58,7 +68,7 @@ fn text(bytes: &[u8]) -> String {
 /// The climb record as it stands. A kill can land before anything is written
 /// or in the middle of a line, so lines that do not parse are left out.
 fn record(ws: &Path) -> Vec<ClimbEvent> {
-    let climbs = ws.join(".ibexx").join("climbs");
+    let climbs = data(ws).join("climbs");
     let Ok(listing) = fs::read_dir(climbs) else {
         return Vec::new();
     };
@@ -77,7 +87,7 @@ fn record(ws: &Path) -> Vec<ClimbEvent> {
 
 /// The finished record, read strictly: every line must be whole.
 fn finished(ws: &Path) -> Vec<ClimbEvent> {
-    let climbs = ws.join(".ibexx").join("climbs");
+    let climbs = data(ws).join("climbs");
     let dir = fs::read_dir(climbs)
         .unwrap()
         .next()
@@ -208,7 +218,7 @@ fn a_torn_last_line_in_the_record_is_dropped_and_that_attempt_runs_again() {
 
     let (_guard, ws) = project();
     run_and_kill(&ws, Duration::from_millis(1200));
-    let climbs = ws.join(".ibexx").join("climbs");
+    let climbs = data(ws).join("climbs");
     let dir = fs::read_dir(&climbs)
         .unwrap()
         .next()

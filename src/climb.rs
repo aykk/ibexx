@@ -991,7 +991,19 @@ impl Climb<'_> {
         if let Some(over) = standing.over {
             ended = over;
         } else {
-            let copies = self.store.root().join("forks");
+            // in the system's temporary folder: not in the folder, which the
+            // person keeps their own, and not in the store, which lies in their
+            // Ibexx folder, where the agent's tools and the sandbox keep out
+            // named apart from every other climb's: two begun in the same
+            // millisecond in one program shared their copies, and one removed
+            // the other's
+            static CLIMBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let copies = std::env::temp_dir().join(format!(
+                "ibexx-round-{}-{}-{}",
+                std::process::id(),
+                crate::eventlog::now_ms(),
+                CLIMBS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
             let mut round = standing
                 .history
                 .iter()

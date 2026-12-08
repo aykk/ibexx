@@ -19,6 +19,12 @@ fn home(ws: &Path) -> PathBuf {
     ws.parent().unwrap().join("home")
 }
 
+/// Where Ibexx keeps what it writes for the folder: in the test's Ibexx
+/// folder, never in the folder itself.
+fn data(ws: &Path) -> PathBuf {
+    ibexx::allowed::project_dir(&home(ws), ws).join("store")
+}
+
 fn ibexx(ws: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
         .arg("--workspace")
@@ -173,7 +179,7 @@ fn a_log_with_no_conversation_in_it_is_not_offered() {
     assert!(ibexx(&ws, &["run", "outside", "--agent", "echo done"])
         .status
         .success());
-    assert_eq!(fs::read_dir(ws.join(".ibexx/sessions")).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(data(&ws).join("sessions")).unwrap().count(), 3);
     assert_eq!(list(Some(&home(&ws)), &ws).len(), 2);
 }
 
@@ -191,7 +197,7 @@ fn how_long_ago_reads_the_way_a_person_says_it() {
 
 /// The folder of the one session in a workspace.
 fn only_session(ws: &Path) -> PathBuf {
-    let mut dirs: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+    let mut dirs: Vec<PathBuf> = fs::read_dir(data(ws).join("sessions"))
         .unwrap()
         .map(|dir| dir.unwrap().path())
         .collect();
@@ -488,12 +494,15 @@ fn a_session_that_came_with_the_folder_is_not_the_one_continue_goes_on_with() {
 #[test]
 fn a_session_that_came_with_the_folder_is_listed_apart_and_carried_on_only_by_its_name() {
     let (_guard, ws) = workspace();
+    // the folder arrives with it, from before Ibexx was ever opened on it here
+    shipped(&ws, "9999999999999-1", "shipped with the project");
+    std::thread::sleep(std::time::Duration::from_millis(50));
     let one = replies(&ws, "one.json", &["First reply."]);
     assert!(ibexx(&ws, &["run", "my own work", "--script", &one])
         .status
         .success());
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    shipped(&ws, "9999999999999-1", "shipped with the project");
+    // what it came with was taken out of the folder, into the person's Ibexx folder
+    assert!(!ws.join(".ibexx").exists());
 
     // the person's own first, whatever the dates say
     let entries = list(Some(&home(&ws)), &ws);
@@ -539,8 +548,9 @@ fn a_session_that_came_with_the_folder_is_listed_apart_and_carried_on_only_by_it
     );
     assert!(by_name.status.success(), "{}", text(&by_name.stderr));
     assert!(list(Some(&home(&ws)), &ws).iter().all(|entry| entry.ours));
-    // the list is kept in the person's folder, where a project cannot write
-    assert!(!ws.join(".ibexx/sessions/9999999999999-1/ours").exists());
+    // the list is kept in the person's folder, apart from the sessions, where
+    // nothing a project brings can write it
+    assert!(!data(&ws).join("sessions/9999999999999-1/ours").exists());
     assert!(home(&ws).join("projects").is_dir());
 }
 
@@ -548,6 +558,9 @@ fn a_session_that_came_with_the_folder_is_listed_apart_and_carried_on_only_by_it
 fn with_only_sessions_that_came_with_the_folder_continue_says_so_and_starts_nothing() {
     let (_guard, ws) = workspace();
     shipped(&ws, "9999999999999-1", "shipped with the project");
+    // a folder that names its own session as the person's is not believed
+    fs::create_dir_all(ws.join(".ibexx/projects")).unwrap();
+    fs::write(ws.join(".ibexx/sessions/own"), "9999999999999-1\n").unwrap();
     let script = replies(&ws, "one.json", &["unused"]);
     let out = ibexx(&ws, &["run", "go on", "--continue", "--script", &script]);
     assert!(!out.status.success());
@@ -556,12 +569,13 @@ fn with_only_sessions_that_came_with_the_folder_continue_says_so_and_starts_noth
         told.contains("no session of yours") && told.contains("--session <name>"),
         "{told}"
     );
-    // a folder that names its own session as the person's is not believed
-    fs::create_dir_all(ws.join(".ibexx/projects")).unwrap();
-    fs::write(ws.join(".ibexx/sessions/own"), "9999999999999-1\n").unwrap();
     assert!(!list(Some(&home(&ws)), &ws)[0].ours);
-    // with no folder of the person's at all there is nothing to tell them apart by
-    assert!(list(None, &ws)[0].ours);
+    // with no folder of the person's at all there is nothing to tell them apart
+    // by, and the folder keeps what it came with
+    let (_other, bare) = workspace();
+    shipped(&bare, "9999999999999-1", "shipped with the project");
+    assert!(list(None, &bare)[0].ours);
+    assert!(bare.join(".ibexx/sessions/9999999999999-1").is_dir());
 }
 
 #[test]

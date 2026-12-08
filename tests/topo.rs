@@ -11,6 +11,16 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 
+/// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
+/// never in the folder itself.
+fn data(ws: &std::path::Path) -> std::path::PathBuf {
+    ibexx::allowed::project_dir(
+        &Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
+        ws,
+    )
+    .join("store")
+}
+
 fn places() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().canonicalize().unwrap().join("ws");
@@ -1091,7 +1101,7 @@ fn a_carried_on_session_gets_its_code_map_made_anew() {
     };
     go(&[]);
     // a planted map in the saved conversation is not what the next run sends
-    let sessions = ws.join(".ibexx/sessions");
+    let sessions = data(&ws).join("sessions");
     let dir = fs::read_dir(&sessions)
         .unwrap()
         .next()

@@ -14,6 +14,16 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
+/// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
+/// never in the folder itself.
+fn data(ws: &std::path::Path) -> std::path::PathBuf {
+    ibexx::allowed::project_dir(
+        &std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
+        ws,
+    )
+    .join("store")
+}
+
 /// The program, with the person's own Ibexx folder pointed at one kept for tests, so
 /// that their rules and settings stay out of a test.
 fn program() -> Command {
@@ -316,7 +326,7 @@ fn script(ws: &Path, name: &str, steps: serde_json::Value) -> String {
 
 /// The messages saved by the only conversation in the workspace.
 fn saved(ws: &Path) -> Vec<Message> {
-    let sessions = ws.join(".ibexx/sessions");
+    let sessions = data(ws).join("sessions");
     let mut found: Vec<PathBuf> = fs::read_dir(sessions)
         .unwrap()
         .map(|d| d.unwrap().path().join("messages.json"))
@@ -421,7 +431,7 @@ fn chat_answers_each_line_in_turn_and_keeps_the_conversation() {
         let _ = child.wait();
         std::thread::sleep(std::time::Duration::from_millis(300));
         let mut session = String::new();
-        if let Ok(dirs) = fs::read_dir(ws.join(".ibexx/sessions")) {
+        if let Ok(dirs) = fs::read_dir(data(&ws).join("sessions")) {
             for dir in dirs.flatten() {
                 for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
                     let name = file.file_name().to_string_lossy().into_owned();

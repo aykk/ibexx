@@ -14,7 +14,6 @@
 use crate::agent::CONVERSATION;
 use crate::allowed::project_dir;
 use crate::model::Message;
-use crate::snapshot::STORE_DIR;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
@@ -259,7 +258,8 @@ fn entry(dir: PathBuf, own: Option<&HashSet<String>>) -> Option<Entry> {
 /// with the folder. `home` is the person's Ibexx folder, which says which
 /// are which.
 pub fn list(home: Option<&Path>, workspace: &Path) -> Vec<Entry> {
-    let Ok(dirs) = fs::read_dir(workspace.join(STORE_DIR).join("sessions")) else {
+    let Ok(dirs) = fs::read_dir(crate::home::project_data_in(home, workspace).join("sessions"))
+    else {
         return Vec::new();
     };
     let own = own(home, workspace);

@@ -18,7 +18,6 @@
 //! the store, git's folder and the person's own Ibexx folder left out.
 
 use crate::effects::Effect;
-use crate::snapshot::STORE_DIR;
 use crate::tools::{rel_display, resolve_read, walker, Tool, ToolCtx};
 
 mod analyze;
@@ -650,8 +649,8 @@ struct Cache {
     files: BTreeMap<String, Entry>,
 }
 
-fn cache_file(workspace: &Path) -> PathBuf {
-    workspace.join(STORE_DIR).join("topo").join("cache.json")
+fn cache_file(data: &Path) -> PathBuf {
+    data.join("topo").join("cache.json")
 }
 
 fn queries_hash() -> &'static str {
@@ -863,7 +862,7 @@ impl Map {
         (left_out, &head).hash(&mut seen);
         // and the cache on disk as it was left: written by another program,
         // or by hand, it is read again
-        let cache_path = cache_file(&ctx.workspace);
+        let cache_path = cache_file(&ctx.data);
         let on_disk = |path: &Path| {
             fs::metadata(path)
                 .ok()
@@ -925,7 +924,7 @@ impl Map {
             .map(|file| file.rel.as_str())
             .collect();
         let history = head
-            .and_then(|head| git::history_at(&ctx.workspace, head))
+            .and_then(|head| git::history_at(&ctx.workspace, &ctx.data, head))
             .unwrap_or_default();
         let files = cache
             .files
