@@ -51,8 +51,9 @@ const effects = [
 const climbing = [
   ["--score", "The command that prints the score as a number on its last line."],
   ["--holdout", "A second scoring command the agent never sees. Measured at the start and for each kept attempt."],
-  ["--hide", "A path the agent may not read or change. Switches the shell tool off, since a command could read it anyway."],
+  ["--hide", "A path the agent may not read or change. Its shell then runs in the OS sandbox, so a command cannot read the path either; with no sandbox the shell is off."],
   ["--protect", "A path the agent may read but not change."],
+  ["--sandbox", "Run the scoring commands and an outside agent (--agent) in the OS sandbox: bubblewrap on Linux, sandbox-exec on macOS, an account of its own on Windows after `ibexx sandbox setup`."],
   ["--attempts", "How many attempts to make. 8 unless you say."],
   ["--goal", "Whether a higher or a lower score is better: max or min."],
   ["--repeat", "Run each scoring command this many times and use the median."],

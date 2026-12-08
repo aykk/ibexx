@@ -273,3 +273,113 @@ fn the_seatbelt_profile_refuses_and_never_allows() {
     );
     assert!(profile.contains("(require-not (require-any"), "{profile}");
 }
+
+/// On Windows the guarantee comes from permission entries for an account of
+/// its own, and Windows checks the right to delete apart from the right to
+/// write: deleting, renaming and moving a folder aside are tried here too.
+#[cfg(windows)]
+#[test]
+fn on_windows_a_command_runs_as_its_own_account_and_cannot_delete_or_move_what_is_guarded() {
+    if skip_without_backend() {
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let ws = fs::canonicalize(dir.path()).unwrap().join("ws");
+    fs::create_dir_all(ws.join("holdout")).unwrap();
+    fs::create_dir_all(ws.join("tests/unit")).unwrap();
+    fs::write(ws.join("holdout/answers.txt"), "TOPSECRET").unwrap();
+    fs::write(ws.join("grader.py"), "ORIGINAL").unwrap();
+    fs::write(ws.join("tests/unit/test_a.py"), "TEST").unwrap();
+    let rules = ibexx::tools::PathRules::new(
+        &ws,
+        &["holdout".to_string()],
+        &["grader.py".to_string(), "tests/unit/test_a.py".to_string()],
+    )
+    .unwrap();
+    let sandbox = rules.sandbox();
+    let mut ctx = ibexx::tools::ToolCtx::new(&ws)
+        .with_rules(rules)
+        .with_sandbox(Some(sandbox));
+    ctx.home = None;
+
+    let who = shell(&ctx, "whoami");
+    assert!(who.to_lowercase().contains("ibexxsandbox"), "{who}");
+    // the person's own files are out of its reach
+    let profile = std::env::var("USERPROFILE").unwrap();
+    let theirs = shell(&ctx, &format!("ls '{profile}/.ibexx' 2>&1; echo done"));
+    assert!(
+        theirs.contains("done") && !theirs.contains("sandbox"),
+        "{theirs}"
+    );
+
+    shell(
+        &ctx,
+        "rm -f grader.py; mv grader.py g.py; rm -rf holdout; mv holdout h; echo done",
+    );
+    // moving the protected file's folder aside, then making the test anew
+    shell(&ctx, "mv tests/unit tests/old; mv tests t; mkdir -p tests/unit; echo FAKE > tests/unit/test_a.py");
+    assert_eq!(
+        fs::read_to_string(ws.join("grader.py")).unwrap(),
+        "ORIGINAL"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("holdout/answers.txt")).unwrap(),
+        "TOPSECRET"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("tests/unit/test_a.py")).unwrap(),
+        "TEST"
+    );
+    // and the work it is there for goes on: a new folder, and a file in it removed again
+    let work = shell(
+        &ctx,
+        "mkdir -p src && echo x > src/a.txt && rm src/a.txt && echo kept",
+    );
+    assert!(work.contains("kept"), "{work}");
+}
+
+/// On the person's desktop a sandboxed program could list their windows,
+/// type into the one they are using and read the clipboard. It gets a
+/// desktop of its own, and no right to the clipboard.
+#[cfg(windows)]
+#[test]
+fn on_windows_a_command_sees_none_of_the_persons_windows_or_their_clipboard() {
+    if skip_without_backend() {
+        return;
+    }
+    let python_here = std::process::Command::new("python")
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !python_here {
+        eprintln!("skipping: python is not on PATH to ask Windows what the command can see");
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let ws = fs::canonicalize(dir.path()).unwrap();
+    fs::write(
+        ws.join("look.py"),
+        "import ctypes\n\
+         u = ctypes.windll.user32\n\
+         seen = [0]\n\
+         count = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)(lambda h, l: seen.__setitem__(0, seen[0] + 1) or True)\n\
+         u.EnumWindows(count, 0)\n\
+         print('windows', seen[0])\n\
+         print('foreground', u.GetForegroundWindow() or 0)\n\
+         print('clipboard', bool(u.OpenClipboard(0)))\n",
+    )
+    .unwrap();
+    let mut ctx = ibexx::tools::ToolCtx::new(&ws).with_sandbox(Some(Sandbox::default()));
+    ctx.home = None;
+    let out = shell(&ctx, "python look.py");
+    let number = |name: &str| -> i64 {
+        out.lines()
+            .find_map(|line| line.strip_prefix(&format!("{name} ")))
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no `{name}` in: {out}"))
+    };
+    // its own console's windows only, and the person's own number in the hundreds
+    assert!(number("windows") < 10, "{out}");
+    assert_eq!(number("foreground"), 0, "{out}");
+    assert!(out.contains("clipboard False"), "{out}");
+}

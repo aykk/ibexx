@@ -25,6 +25,7 @@
   - `ibexx climb "raise the accuracy of train.py" --score "python score.py dev" --holdout "python score.py heldout"`
   - `--score` 输出要超过的分数，`--holdout` 用智能体看不到的数据打分
   - `--hide data/heldout` 让智能体看不到这个文件夹，`--protect score.py` 不让它改评分脚本
+  - `--sandbox` 让评分命令和 `--agent` 命令在系统沙箱里运行；Windows 上先运行一次 `ibexx sandbox setup`
 - 命令行和桌面应用，共用同一批会话。
   - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
   - 命令行：`cargo install --git https://github.com/aykk/ibexx ibexx`

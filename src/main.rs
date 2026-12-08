@@ -396,6 +396,14 @@ enum Cmd {
     Login { provider: String },
     /// Forget a sign-in on this machine and tell the provider it is over.
     Logout { provider: String },
+    /// Set up or remove the sandbox. On Windows sandboxed commands run as a
+    /// local account of their own, made once with `ibexx sandbox setup`
+    /// (Windows asks for admin rights) and taken away with `ibexx sandbox
+    /// remove`. Linux and macOS need nothing set up.
+    Sandbox {
+        #[command(subcommand)]
+        action: SandboxCmd,
+    },
     /// Write a save point out as a new, separate workspace.
     Fork { id: String, dest: PathBuf },
     /// Show what changed in the files since the latest session started,
@@ -467,7 +475,26 @@ enum Cmd {
     },
 }
 
+#[derive(Subcommand)]
+enum SandboxCmd {
+    /// Make the account sandboxed commands run as.
+    Setup {
+        /// The part that runs with admin rights.
+        #[arg(long, hide = true)]
+        admin: bool,
+    },
+    /// Take away the account and every permission Ibexx gave it.
+    Remove {
+        #[arg(long, hide = true)]
+        admin: bool,
+    },
+}
+
 fn main() {
+    // started by the sandbox on Windows to run one command as its account
+    if let Some(code) = Sandbox::launched() {
+        std::process::exit(code);
+    }
     let result = real_main();
     // background jobs end with the program that started them
     ibexx::jobs::end_all();
@@ -702,7 +729,7 @@ fn setup(
             eprintln!(
                 "ibexx: the shell tool is off for this run, because a shell command could read the hidden paths{}.",
                 if cfg!(windows) {
-                    " and Windows has no sandbox Ibexx can hold it in (in WSL it can)"
+                    "; run `ibexx sandbox setup` once to hold it in a sandbox account"
                 } else {
                     " and bubblewrap is not installed to hold it in"
                 }
@@ -905,8 +932,9 @@ fn run_outside_agent(
     let sandbox = if args.sandbox {
         if !Sandbox::available() {
             bail!(
-                "--sandbox needs {} on PATH; install it or drop --sandbox",
-                Sandbox::backend()
+                "--sandbox needs {}: {}, or drop --sandbox",
+                Sandbox::backend(),
+                Sandbox::how_to_get()
             );
         }
         let mut sandbox = rules.sandbox();
@@ -1995,8 +2023,9 @@ fn real_main() -> Result<()> {
                 if args.sandbox {
                     if !Sandbox::available() {
                         bail!(
-                            "--sandbox needs {} on PATH; install it or drop --sandbox",
-                            Sandbox::backend()
+                            "--sandbox needs {}: {}, or drop --sandbox",
+                            Sandbox::backend(),
+                            Sandbox::how_to_get()
                         );
                     }
                     let mut sandbox = setup.rules.sandbox();
@@ -2456,6 +2485,7 @@ fn real_main() -> Result<()> {
                 ),
             }
         }
+        Cmd::Sandbox { action } => sandbox_cmd(action)?,
         Cmd::Login { provider } => {
             if provider != "chatgpt" {
                 bail!("`login` takes chatgpt; other providers take an API key");
@@ -2814,6 +2844,32 @@ fn say_rules(agent: &Agent) {
 /// `--sandbox` holds scoring commands and an external agent. With the built-in
 /// agent alone there is nothing for it to hold. Taking the flag in silence
 /// would let a person believe the shell tool runs inside it, so it is refused.
+#[cfg(windows)]
+fn sandbox_cmd(action: SandboxCmd) -> Result<()> {
+    use ibexx::sandbox::windows;
+    match action {
+        SandboxCmd::Setup { admin: true } => windows::admin_setup(),
+        SandboxCmd::Setup { admin: false } => windows::setup(),
+        SandboxCmd::Remove { admin: true } => windows::admin_remove(),
+        SandboxCmd::Remove { admin: false } => windows::remove(),
+    }
+}
+
+#[cfg(not(windows))]
+fn sandbox_cmd(action: SandboxCmd) -> Result<()> {
+    // the admin part exists on Windows only
+    let (SandboxCmd::Setup { admin } | SandboxCmd::Remove { admin }) = action;
+    if admin {
+        bail!("--admin is for Windows");
+    }
+    if Sandbox::available() {
+        println!("Nothing to set up: {} is here.", Sandbox::backend());
+    } else {
+        println!("Nothing for Ibexx to set up: {}.", Sandbox::how_to_get());
+    }
+    Ok(())
+}
+
 fn no_sandbox_here(args: &AgentArgs) -> Result<()> {
     if args.sandbox || !args.sandbox_hide.is_empty() {
         bail!("--sandbox would do nothing here: it holds scoring commands and an external agent (--agent). Drop the flag. To keep paths away from the built-in agent use --hide and --protect: with --hide its shell tool runs in the sandbox by itself, where this machine has one");

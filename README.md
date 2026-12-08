@@ -25,6 +25,7 @@
   - `ibexx climb "raise the accuracy of train.py" --score "python score.py dev" --holdout "python score.py heldout"`
   - `--score` prints the number to beat, `--holdout` scores on data the agent never sees
   - `--hide data/heldout` keeps a folder out of the agent's sight, `--protect score.py` stops it editing the scorer
+  - `--sandbox` runs the scorer and an `--agent` command in an OS sandbox; on Windows run `ibexx sandbox setup` once first
 - Command line and desktop app, sharing the same sessions.
   - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
   - `cargo install --git https://github.com/aykk/ibexx ibexx` for the command line

@@ -217,14 +217,26 @@ fn a_sandboxed_agent_cannot_see_a_path_outside_the_workspace_that_was_hidden() {
     if skip_without_backend() {
         return;
     }
-    // not under /tmp: the sandbox gives commands a fresh /tmp of their own
-    let outside = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    // not under /tmp: the sandbox gives commands a fresh /tmp of their own. on
+    // Windows not in the person's profile either: the sandbox account reads
+    // none of it, hidden or not, so the folder every account may read is used
+    let place = if cfg!(windows) {
+        std::path::PathBuf::from(
+            std::env::var("PUBLIC").unwrap_or_else(|_| r"C:\Users\Public".into()),
+        )
+    } else {
+        std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+    };
+    let outside = tempfile::tempdir_in(place).unwrap();
     let vault = outside.path().canonicalize().unwrap();
     fs::write(vault.join("answers.txt"), "TOPSECRET\n").unwrap();
-    let agent = format!(
-        "cat {}/answers.txt > leak.txt 2>&1; echo 5 > value.txt",
-        vault.display()
-    );
+    // sh takes a Windows path with forward slashes, and not in its \\?\ form
+    let for_sh = vault
+        .display()
+        .to_string()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/");
+    let agent = format!("cat {for_sh}/answers.txt > leak.txt 2>&1; echo 5 > value.txt");
 
     // without the mask the file is readable: this is what the mask must change
     let (_guard, open_ws) = project();
