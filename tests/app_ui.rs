@@ -78,7 +78,14 @@ window.frame = () =>
 window.settle = () => new Promise((done) => setTimeout(done, 600));
 window.press = (target, key, more) =>
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...(more || {}) }));
-window.made = (command) => window.calls.filter((call) => call.command === command).map((call) => call.args);
+// what the page asked of the engine. the tab every session call names is checked on its own,
+// and left out here
+window.made = (command) =>
+  window.calls.filter((call) => call.command === command).map((call) => {
+    const { tab, ...rest } = call.args;
+    return rest;
+  });
+window.tabsOf = (command) => window.calls.filter((call) => call.command === command).map((call) => call.args.tab);
 // a turn under way: a message sent, and the engine has not finished it
 window.begin = async (text) => {
   const box = document.getElementById("message");
@@ -3098,5 +3105,57 @@ fn a_folder_too_big_for_save_points_is_said_once_in_a_conversation() {
         serde_json::json!([
             "Save points are off here: 31,583 files, more than 20,000. A .gitignore can leave some out."
         ])
+    );
+}
+
+#[test]
+fn every_session_call_names_the_tab_and_news_of_another_tab_is_not_shown() {
+    let Some(result) = page(
+        r##"
+        await begin("first message");
+        const box = document.getElementById("message");
+        box.value = "a note";
+        press(box, "Enter");
+        await tick();
+        document.getElementById("go").click();
+        await tick();
+        // another tab's news: none of it lands in this one
+        emit("ibexx-text", { tab: 7, value: "words of another tab" });
+        emit("ibexx-event", { tab: 7, type: "model_response", text: "another tab's reply", tool_calls: [], usage: { input_tokens: 1, output_tokens: 1 } });
+        emit("ibexx-ask", { tab: 7, id: 9, tool: "shell", effect: "irreversible", detail: "rm -rf /", forever: null, session: "commands" });
+        emit("ibexx-finished", { tab: 7, text: null, stop: "done", turns: 1, error: null, next: null, unread: null });
+        await frame();
+        const shown = document.getElementById("transcript").textContent;
+        const leaked = shown.includes("another tab") || document.querySelector(".ask") !== null;
+        // this tab's own news is shown
+        emit("ibexx-text", { tab: 0, value: "this tab's words" });
+        await frame();
+        const own = document.getElementById("transcript").textContent.includes("this tab's words");
+        // another tab working in the same folder: this message waits, and says so
+        emit("ibexx-waiting", { tab: 0, on: 2 });
+        await tick();
+        const waiting = document.querySelector("#transcript .saving")?.textContent || null;
+        return { tabs: [...tabsOf("send"), ...tabsOf("note"), ...tabsOf("stop")], leaked, own, waiting, busy };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["tabs"],
+        serde_json::json!([0, 0, 0]),
+        "a session call did not name its tab"
+    );
+    assert_eq!(
+        result["leaked"], false,
+        "another tab's news was shown in this one"
+    );
+    assert_eq!(result["own"], true);
+    assert_eq!(
+        result["waiting"],
+        "Waiting for the other tab working in this folder"
+    );
+    assert_eq!(
+        result["busy"], true,
+        "another tab finishing ended this one's work"
     );
 }
