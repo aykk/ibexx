@@ -98,6 +98,9 @@ pub struct Agent {
     /// Given the visible reply piece by piece while the model writes it, so
     /// a screen can show it at once. The log still gets the whole reply.
     pub on_text: Option<LiveSink>,
+    /// Told when a save point starts and ends: on a big folder one takes a
+    /// while, and a screen that showed nothing meanwhile looked stuck.
+    pub on_saving: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     /// Once a request's prompt has passed this many tokens, the older turns
     /// are put into a summary and the latest stay word for word. Every
     /// request carries the whole conversation, so without this a long
@@ -437,6 +440,19 @@ pub fn own_brief(messages: &mut Vec<Message>, notes: &str) {
 }
 
 impl Agent {
+    /// A save point, with whoever watches told that it began and ended, the
+    /// end said even when it failed.
+    fn saving<T>(&self, take: impl FnOnce() -> Result<T>) -> Result<T> {
+        if let Some(tell) = &self.on_saving {
+            tell(true);
+        }
+        let taken = take();
+        if let Some(tell) = &self.on_saving {
+            tell(false);
+        }
+        taken
+    }
+
     /// An agent with what it cannot do without, and nothing else: no
     /// allowance, store, inbox, hooks or rules, and fifty turns. Set what a
     /// caller needs with `Agent { inbox: Some(..), ..Agent::new(..) }`.
@@ -460,6 +476,7 @@ impl Agent {
             deadline: None,
             stop: None,
             on_text: None,
+            on_saving: None,
             shorten_at: None,
             keep: None,
             shorten_wait: Default::default(),
@@ -619,7 +636,7 @@ impl Agent {
             .unwrap_or_default();
         let start_point = match &self.store {
             Some(store) => {
-                let id = store.snapshot(&self.ctx.workspace)?;
+                let id = self.saving(|| store.snapshot(&self.ctx.workspace))?;
                 self.log.append(Event::Snapshot {
                     id: id.clone(),
                     label: START_POINT.to_string(),
@@ -1308,7 +1325,7 @@ impl Agent {
         if effect != Effect::Read {
             if let (Some(store), Some(save)) = (&self.store, save) {
                 if !save.done {
-                    let id = store.snapshot(&self.ctx.workspace)?;
+                    let id = self.saving(|| store.snapshot(&self.ctx.workspace))?;
                     self.log.append(Event::Snapshot {
                         id: id.clone(),
                         label: SAVE_POINT.to_string(),

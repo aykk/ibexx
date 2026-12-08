@@ -40,7 +40,7 @@ button, select, textarea, input { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; }
 ::selection { background: rgba(129, 124, 156, 0.3); }
 
-.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .icon.small { width: 14px; height: 14px; }
 .dim { color: var(--label); }
 .spacer { flex: 1 1 24px; }
@@ -484,6 +484,12 @@ p.none { margin: 8px 0 0; min-height: 18px; }
 .setup-foot .keys { font-size: 12px; color: var(--label); }
 .setup-foot .send { height: 32px; padding: 0 14px; }
 .setup-foot .send:disabled { opacity: 0.4; cursor: default; }
+.closing-card { width: min(440px, calc(100vw - 32px)); }
+.closing-card .setup-foot button { white-space: nowrap; }
+.closing-card h1 { margin-bottom: 0; }
+/* a save point under way, in the turn */
+.saving { margin: 6px 0 0 2px; font-size: 12.5px; color: var(--label); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.45; } }
 
 /* ------------------------------------------------------------ a new session's card */
 
@@ -512,15 +518,16 @@ body.at-home .frame.top > :not(.spacer):not(#window-buttons) { display: none; }
 .home { flex: 1; display: grid; grid-template-columns: 1fr minmax(420px, 1.15fr); min-height: 0; }
 .home[hidden] { display: none; }
 .home-art { position: relative; background: var(--backdrop) url(map.svg) center / cover fixed; border-right: 1px solid var(--line); }
-.home-brand { position: absolute; left: 40px; top: 36px; display: flex; align-items: center; gap: 14px; }
-.home-brand .mark { width: 44px; height: 44px; }
-.home-brand .name { margin: 0; font-size: 30px; }
-.mac .home-brand { top: 56px; }
+.home-brand { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 18px; }
+.home-brand .mark { width: 76px; height: 76px; }
+.home-brand .name { margin: 0; font-size: 56px; }
 .home-version { position: absolute; left: 40px; bottom: 28px; font: 12px var(--mono); color: var(--label); }
-.home-side { display: flex; flex-direction: column; padding: 56px 56px 40px; overflow: auto; }
-.home-side h1 { margin: 0 0 22px; font-size: 24px; font-weight: 600; color: var(--bright); }
+.home-side { display: flex; padding: 56px 56px 40px; overflow: auto; }
+.home-column { width: min(560px, 100%); margin: auto; }
+.home-side h1 { margin: 0 0 4px; font-size: 26px; font-weight: 600; color: var(--bright); }
+.home-tagline { margin: 0 0 24px; color: var(--label); }
 .home-key { display: flex; gap: 8px; align-items: center; padding: 14px; border-radius: 12px; background: var(--block); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.home-key[hidden], .home-said[hidden], .home-row[hidden], #home-recent[hidden] { display: none; }
+.home-key[hidden], .home-said[hidden], .home-item[hidden], .home-section[hidden] { display: none; }
 .home-provider { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--bright); white-space: nowrap; }
 .home-provider .icon { color: var(--label); }
 .home-provider:hover, .home-provider:focus-visible { background: var(--hover); outline: none; }
@@ -533,17 +540,17 @@ body.at-home .frame.top > :not(.spacer):not(#window-buttons) { display: none; }
 .home-said { margin: 0 2px 10px; font-size: 12px; color: var(--label); }
 .home-said.ok { color: var(--blue); }
 .home-said.problem { color: var(--red); }
-.home-row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 12px 14px; border-radius: 12px; text-align: left; }
-.home-row:hover, .home-row:focus-visible { background: var(--hover); outline: none; }
-.home-row .glyph { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 9px; background: var(--raised); color: var(--peach); flex: none; }
-.home-row .words { min-width: 0; }
-.home-row .what { display: block; font-size: 14px; font-weight: 600; color: var(--bright); }
-.home-row .sub { display: block; overflow: hidden; color: var(--label); white-space: nowrap; text-overflow: ellipsis; }
-.home-row .sub:empty { display: none; }
-.home-row .go { margin-left: auto; color: var(--label); transform: rotate(-90deg); }
-.home-label { margin: 22px 14px 6px; font: 12px var(--mono); color: var(--label); }
-.home-folders { margin: 0; padding: 0; list-style: none; }
-.home-folders button { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 7px 14px; border-radius: 8px; text-align: left; }
-.home-folders button:hover, .home-folders button:focus-visible { background: var(--hover); outline: none; }
-.home-folders .f { color: var(--bright); }
-.home-folders .p { overflow: hidden; color: var(--label); font: 12px var(--mono); white-space: nowrap; text-overflow: ellipsis; }
+/* the sections, as Zed lays out its own: a small label with a rule, then rows with their keys */
+.home-section { margin-top: 22px; }
+.home-section h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; font: 500 11.5px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--label); }
+.home-section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.home-item, .home-list button { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 7px 10px; border-radius: 8px; text-align: left; color: var(--body); }
+.home-item:hover, .home-item:focus-visible, .home-list button:hover, .home-list button:focus-visible { background: var(--hover); outline: none; }
+.home-item .icon, .home-list .icon { color: var(--label); }
+.home-item .words { color: var(--bright); }
+.home-item .sub { color: var(--label); font-size: 12px; }
+.home-side kbd { margin-left: auto; padding-left: 12px; font: 12px var(--mono); color: var(--label); white-space: nowrap; }
+.home-list { margin: 0; padding: 0; list-style: none; }
+.home-list .f { min-width: 0; overflow: hidden; color: var(--bright); white-space: nowrap; text-overflow: ellipsis; }
+.home-list .p { overflow: hidden; color: var(--label); font: 12px var(--mono); white-space: nowrap; text-overflow: ellipsis; }
+#home-sessions .p { flex: none; margin-left: auto; padding-left: 12px; }

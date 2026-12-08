@@ -1618,7 +1618,9 @@ function onEvent(event) {
       const line = el("li", "step " + guess);
       // a skill's row names the skill, and the file of it that was read
       const ofSkill = call.name === "skill" ? [args.name, args.file].filter(Boolean).join(" ") : null;
-      const about = String(ofSkill ?? args.command ?? args.path ?? args.pattern ?? args.query ?? args.url ?? args.task ?? args.element ?? args.text ?? "");
+      // the folder itself, as "." or "./", is named by the verb alone: "Listed", not "Listed ."
+      const itself = /^\.[\\/]?$/.test(String(args.path ?? "").trim()) && ofSkill === null && args.command === undefined;
+      const about = itself ? "" : String(ofSkill ?? args.command ?? args.path ?? args.pattern ?? args.query ?? args.url ?? args.task ?? args.element ?? args.text ?? "");
       const target = el("span", "target", inBrowser ? `${did} ${about}`.trim() : about);
       target.title = target.textContent;
       line.append(icon(glyph), el("span", "verb", verb), target, el("span", "took", ""));
@@ -1878,6 +1880,37 @@ function onText(piece) {
 
 listen("ibexx-event", (message) => onEvent(message.payload));
 listen("ibexx-text", (message) => onText(message.payload));
+// a save point under way: on a big folder it takes a while, and the turn says so meanwhile
+listen("ibexx-saving", (message) => {
+  if (!turn) return;
+  turn.saving?.remove();
+  turn.saving = null;
+  if (!message.payload) return;
+  turn.saving = el("div", "saving", "Making a save point…");
+  turn.box.append(turn.saving);
+  follow();
+});
+
+// closing while the agent works: the engine holds the close and asks here
+listen("ibexx-close-asked", () => {
+  $("closing").hidden = false;
+  $("closing-keep").focus();
+});
+$("closing-keep").onclick = () => {
+  $("closing").hidden = true;
+  $("message").focus();
+};
+$("closing-go").onclick = () => invoke("close_anyway").catch(() => {});
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if ($("closing").hidden || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    $("closing-keep").click();
+  },
+  true,
+);
 listen("ibexx-status", (message) => {
   // a plan was laid out in this turn: after a planning turn that is what "Start the work" starts
   if (turn && message.payload?.steps?.length) turn.laidOut = true;
@@ -2371,38 +2404,65 @@ function homeSaid(text, kind) {
   $("home-said").textContent = text;
   $("home-said").className = kind ? `home-said ${kind}` : "home-said";
 }
+// the keys that go with a row of the home screen, written the way this system writes them
+const MOD = SYSTEM === "mac" ? "⌘" : "Ctrl+";
+// the folders numbered with a key each, as many as fit in a hand
+const NUMBERED = 5;
+// sessions shown from all the folders worked in, the latest first
+const HOME_SESSIONS = 5;
 async function fillHome() {
-  $("home-key").hidden = connections.some((one) => one.connected);
+  const connected = connections.some((one) => one.connected);
+  $("home-key").hidden = connected;
   $("home-provider-name").textContent = PROVIDER_NAMES[homeProvider];
   $("home-get").hidden = !PROVIDERS[homeProvider].get;
+  // with a model connected, the one in use, and the way to another
+  $("home-model").hidden = !connected || !$("model").value;
+  $("home-model-name").textContent = modelName($("model").value);
+  $("home-open-keys").textContent = `${MOD}O`;
   const folders = recentFolders();
   $("home-title").textContent = folders.length ? "Welcome back" : "Welcome";
   $("home-recent").hidden = !folders.length;
   const list = $("home-folders");
   list.replaceChildren();
-  for (const one of folders) {
+  folders.forEach((one, at) => {
     const button = el("button");
     button.title = one;
-    button.append(el("span", "f", fileName(one)), el("span", "p", tail(above(one))));
+    button.append(icon("i-folder"), el("span", "f", fileName(one)), el("span", "p", tail(above(one))));
+    if (at < NUMBERED) button.append(el("kbd", "", `${MOD}${at + 1}`));
     button.onclick = () => homeFolder(one);
     const item = el("li");
     item.append(button);
     list.append(item);
+  });
+  // the person's own sessions of every folder on the list, the one worked in last first. one that
+  // came with a folder is not theirs to carry on from here.
+  const asked = await Promise.all(
+    folders.map(async (one) => {
+      const past = await invoke("sessions", { workspace: one }).catch(() => []);
+      return (Array.isArray(past) ? past : []).filter((session) => session.ours !== false).map((session) => ({ ...session, folder: one }));
+    }),
+  );
+  const sessions = asked
+    .flat()
+    .sort((a, b) => (b.last_ms || 0) - (a.last_ms || 0))
+    .slice(0, HOME_SESSIONS);
+  $("home-sessions-part").hidden = !sessions.length;
+  const shown = $("home-sessions");
+  shown.replaceChildren();
+  for (const session of sessions) {
+    const button = el("button");
+    button.title = `${session.first}\n${session.folder}`;
+    button.append(icon("i-note"), el("span", "f", session.first), el("span", "p", `${fileName(session.folder)} · ${session.ago}`));
+    button.onclick = async () => {
+      await useFolder(session.folder);
+      if (folder !== session.folder) return fillHome();
+      await reopen(session.name);
+      leaveHome();
+    };
+    const item = el("li");
+    item.append(button);
+    shown.append(item);
   }
-  // the latest session of the folder used last, to carry on where it was left
-  const last = folders[0];
-  const past = last ? await invoke("sessions", { workspace: last }).catch(() => []) : [];
-  const latest = (Array.isArray(past) ? past : []).find((one) => one.ours !== false);
-  $("home-continue").hidden = !latest;
-  if (!latest) return;
-  $("home-continue-sub").textContent = `${latest.first} · ${fileName(last)} · ${latest.ago}`;
-  $("home-continue").title = `${latest.first}\n${last}`;
-  $("home-continue").onclick = async () => {
-    await useFolder(last);
-    if (folder !== last) return fillHome();
-    await reopen(latest.name);
-    leaveHome();
-  };
 }
 // a folder from the home screen: the chat opens on it, in a new session. one that is gone is
 // taken off the list, and the list shown again
@@ -2433,6 +2493,17 @@ $("home-provider").onclick = () =>
       },
     })),
   );
+// on the home screen: the key to open a folder, and one for each numbered folder
+document.addEventListener("keydown", (event) => {
+  if (!atHome() || setup || openMenu || !(SYSTEM === "mac" ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return;
+  const at = Number(event.key);
+  const folders = recentFolders();
+  if (event.key.toLowerCase() === "o") $("home-open").click();
+  else if (at >= 1 && at <= Math.min(NUMBERED, folders.length)) homeFolder(folders[at - 1]);
+  else return;
+  event.preventDefault();
+});
+$("home-model").onclick = () => openSetup();
 $("home-get").onclick = () => invoke("open_link", { url: PROVIDERS[homeProvider].get }).catch((problem) => homeSaid(String(problem), "problem"));
 // a key is checked by asking the provider for its models, as on the card
 $("home-key-field").onkeydown = async (event) => {
