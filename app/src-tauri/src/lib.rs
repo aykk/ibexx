@@ -1185,6 +1185,37 @@ fn store_of(workspace: &Path) -> Result<Store> {
 /// the window keeps while the agent works holds only what the file tools
 /// touched: a file a command made was missing from it, and after a restore
 /// it still named files that were back as they began.
+/// The record of the latest climb in a folder, one event a line, for the
+/// climb dashboard: `ibexx climb` writes it as it goes, so the app can show a
+/// climb run on the command line while it runs. None when there is no climb.
+/// A torn last line, from a climb still writing, is left out.
+#[tauri::command(async)]
+fn climb_record(workspace: String) -> Result<Option<Vec<serde_json::Value>>, String> {
+    let climbs = PathBuf::from(&workspace)
+        .join(ibexx::snapshot::STORE_DIR)
+        .join("climbs");
+    let Ok(entries) = std::fs::read_dir(&climbs) else {
+        return Ok(None);
+    };
+    // named by the time they began, so the last name is the latest
+    let latest = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.path())
+        .max();
+    let Some(dir) = latest else {
+        return Ok(None);
+    };
+    let Ok(text) = std::fs::read_to_string(dir.join("climb.jsonl")) else {
+        return Ok(None);
+    };
+    Ok(Some(
+        text.lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect(),
+    ))
+}
+
 #[tauri::command(async)]
 fn changed_files(workspace: String, id: String) -> Result<Vec<String>, String> {
     let list = || -> Result<Vec<String>> {
@@ -1555,6 +1586,7 @@ pub fn run() {
             restore,
             file_diff,
             changed_files,
+            climb_record,
             run_own,
             open_link,
             set_gate,
