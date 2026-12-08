@@ -63,3 +63,20 @@ export function Command() {
     </div>
   );
 }
+
+// the app and the command line, each said for what it is
+export function Choices() {
+  return (
+    <div className="choices">
+      <div className="choice">
+        <span className="choice-label">Desktop app</span>
+        <Buttons />
+      </div>
+      <span className="or">or</span>
+      <div className="choice">
+        <span className="choice-label">Command line</span>
+        <Command />
+      </div>
+    </div>
+  );
+}

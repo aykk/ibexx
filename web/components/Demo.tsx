@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import figures from "@/demo/figures.json";
+import session from "@/demo/figures.json";
+import climbRun from "@/demo/terminal.json";
+import { Terminal } from "./Terminal";
 
 // the app's own page, 1280 by 860 as its window opens, playing a recorded session. it is drawn
 // at its real size and scaled to the room there is, so nothing in it is laid out anew.
@@ -19,7 +21,8 @@ const MODELS: Record<string, string> = {
   "claude-fable-5-2": "Fable 5.2",
 };
 
-// what the buttons above the app make it show. each is something the recording holds.
+// the parts of the session the app plays, one after another and then again. the one under way
+// is marked above it.
 const SHOWS = [
   { id: "watch", name: "Watch it climb", line: "Demo of real session" },
   { id: "steer", name: "Steer it mid-task", line: "A note typed while it works. It reads it at its next step" },
@@ -39,6 +42,9 @@ export function Demo() {
   const [scale, setScale] = useState(1);
   const [live, setLive] = useState(false);
   const [showing, setShowing] = useState("watch");
+  // the app in its window, or the command line on a climb of the same project
+  const [view, setView] = useState<"desktop" | "terminal">("desktop");
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
     const tell = (what: string) => frame.current?.contentWindow?.postMessage({ ibexxShow: what }, "*");
@@ -60,6 +66,7 @@ export function Demo() {
     const view = new IntersectionObserver(
       ([entry]) => {
         seen.current = entry.isIntersecting;
+        setVisible(entry.isIntersecting);
         begin();
       },
       { threshold: 0.45 },
@@ -84,12 +91,8 @@ export function Demo() {
     };
   }, []);
 
-  const show = (what: string) => {
-    begun.current = true;
-    setShowing(what);
-    frame.current?.contentWindow?.postMessage({ ibexxShow: what }, "*");
-  };
-
+  // the figures of what is on show: the app's session, or the climb the command line ran
+  const figures = view === "terminal" ? climbRun.figures : session;
   const shown = figures.shown;
   const scores = figures.scores;
   const now = SHOWS.find((one) => one.id === showing) || SHOWS[0];
@@ -97,27 +100,49 @@ export function Demo() {
     <section className="demo" id="demo" aria-label="The app, playing a recorded session">
       {live && (
         <div className="shows">
-          <div className="tabs" role="tablist">
-            {SHOWS.map((one) => (
-              <button key={one.id} role="tab" aria-selected={showing === one.id} onClick={() => show(one.id)}>
-                {one.name}
-              </button>
-            ))}
+          <div className="tabs" role="tablist" aria-label="Where it runs">
+            <button role="tab" aria-selected={view === "desktop"} onClick={() => setView("desktop")}>
+              Desktop
+            </button>
+            <button role="tab" aria-selected={view === "terminal"} onClick={() => setView("terminal")}>
+              Terminal
+            </button>
           </div>
-          <span className="line">{now.line}</span>
+          {view === "desktop" ? (
+            <>
+              <ol className="beats" aria-label="The parts it plays, in turn">
+                {SHOWS.map((one) => (
+                  <li key={one.id} className={showing === one.id ? "now" : ""}>
+                    {one.name}
+                  </li>
+                ))}
+              </ol>
+              <span className="line">{now.line}</span>
+            </>
+          ) : (
+            <span className="line">
+              <code>ibexx climb</code> on the same project, eight tries
+            </span>
+          )}
         </div>
       )}
       <div className="demo-room" ref={room}>
         {live ? (
           <div className="demo-window" style={{ height: HIGH * scale }}>
+            {/* kept running out of sight, so it goes on where it was when it is shown again */}
             <iframe
               ref={frame}
               src={PAGE}
               title="The Ibexx desktop app, playing a recorded session"
               width={WIDE}
               height={HIGH}
-              style={{ transform: `scale(${scale})` }}
+              style={{ transform: `scale(${scale})`, visibility: view === "desktop" ? "visible" : "hidden" }}
             />
+            {view === "terminal" && (
+              <div className="terminal-room" style={{ width: WIDE, height: HIGH, transform: `scale(${scale})` }}>
+                <Terminal playing={visible} />
+              </div>
+            )}
           </div>
         ) : (
           <div className="demo-picture" tabIndex={0}>
