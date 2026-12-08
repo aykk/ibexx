@@ -21,7 +21,28 @@ use crate::effects::Effect;
 use crate::snapshot::STORE_DIR;
 use crate::tools::{rel_display, resolve_read, walker, Tool, ToolCtx};
 
+mod analyze;
 pub mod git;
+mod impact;
+mod query;
+
+pub use analyze::Analyze;
+pub use impact::Impact;
+pub use query::Query;
+
+/// Give an agent the map: `topo` and the tools built on it.
+pub fn register(tools: &mut crate::tools::Registry) {
+    tools.register(std::sync::Arc::new(Topo));
+    tools.register(std::sync::Arc::new(Impact));
+    tools.register(std::sync::Arc::new(Analyze));
+    tools.register(std::sync::Arc::new(Query));
+}
+
+/// Whether a path the map or git names may be shown: it is there, and not
+/// hidden, in the store or in the person's own folder.
+fn visible(ctx: &ToolCtx, rel: &str) -> bool {
+    resolve_read(ctx, rel).is_ok_and(|at| at.exists())
+}
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1444,10 +1465,7 @@ impl Tool for Topo {
         let map = Map::build(ctx)?;
         Ok(match (name, file) {
             (Some(name), _) => map.find(name),
-            (None, Some(path)) => map.describe_file(&path, |rel| {
-                // what git names that is gone, hidden or kept out is not shown
-                resolve_read(ctx, rel).is_ok_and(|at| at.exists())
-            }),
+            (None, Some(path)) => map.describe_file(&path, |rel| visible(ctx, rel)),
             (None, None) => map.overview(limit),
         })
     }

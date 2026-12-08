@@ -1126,6 +1126,82 @@ impl Tool for ListDir {
     }
 }
 
+/// The lines under `root` that match `pattern`, as (path, line number,
+/// text), at most `per_file` from a file, in no set order. Walked as the
+/// file tools walk, and read with ripgrep's own engine.
+pub(crate) fn grep(
+    ctx: &ToolCtx,
+    root: &Path,
+    pattern: &str,
+    per_file: usize,
+) -> Result<Vec<(String, usize, String)>> {
+    // a match stays within one line, as in `rg`, unless the pattern asks
+    // for a line break, as `rg -U` would
+    let across_lines = pattern.contains("\\n") || pattern.contains('\n');
+    let mut builder = RegexMatcherBuilder::new();
+    builder.multi_line(true);
+    // crlf lets `$` end a line that ends in \r\n. it also makes a line
+    // break a terminator, which a pattern over lines cannot have
+    if !across_lines {
+        builder.crlf(true).line_terminator(Some(b'\n'));
+    }
+    let matcher = builder
+        .build(pattern)
+        .with_context(|| format!("invalid pattern `{pattern}`"))?;
+
+    // Files are searched on several threads; a caller that shows the hits
+    // sorts them, so the result does not depend on which thread finished first.
+    let found: Mutex<Vec<(String, usize, String)>> = Mutex::new(Vec::new());
+    let threads = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .min(8);
+    walker(root, ctx).threads(threads).build_parallel().run(|| {
+        let matcher = matcher.clone();
+        let found = &found;
+        // as `rg` does: a file with a zero byte is binary, and its
+        // search stops there
+        let mut searcher = SearcherBuilder::new()
+            .line_number(true)
+            .multi_line(across_lines)
+            .binary_detection(BinaryDetection::quit(b'\x00'))
+            .build();
+        Box::new(move |dent| {
+            let Ok(dent) = dent else {
+                return WalkState::Continue;
+            };
+            if !dent.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                return WalkState::Continue;
+            }
+            // its size first, from the listing: read whole to learn
+            // that it is too large, a data file of many gigabytes
+            // in the project took the memory of the machine
+            if dent
+                .metadata()
+                .is_ok_and(|meta| meta.len() > MAX_SEARCHED_BYTES)
+            {
+                return WalkState::Continue;
+            }
+            let mut hits: Vec<(usize, String)> = Vec::new();
+            // a match over several lines is shown by its first
+            let sink = Lossy(|line_no, text: &str| {
+                let first = text.lines().next().unwrap_or("");
+                hits.push((line_no as usize, first.trim().chars().take(200).collect()));
+                Ok(hits.len() < per_file)
+            });
+            // a file that cannot be read is passed over, as before
+            let _ = searcher.search_path(&matcher, dent.path(), sink);
+            if !hits.is_empty() {
+                let path = rel_display(ctx, dent.path());
+                let mut all = found.lock().expect("search lock poisoned");
+                all.extend(hits.into_iter().map(|(n, line)| (path.clone(), n, line)));
+            }
+            WalkState::Continue
+        })
+    });
+    Ok(found.into_inner().expect("search lock poisoned"))
+}
+
 pub struct Search;
 
 impl Tool for Search {
@@ -1151,78 +1227,10 @@ impl Tool for Search {
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
         let pattern = str_arg(args, "pattern")?;
-        // ripgrep's own engine. a match stays within one line, as in `rg`,
-        // unless the pattern asks for a line break, as `rg -U` would
-        let across_lines = pattern.contains("\\n") || pattern.contains('\n');
-        let mut builder = RegexMatcherBuilder::new();
-        builder.multi_line(true);
-        // crlf lets `$` end a line that ends in \r\n. it also makes a line
-        // break a terminator, which a pattern over lines cannot have
-        if !across_lines {
-            builder.crlf(true).line_terminator(Some(b'\n'));
-        }
-        let matcher = builder
-            .build(pattern)
-            .with_context(|| format!("invalid pattern `{pattern}`"))?;
         let rel = args.get("path").and_then(Value::as_str).unwrap_or(".");
         let root = resolve_read(ctx, rel)?;
         let max = (u64_arg(args, "max_results").unwrap_or(50) as usize).max(1);
-
-        // Files are searched on several threads, then the hits are sorted so
-        // the result does not depend on which thread finished first.
-        let found: Mutex<Vec<(String, usize, String)>> = Mutex::new(Vec::new());
-        let threads = thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(2)
-            .min(8);
-        walker(&root, ctx)
-            .threads(threads)
-            .build_parallel()
-            .run(|| {
-                let matcher = matcher.clone();
-                let found = &found;
-                // as `rg` does: a file with a zero byte is binary, and its
-                // search stops there
-                let mut searcher = SearcherBuilder::new()
-                    .line_number(true)
-                    .multi_line(across_lines)
-                    .binary_detection(BinaryDetection::quit(b'\x00'))
-                    .build();
-                Box::new(move |dent| {
-                    let Ok(dent) = dent else {
-                        return WalkState::Continue;
-                    };
-                    if !dent.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                        return WalkState::Continue;
-                    }
-                    // its size first, from the listing: read whole to learn
-                    // that it is too large, a data file of many gigabytes
-                    // in the project took the memory of the machine
-                    if dent
-                        .metadata()
-                        .is_ok_and(|meta| meta.len() > MAX_SEARCHED_BYTES)
-                    {
-                        return WalkState::Continue;
-                    }
-                    let mut hits: Vec<(usize, String)> = Vec::new();
-                    // a match over several lines is shown by its first
-                    let sink = Lossy(|line_no, text: &str| {
-                        let first = text.lines().next().unwrap_or("");
-                        hits.push((line_no as usize, first.trim().chars().take(200).collect()));
-                        Ok(hits.len() < max)
-                    });
-                    // a file that cannot be read is passed over, as before
-                    let _ = searcher.search_path(&matcher, dent.path(), sink);
-                    if !hits.is_empty() {
-                        let path = rel_display(ctx, dent.path());
-                        let mut all = found.lock().expect("search lock poisoned");
-                        all.extend(hits.into_iter().map(|(n, line)| (path.clone(), n, line)));
-                    }
-                    WalkState::Continue
-                })
-            });
-
-        let mut hits = found.into_inner().expect("search lock poisoned");
+        let mut hits = grep(ctx, &root, pattern, max)?;
         if hits.is_empty() {
             return Ok("No matches.".to_string());
         }
