@@ -1886,14 +1886,18 @@ function onText(piece) {
   if (turn.drawing) return;
   const drawn = turn;
   drawn.drawing = true;
-  requestAnimationFrame(() => {
+  const draw = () => {
+    if (!drawn.drawing) return;
     drawn.drawing = false;
     if (!drawn.live) return;
     // shown as it will be when whole, so a table does not sit there as bars and dashes
     drawn.live.replaceChildren();
     prose(drawn.live, drawn.liveText);
     follow();
-  });
+  };
+  requestAnimationFrame(draw);
+  // where no frame comes, as for a window out of sight, it is drawn all the same
+  setTimeout(draw, 100);
 }
 
 listen("ibexx-event", (message) => onEvent(message.payload));

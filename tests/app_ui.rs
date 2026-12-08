@@ -68,8 +68,12 @@ window.emit = (name, payload) => {
   return window.handlers[name]({ payload });
 };
 window.tick = () => new Promise((done) => setTimeout(done, 0));
-// the next frame drawn: streamed text is drawn once a frame
-window.frame = () => new Promise((done) => requestAnimationFrame(() => done()));
+// streamed text drawn: at the next frame, or after a tenth of a second where frames do not come
+window.frame = () =>
+  new Promise((done) => {
+    requestAnimationFrame(() => setTimeout(done, 0));
+    setTimeout(done, 150);
+  });
 // long enough for a question to start taking answers
 window.settle = () => new Promise((done) => setTimeout(done, 600));
 window.press = (target, key, more) =>
@@ -2879,8 +2883,7 @@ fn time_a_long_reply_in_the_window() {
         await begin("write a lot");
         const began = performance.now();
         for (let n = 0; n < 2000; n++) emit("ibexx-text", n % 40 === 39 ? "word.\n\n" : "word " + n + " ");
-        await new Promise((done) => requestAnimationFrame(() => done()));
-        await tick();
+        await frame();
         const took = performance.now() - began;
         return { took, shown: document.querySelector(".reply.live").textContent.length };
         "##,
@@ -2891,4 +2894,21 @@ fn time_a_long_reply_in_the_window() {
         "2000 pieces shown in {} ms ({} characters)",
         result["took"], result["shown"]
     );
+}
+
+#[test]
+fn streamed_text_is_shown_where_no_frame_is_drawn() {
+    // a window out of sight draws no frames, and some test browsers draw none
+    let Some(result) = page(
+        r##"
+        window.requestAnimationFrame = () => 0;
+        await begin("write");
+        emit("ibexx-text", "words that must show");
+        await new Promise((done) => setTimeout(done, 300));
+        return document.querySelector(".reply.live").textContent;
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result, "words that must show");
 }
