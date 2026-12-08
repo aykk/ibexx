@@ -1,7 +1,7 @@
 # Installs Ibexx's command line on Windows: the latest release, in your own
 # folder and on your PATH. No admin rights and no Rust needed.
 #
-#   irm https://ibexx.dev/install.ps1 | iex
+#   irm https://www.ibexx.dev/install.ps1 | iex
 #
 # Run inside a block of its own, so nothing it sets stays in your session.
 & {

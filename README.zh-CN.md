@@ -28,8 +28,8 @@
   - `--sandbox` 让评分命令和 `--agent` 命令在系统沙箱里运行；Windows 上先运行一次 `ibexx sandbox setup`
 - 命令行和桌面应用，共用同一批会话。
   - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
-  - Mac 和 Linux 命令行：`curl -fsSL https://ibexx.dev/install.sh | sh`
-  - Windows 命令行：在 PowerShell 中运行 `irm https://ibexx.dev/install.ps1 | iex`
+  - Mac 和 Linux 命令行：`curl -fsSL https://www.ibexx.dev/install.sh | sh`
+  - Windows 命令行：在 PowerShell 中运行 `irm https://www.ibexx.dev/install.ps1 | iex`
 - 显示智能体的计划，并和实际运行的内容逐项核对。
   - `ibexx log --plan` 在终端里显示计划
 - 任务进行中随时转向：你的消息会在智能体下一步之前送达。
