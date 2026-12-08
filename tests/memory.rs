@@ -217,3 +217,19 @@ fn a_session_reads_the_notes_and_the_memory_command_lists_and_forgets_them() {
         vec!["Releases are cut from the release branch."]
     );
 }
+
+#[test]
+fn notes_saved_side_by_side_are_all_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, ws) = (dir.path().join("home"), dir.path().join("ws"));
+    fs::create_dir_all(&ws).unwrap();
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let (home, ws) = (&home, &ws);
+            scope.spawn(move || ibexx::memory::add(home, ws, &format!("note {n}")).unwrap());
+        }
+    });
+    let mut kept = ibexx::memory::notes(&home, &ws);
+    kept.sort();
+    assert_eq!(kept.len(), 8, "{kept:?}");
+}

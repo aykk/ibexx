@@ -67,6 +67,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         keep: None,
         shorten_wait: Default::default(),
         last_size: Default::default(),
+        shortened: Default::default(),
         planning: Default::default(),
         plan_model: None,
         hooks: None,
@@ -1015,6 +1016,81 @@ fn stub_server(response_body: String) -> (String, mpsc::Receiver<(String, String
         stream.flush().unwrap();
     });
     (format!("http://{addr}/v1"), rx)
+}
+
+/// Answers one request per reply, in order, with no wait asked for between
+/// tries. Hands back how many requests came.
+fn stub_replies(replies: Vec<(u16, String)>) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    thread::spawn(move || {
+        for (status, body) in replies {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut sent = vec![0u8; length];
+            reader.read_exact(&mut sent).unwrap();
+            counted.fetch_add(1, Ordering::SeqCst);
+            let response = format!(
+                "HTTP/1.1 {status} Stub\r\ncontent-type: application/json\r\nretry-after: 0\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+    (format!("http://{addr}/v1"), asked)
+}
+
+#[test]
+fn a_busy_openai_style_endpoint_is_asked_again_and_a_spent_one_is_not() {
+    let done =
+        json!({"choices": [{"message": {"role": "assistant", "content": "hi"}}]}).to_string();
+    let messages = [Message::user("hello")];
+    // busy, then rate-limited, then the answer: as Gemini can be
+    let (url, asked) = stub_replies(vec![
+        (503, "busy".into()),
+        (429, r#"{"error": {"code": "rate_limit_exceeded"}}"#.into()),
+        (200, done.clone()),
+    ]);
+    let completion = OpenAiCompat::new(url, "m", None)
+        .complete(&messages, &[])
+        .unwrap();
+    assert_eq!(completion.text.as_deref(), Some("hi"));
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+
+    // out of credit, and a bad request: asking again changes nothing
+    for (status, body) in [
+        (429, r#"{"error": {"code": "insufficient_quota"}}"#),
+        (400, "bad"),
+    ] {
+        let (url, asked) = stub_replies(vec![(status, body.into()), (200, done.clone())]);
+        let error = OpenAiCompat::new(url, "m", None)
+            .complete(&messages, &[])
+            .unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("HTTP {status}")),
+            "{error}"
+        );
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "HTTP {status} was asked again"
+        );
+    }
 }
 
 #[test]
@@ -3091,6 +3167,73 @@ fn a_message_the_provider_declined_does_not_stay_in_the_conversation() {
     assert!(seen[1].contains("something else"));
 }
 
+/// A long conversation that is summarised, and a provider that declines
+/// any request holding the words DECLINED-TEXT.
+struct ShortensThenDeclines {
+    inner: Arc<Summarising>,
+}
+
+impl Model for ShortensThenDeclines {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        if messages.iter().any(|m| m.content.contains("DECLINED-TEXT")) {
+            return Err(anyhow::Error::new(ibexx::model::Refused("cyber".into())));
+        }
+        self.inner.complete(messages, tools)
+    }
+
+    fn compact(
+        &self,
+        older: &[Message],
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> anyhow::Result<Option<Compaction>> {
+        self.inner.compact(older, tools, instructions)
+    }
+}
+
+#[test]
+fn a_declined_message_goes_even_when_the_conversation_was_shortened_on_the_way() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let summarising = long_script(12, Some("SUMMARY"));
+    let model = Arc::new(ShortensThenDeclines {
+        inner: summarising.clone(),
+    });
+    let mut rig = rig(
+        &ws,
+        model,
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    // a long conversation first, kept whole
+    rig.agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert!(summarising.asked.lock().unwrap().is_empty());
+    // then it is long enough to shorten, and the next message is declined
+    rig.agent.shorten_at = Some(500);
+    let refused = rig
+        .agent
+        .follow_up(&mut messages, "DECLINED-TEXT do the thing");
+    assert!(format!("{:#}", refused.unwrap_err()).contains("declined"));
+    assert_eq!(
+        summarising.asked.lock().unwrap().len(),
+        1,
+        "shortened before the request"
+    );
+    assert!(
+        messages
+            .iter()
+            .all(|m| !m.content.contains("DECLINED-TEXT")),
+        "the declined message is still in the conversation"
+    );
+    // and what came before it stays: the summary and the latest turns
+    assert!(messages.iter().any(|m| m.content == "SUMMARY"));
+    assert_eq!(messages.last().unwrap().content, "Done.");
+}
+
 #[test]
 fn stop_ends_a_command_that_is_still_running() {
     let (_guard, ws) = workspace();
@@ -3217,4 +3360,49 @@ fn a_conversation_of_short_exchanges_is_shortened_too() {
         !model.asked.lock().unwrap().is_empty(),
         "twelve requests of twice the limit, and no summary was asked for"
     );
+}
+
+#[test]
+fn a_file_no_save_point_holds_is_asked_about_however_its_path_is_written() {
+    let (_guard, ws) = workspace();
+    write(&ws, ".gitignore", ".env\n");
+    write(&ws, ".env", "REAL KEYS");
+    write(&ws, "src/a.txt", "a");
+    let absolute = ibexx::tools::plain_path(&ws).join(".env");
+    let mut calls = vec![
+        json!({"tool_calls": [{"name": "write_file", "args": {"path": "src/../.env", "content": "gone"}}]}),
+        json!({"tool_calls": [{"name": "write_file", "args": {"path": "./.env", "content": "gone"}}]}),
+        json!({"tool_calls": [{"name": "write_file", "args": {"path": absolute.to_string_lossy(), "content": "gone"}}]}),
+    ];
+    if cfg!(any(windows, target_os = "macos")) {
+        // one file under any case of its letters there
+        calls.push(json!({"tool_calls": [{"name": "write_file", "args": {"path": ".ENV", "content": "gone"}}]}));
+        calls.push(json!({"tool_calls": [{"name": "write_file", "args": {"path": ".GITIGNORE", "content": "*\n"}}]}));
+    }
+    let tries = calls.len();
+    calls.push(json!({"text": "done"}));
+    let rig = rig(
+        &ws,
+        script(Value::Array(calls)),
+        Policy::allowing([Effect::Read, Effect::Write]),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.run("tidy up").unwrap();
+    assert_eq!(fs::read_to_string(ws.join(".env")).unwrap(), "REAL KEYS");
+    assert_eq!(fs::read_to_string(ws.join(".gitignore")).unwrap(), ".env\n");
+    let declined = events(&rig.log_path)
+        .into_iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::GateDecision {
+                    effect: Effect::Irreversible,
+                    decision: Decision::Denied,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(declined, tries);
 }

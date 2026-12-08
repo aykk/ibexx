@@ -431,11 +431,16 @@ fn await_code(
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut line = String::new();
-        if BufReader::new(stream.try_clone()?)
-            .read_line(&mut line)
-            .is_err()
-        {
+        let mut reader = BufReader::new(stream.try_clone()?);
+        if reader.read_line(&mut line).is_err() {
             continue;
+        }
+        // the rest of the request is read before the answer: closed with it
+        // still unread, the connection was reset, and the browser could show
+        // that in place of the page that says the sign-in went through
+        let mut header = String::new();
+        while reader.read_line(&mut header).is_ok_and(|n| n > 0) && !header.trim().is_empty() {
+            header.clear();
         }
         // "GET /auth/callback?code=... HTTP/1.1"
         let target = line.split_whitespace().nth(1).unwrap_or("");

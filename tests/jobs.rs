@@ -73,8 +73,8 @@ fn the_agent_is_told_once_when_a_job_ends_by_itself() {
     let until = Instant::now() + Duration::from_secs(15);
     let mut told = None;
     while told.is_none() && Instant::now() < until {
-        // other tests' jobs may be in the same news; this one's line is looked for
-        told = news().filter(|n| n.contains(&format!("Background job {id} ")));
+        // only this folder's jobs are in its news
+        told = news(&ctx.workspace).filter(|n| n.contains(&format!("Background job {id} ")));
         std::thread::sleep(Duration::from_millis(100));
     }
     let told = told.expect("never told the job ended");
@@ -82,7 +82,7 @@ fn the_agent_is_told_once_when_a_job_ends_by_itself() {
         told.contains("ended with exit status 3") && told.contains("built"),
         "{told}"
     );
-    let later = news().unwrap_or_default();
+    let later = news(&ctx.workspace).unwrap_or_default();
     assert!(
         !later.contains(&format!("Background job {id} ")),
         "told twice: {later}"
@@ -96,5 +96,50 @@ fn an_unknown_job_is_said_plainly() {
     assert!(
         error.to_string().contains("no background job 9999"),
         "{error}"
+    );
+}
+
+#[test]
+fn an_attempt_ends_and_hears_of_its_own_jobs_only() {
+    // two climb attempts side by side, each in a folder of its own
+    let (_a, one) = ctx();
+    let (_b, two) = ctx();
+    let mine = start(&one, "sleep 30", json!({}));
+    let theirs = start(&two, "sleep 30", json!({}));
+    // a job of the other attempt is not this one's to read or stop
+    let error = JobStop.run(&one, &json!({"id": theirs})).unwrap_err();
+    assert!(error.to_string().contains("no background job"), "{error}");
+    // the first attempt ends: its job goes, the other runs on
+    ibexx::jobs::end_in(&one.workspace);
+    let read = JobOutput
+        .run(&one, &json!({"id": mine, "wait_secs": 10}))
+        .unwrap();
+    assert!(read.contains("Ibexx ended it"), "{read}");
+    let still = JobOutput.run(&two, &json!({"id": theirs})).unwrap();
+    assert!(still.contains("still running"), "{still}");
+    // and the first hears nothing of the second's
+    assert!(news(&one.workspace).is_none_or(|n| !n.contains(&format!("job {theirs} "))));
+    JobStop.run(&two, &json!({"id": theirs})).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn what_an_ended_job_left_running_ends_with_the_rest() {
+    let (_guard, ctx) = ctx();
+    // the shell ends at once and leaves a program running, as `npm run dev &` does
+    let id = start(
+        &ctx,
+        "(sleep 3; echo late > late.txt) & echo started",
+        json!({}),
+    );
+    let read = JobOutput
+        .run(&ctx, &json!({"id": id, "wait_secs": 10}))
+        .unwrap();
+    assert!(read.contains("ended with exit status 0"), "{read}");
+    ibexx::jobs::end_in(&ctx.workspace);
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(
+        !ctx.workspace.join("late.txt").exists(),
+        "the program the job left ran on"
     );
 }

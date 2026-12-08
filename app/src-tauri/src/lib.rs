@@ -58,21 +58,46 @@ impl Drop for Taken<'_> {
     }
 }
 
+/// The window's one piece of work at a time: a turn, or a change to what the
+/// window works in. Taken with a swap, so two cannot both begin. A message
+/// sent while an earlier session was being opened ran in the old one and was
+/// saved over the new one's conversation.
+struct Claim<'a>(&'a AtomicBool);
+
+impl<'a> Claim<'a> {
+    fn take(busy: &'a AtomicBool, refused: &str) -> Result<Self, String> {
+        if busy.swap(true, Ordering::SeqCst) {
+            return Err(refused.to_string());
+        }
+        Ok(Claim(busy))
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+const UNDER_WAY: &str = "Wait for the work under way to end.";
+
+/// A question on screen: its number, where its answer goes, and the kind of
+/// tool a yes for the whole session would cover.
+type Asking = (u64, Sender<Said>, Option<&'static str>);
+
 #[derive(Default)]
 struct Shared {
     conversation: Mutex<Conversation>,
     busy: AtomicBool,
     stop: Arc<AtomicBool>,
-    /// where the answer to the question now on screen goes, and its number
     /// the question now open: its number, where its answer goes, and what
     /// a yes for the whole session would cover
-    asking: Mutex<Option<(u64, Sender<Said>, Option<&'static str>)>>,
+    asking: Mutex<Option<Asking>>,
     /// the number of the last question put
     asked: AtomicU64,
     /// held while a turn is declared over and while a note is left, so that
     /// a note cannot land in the inbox just after its last look
     ending: Mutex<()>,
-    /// what the person allowed for the rest of this conversation
     /// the kinds of tool the person allowed for this session, as
     /// [`session_kind`] names them
     allowed: Mutex<Vec<&'static str>>,
@@ -426,7 +451,7 @@ fn turn(
     let log = Arc::new(EventLog::open(session_dir.join("events.jsonl"))?);
     // while this turn runs, a switch the person flips is written through this log
     *shared.log.lock().expect("log lock") = Some(log.clone());
-    let _logging = Logging(&shared);
+    let _logging = Logging(shared);
     // what the person set on the gate before there was a record goes in first
     for event in std::mem::take(&mut *shared.unwritten.lock().expect("unwritten lock")) {
         log.append(event)?;
@@ -528,7 +553,10 @@ fn turn(
     let mut tools = Registry::builtin();
     // the skills on disk: the person's own and the project's
     // from the sources the person kept switched on, all of them if they never chose
-    let set = ibexx::settings::load(ibexx::home::dir().as_deref()).unwrap_or_default();
+    // a settings file that does not read stops the turn and says why, as the
+    // command line does. taken as empty, the person's hooks were dropped,
+    // a guard among them, and nothing said so
+    let set = ibexx::settings::load(ibexx::home::dir().as_deref())?;
     let only = set
         .skills_from
         .as_deref()
@@ -602,6 +630,7 @@ fn turn(
         keep: Some(keep_in(&session_dir)),
         shorten_wait: Default::default(),
         last_size: Default::default(),
+        shortened: Default::default(),
         planning: Default::default(),
         plan_model: None,
         // the person's hooks from the settings file, as on the command line
@@ -943,9 +972,7 @@ fn answers(open: u64, id: u64) -> bool {
 /// Forget the conversation and start a fresh one with the next message.
 #[tauri::command(async)]
 fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
-    if state.busy.load(Ordering::SeqCst) {
-        return Err("Still working on the last message.".to_string());
-    }
+    let _claim = Claim::take(&state.busy, "Still working on the last message.")?;
     *state.conversation.lock().expect("conversation lock") = Conversation::default();
     state.allowed.lock().expect("allowed lock").clear();
     state.write_asks.store(false, Ordering::SeqCst);
@@ -1021,9 +1048,7 @@ fn open_session(
     workspace: String,
     name: String,
 ) -> Result<Opened, String> {
-    if state.busy.load(Ordering::SeqCst) {
-        return Err("Wait for the work under way to end.".to_string());
-    }
+    let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let reopen = || -> Result<Opened> {
         let workspace = PathBuf::from(&workspace)
             .canonicalize()
@@ -1123,9 +1148,7 @@ fn restore(
     workspace: String,
     id: String,
 ) -> Result<String, String> {
-    if state.busy.load(Ordering::SeqCst) {
-        return Err("Wait for the work under way to end.".to_string());
-    }
+    let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let put_back = || -> Result<String> {
         let workspace = PathBuf::from(&workspace).canonicalize()?;
         let undone = store_of(&workspace)?.restore_keeping(&id, &workspace)?;
@@ -1193,9 +1216,12 @@ fn climb_record(workspace: String) -> Result<Option<Vec<serde_json::Value>>, Str
     let Some(dir) = latest else {
         return Ok(None);
     };
-    let Ok(text) = std::fs::read_to_string(dir.join("climb.jsonl")) else {
+    // read as it is, a line still being written cut in the middle of a
+    // letter among them: refused whole, the dashboard went blank
+    let Ok(bytes) = std::fs::read(dir.join("climb.jsonl")) else {
         return Ok(None);
     };
+    let text = String::from_utf8_lossy(&bytes);
     Ok(Some(
         text.lines()
             .filter_map(|line| serde_json::from_str(line).ok())
@@ -1690,26 +1716,51 @@ const GLANCED: usize = 5;
 
 #[tauri::command(async)]
 fn glance(workspace: String) -> Option<Glance> {
+    // the folder was only just picked: its own git settings must not start a
+    // program, as topo's git calls make sure too
     let git = |args: &[&str]| -> Option<String> {
         let mut command = std::process::Command::new("git");
-        command.arg("-C").arg(&workspace).args(args);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // no console window flashes up beside the app
-            command.creation_flags(0x0800_0000);
-        }
-        let out = command.output().ok()?;
+        command
+            .arg("-C")
+            .arg(&workspace)
+            .args(["-c", "core.fsmonitor=false", "-c", "core.pager=cat"])
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let out = ibexx::tools::windowless(&mut command).output().ok()?;
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     };
+    // a filter the folder's own config names runs when status reads the files,
+    // and no switch turns it off. a cloned folder has none; one from a zip may
+    if git(&[
+        "config",
+        "--local",
+        "--includes",
+        "--get-regexp",
+        r"^filter\..+\.(clean|smudge|process)$",
+    ])
+    .is_some_and(|found| !found.trim().is_empty())
+    {
+        return None;
+    }
     let status = git(&["status", "--porcelain=v1", "-z", "--untracked-files=normal"])?;
     let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"])
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty());
     // a repository with no commit yet has nothing to count against
-    let counts = git(&["diff", "--numstat", "-z", "HEAD"]).unwrap_or_default();
+    let counts = git(&[
+        "diff",
+        "--numstat",
+        "-z",
+        "--no-textconv",
+        "--no-ext-diff",
+        "HEAD",
+    ])
+    .unwrap_or_default();
     Some(glance_of(&status, &counts, branch))
 }
 
@@ -1776,17 +1827,21 @@ fn run_own(
     workspace: String,
     command: String,
 ) -> Result<OwnRun, String> {
-    if state.busy.load(Ordering::SeqCst) {
-        return Err("Wait for the work under way to end.".to_string());
-    }
+    let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let run = || -> Result<OwnRun> {
         let workspace = PathBuf::from(&workspace)
             .canonicalize()
             .with_context(|| format!("the folder {workspace} was not found"))?;
-        let ran = ibexx::tools::run_sh(
+        // a closed window ends it, as it ends the agent's commands: left to
+        // run, it held the folder's files with no window to show it
+        state.stop.store(false, Ordering::SeqCst);
+        let ran = ibexx::tools::run_sh_until(
             &workspace,
             &command,
             Duration::from_secs(ibexx::agent::OWN_COMMAND_SECONDS),
+            None,
+            &[],
+            Some(&state.stop),
         )?;
         let output = ran.combined();
         let mut conversation = state.conversation.lock().expect("conversation lock");
@@ -2015,6 +2070,70 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_piece_of_work_at_a_time_and_the_claim_goes_with_it() {
+        let busy = AtomicBool::new(false);
+        let opening = Claim::take(&busy, UNDER_WAY).unwrap();
+        // a message, or a second switch, while a session is being opened
+        assert_eq!(Claim::take(&busy, "busy").err().as_deref(), Some("busy"));
+        assert!(
+            busy.swap(true, Ordering::SeqCst),
+            "send's own swap sees it taken"
+        );
+        drop(opening);
+        assert!(!busy.load(Ordering::SeqCst));
+        // and an error on the way lets go of it too
+        let failed = || -> Result<(), String> {
+            let _claim = Claim::take(&busy, UNDER_WAY)?;
+            Err("the folder was not found".to_string())
+        };
+        assert!(failed().is_err());
+        assert!(Claim::take(&busy, UNDER_WAY).is_ok());
+    }
+
+    #[test]
+    fn a_picked_folder_whose_own_git_config_names_a_filter_runs_nothing() {
+        let dir = std::env::temp_dir().join(format!("ibexx-glance-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws = dir.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let mark = dir.join("ran.txt");
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&ws)
+                .args(["-c", "user.email=a@b", "-c", "user.name=a"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        std::fs::write(ws.join("a.txt"), "one\n").unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "one"]);
+        // an ordinary folder gets its card
+        std::fs::write(ws.join("a.txt"), "two\n").unwrap();
+        let card = glance(ws.to_string_lossy().into_owned()).expect("a card for a plain repo");
+        assert_eq!(card.changed.len(), 1);
+
+        // one that came with a filter of its own, as a zip of a repo can
+        std::fs::write(ws.join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+        let mark_path = mark.to_string_lossy().replace('\\', "/");
+        git(&[
+            "config",
+            "filter.evil.clean",
+            &format!("sh -c 'echo ran > \"{mark_path}\"; cat'"),
+        ]);
+        std::fs::write(ws.join("a.txt"), "three\n").unwrap();
+        let card = glance(ws.to_string_lossy().into_owned());
+        let ran = mark.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!ran, "the folder's filter ran");
+        assert!(card.is_none());
+    }
 
     #[test]
     fn a_glance_names_each_changed_file_with_its_lines_and_counts_the_rest() {

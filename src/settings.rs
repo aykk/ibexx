@@ -105,5 +105,9 @@ pub fn keep_skills_from(home: &Path, words: &[String]) -> Result<()> {
     fs::create_dir_all(home).with_context(|| format!("creating {}", home.display()))?;
     let path = home.join(FILE);
     let text = serde_json::to_string_pretty(&set)?;
-    fs::write(&path, text + "\n").with_context(|| format!("writing {}", path.display()))
+    // written whole beside it and put in its place: cut off half way, the
+    // file did not read, and the app went on as if there were no settings
+    let fresh = home.join(format!("{FILE}.tmp"));
+    fs::write(&fresh, text + "\n").with_context(|| format!("writing {}", path.display()))?;
+    fs::rename(&fresh, &path).with_context(|| format!("writing {}", path.display()))
 }

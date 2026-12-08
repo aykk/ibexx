@@ -730,3 +730,85 @@ fn a_file_another_program_holds_for_a_moment_does_not_fail_the_save_point() {
     release.join().unwrap();
     assert!(store.manifest(&id).unwrap().files.contains_key("busy.txt"));
 }
+
+/// The object a save point keeps for `key`, as it lies in the store.
+fn object_of(store: &Store, id: &str, key: &str) -> PathBuf {
+    let hash = store.manifest(id).unwrap().files[key].hash.clone();
+    store
+        .root()
+        .join("objects")
+        .join(&hash[..2])
+        .join(&hash[2..])
+}
+
+#[test]
+fn an_undo_that_cannot_finish_changes_nothing() {
+    let (_dir, _root, ws) = project();
+    fs::write(ws.join("a.txt"), "a then").unwrap();
+    fs::write(ws.join("b.txt"), "b then").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    fs::write(ws.join("a.txt"), "a now").unwrap();
+    fs::write(ws.join("b.txt"), "b now").unwrap();
+
+    // what one file was is gone from the store: nothing is put back
+    let lost = object_of(&store, &id, "b.txt");
+    let kept = fs::read(&lost).unwrap();
+    fs::remove_file(&lost).unwrap();
+    let error = store.restore(&id, &ws).unwrap_err().to_string();
+    assert!(error.contains("Nothing was changed"), "{error}");
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "a now");
+    assert_eq!(fs::read_to_string(ws.join("b.txt")).unwrap(), "b now");
+
+    // other content under its name: the file that is there stays
+    fs::write(&lost, b"not what b was").unwrap();
+    assert!(store.restore(&id, &ws).is_err());
+    assert_eq!(fs::read_to_string(ws.join("b.txt")).unwrap(), "b now");
+    let leftovers: Vec<_> = fs::read_dir(&ws)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("ibexx-restore"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    // and with the store whole again, all of it comes back
+    fs::write(&lost, kept).unwrap();
+    store.restore(&id, &ws).unwrap();
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "a then");
+    assert_eq!(fs::read_to_string(ws.join("b.txt")).unwrap(), "b then");
+}
+
+#[cfg(windows)]
+#[test]
+fn an_undo_waits_a_moment_for_a_program_that_is_letting_go_of_a_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_dir, _root, ws) = project();
+    fs::write(ws.join("a.txt"), "then").unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    fs::write(ws.join("a.txt"), "now").unwrap();
+    // known to the store as it is now, and not changed a moment ago, so the
+    // undo's look at the folder need not open it: the hold meets the putting
+    // back itself
+    let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    fs::File::options()
+        .write(true)
+        .open(ws.join("a.txt"))
+        .unwrap()
+        .set_modified(earlier)
+        .unwrap();
+    store.snapshot(&ws).unwrap();
+    // held with no sharing at all, as a program that is ending can hold it
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(ws.join("a.txt"))
+        .unwrap();
+    let letting_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    store.restore(&id, &ws).unwrap();
+    letting_go.join().unwrap();
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "then");
+}

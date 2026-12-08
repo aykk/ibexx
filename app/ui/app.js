@@ -255,12 +255,15 @@ function showFolder() {
 // below the person's own, and opens on a second press, which the first one explains.
 async function showSessions() {
   const list = $("p-sessions");
+  const asked = folder;
   let past = [];
   try {
     past = folder ? await invoke("sessions", { workspace: folder }) : [];
   } catch {
     past = [];
   }
+  // asked of another folder, the list is that folder's
+  if (folder !== asked) return;
   list.replaceChildren();
   if (!past || !past.length) list.append(el("li", "none", "None yet"));
   for (const session of past || []) {
@@ -297,13 +300,17 @@ async function showSessions() {
 let replaying = false; // an earlier session is being drawn from its log
 
 async function reopen(name) {
-  if (busy) return;
+  if (busy || starting) return;
   let opened;
+  // a message sent while the session opens would go to the one being left
+  starting = true;
   try {
     opened = await invoke("open_session", { workspace: folder, name });
   } catch (problem) {
     $("state").textContent = String(problem);
     return;
+  } finally {
+    starting = false;
   }
   const records = opened.records;
   resetConversation();
@@ -928,13 +935,15 @@ function showAgents() {
 async function refreshFiles() {
   const since = all.saves[0]?.id;
   if (!since || !folder || replaying) return;
+  const asked = folder;
   let now;
   try {
     now = await invoke("changed_files", { workspace: folder, id: since });
   } catch {
     return;
   }
-  if (!Array.isArray(now)) return;
+  // an answer that came after the window moved on belongs to what it left
+  if (!Array.isArray(now) || folder !== asked || all.saves[0]?.id !== since) return;
   all.files.clear();
   for (const path of now) all.files.add(path);
   showPanel();
@@ -1902,7 +1911,7 @@ $("go").onclick = () => {
 $("folder").onclick = folderMenu;
 $("model-button").onclick = modelMenu;
 $("fresh").onclick = async () => {
-  if (busy) return;
+  if (busy || starting) return;
   await invoke("new_conversation");
   resetConversation();
   showSessions();
@@ -1922,7 +1931,7 @@ $("customize").onclick = () => {
 };
 placeParts();
 $("restore").onclick = async () => {
-  if (!chosen || busy) return;
+  if (!chosen || busy || starting) return;
   if (armed !== chosen) {
     const save = all.saves.find((save) => save.id === chosen);
     armed = chosen;
@@ -1932,10 +1941,13 @@ $("restore").onclick = async () => {
   }
   const id = chosen;
   disarm();
+  starting = true;
   try {
     $("restore-note").textContent = await invoke("restore", { workspace: folder, id });
   } catch (problem) {
     $("restore-note").textContent = String(problem);
+  } finally {
+    starting = false;
   }
   // the folder was put back: what counts as changed is not what it was
   refreshFiles();

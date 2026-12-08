@@ -612,15 +612,9 @@ fn tool_folders() -> &'static [PathBuf] {
     })
 }
 
-/// A path in its everyday form, `C:\x` for `\\?\C:\x`, so a path given one
-/// way is found inside a folder given the other.
-fn plain(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
-        _ => path.to_path_buf(),
-    }
-}
+// a path in its everyday form, `C:\x` for `\\?\C:\x`, so a path given one way
+// is found inside a folder given the other
+use crate::tools::plain_path as plain;
 
 /// The entries `sandbox` needs for `workspace`.
 fn wanted(sandbox: &Sandbox, workspace: &Path) -> Vec<(PathBuf, Kind)> {

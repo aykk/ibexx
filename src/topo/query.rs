@@ -284,7 +284,7 @@ fn read(ctx: &ToolCtx, set: &[String], start: usize, end: Option<usize>) -> Stri
         };
         let lines: Vec<&str> = text.lines().collect();
         let last = end.unwrap_or(lines.len()).min(lines.len());
-        let shown_last = last.min(start + READ_LINES - 1);
+        let shown_last = last.min(start.saturating_add(READ_LINES - 1));
         out.push_str(&format!(
             "== {path} (lines {start}-{shown_last} of {})\n",
             lines.len()

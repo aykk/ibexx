@@ -902,8 +902,31 @@ fn query_chains_steps_and_shows_what_it_found() {
         "{read}"
     );
 
+    // a start past any line and past any number is read as nothing, not a crash
+    let far = query(json!([
+        {"op": "find", "name": "middle"},
+        {"op": "read", "start": u64::MAX}
+    ]));
+    assert!(far.contains("== src/b.rs"), "{far}");
+
     assert!(run(&Query, &ctx, json!({"steps": []})).is_err());
     assert!(run(&Query, &ctx, json!({"steps": [{"op": "jump"}]})).is_err());
+}
+
+#[test]
+fn a_file_named_past_ascii_has_its_history_too() {
+    let (_guard, ws) = places();
+    git(&ws, &["init", "-q"]);
+    write(&ws, "src/größe.rs", "pub fn g() {}\n");
+    git(&ws, &["add", "."]);
+    git(&ws, &["commit", "-qm", "start"]);
+    write(&ws, "src/größe.rs", "pub fn g() {}\n// again\n");
+    git(&ws, &["commit", "-qam", "again"]);
+    let shown = topo(&ctx(&ws), json!({"file": "src/größe.rs"})).unwrap();
+    assert!(
+        shown.contains("Changed in 2 of the last 2 commits."),
+        "{shown}"
+    );
 }
 
 fn program() -> Command {

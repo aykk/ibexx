@@ -890,6 +890,7 @@ fn session_in(
         keep: None,
         shorten_wait: Default::default(),
         last_size: Default::default(),
+        shortened: Default::default(),
         planning: Default::default(),
         plan_model: setup.plan_model.clone(),
         hooks: ibexx::hooks::Hooks::new(
@@ -2175,8 +2176,9 @@ fn real_main() -> Result<()> {
                         start_session(&setup, &workspace, None, budget.clone())?;
                     agent.deadline = deadline;
                     let outcome = agent.run(prompt);
-                    // a job the attempt left running is its work: it ends with it
-                    ibexx::jobs::end_all();
+                    // a job the attempt left running is its work: it ends with
+                    // it, and attempts running beside it keep theirs
+                    ibexx::jobs::end_in(&agent.ctx.workspace);
                     let outcome = outcome?;
                     Ok(AttemptRun {
                         text: outcome.text,
@@ -2245,8 +2247,9 @@ fn real_main() -> Result<()> {
                     let mut agent = session_in(&place, dir, None, budget.clone(), &session_dir)?;
                     agent.deadline = deadline;
                     let outcome = agent.run(prompt);
-                    // a job the attempt left running is its work: it ends with it
-                    ibexx::jobs::end_all();
+                    // a job the attempt left running is its work: it ends with
+                    // it, and attempts running beside it keep theirs
+                    ibexx::jobs::end_in(&agent.ctx.workspace);
                     let outcome = outcome?;
                     Ok(AttemptRun {
                         text: outcome.text,

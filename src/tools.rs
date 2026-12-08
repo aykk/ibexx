@@ -389,12 +389,37 @@ impl Registry {
     }
 }
 
+/// A path in the form people and other programs write it. A resolved path on
+/// Windows starts with `\\?\`, which a program run in it, or a hook handed it,
+/// may not take. A network path keeps its form.
+pub fn plain_path(path: &Path) -> PathBuf {
+    if cfg!(windows) {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            if !rest.starts_with("UNC") {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
 /// Turn a path into an absolute path inside the workspace. Purely lexical:
 /// `..` is collapsed and anything that lands outside is refused.
 fn lexical(workspace: &Path, rel: &str) -> Result<PathBuf> {
     let candidate = Path::new(rel);
     let joined = if candidate.is_absolute() {
-        candidate.to_path_buf()
+        // the model writes `C:\work\a.rs` for a workspace resolved to
+        // `\\?\C:\work`, in any case of letters: the same place. compared as
+        // spelled, a path inside the workspace was refused as outside it.
+        let (given, base) = (plain_path(candidate), plain_path(workspace));
+        if under(&given, &base) {
+            let mut inside = workspace.to_path_buf();
+            inside.extend(given.components().skip(base.components().count()));
+            inside
+        } else {
+            candidate.to_path_buf()
+        }
     } else {
         workspace.join(candidate)
     };
@@ -422,7 +447,7 @@ fn lexical(workspace: &Path, rel: &str) -> Result<PathBuf> {
 /// that compared the spelling alone let `.IBEXX`, `.ibexx.` and
 /// `.ibexx::$INDEX_ALLOCATION` through to the store, and a hidden file was
 /// read through its folder in capitals.
-fn folded(part: &std::ffi::OsStr) -> String {
+pub(crate) fn folded(part: &std::ffi::OsStr) -> String {
     let mut text = part.to_string_lossy().into_owned();
     if cfg!(windows) {
         if let Some(at) = text.find(':') {

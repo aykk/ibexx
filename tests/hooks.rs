@@ -139,13 +139,14 @@ fn a_hook_reads_the_call_on_its_input_with_claude_codes_file_path() {
     assert_eq!(seen["hook_event_name"], "PreToolUse");
     assert_eq!(seen["tool_name"], "write_file");
     assert_eq!(seen["tool_input"]["path"], "b.txt");
-    assert!(
-        seen["tool_input"]["file_path"]
-            .as_str()
-            .unwrap()
-            .ends_with("b.txt"),
+    // paths as people write them: a hook written for Claude Code may not take `\\?\`
+    let plain = ibexx::tools::plain_path(&p.ws);
+    assert_eq!(
+        seen["tool_input"]["file_path"],
+        plain.join("b.txt").to_string_lossy().as_ref(),
         "{seen}"
     );
+    assert_eq!(seen["cwd"], plain.to_string_lossy().as_ref(), "{seen}");
 }
 
 #[test]
@@ -199,5 +200,31 @@ fn a_hook_for_an_event_there_is_not_is_refused_before_any_work() {
     assert!(
         said.contains("Notification") && said.contains("PreToolUse"),
         "{said}"
+    );
+}
+
+#[test]
+fn a_hook_that_never_reads_its_input_is_stopped_at_its_time_limit() {
+    // a big call fills the pipe to a hook that does not read it; the limit
+    // must still hold, or the agent waits as long as the hook lives
+    let p = place(json!({
+        "PreToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "sleep 60", "timeout": 2 }] }]
+    }));
+    let big = "x".repeat(400_000);
+    let started = std::time::Instant::now();
+    let out = run(
+        &p,
+        "write it",
+        json!([
+            {"tool_calls": [{"name": "write_file", "args": {"path": "big.txt", "content": big}}]},
+            {"text": "Done."}
+        ]),
+        &["--allow", "read,write"],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "the hook held the agent for {:?}",
+        started.elapsed()
     );
 }

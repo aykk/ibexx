@@ -134,6 +134,10 @@ pub struct Agent {
     pub plan_model: Option<Arc<dyn Model>>,
     /// The person's own commands at fixed points of the work. None runs none.
     pub hooks: Option<Arc<crate::hooks::Hooks>>,
+    /// Where the conversation was shortened while the message now being
+    /// answered was worked on: the run of messages each summary stands in
+    /// for. A message the provider declines is found again by it.
+    pub shortened: Mutex<Vec<(usize, usize)>>,
 }
 
 /// How a hook's words reach the model: marked, so it never takes them for the person's.
@@ -458,6 +462,21 @@ impl Agent {
                 .chain()
                 .any(|cause| cause.is::<crate::model::Refused>())
         });
+        // a summary that took the place of older messages on the way moved
+        // the message back. counted from where it stood before, the cut
+        // missed it, and it was declined again with every later message.
+        let mut at = Some(before);
+        for (lead, cut) in std::mem::take(&mut *self.shortened.lock().expect("shortened lock")) {
+            at = at.and_then(|at| match at {
+                at if cut <= at => Some(at - (cut - lead - 1)),
+                at if at <= lead => Some(at),
+                // the summary took it in: there is no cutting it out
+                _ => None,
+            });
+        }
+        let Some(before) = at else {
+            return outcome;
+        };
         if declined && messages.len() > before {
             // files may have been changed on the way, and the record of that goes too
             let worked = messages[before..].iter().any(|m| m.role == Role::Tool);
@@ -485,10 +504,26 @@ impl Agent {
     /// as a command is.
     fn effect_here(&self, effect: Effect, call: &ToolCall) -> Effect {
         let path = call.args.get("path").and_then(serde_json::Value::as_str);
-        let (Effect::Write, Some(store), Some(path)) = (effect, &self.store, path) else {
+        let (Effect::Write, Some(store), Some(given)) = (effect, &self.store, path) else {
             return effect;
         };
-        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        // judged by the file the write lands on, as the tool finds it: on
+        // Windows `.ENV` is the ignored `.env`, and `src/../.env` and an
+        // absolute path are the same file too. spelled as given, each passed
+        // as a file a save point holds, and was written unasked.
+        let Ok(full) = crate::tools::resolve_path(&self.ctx, given) else {
+            // the tool refuses it, with nothing to ask about
+            return effect;
+        };
+        let real = crate::tools::resolved(&full);
+        let path = match real.strip_prefix(crate::tools::resolved(&self.ctx.workspace)) {
+            Ok(inside) => inside.to_string_lossy().replace('\\', "/"),
+            Err(_) => return effect,
+        };
+        let path = path.as_str();
+        let name = crate::tools::folded(std::ffi::OsStr::new(
+            path.rsplit('/').next().unwrap_or(path),
+        ));
         let ignore_file = name == ".gitignore" || name == ".ignore";
         if ignore_file
             || !store.holds(&self.ctx.workspace, path)
@@ -668,6 +703,7 @@ impl Agent {
     /// broke off with an error left no end there, and a screen that follows
     /// the log went on showing the work as under way, its clock running.
     fn work(&self, messages: &mut Vec<Message>, start_point: Option<String>) -> Result<Outcome> {
+        self.shortened.lock().expect("shortened lock").clear();
         let outcome = self.work_through(messages, start_point);
         if let Err(error) = &outcome {
             let _ = self.log.append(Event::SessionEnd {
@@ -757,7 +793,7 @@ impl Agent {
             // a background job that ended since the last step. only the agent
             // that can run them hears it: a helper agent has no shell
             if self.tools.get("job_output").is_some() {
-                if let Some(news) = crate::jobs::news() {
+                if let Some(news) = crate::jobs::news(&self.ctx.workspace) {
                     messages.push(Message::user(news));
                 }
             }
@@ -999,6 +1035,10 @@ impl Agent {
             usage: done.usage,
         })?;
         messages.splice(lead..cut, [summary]);
+        self.shortened
+            .lock()
+            .expect("shortened lock")
+            .push((lead, cut));
         match self.budget.charge_tokens(done.usage.total()) {
             Ok(()) => Ok(Shortened::Done),
             Err(exceeded) => Ok(Shortened::Over(exceeded)),

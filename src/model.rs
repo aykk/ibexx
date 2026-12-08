@@ -714,20 +714,36 @@ impl Model for OpenAiCompat {
 
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
         let url = format!("{}/chat/completions", self.base_url);
-        // a server that never answers must not hold a run forever
-        let mut request = ureq::post(&url)
-            .timeout(std::time::Duration::from_secs(600))
-            .set("content-type", "application/json");
-        if let Some(key) = &self.api_key {
-            request = request.set("authorization", &format!("Bearer {key}"));
-        }
-        let response = match request.send_json(self.request_body(messages, tools)) {
-            Ok(response) => response,
-            Err(ureq::Error::Status(code, response)) => {
-                let detail = response.into_string().unwrap_or_default();
-                bail!("model endpoint returned HTTP {code}: {detail}");
+        let body = self.request_body(messages, tools);
+        let mut tries = 0;
+        // a busy or rate-limited server is asked again, as Anthropic's is:
+        // one 503 from Gemini ended the person's turn
+        let response = loop {
+            tries += 1;
+            // a server that never answers must not hold a run forever
+            let mut request = ureq::post(&url)
+                .timeout(std::time::Duration::from_secs(600))
+                .set("content-type", "application/json");
+            if let Some(key) = &self.api_key {
+                request = request.set("authorization", &format!("Bearer {key}"));
             }
-            Err(other) => return Err(anyhow!(other)).context("calling model endpoint"),
+            match request.send_json(&body) {
+                Ok(response) => break response,
+                Err(ureq::Error::Status(code, response)) => {
+                    let wait = response
+                        .header("retry-after")
+                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    let detail = response.into_string().unwrap_or_default();
+                    // out of credit answers 429 too, and waiting does not help
+                    let spent = detail.contains("insufficient_quota");
+                    if RETRYABLE.contains(&code) && !spent && tries < MAX_TRIES {
+                        std::thread::sleep(Duration::from_secs(wait.unwrap_or(1 << tries).min(60)));
+                        continue;
+                    }
+                    bail!("model endpoint returned HTTP {code}: {detail}");
+                }
+                Err(other) => return Err(anyhow!(other)).context("calling model endpoint"),
+            }
         };
         let body: Value = response.into_json().context("reading model response")?;
         let mut completion = Self::parse_response(&body)?;
@@ -1841,6 +1857,8 @@ pub struct ChatGpt {
     /// How hard the model thinks, sent as `reasoning.effort`. Left out, the
     /// model's own default.
     pub effort: Option<String>,
+    /// Set when the person presses Stop: the reply is given up at once.
+    stop: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl ChatGpt {
@@ -1850,6 +1868,7 @@ impl ChatGpt {
             auth_file,
             model: model.into(),
             effort: None,
+            stop: Mutex::new(None),
         }
     }
 
@@ -1943,6 +1962,12 @@ impl ChatGpt {
     /// Read a streamed answer to its end and turn it into a [`Completion`].
     /// Only the event that says the response completed counts as success.
     pub fn parse_stream(stream: impl Read) -> Result<Completion> {
+        Self::parse_stream_until(stream, &|| false)
+    }
+
+    /// As [`ChatGpt::parse_stream`], given up with [`Halted`] as soon as
+    /// `stopped` says so.
+    fn parse_stream_until(stream: impl Read, stopped: &dyn Fn() -> bool) -> Result<Completion> {
         let mut items: Vec<Value> = Vec::new();
         let mut usage = Usage::default();
         let mut completed = false;
@@ -1994,6 +2019,11 @@ impl ChatGpt {
         // server-sent events: `data:` lines, one event per blank line
         for line in BufReader::new(stream).lines() {
             let line = line.context("reading the answer")?;
+            // Stop ends the reply where it is, as it does Anthropic's: before,
+            // a press of Stop waited for a long reply to be written to its end
+            if stopped() {
+                return Err(anyhow::Error::new(Halted));
+            }
             if let Some(rest) = line.strip_prefix("data:") {
                 if !data.is_empty() {
                     data.push('\n');
@@ -2091,21 +2121,35 @@ fn plan_error(error: &Value) -> String {
 }
 
 impl Model for ChatGpt {
+    fn watch(&self, stop: Arc<AtomicBool>) {
+        *self.stop.lock().expect("stop lock poisoned") = Some(stop);
+    }
+
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
         let url = format!("{}/responses", self.endpoints.api);
         let body = self.request_body(messages, tools);
+        let stop = self.stop.lock().expect("stop lock poisoned").clone();
+        let stopped = || stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst));
+        // a limit on each wait for the next piece, not on the whole reply: a
+        // reply that thought for more than ten minutes was cut off at the
+        // end, paid for, and not asked again
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(30))
+            .timeout_read(Duration::from_secs(600))
+            .timeout_write(Duration::from_secs(120))
+            .build();
         let mut tries = 0;
         loop {
             tries += 1;
             let token = auth::access_token(&self.endpoints, &self.auth_file)?;
-            let sent = ureq::post(&url)
-                .timeout(Duration::from_secs(600))
+            let sent = agent
+                .post(&url)
                 .set("content-type", "application/json")
                 .set("accept", "text/event-stream")
                 .set("authorization", &format!("Bearer {token}"))
                 .send_json(&body);
             let (code, wait, detail) = match sent {
-                Ok(response) => match Self::parse_stream(response.into_reader()) {
+                Ok(response) => match Self::parse_stream_until(response.into_reader(), &stopped) {
                     Ok(completion) => return Ok(completion),
                     // a stream that broke off is worth one more try. an
                     // error the API named is not.

@@ -30,7 +30,7 @@ const MIN_TOGETHER: u32 = 2;
 const PARTNERS: usize = 10;
 
 /// Raised when the shape of what is kept changes.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// A file another changes together with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,6 +120,9 @@ fn git(workspace: &Path, args: &[&str]) -> Option<String> {
         .arg("-C")
         .arg(workspace)
         .args(["-c", "core.fsmonitor=false", "-c", "core.pager=cat"])
+        // names as they are: quoted in octal, a name with letters past ASCII
+        // matched no file, and that file had no history
+        .args(["-c", "core.quotePath=false"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")

@@ -59,11 +59,16 @@ fn write(home: &Path, workspace: &Path, notes: &[String]) -> Result<()> {
     for note in notes {
         text.push_str(&format!("- {note}\n"));
     }
-    // under another name first, so a crash cannot leave half a file
-    let tmp = path.with_extension("md.tmp");
+    // under another name first, so a crash cannot leave half a file. a name
+    // of this program's own: two programs saving at once wrote one file
+    let tmp = path.with_extension(format!("md.{}.tmp", std::process::id()));
     fs::write(&tmp, text)?;
     fs::rename(&tmp, &path).with_context(|| format!("writing {}", path.display()))
 }
+
+/// One change to the notes at a time: two climb attempts running side by
+/// side each read the list, and the one written last left the other's out.
+static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Save a note. It is kept on one line. Saved twice, it is kept once.
 pub fn add(home: &Path, workspace: &Path, note: &str) -> Result<String> {
@@ -77,6 +82,9 @@ pub fn add(home: &Path, workspace: &Path, note: &str) -> Result<String> {
             note.chars().count()
         );
     }
+    let _one = SAVING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut all = notes(home, workspace);
     if !all.contains(&note) {
         all.push(note.clone());
@@ -88,6 +96,9 @@ pub fn add(home: &Path, workspace: &Path, note: &str) -> Result<String> {
 /// Take the note at this place in the list away, counting from one. Whether
 /// there was one.
 pub fn forget(home: &Path, workspace: &Path, number: usize) -> Result<Option<String>> {
+    let _one = SAVING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut all = notes(home, workspace);
     if number == 0 || number > all.len() {
         return Ok(None);
