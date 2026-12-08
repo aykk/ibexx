@@ -1880,7 +1880,7 @@ fn real_main() -> Result<()> {
             if min_delta < 0.0 {
                 bail!("--min-delta cannot be negative");
             }
-            let setup = setup(
+            let mut setup = setup(
                 &args,
                 &workspace,
                 &[Effect::Read, Effect::Write],
@@ -1973,12 +1973,22 @@ fn real_main() -> Result<()> {
                 repeat: repeat.max(1),
                 sandbox,
             };
+            let visible = scorer(score, sandbox.clone());
+            // the agent can run the scoring command itself. an attempt that
+            // cannot check its own change works blind. an outside agent
+            // brings its own tools.
+            if args.agent_cmd.is_none() {
+                setup.tools.register(Arc::new(climb::ScoreTool {
+                    scorer: visible.clone(),
+                    goal,
+                }));
+            }
             let climb = Climb {
                 workspace: &workspace,
                 store: &store,
                 rules: &setup.rules,
                 task,
-                score: scorer(score, sandbox.clone()),
+                score: visible,
                 holdout: holdout.map(|h| scorer(h, holdout_sandbox)),
                 goal,
                 attempts,
