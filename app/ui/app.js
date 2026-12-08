@@ -501,6 +501,8 @@ function showPlan() {
     if (under.children.length) row.append(under);
     tree.append(row);
   }
+  // the choices are the plan's: they change with it
+  showChoices();
 }
 
 function showPanel() {
@@ -537,6 +539,276 @@ function showPanel() {
     saves.append(row);
   }
   $("restore").disabled = !chosen || busy;
+  showChoices();
+  showAgents();
+}
+
+// ------------------------------------------------------------ basecamp's parts
+
+// the parts of the side panel, one shown at a time, in the order the person keeps
+const CAMP_PARTS = { now: "Now", done: "Done", choices: "Choices", agents: "Agents", history: "History" };
+const layout = (() => {
+  const all = Object.keys(CAMP_PARTS);
+  try {
+    const kept = JSON.parse(localStorage.getItem("basecamp") || "{}");
+    const order = (kept.order || []).filter((part) => all.includes(part));
+    for (const part of all) if (!order.includes(part)) order.push(part);
+    // now stays: a panel with every part hidden would show nothing
+    return { order, hidden: new Set((kept.hidden || []).filter((part) => all.includes(part) && part !== "now")) };
+  } catch {
+    return { order: all, hidden: new Set() };
+  }
+})();
+// what basecamp knows of this conversation beyond the plan: finished requests, the person's verdicts
+// on the agent's choices, what the person said, and the helpers sent
+const camp = { part: "now", cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map() };
+
+const fileName = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
+
+function keepLayout() {
+  localStorage.setItem("basecamp", JSON.stringify({ order: layout.order, hidden: [...layout.hidden] }));
+}
+
+function showPart(name) {
+  camp.part = name;
+  for (const button of document.querySelectorAll("#parts .part[data-part]")) {
+    const on = button.dataset.part === name;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", String(on));
+  }
+  for (const pane of document.querySelectorAll("#panel .pane")) pane.hidden = pane.dataset.part !== name;
+}
+
+function placeParts() {
+  const nav = $("parts");
+  const spacer = nav.querySelector(".spacer");
+  for (const part of layout.order) {
+    const button = nav.querySelector(`.part[data-part="${part}"]`);
+    button.hidden = layout.hidden.has(part);
+    nav.insertBefore(button, spacer);
+  }
+  if (layout.hidden.has(camp.part)) showPart("now");
+}
+
+function showCustomize() {
+  const list = $("customize-list");
+  list.replaceChildren();
+  const move = (from, to) => {
+    [layout.order[from], layout.order[to]] = [layout.order[to], layout.order[from]];
+    keepLayout();
+    placeParts();
+    showCustomize();
+  };
+  layout.order.forEach((part, at) => {
+    const row = el("li");
+    // the same small switch as the gate's rows
+    const shown = el("button", "skill-switch");
+    shown.append(el("i"));
+    shown.setAttribute("aria-pressed", String(!layout.hidden.has(part)));
+    shown.disabled = part === "now";
+    shown.setAttribute("aria-label", `Show ${CAMP_PARTS[part]}`);
+    shown.onclick = () => {
+      if (layout.hidden.has(part)) layout.hidden.delete(part);
+      else layout.hidden.add(part);
+      shown.setAttribute("aria-pressed", String(!layout.hidden.has(part)));
+      keepLayout();
+      placeParts();
+    };
+    const up = el("button");
+    up.append(icon("i-up"));
+    up.setAttribute("aria-label", `Move ${CAMP_PARTS[part]} up`);
+    up.disabled = at === 0;
+    up.onclick = () => move(at, at - 1);
+    const down = el("button");
+    down.append(icon("i-downarrow"));
+    down.setAttribute("aria-label", `Move ${CAMP_PARTS[part]} down`);
+    down.disabled = at === layout.order.length - 1;
+    down.onclick = () => move(at, at + 1);
+    row.append(el("span", "part-name", CAMP_PARTS[part]), shown, up, down);
+    list.append(row);
+  });
+}
+
+// the first sentence of a reply, plain: the one line of the agent's on its card
+function firstSentence(text) {
+  const plain = String(text || "").replace(/[*_`#>|]/g, "").replace(/\s+/g, " ").trim();
+  const end = plain.search(/[.!?](\s|$)/);
+  const sentence = end >= 0 ? plain.slice(0, end + 1) : plain;
+  return sentence.length > 140 ? sentence.slice(0, 139) + "…" : sentence;
+}
+
+// a card for a request once it is finished: what the harness saw first, then one line of the agent's.
+// it is unread until the person opens it; a session drawn again from its log was read before.
+function addCard(t, finished) {
+  const lines = [...t.lines.values()];
+  const wrote = lines
+    .filter((line) => (line.dataset.tool === "write_file" || line.dataset.tool === "edit_file") && !line.classList.contains("failed") && !line.classList.contains("declined"))
+    .map((line) => line.dataset.path);
+  const card = {
+    title: t.said.split("\n")[0],
+    result: finished.error ? "failed" : finished.stop !== "done" ? "stopped" : "",
+    files: [...new Set(wrote)],
+    failed: lines.filter((line) => line.classList.contains("failed")).length,
+    steps: t.tools,
+    dollars: t.dollars,
+    secs: Math.round((Date.now() - t.started) / 1000),
+    words: firstSentence(t.replyText),
+    box: t.box,
+    unread: !replaying,
+    open: false,
+  };
+  camp.cards.unshift(card);
+  showCards();
+  // what the folder itself says changed since the request began, a command's work included
+  if (!replaying && t.since && folder) {
+    invoke("changed_files", { workspace: folder, id: t.since })
+      .then((now) => {
+        if (!Array.isArray(now)) return;
+        card.files = now;
+        showCards();
+      })
+      .catch(() => {});
+  }
+}
+
+function showCards() {
+  const list = $("done-list");
+  list.replaceChildren();
+  if (!camp.cards.length) list.append(el("li", "none", "Nothing finished yet"));
+  for (const card of camp.cards) {
+    const row = el("li", "card" + (card.unread ? " unread" : "") + (card.open ? " open" : ""));
+    const head = el("button", "head");
+    head.title = card.title;
+    head.setAttribute("aria-expanded", String(card.open));
+    head.append(el("span", "title", card.title));
+    if (card.result) head.append(el("span", "result", card.result));
+    head.onclick = () => {
+      card.open = !card.open;
+      card.unread = false;
+      showCards();
+    };
+    row.append(head);
+    if (card.open) {
+      const facts = el("dl", "facts");
+      const fact = (name, value) => facts.append(el("dt", "", name), el("dd", "", value));
+      fact("Changed", !card.files.length ? "nothing" : card.files.length <= 2 ? card.files.map(fileName).join(", ") : `${card.files.length} files`);
+      if (card.failed) fact("Failed", `${card.failed} of ${card.steps} steps`);
+      fact("Cost", `${card.dollars === null ? "unknown" : money(card.dollars)} · ${span(card.secs)}`);
+      row.append(facts);
+      if (card.words) row.append(el("p", "words", card.words));
+      const go = el("button", "goto", "Show in the conversation");
+      go.onclick = () => card.box.scrollIntoView({ block: "start" });
+      row.append(go);
+    }
+    list.append(row);
+  }
+  const unread = camp.cards.filter((card) => card.unread).length;
+  $("done-count").textContent = unread ? String(unread) : "";
+  $("done-count").closest("button").setAttribute("aria-label", unread ? `Done, ${unread} unread` : "Done");
+}
+
+// a choice turned down: the agent is told, in the person's words, what to do instead. while it
+// works that is a note it reads at its next step; between turns it waits in the message box.
+function rejectChoice(choice, instead) {
+  camp.rejected.add(choice);
+  camp.rejecting = null;
+  const words = `Do not keep this choice: "${choice}". Instead: ${instead}`;
+  if (busy && turn) steer(words);
+  else {
+    $("message").value = words;
+    $("message").focus();
+  }
+  showChoices();
+}
+
+function showChoices() {
+  const list = $("choice-list");
+  list.replaceChildren();
+  const choices = [...new Set(plan.steps.map((step) => step.decided).filter(Boolean))];
+  if (!choices.length) list.append(el("li", "none", "None yet"));
+  for (const choice of choices) {
+    const row = el("li", camp.approved.has(choice) ? "approved" : camp.rejected.has(choice) ? "rejected" : "");
+    row.append(el("span", "what", choice));
+    if (camp.approved.has(choice)) {
+      const yes = icon("i-check", "verdict");
+      yes.setAttribute("aria-label", "Approved");
+      row.append(yes);
+    } else if (!camp.rejected.has(choice)) {
+      const yes = el("button", "judge");
+      yes.append(icon("i-check"));
+      yes.title = "Approve";
+      yes.setAttribute("aria-label", "Approve");
+      yes.onclick = () => {
+        camp.approved.add(choice);
+        showChoices();
+      };
+      const no = el("button", "judge");
+      no.append(icon("i-cross"));
+      no.title = "Reject and say what instead";
+      no.setAttribute("aria-label", "Reject");
+      no.onclick = () => {
+        camp.rejecting = choice;
+        showChoices();
+        list.querySelector("input")?.focus();
+      };
+      row.append(yes, no);
+      if (camp.rejecting === choice) {
+        const instead = el("input");
+        instead.placeholder = "Instead?";
+        instead.setAttribute("aria-label", "What to do instead");
+        instead.onkeydown = (event) => {
+          if (event.key === "Enter" && instead.value.trim()) rejectChoice(choice, instead.value.trim());
+          if (event.key === "Escape") {
+            camp.rejecting = null;
+            showChoices();
+          }
+        };
+        row.append(instead);
+      }
+    }
+    list.append(row);
+  }
+  // files that changed which no step of the plan, no choice and no message of the person's names
+  const named = [plan.goal, ...plan.steps.flatMap((step) => [step.text, step.decided || ""]), ...camp.said].join("\n").toLowerCase();
+  const outside = [...all.files].filter((path) => !named.includes(path.toLowerCase()) && !named.includes(fileName(path).toLowerCase()));
+  $("unplanned-part").hidden = !outside.length || !plan.steps.length;
+  const unplanned = $("unplanned");
+  unplanned.replaceChildren();
+  for (const path of outside) {
+    const row = el("li", "outside");
+    const name = el("span", "path", path);
+    name.title = path;
+    const show = el("button", "show", "Show");
+    show.title = "See what changed in it";
+    show.onclick = () => showDiff(path);
+    row.append(name, show);
+    unplanned.append(row);
+  }
+}
+
+const modelName = (model) => [...$("model").options].find((option) => option.value === model)?.textContent || model || "";
+
+function showAgents() {
+  const list = $("agent-list");
+  list.replaceChildren();
+  // a state is named only while there is one worth reading: working, or failed
+  const own = el("li", "own");
+  own.append(el("span", "who", "This session"), el("span", "state", modelName(turn ? turn.model : $("model").value)));
+  if (busy) own.append(el("span", "state working", "working"));
+  own.append(el("span", "cost", all.priced ? money(all.dollars) : ""));
+  list.append(own);
+  for (const helper of camp.helpers.values()) {
+    // the task gets the row's width; what ran it, how it went and its cost sit beneath
+    const row = el("li", "helper" + (helper.state === "done" ? " finished" : ""));
+    const who = el("span", "who", "Helper: " + helper.task);
+    who.title = helper.task;
+    const meta = el("span", "meta");
+    if (helper.model) meta.append(el("span", "state", modelName(helper.model)));
+    meta.append(el("span", "state " + helper.state, helper.state));
+    if (helper.dollars) meta.append(el("span", "cost", money(helper.dollars)));
+    row.append(who, meta);
+    list.append(row);
+  }
 }
 
 // the files that are not as they were at the session's first save point, asked of the folder
@@ -627,6 +899,14 @@ function resetConversation() {
   all.files.clear();
   Object.assign(plan, { goal: "", steps: [], behind: 0, finished: false, clocks: [] });
   plan.from.clear();
+  // basecamp starts over with the conversation
+  camp.cards = [];
+  camp.approved.clear();
+  camp.rejected.clear();
+  camp.rejecting = null;
+  camp.said = [];
+  camp.helpers.clear();
+  showCards();
   chosen = null;
   disarm();
   closeDiff();
@@ -762,7 +1042,9 @@ function open(text, pictures = [], logged = 0, at = 0, ranOn = null) {
   box.append(steps);
   const model = ranOn === null ? $("model").value : ranOn;
   plan.from.clear();
-  turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "" };
+  // `since` is the save point the folder was at when the request began, for its card in basecamp
+  turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "", said: text, since: all.saves.at(-1)?.id || null };
+  camp.said.push(text);
   setBusy(true);
   showPanel();
   // a message just sent is what the person wants to see, wherever they had scrolled
@@ -1112,7 +1394,11 @@ function onEvent(event) {
       const dollars = tokens + (event.searches || 0) * SEARCH_PRICE;
       turn.dollars += dollars;
       all.dollars += dollars;
+      const helper = camp.helpers.get(event.call_id);
+      if (helper) helper.dollars += dollars;
     }
+    const helper = camp.helpers.get(event.call_id);
+    if (helper && event.model) helper.model = event.model;
     showPanel();
   }
   if (!turn) return;
@@ -1173,6 +1459,8 @@ function onEvent(event) {
       turn.lines.set(call.id, line);
       turn.tools += 1;
       turn.facts.push({ verb, glyph, target: target.textContent });
+      // a helper sent to read and report, for basecamp's agents
+      if (call.name === "consult") camp.helpers.set(call.id, { task: String(args.task || "").split("\n")[0], state: "working", model: null, dollars: 0 });
     }
     if (turn.tools) turn.count.textContent = turn.tools === 1 ? "1 tool" : `${turn.tools} tools`;
     if (event.text && (!event.tool_calls.length || closing)) {
@@ -1196,6 +1484,11 @@ function onEvent(event) {
     closeAsk();
     if (busy) $("state").textContent = "Working";
   } else if (event.type === "tool_result") {
+    const helper = camp.helpers.get(event.call_id);
+    if (helper) {
+      helper.state = event.ok ? "done" : "failed";
+      showAgents();
+    }
     const line = turn.lines.get(event.call_id);
     if (line && !line.classList.contains("declined")) {
       // a step too quick to time gets no figure rather than "0 ms"
@@ -1347,6 +1640,7 @@ function onFinished(finished) {
     };
     turn.box.append(go);
   }
+  addCard(turn, finished);
   turn = null;
   // a note the agent never read, because the work was stopped or broke off. it is not sent on by
   // itself: it goes back into the message box, for the person to send again or to drop.
@@ -1423,9 +1717,17 @@ $("fresh").onclick = async () => {
 $("panel-toggle").onclick = () => {
   const hidden = document.body.classList.toggle("no-panel");
   localStorage.setItem("panel", hidden ? "hidden" : "shown");
+  // the side panel is basecamp: its button names it, and whether it is open is in aria-pressed
   $("panel-toggle").setAttribute("aria-pressed", String(!hidden));
-  $("panel-toggle").title = hidden ? "Show the side panel" : "Hide the side panel";
 };
+for (const button of document.querySelectorAll("#parts .part[data-part]")) button.onclick = () => showPart(button.dataset.part);
+$("customize").onclick = () => {
+  const open = $("customize-menu").hidden;
+  $("customize-menu").hidden = !open;
+  $("customize").setAttribute("aria-expanded", String(open));
+  if (open) showCustomize();
+};
+placeParts();
 $("restore").onclick = async () => {
   if (!chosen || busy) return;
   if (armed !== chosen) {

@@ -85,6 +85,11 @@ window.begin = async (text) => {
 /// Run `scenario`, the body of an async function, in the page and hand back
 /// what it returned. `None` when there is no browser to run it in.
 fn page(scenario: &str) -> Option<Value> {
+    page_after("", scenario)
+}
+
+/// As `page`, with `before` run ahead of the app, as what an earlier run of it left behind.
+fn page_after(before: &str, scenario: &str) -> Option<Value> {
     let Some(browser) = browser() else {
         // where the browser is meant to be there, a skipped test would look like a kept promise
         assert!(
@@ -101,7 +106,7 @@ fn page(scenario: &str) -> Option<Value> {
     };
     let html = fs::read_to_string(ui.join("index.html")).unwrap();
     let wrapped = format!(
-        r#"<script>{STUB}</script><script src="app.js"></script><script>
+        r#"<script>{STUB}</script><script>{before}</script><script src="app.js"></script><script>
 (async () => {{
   let out;
   try {{ out = await (async () => {{ {scenario} }})(); }} catch (problem) {{ out = {{ failed: String(problem && problem.stack || problem) }}; }}
@@ -2049,4 +2054,194 @@ fn the_skills_box_waits_for_the_key_and_stays_away_when_no_other_tool_has_skills
     assert_eq!(result["nothing"], true);
     assert_eq!(result["waits"], true);
     assert_eq!(result["asks"], true);
+}
+
+#[test]
+fn basecamp_shows_one_part_at_a_time_and_its_button_names_it() {
+    let Some(result) = page(
+        r##"
+        const shown = () => [...document.querySelectorAll("#panel .pane")].filter((pane) => !pane.hidden).map((pane) => pane.dataset.part);
+        const before = shown();
+        document.querySelector('#parts [data-part="done"]').click();
+        await tick();
+        return {
+          before,
+          after: shown(),
+          button: document.getElementById("panel-toggle").getAttribute("aria-label"),
+          title: document.querySelector("#panel h2.basecamp, #panel > h1") === null,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["before"], serde_json::json!(["now"]));
+    assert_eq!(result["after"], serde_json::json!(["done"]));
+    assert_eq!(result["button"], "Basecamp");
+    assert_eq!(
+        result["title"], true,
+        "the panel carries no title of its own"
+    );
+}
+
+#[test]
+fn a_finished_request_leaves_a_card_that_is_unread_until_opened() {
+    let Some(result) = page(
+        r##"
+        await begin("raise the learning rate");
+        emit("ibexx-event", {
+          type: "model_response", text: "",
+          tool_calls: [{ id: "c1", name: "edit_file", args: { path: "train.py", old: "0.1", new: "0.2" } }],
+          usage: { input_tokens: 100, output_tokens: 10 },
+        });
+        emit("ibexx-event", { type: "tool_result", call_id: "c1", tool: "edit_file", ok: true, output: "", ms: 5 });
+        emit("ibexx-event", { type: "model_response", text: "Raised it to 0.2. Next I would try momentum.", tool_calls: [], usage: { input_tokens: 120, output_tokens: 20 } });
+        await tick();
+        emit("ibexx-finished", { text: "Raised it to 0.2.", stop: "done", error: null, next: null });
+        for (let n = 0; n < 4; n++) await tick();
+        const count = document.getElementById("done-count").textContent;
+        const card = document.querySelector("#done-list .card");
+        const unread = card.classList.contains("unread");
+        card.querySelector(".head").click();
+        await tick();
+        const opened = document.querySelector("#done-list .card");
+        return {
+          count, unread,
+          title: opened.querySelector(".title").textContent,
+          facts: [...opened.querySelectorAll(".facts dt, .facts dd")].map((node) => node.textContent),
+          words: opened.querySelector(".words").textContent,
+          after: document.getElementById("done-count").textContent,
+          stillUnread: opened.classList.contains("unread"),
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["count"], "1");
+    assert_eq!(result["unread"], true);
+    assert_eq!(result["title"], "raise the learning rate");
+    assert_eq!(result["facts"][0], "Changed");
+    assert_eq!(result["facts"][1], "train.py");
+    assert_eq!(result["words"], "Raised it to 0.2.");
+    assert_eq!(result["after"], "");
+    assert_eq!(result["stillUnread"], false);
+}
+
+#[test]
+fn a_rejected_choice_tells_the_agent_what_to_do_instead() {
+    let Some(result) = page(
+        r##"
+        await begin("speed up training");
+        emit("ibexx-status", { goal: "Train faster", steps: [{ text: "Tune the batch", state: "doing", ms: 0, decided: "Kept batch size 128" }], behind: 0, finished: false });
+        await tick();
+        document.querySelector('#parts [data-part="choices"]').click();
+        const row = document.querySelector("#choice-list li");
+        row.querySelector('[aria-label="Reject"]').click();
+        await tick();
+        const box = document.querySelector("#choice-list input");
+        box.value = "use 256";
+        press(box, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        return { notes: made("note"), rejected: document.querySelector("#choice-list li").className };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["notes"],
+        serde_json::json!([{ "text": "Do not keep this choice: \"Kept batch size 128\". Instead: use 256" }])
+    );
+    assert_eq!(result["rejected"], "rejected");
+}
+
+#[test]
+fn a_changed_file_nothing_named_is_listed_as_not_in_the_plan() {
+    let Some(result) = page(
+        r##"
+        await begin("fix the parser in parse.py");
+        emit("ibexx-status", { goal: "Fix the parser", steps: [{ text: "Edit parse.py", state: "doing", ms: 0 }], behind: 0, finished: false });
+        emit("ibexx-event", {
+          type: "model_response", text: "",
+          tool_calls: [
+            { id: "c1", name: "edit_file", args: { path: "parse.py", old: "a", new: "b" } },
+            { id: "c2", name: "edit_file", args: { path: "data/loader.py", old: "a", new: "b" } },
+          ],
+          usage: { input_tokens: 100, output_tokens: 10 },
+        });
+        emit("ibexx-event", { type: "tool_result", call_id: "c1", tool: "edit_file", ok: true, output: "", ms: 5 });
+        emit("ibexx-event", { type: "tool_result", call_id: "c2", tool: "edit_file", ok: true, output: "", ms: 5 });
+        await tick();
+        return {
+          shown: !document.getElementById("unplanned-part").hidden,
+          listed: [...document.querySelectorAll("#unplanned .path")].map((node) => node.textContent),
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["shown"], true);
+    assert_eq!(result["listed"], serde_json::json!(["data/loader.py"]));
+}
+
+#[test]
+fn a_helper_is_listed_under_agents_with_its_model_and_state() {
+    let Some(result) = page(
+        r##"
+        await begin("where is the loader");
+        emit("ibexx-event", {
+          type: "model_response", text: "",
+          tool_calls: [{ id: "h1", name: "consult", args: { task: "Find where the loader is defined" } }],
+          usage: { input_tokens: 100, output_tokens: 10 },
+        });
+        emit("ibexx-event", { type: "tool_spent", call_id: "h1", tool: "consult", model: "claude-haiku-5-5", usage: { input_tokens: 1000, output_tokens: 100 }, searches: 0 });
+        emit("ibexx-event", { type: "tool_result", call_id: "h1", tool: "consult", ok: true, output: "in data/loader.py", ms: 900 });
+        await tick();
+        const helper = document.querySelector("#agent-list li.helper");
+        return { text: helper ? [helper.querySelector(".who"), ...helper.querySelectorAll(".meta span")].map((node) => node.textContent) : null };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["text"][0],
+        "Helper: Find where the loader is defined"
+    );
+    assert_eq!(result["text"][1], "Haiku 5.5");
+    assert_eq!(result["text"][2], "done");
+}
+
+#[test]
+fn a_part_the_person_hides_stays_hidden_after_a_restart() {
+    // what the person chose last time: done moved first, agents hidden
+    let Some(result) = page_after(
+        r#"localStorage.setItem("basecamp", JSON.stringify({ order: ["done", "now", "choices", "agents", "history"], hidden: ["agents", "now"] }));"#,
+        r##"
+        const order = [...document.querySelectorAll("#parts .part[data-part]")].map((button) => button.dataset.part);
+        const hidden = [...document.querySelectorAll("#parts .part[data-part]")].filter((button) => button.hidden).map((button) => button.dataset.part);
+        // a choice made now is kept for the next start
+        document.getElementById("customize").click();
+        await tick();
+        document.querySelector('#customize-list [aria-label="Show Choices"]').click();
+        document.querySelector('#customize-list [aria-label="Move Done down"]').click();
+        const moved = [...document.querySelectorAll("#parts .part[data-part]")].map((button) => button.dataset.part);
+        return { order, hidden, moved, nowLocked: document.querySelector('#customize-list [aria-label="Show Now"]').disabled, kept: JSON.parse(localStorage.getItem("basecamp")) };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["order"],
+        serde_json::json!(["done", "now", "choices", "agents", "history"])
+    );
+    // now cannot be hidden, even by an old setting that says so
+    assert_eq!(result["hidden"], serde_json::json!(["agents"]));
+    assert_eq!(result["nowLocked"], true);
+    assert_eq!(
+        result["kept"]["hidden"],
+        serde_json::json!(["agents", "choices"])
+    );
+    assert_eq!(
+        result["moved"],
+        serde_json::json!(["now", "done", "choices", "agents", "history"])
+    );
+    assert_eq!(result["kept"]["order"], result["moved"]);
 }
