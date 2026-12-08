@@ -1277,7 +1277,10 @@ pub fn setup() -> Result<()> {
     }
     // the first sign-in makes the account's own folders; done now, not in the first command
     let cmd = PathBuf::from(std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
-    let code = run_as_account(&cmd, "cmd.exe /c exit 0", &std::env::temp_dir(), true)?;
+    // started where every account may look: Windows refuses a folder the account cannot open
+    let windows =
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()));
+    let code = run_as_account(&cmd, "cmd.exe /c exit 0", &windows, true)?;
     if code != 0 {
         bail!("a first command as {ACCOUNT} failed (exit code {code})");
     }
