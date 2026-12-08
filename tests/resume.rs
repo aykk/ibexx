@@ -218,7 +218,7 @@ fn a_torn_last_line_in_the_record_is_dropped_and_that_attempt_runs_again() {
 
     let (_guard, ws) = project();
     run_and_kill(&ws, Duration::from_millis(1200));
-    let climbs = data(ws).join("climbs");
+    let climbs = data(&ws).join("climbs");
     let dir = fs::read_dir(&climbs)
         .unwrap()
         .next()

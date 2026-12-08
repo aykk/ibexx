@@ -9,6 +9,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
+/// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
+/// never in the folder itself.
+fn data(ws: &std::path::Path) -> std::path::PathBuf {
+    ibexx::allowed::project_dir(
+        &std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
+        ws,
+    )
+    .join("store")
+}
+
 /// An older server: it knows `initialize`, not `server/discover`.
 const OLDER: &str = r#"
 while IFS= read -r line; do
@@ -302,7 +312,7 @@ fn run(fake: &Fake, extra: &[&str]) -> Output {
 }
 
 fn events(ws: &Path) -> String {
-    let sessions = ws.join(".ibexx/sessions");
+    let sessions = data(ws).join("sessions");
     let dir = fs::read_dir(sessions)
         .unwrap()
         .next()
