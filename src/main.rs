@@ -143,10 +143,12 @@ struct AgentArgs {
     /// when the work calls for it. `ibexx skills` lists them.
     #[arg(long)]
     no_skills: bool,
-    /// Give the agent a map of the code, the `topo` tool: the files the rest
-    /// of the code uses most, where a name is defined and used, what a file
-    /// uses. `ibexx topo` shows the same map. Off unless asked for, until a
-    /// test shows that it helps.
+    /// Give the agent the code map: the `topo` tools (the files the rest of
+    /// the code uses most, where a name is defined and who calls it, what a
+    /// change reaches, unused code, several look-ups in one call) and a
+    /// short map at the top of its prompt. `ibexx topo` shows the map, and
+    /// `"topo": true` in your settings turns it on everywhere, the app
+    /// included. Off unless asked for, until a test shows that it helps.
     #[arg(long)]
     topo: bool,
     /// Whose skills are read, from the settings file. Not a flag.
@@ -205,6 +207,9 @@ impl AgentArgs {
         }
         if self.shorten_at.is_none() {
             self.shorten_at = set.shorten_at;
+        }
+        if !self.topo {
+            self.topo = set.topo.unwrap_or(false);
         }
         self.skills_from = set.skills_from.clone();
         self.skills_dirs = set.skills_dirs.clone();
@@ -940,7 +945,12 @@ fn save_messages(session_dir: &Path, messages: &[Message]) -> Result<()> {
 /// The session to carry on and what was said in it: the one the person
 /// picked, or with `--continue` the one worked in most recently. None for a
 /// new session.
-fn carried(workspace: &Path, carry_on: bool, session: Option<&str>) -> Result<Option<Carried>> {
+fn carried(
+    workspace: &Path,
+    carry_on: bool,
+    session: Option<&str>,
+    args: &AgentArgs,
+) -> Result<Option<Carried>> {
     let home = home::dir();
     let entry = match session {
         Some(which) => sessions::pick(home.as_deref(), workspace, which)?,
@@ -964,10 +974,16 @@ fn carried(workspace: &Path, carry_on: bool, session: Option<&str>) -> Result<Op
     // named by the person, so theirs from now on
     sessions::claim(home.as_deref(), workspace, &entry.dir)?;
     let mut messages = sessions::conversation(&entry)?;
-    own_brief(
-        &mut messages,
-        &ibexx::memory::opening(home::dir().as_deref(), workspace),
-    );
+    let mut notes = ibexx::memory::opening(home::dir().as_deref(), workspace);
+    // the code map is made anew, not taken from the folder: a session's
+    // folder can come with a project, and its words are not the harness's
+    if args.topo {
+        let rules = PathRules::new(workspace, &args.hide, &args.protect)?;
+        notes.push_str(&ibexx::topo::prompt_map(
+            &ToolCtx::new(workspace).with_rules(rules),
+        ));
+    }
+    own_brief(&mut messages, &notes);
     // said before the work starts. a number in the list means another
     // session after every use, since the one worked in last heads it.
     eprintln!(
@@ -1700,7 +1716,7 @@ fn real_main() -> Result<()> {
                 bail!("--agent works with run and climb only");
             }
             no_sandbox_here(&args)?;
-            let carried = carried(&workspace, carry_on, session.as_deref())?;
+            let carried = carried(&workspace, carry_on, session.as_deref(), &args)?;
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::OneHour)?;
             let budget = Budget::new(args.max_tokens, args.max_tool_calls);
             chat(setup, &workspace, carried, !args.yes, budget)?;
@@ -1721,7 +1737,7 @@ fn real_main() -> Result<()> {
                 }
                 return run_outside_agent(&workspace, &args, command, &task, carry_on);
             }
-            let carried = carried(&workspace, carry_on, session.as_deref())?;
+            let carried = carried(&workspace, carry_on, session.as_deref(), &args)?;
             let carry_on = carried.is_some();
             no_sandbox_here(&args)?;
             let setup = setup(&args, &workspace, &[Effect::Read], Cache::FiveMinutes)?;
