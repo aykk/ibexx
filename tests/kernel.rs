@@ -1018,6 +1018,81 @@ fn stub_server(response_body: String) -> (String, mpsc::Receiver<(String, String
     (format!("http://{addr}/v1"), rx)
 }
 
+/// Answers one request per reply, in order, with no wait asked for between
+/// tries. Hands back how many requests came.
+fn stub_replies(replies: Vec<(u16, String)>) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    thread::spawn(move || {
+        for (status, body) in replies {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut sent = vec![0u8; length];
+            reader.read_exact(&mut sent).unwrap();
+            counted.fetch_add(1, Ordering::SeqCst);
+            let response = format!(
+                "HTTP/1.1 {status} Stub\r\ncontent-type: application/json\r\nretry-after: 0\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+    (format!("http://{addr}/v1"), asked)
+}
+
+#[test]
+fn a_busy_openai_style_endpoint_is_asked_again_and_a_spent_one_is_not() {
+    let done =
+        json!({"choices": [{"message": {"role": "assistant", "content": "hi"}}]}).to_string();
+    let messages = [Message::user("hello")];
+    // busy, then rate-limited, then the answer: as Gemini can be
+    let (url, asked) = stub_replies(vec![
+        (503, "busy".into()),
+        (429, r#"{"error": {"code": "rate_limit_exceeded"}}"#.into()),
+        (200, done.clone()),
+    ]);
+    let completion = OpenAiCompat::new(url, "m", None)
+        .complete(&messages, &[])
+        .unwrap();
+    assert_eq!(completion.text.as_deref(), Some("hi"));
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+
+    // out of credit, and a bad request: asking again changes nothing
+    for (status, body) in [
+        (429, r#"{"error": {"code": "insufficient_quota"}}"#),
+        (400, "bad"),
+    ] {
+        let (url, asked) = stub_replies(vec![(status, body.into()), (200, done.clone())]);
+        let error = OpenAiCompat::new(url, "m", None)
+            .complete(&messages, &[])
+            .unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("HTTP {status}")),
+            "{error}"
+        );
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "HTTP {status} was asked again"
+        );
+    }
+}
+
 #[test]
 fn the_chat_completions_adapter_sends_and_parses_the_expected_shapes() {
     let reply = json!({

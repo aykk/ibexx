@@ -553,7 +553,10 @@ fn turn(
     let mut tools = Registry::builtin();
     // the skills on disk: the person's own and the project's
     // from the sources the person kept switched on, all of them if they never chose
-    let set = ibexx::settings::load(ibexx::home::dir().as_deref()).unwrap_or_default();
+    // a settings file that does not read stops the turn and says why, as the
+    // command line does. taken as empty, the person's hooks were dropped,
+    // a guard among them, and nothing said so
+    let set = ibexx::settings::load(ibexx::home::dir().as_deref())?;
     let only = set
         .skills_from
         .as_deref()

@@ -457,3 +457,63 @@ fn effort_is_sent_as_the_reasoning_effort_and_left_out_when_not_given() {
         json!({"effort": "high"})
     );
 }
+
+#[test]
+fn stop_ends_a_reply_that_is_still_being_written() {
+    let (_dir, file) = signed_in();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    // a reply that sends a piece a second and would take a minute to end
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut length = 0usize;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" || line.is_empty() {
+                break;
+            }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0u8; length];
+        reader.read_exact(&mut body).unwrap();
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        );
+        for _ in 0..60 {
+            let piece = json!({"type": "response.output_text.delta", "delta": "word "});
+            if stream
+                .write_all(
+                    format!("event: response.output_text.delta\ndata: {piece}\n\n").as_bytes(),
+                )
+                .is_err()
+            {
+                return;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+    });
+    let model = model(&base, &file);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    model.watch(stop.clone());
+    {
+        let stop = stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(1500));
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+    let began = std::time::Instant::now();
+    let error = model
+        .complete(&[Message::user("write a lot")], &tools())
+        .unwrap_err();
+    assert!(error.is::<ibexx::model::Halted>(), "{error:#}");
+    assert!(
+        began.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        began.elapsed()
+    );
+}

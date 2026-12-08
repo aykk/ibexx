@@ -793,7 +793,7 @@ impl Agent {
             // a background job that ended since the last step. only the agent
             // that can run them hears it: a helper agent has no shell
             if self.tools.get("job_output").is_some() {
-                if let Some(news) = crate::jobs::news() {
+                if let Some(news) = crate::jobs::news(&self.ctx.workspace) {
                     messages.push(Message::user(news));
                 }
             }

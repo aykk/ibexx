@@ -9,6 +9,7 @@ use crate::tools::{shell, str_arg, tree::Tree, u64_arg, windowless, Tool, ToolCt
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -30,6 +31,9 @@ const MAX_WAIT: u64 = 60;
 
 struct Job {
     id: usize,
+    /// the folder of the agent that started it. climb attempts run side by
+    /// side, each in a folder of its own, and each ends and hears of its own
+    owner: PathBuf,
     command: String,
     tree: Option<Arc<Tree>>,
     output: Arc<Mutex<Output>>,
@@ -146,6 +150,7 @@ pub fn start(ctx: &ToolCtx, command: &str, limit: Duration) -> Result<usize> {
     }
     jobs.push(Job {
         id,
+        owner: ctx.workspace.clone(),
         command: command.to_string(),
         tree,
         output,
@@ -188,12 +193,12 @@ fn unread(job: &Job) -> String {
     text
 }
 
-/// The jobs that ended since the agent was last told, each in a line or a
-/// few, for the agent's next step. Empty when none did.
-pub fn news() -> Option<String> {
+/// The jobs started in `workspace` that ended since the agent was last told,
+/// each in a line or a few, for the agent's next step. Empty when none did.
+pub fn news(workspace: &Path) -> Option<String> {
     let mut jobs = JOBS.lock().expect("jobs lock");
     let mut lines = Vec::new();
-    for job in jobs.iter_mut() {
+    for job in jobs.iter_mut().filter(|job| job.owner == workspace) {
         if job.told || job.ended.lock().expect("job lock").is_none() {
             continue;
         }
@@ -224,11 +229,21 @@ pub fn news() -> Option<String> {
     })
 }
 
-/// End every background job. Ibexx does this before it exits, and a climb
-/// after each attempt: a job is the work of the attempt that started it.
+/// End every background job. Ibexx does this before it exits.
 pub fn end_all() {
+    end_where(|_| true);
+}
+
+/// End the background jobs started in `workspace`. A climb does this after
+/// each attempt: a job is the work of the attempt that started it. Ending
+/// them all stopped the server of an attempt still running beside it.
+pub fn end_in(workspace: &Path) {
+    end_where(|job| job.owner == workspace);
+}
+
+fn end_where(which: impl Fn(&Job) -> bool) {
     let jobs = JOBS.lock().expect("jobs lock");
-    for job in jobs.iter() {
+    for job in jobs.iter().filter(|job| which(job)) {
         if job.ended.lock().expect("job lock").is_none() {
             job.stopped
                 .lock()
@@ -237,6 +252,19 @@ pub fn end_all() {
             if let Some(tree) = &job.tree {
                 tree.kill();
             }
+        } else {
+            leftovers(job);
+        }
+    }
+}
+
+/// What a job that ended left running, such as `npm run dev &`: on Windows
+/// the job object still holds it, and it is ended with the rest. Elsewhere
+/// the shell's number may already be another program's, so nothing is sent.
+fn leftovers(job: &Job) {
+    if cfg!(windows) {
+        if let Some(tree) = &job.tree {
+            tree.kill();
         }
     }
 }
@@ -278,7 +306,7 @@ impl Tool for JobOutput {
                 let jobs = JOBS.lock().expect("jobs lock");
                 let job = jobs
                     .iter()
-                    .find(|job| job.id == id)
+                    .find(|job| job.id == id && job.owner == ctx.workspace)
                     .ok_or_else(|| anyhow!("there is no background job {id}"))?;
                 let done = job.ended.lock().expect("job lock").is_some();
                 done
@@ -295,7 +323,7 @@ impl Tool for JobOutput {
         let mut jobs = JOBS.lock().expect("jobs lock");
         let job = jobs
             .iter_mut()
-            .find(|job| job.id == id)
+            .find(|job| job.id == id && job.owner == ctx.workspace)
             .ok_or_else(|| anyhow!("there is no background job {id}"))?;
         let text = unread(job);
         if job.ended.lock().expect("job lock").is_some() {
@@ -334,14 +362,15 @@ impl Tool for JobStop {
     fn effect(&self, _args: &Value) -> Effect {
         Effect::Write
     }
-    fn run(&self, _ctx: &ToolCtx, args: &Value) -> Result<String> {
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
         let id = job_id(args)?;
         let jobs = JOBS.lock().expect("jobs lock");
         let job = jobs
             .iter()
-            .find(|job| job.id == id)
+            .find(|job| job.id == id && job.owner == ctx.workspace)
             .ok_or_else(|| anyhow!("there is no background job {id}"))?;
         if job.ended.lock().expect("job lock").is_some() {
+            leftovers(job);
             return Ok(format!("Job {id} had already ended: {}.", state(job)));
         }
         job.stopped

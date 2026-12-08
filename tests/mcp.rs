@@ -383,3 +383,35 @@ fn a_picture_a_tool_hands_back_reaches_the_model_as_a_picture() {
     // asked for words only, the same call gives the words
     assert_eq!(server.call("snap", &json!({})).unwrap(), text);
 }
+
+#[test]
+fn a_server_that_will_not_start_a_session_is_stopped_not_left_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (script, pid_file) = (root.join("server.sh"), root.join("pid"));
+    // refuses every request, and once its input is closed it runs on anyway
+    fs::write(
+        &script,
+        r#"
+echo $$ > "$PIDFILE"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"no"}}\n' "$id"
+done
+while true; do sleep 1; done
+"#,
+    )
+    .unwrap();
+    let command = format!("PIDFILE='{}' sh '{}'", pid_file.display(), script.display());
+    let error = Server::start("stubborn", &command, &root).err().unwrap();
+    assert!(format!("{error:#}").contains("refused"), "{error:#}");
+    let pid = fs::read_to_string(&pid_file).unwrap().trim().to_string();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let alive = Command::new("kill")
+        .args(["-0", &pid])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(!alive, "the server that did not start is still running");
+}

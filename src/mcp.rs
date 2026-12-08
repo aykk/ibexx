@@ -51,10 +51,42 @@ fn lists(versions: &Value, wanted: &str) -> bool {
 
 struct Wire {
     child: Child,
+    /// the server and whatever it started, such as a browser
+    tree: Option<crate::tools::tree::Tree>,
     /// `None` once closed, which is how the server is told to stop.
     stdin: Option<ChildStdin>,
     lines: Receiver<String>,
     next_id: u64,
+}
+
+/// A server stops with its wire: one that never finished greeting was left
+/// running before, and one that did took only its shell down with it, so
+/// a browser it had opened ran on.
+impl Drop for Wire {
+    fn drop(&mut self) {
+        // Closing its input is how a server is asked to stop.
+        self.stdin = None;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut ended = false;
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                ended = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if let Some(tree) = &self.tree {
+            // on Windows the job holds what it left; elsewhere a shell that
+            // ended may have handed its number on, so it is left alone
+            if cfg!(windows) || !ended {
+                tree.kill();
+            }
+        }
+        if !ended {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
 }
 
 impl Wire {
@@ -194,6 +226,7 @@ impl Server {
             }
         });
         let mut wire = Wire {
+            tree: crate::tools::tree::Tree::of(&child),
             child,
             stdin: Some(stdin),
             lines,
@@ -351,25 +384,6 @@ impl Server {
             );
         }
         Ok((text, image))
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let Ok(wire) = self.wire.get_mut() else {
-            return;
-        };
-        // Closing its input is how a server is asked to stop.
-        wire.stdin = None;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if matches!(wire.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        let _ = wire.child.kill();
-        let _ = wire.child.wait();
     }
 }
 
