@@ -1084,7 +1084,7 @@ function showGlance(card, seen) {
 
 function resetConversation() {
   transcript.replaceChildren(emptyState());
-  Object.assign(all, { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, saves: [] });
+  Object.assign(all, { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, saves: [], savesOff: false });
   all.files.clear();
   Object.assign(plan, { goal: "", steps: [], behind: 0, finished: false, clocks: [] });
   plan.from.clear();
@@ -1642,6 +1642,12 @@ function onEvent(event) {
       turn.box.append(turn.reply);
     }
     showPanel();
+  } else if (event.type === "save_points_off") {
+    // said once in a conversation: the folder is too big for save points, and the work goes on
+    if (!all.savesOff) {
+      all.savesOff = true;
+      turn.box.append(el("div", "saving off", `Save points are off here: ${event.files.toLocaleString()} files, more than 20,000. A .gitignore can leave some out.`));
+    }
   } else if (event.type === "gate_decision") {
     const line = turn.lines.get(event.call_id);
     if (line) {

@@ -8,7 +8,7 @@ use crate::budget::{Budget, Exceeded};
 use crate::effects::{Effect, Policy};
 use crate::eventlog::{Event, EventLog};
 use crate::model::{Completion, Live, Message, Model, Role, ToolSpec};
-use crate::snapshot::Store;
+use crate::snapshot::{Store, TooManyFiles};
 use crate::standing::Standing;
 use crate::tools::{truncate, Image, Registry, ToolCall, ToolCtx, ToolOutput};
 use anyhow::{anyhow, Result};
@@ -101,6 +101,9 @@ pub struct Agent {
     /// Told when a save point starts and ends: on a big folder one takes a
     /// while, and a screen that showed nothing meanwhile looked stuck.
     pub on_saving: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    /// Set by the agent when the folder had too many files for a save point
+    /// and the record says so: said once, not before every change.
+    pub saves_off: AtomicBool,
     /// Once a request's prompt has passed this many tokens, the older turns
     /// are put into a summary and the latest stay word for word. Every
     /// request carries the whole conversation, so without this a long
@@ -440,6 +443,32 @@ pub fn own_brief(messages: &mut Vec<Message>, notes: &str) {
 }
 
 impl Agent {
+    /// A save point of the folder, written in the record. None when the
+    /// folder has too many files for one: that is said in the record once,
+    /// and the work goes on without.
+    fn save_point(&self, store: &Store, label: &str) -> Result<Option<String>> {
+        match self.saving(|| store.snapshot(&self.ctx.workspace)) {
+            Ok(id) => {
+                self.log.append(Event::Snapshot {
+                    id: id.clone(),
+                    label: label.to_string(),
+                })?;
+                Ok(Some(id))
+            }
+            Err(error) => match error.downcast_ref::<TooManyFiles>() {
+                Some(too_many) => {
+                    if !self.saves_off.swap(true, Ordering::SeqCst) {
+                        self.log.append(Event::SavePointsOff {
+                            files: too_many.found,
+                        })?;
+                    }
+                    Ok(None)
+                }
+                None => Err(error),
+            },
+        }
+    }
+
     /// A save point, with whoever watches told that it began and ended, the
     /// end said even when it failed.
     fn saving<T>(&self, take: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -477,6 +506,7 @@ impl Agent {
             stop: None,
             on_text: None,
             on_saving: None,
+            saves_off: AtomicBool::new(false),
             shorten_at: None,
             keep: None,
             shorten_wait: Default::default(),
@@ -636,12 +666,10 @@ impl Agent {
             .unwrap_or_default();
         let start_point = match &self.store {
             Some(store) => {
-                let id = self.saving(|| store.snapshot(&self.ctx.workspace))?;
-                self.log.append(Event::Snapshot {
-                    id: id.clone(),
-                    label: START_POINT.to_string(),
-                })?;
-                Some(id)
+                // save points past their time go first, at most once a day. a
+                // store that cannot be tidied still takes save points.
+                let _ = store.tidy(&self.ctx.workspace);
+                self.save_point(store, START_POINT)?
             }
             None => None,
         };
@@ -1325,12 +1353,9 @@ impl Agent {
         if effect != Effect::Read {
             if let (Some(store), Some(save)) = (&self.store, save) {
                 if !save.done {
-                    let id = self.saving(|| store.snapshot(&self.ctx.workspace))?;
-                    self.log.append(Event::Snapshot {
-                        id: id.clone(),
-                        label: SAVE_POINT.to_string(),
-                    })?;
-                    save.points.push(id);
+                    if let Some(id) = self.save_point(store, SAVE_POINT)? {
+                        save.points.push(id);
+                    }
                     save.done = true;
                 }
             }

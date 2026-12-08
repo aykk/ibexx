@@ -1314,6 +1314,12 @@ fn chat(
             {
                 println!("{}", text.trim());
             }
+            if let Event::SavePointsOff { files } = event {
+                eprintln!(
+                    "Save points are off in this folder: it has {files} files, more than {}. A .gitignore can leave some out.",
+                    ibexx::snapshot::MAX_SAVED_FILES
+                );
+            }
             if let Event::Snapshot { id, label } = event {
                 if label == SAVE_POINT {
                     first_save
@@ -2955,6 +2961,9 @@ fn describe(event: &Event) -> String {
             short(output, 70)
         ),
         Event::Snapshot { id, label } => format!("snapshot  {} ({label})", &id[..12.min(id.len())]),
+        Event::SavePointsOff { files } => {
+            format!("snapshot  off: {files} files, more than one save point holds")
+        }
         Event::BudgetExceeded { reason } => format!("budget    {reason}"),
         Event::Compacted {
             summarized: 0,
