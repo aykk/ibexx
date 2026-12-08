@@ -11,7 +11,7 @@
 //! it runs in the run's OS sandbox when there is one.
 
 use crate::effects::Effect;
-use crate::tools::{run_sh_until, Tool, ToolCtx};
+use crate::tools::{run_agent_sh, Tool, ToolCtx};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -178,7 +178,7 @@ pub fn run(
     ];
     let out = thread::scope(|scope| {
         scope.spawn(|| serve(&listener, &token, &over, &calls, call));
-        let out = run_sh_until(
+        let out = run_agent_sh(
             &ctx.workspace,
             &starter,
             timeout,

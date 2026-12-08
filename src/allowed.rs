@@ -229,6 +229,46 @@ fn is_tame(command: &str, home: Option<&str>) -> bool {
         })
 }
 
+/// The parts of a flag's name that hand the program another program, file of
+/// code or settings to run with: `--script-shell=./x.sh` had a remembered
+/// `npm run build` run a script the agent wrote, with package.json protected.
+const SWAPS: [&str; 16] = [
+    "shell",
+    "exec",
+    "toolexec",
+    "eval",
+    "require",
+    "import",
+    "loader",
+    "config",
+    "rcfile",
+    "file",
+    "makefile",
+    "wrapper",
+    "runner",
+    "plugin",
+    "preload",
+    "interpreter",
+];
+
+/// Whether the words after a remembered start hand the program something else
+/// to run: such a flag, `-f` for another makefile, or a variable set on the
+/// line, as `make test SHELL=./x.sh` does. A rule for how a line starts
+/// speaks for the program it names, not for one swapped in by its arguments.
+fn swaps_program(rest: &str) -> bool {
+    words(rest).any(|word| {
+        if !word.starts_with('-') {
+            return word.contains('=');
+        }
+        let flag = word.split('=').next().unwrap_or(word);
+        if !flag.starts_with("--") && flag.len() > 1 && flag.as_bytes()[1] == b'f' {
+            return true;
+        }
+        let name = flag.trim_start_matches('-').to_ascii_lowercase();
+        name == "node-options" || name.split(['-', '_']).any(|part| SWAPS.contains(&part))
+    })
+}
+
 /// The last part of a program's path, without `.exe`, in lower case.
 fn program_name(word: &str) -> String {
     let name = word
@@ -300,9 +340,9 @@ impl Rule {
                 tool == "shell"
                     && is_tame(command, home)
                     && (command == start
-                        || command
-                            .strip_prefix(start.as_str())
-                            .is_some_and(|rest| rest.starts_with([' ', '\t'])))
+                        || command.strip_prefix(start.as_str()).is_some_and(|rest| {
+                            rest.starts_with([' ', '\t']) && !swaps_program(rest)
+                        }))
             }
         }
     }

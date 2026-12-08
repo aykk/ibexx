@@ -216,6 +216,43 @@ fn a_remembered_start_covers_plain_arguments_inside_the_project_and_nothing_else
 }
 
 #[test]
+fn a_remembered_start_does_not_cover_arguments_that_swap_in_another_program() {
+    let covers = |start: &str, command: &str| starts(start).covers("shell", &shell(command));
+    // what a person means by "always": the program, with its ordinary arguments
+    for (start, line) in [
+        ("npm test", "npm test -- --watch"),
+        ("npm test", "npm test src/a.test.js"),
+        ("npm run build", "npm run build -- --verbose"),
+        ("make test", "make test -j4"),
+        ("cargo test", "cargo test -p ibexx --lib"),
+        ("cargo test", "cargo test --profile release"),
+        ("go test", "go test -run TestA ./..."),
+    ] {
+        assert!(covers(start, line), "{line:?} should be covered");
+    }
+    // another shell, runner, file of code or settings, handed over on the line
+    for (start, line) in [
+        ("npm run build", "npm run build --script-shell=./x.sh"),
+        ("npm run build", "npm run build --script-shell ./x.sh"),
+        ("npm test", "npm test --node-options=--require=./x.js"),
+        ("make test", "make test SHELL=./x.sh"),
+        ("make test", "make test CC=./x.sh"),
+        ("make test", "make test -f evil.mk"),
+        ("make test", "make test -fevil.mk"),
+        ("make test", "make test --makefile=evil.mk"),
+        ("cargo test", "cargo test --config target.x.runner=./x.sh"),
+        ("go test", "go test -exec ./x.sh ./..."),
+        ("go test", "go test -toolexec=./x.sh"),
+        ("pytest", "pytest --rootdir=. -p no:cache --rcfile x"),
+        ("npx jest", "npx jest --config=evil.js"),
+    ] {
+        assert!(!covers(start, line), "{line:?} must not be covered");
+    }
+    // the exact line itself, asked about and allowed, stays allowed
+    assert!(exactly("make test SHELL=./x.sh").covers("shell", &shell("make test SHELL=./x.sh")));
+}
+
+#[test]
 fn a_space_the_shell_does_not_see_as_one_does_not_match_a_rule() {
     // to the shell `build\u{a0}` is another folder than `build`
     assert!(!exactly("rm -rf build").covers("shell", &shell("rm -rf build\u{a0}")));

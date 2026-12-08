@@ -14,7 +14,7 @@ use crate::agent::Stop;
 use crate::interrupt;
 use crate::sandbox::Sandbox;
 use crate::snapshot::{Manifest, Store};
-use crate::tools::{run_sh_in, PathRules};
+use crate::tools::{run_agent_sh, PathRules};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -193,11 +193,14 @@ impl Scorer {
         let mut runs = Vec::with_capacity(repeat);
         let mut tail = String::new();
         for _ in 0..repeat {
-            let out = run_sh_in(
+            // it runs the code the agent wrote, so it gets no key either
+            let out = run_agent_sh(
                 workspace,
                 &self.command,
                 self.timeout,
                 self.sandbox.as_ref(),
+                &[],
+                None,
             )
             .map_err(|e| format!("{e:#}"))?;
             if out.timed_out {

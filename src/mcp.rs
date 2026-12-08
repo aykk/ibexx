@@ -205,6 +205,8 @@ impl Server {
     /// Start `command` in `dir` and agree on a protocol with it.
     pub fn start(name: &str, command: &str, dir: &Path) -> Result<Arc<Server>> {
         let mut starting = Command::new(crate::tools::shell());
+        // a server runs in the project folder, among files the agent writes
+        crate::tools::without_keys(&mut starting);
         let mut child = crate::tools::windowless(&mut starting)
             .arg("-c")
             .arg(command)
