@@ -67,15 +67,16 @@ pub fn head(workspace: &Path) -> Option<String> {
 /// The history of the workspace, or none when it is not in a repository or
 /// git cannot be run. Paths are relative to the workspace.
 pub fn history(workspace: &Path) -> Option<History> {
-    history_at(workspace, head(workspace)?)
+    history_at(
+        workspace,
+        &workspace.join(crate::snapshot::STORE_DIR),
+        head(workspace)?,
+    )
 }
 
-/// [`history`], with the commit already looked up.
-pub(crate) fn history_at(workspace: &Path, head: String) -> Option<History> {
-    let kept_at = workspace
-        .join(crate::snapshot::STORE_DIR)
-        .join("topo")
-        .join("git.json");
+/// [`history`], with the commit already looked up, kept in `data`.
+pub(crate) fn history_at(workspace: &Path, data: &Path, head: String) -> Option<History> {
+    let kept_at = data.join("topo").join("git.json");
     if let Some(kept) = fs::read(&kept_at)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Kept>(&bytes).ok())

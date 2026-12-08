@@ -716,7 +716,9 @@ fn setup(
             tools.remove("shell");
         } else if Sandbox::available() {
             let mut sandbox = rules.sandbox();
-            // the save points and the climb record, which holds the held-out numbers
+            // the save points and the climb record, which holds the held-out numbers,
+            // and a store an earlier version left in the folder
+            sandbox.hidden.push(home::project_data(workspace));
             sandbox.hidden.push(workspace.join(STORE_DIR));
             // the person's own settings, rules and memory, as the file tools keep out of them
             if let Some(home) = home::dir().filter(|home| home.exists()) {
@@ -882,7 +884,16 @@ fn session_in(
             log,
             // the flag Ctrl-C sets once a climb takes it: a model call or a
             // command under way then ends too. never set outside a climb.
+            // the data of the folder the session belongs to: an attempt in a
+            // copy keeps its helpers' records with the folder's own
             ToolCtx::new(workspace)
+                .with_data(
+                    session_dir
+                        .parent()
+                        .and_then(Path::parent)
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| home::project_data(workspace)),
+                )
                 .with_rules(setup.rules.clone())
                 .with_sandbox(setup.sandbox.clone())
                 .with_stop(ibexx::interrupt::flag()),
@@ -1000,7 +1011,10 @@ fn run_outside_agent(
         bail!("--agent with --hide needs --sandbox, because an external agent is not bound by Ibexx's own tools");
     }
     // the save points are what `undo` restores from. the agent must not reach them.
-    let sandbox = with_writable(sandbox_of(args, &rules, &workspace.join(STORE_DIR))?, args)?;
+    let sandbox = with_writable(
+        sandbox_of(args, &rules, &home::project_data(workspace))?,
+        args,
+    )?;
 
     let store = store_of(workspace)?;
     let session_dir = new_session(workspace)?;
@@ -1125,7 +1139,9 @@ fn carried(
     if args.topo {
         let rules = PathRules::new(workspace, &args.hide, &args.protect)?;
         notes.push_str(&ibexx::topo::prompt_map(
-            &ToolCtx::new(workspace).with_rules(rules),
+            &ToolCtx::new(workspace)
+                .with_data(home::project_data(workspace))
+                .with_rules(rules),
         ));
     }
     own_brief(&mut messages, &notes);
@@ -2040,7 +2056,7 @@ fn real_main() -> Result<()> {
                     bail!("token and tool-call limits cannot be enforced on an external agent; use --agent-timeout and --attempts");
                 }
             }
-            let store_dir = workspace.join(STORE_DIR);
+            let store_dir = home::project_data(&workspace);
             // the climb record holds the held-out numbers.
             let sandbox = sandbox_of(&args, &setup.rules, &store_dir)?;
             // The score command runs agent-influenced code, so it must not see
@@ -2351,7 +2367,8 @@ fn real_main() -> Result<()> {
         Cmd::Topo { name, file, limit } => {
             use ibexx::tools::Tool;
             let args = serde_json::json!({"name": name, "file": file, "limit": limit});
-            let map = ibexx::topo::Topo.run(&ToolCtx::new(&workspace), &args)?;
+            let ctx = ToolCtx::new(&workspace).with_data(home::project_data(&workspace));
+            let map = ibexx::topo::Topo.run(&ctx, &args)?;
             println!("{}", map.trim_end());
         }
         Cmd::Sessions => {
@@ -2749,18 +2766,19 @@ fn prompt_approver(allowed: Arc<Allowed>) -> Approver {
 }
 
 fn sessions_dir(workspace: &Path) -> PathBuf {
-    workspace.join(STORE_DIR).join("sessions")
+    home::project_data(workspace).join("sessions")
 }
 
 fn climbs_dir(workspace: &Path) -> PathBuf {
-    workspace.join(STORE_DIR).join("climbs")
+    home::project_data(workspace).join("climbs")
 }
 
 /// Create a new directory under `parent`, named so that names sort by time.
 /// The save points of a workspace, with the person's own Ibexx folder to
 /// remember in what its files looked like when they were last read.
 fn store_of(workspace: &Path) -> Result<Store> {
-    Ok(Store::for_workspace(workspace)?.remembering_for(home::dir().as_deref(), workspace))
+    Ok(Store::kept_in(home::project_data(workspace), workspace)?
+        .remembering_for(home::dir().as_deref(), workspace))
 }
 
 /// A new session folder, counted as the person's own from the start: `undo`,

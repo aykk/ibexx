@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
+/// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
+/// never in the folder itself.
+fn data(ws: &std::path::Path) -> std::path::PathBuf {
+    ibexx::allowed::project_dir(&ws.parent().unwrap().join("home"), ws).join("store")
+}
+
 fn places() -> (TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -363,7 +369,7 @@ fn a_climb_can_always_write_whatever_the_file_allows() {
     let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
     // an attempt that may not write changes nothing, and the climb said nothing of why
     assert!(!said.contains("Declined"), "{said}");
-    let log = fs::read_dir(ws.join(".ibexx/sessions"))
+    let log = fs::read_dir(data(&ws).join("sessions"))
         .map(|dirs| {
             dirs.filter_map(|dir| fs::read_to_string(dir.ok()?.path().join("events.jsonl")).ok())
                 .collect::<String>()

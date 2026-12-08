@@ -440,7 +440,7 @@ fn turn(
             *shared.status.lock().expect("status lock") = Tracker::new();
         }
         if conversation.session_dir.is_none() {
-            let dir = stamped(&workspace.join(".ibexx").join("sessions"))?;
+            let dir = stamped(&ibexx::home::project_data(&workspace).join("sessions"))?;
             conversation.held = Some(ibexx::sessions::hold(&dir)?);
             // started here, so the person's own
             ibexx::sessions::claim(ibexx::home::dir().as_deref(), &workspace, &dir)?;
@@ -667,7 +667,9 @@ fn turn(
             tools,
             policy,
             log,
-            ToolCtx::new(&workspace).with_stop(shared.stop.clone()),
+            ToolCtx::new(&workspace)
+                .with_data(ibexx::home::project_data(&workspace))
+                .with_stop(shared.stop.clone()),
         )
     };
     let outcome = if planning {
@@ -1082,9 +1084,10 @@ fn open_session(
         // the code map, made anew, when the settings turn it on
         let set = ibexx::settings::load(home.as_deref()).unwrap_or_default();
         if set.topo == Some(true) {
-            notes.push_str(&ibexx::topo::prompt_map(&ibexx::tools::ToolCtx::new(
-                &workspace,
-            )));
+            notes.push_str(&ibexx::topo::prompt_map(
+                &ibexx::tools::ToolCtx::new(&workspace)
+                    .with_data(ibexx::home::project_data(&workspace)),
+            ));
         }
         own_brief(&mut messages, &notes);
         let records = EventLog::read(&entry.dir.join("events.jsonl"))?;
@@ -1199,7 +1202,10 @@ fn restore(
 /// The save points of a folder, with the person's own Ibexx folder to
 /// remember in what its files looked like when they were last read.
 fn store_of(workspace: &Path) -> Result<Store> {
-    Ok(Store::for_workspace(workspace)?.remembering_for(ibexx::home::dir().as_deref(), workspace))
+    Ok(
+        Store::kept_in(ibexx::home::project_data(workspace), workspace)?
+            .remembering_for(ibexx::home::dir().as_deref(), workspace),
+    )
 }
 
 /// The files that are not as they were at a save point: changed, new or
@@ -1213,9 +1219,10 @@ fn store_of(workspace: &Path) -> Result<Store> {
 /// A torn last line, from a climb still writing, is left out.
 #[tauri::command(async)]
 fn climb_record(workspace: String) -> Result<Option<Vec<serde_json::Value>>, String> {
-    let climbs = PathBuf::from(&workspace)
-        .join(ibexx::snapshot::STORE_DIR)
-        .join("climbs");
+    // named as the command line names it, which is by the folder's real path
+    let folder = PathBuf::from(&workspace);
+    let folder = folder.canonicalize().unwrap_or(folder);
+    let climbs = ibexx::home::project_data(&folder).join("climbs");
     let Ok(entries) = std::fs::read_dir(&climbs) else {
         return Ok(None);
     };

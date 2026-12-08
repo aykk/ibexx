@@ -12,7 +12,6 @@ use crate::budget::Budget;
 use crate::effects::{Effect, Policy};
 use crate::eventlog::{Event, EventLog};
 use crate::model::{Message, Model, Usage};
-use crate::snapshot::STORE_DIR;
 use crate::tools::{Registry, Returned, Spent, Tool, ToolCtx};
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -181,8 +180,7 @@ impl Tool for Consult {
 fn consult_dir(ctx: &ToolCtx) -> PathBuf {
     let millis = crate::eventlog::now_ms();
     let n = SENT.fetch_add(1, Ordering::Relaxed);
-    ctx.workspace
-        .join(STORE_DIR)
+    ctx.data
         .join("consults")
         .join(format!("{millis:013}-{}-{n}", std::process::id()))
 }

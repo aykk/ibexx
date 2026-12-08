@@ -199,12 +199,18 @@ pub struct ToolCtx {
     /// hidden and this machine has one: then the shell stays on, and a
     /// command cannot read what the file tools would not.
     pub sandbox: Option<Sandbox>,
+    /// Where Ibexx keeps what it writes for this folder: the code map, the
+    /// helpers' records. The folder's own `.ibexx` unless told otherwise;
+    /// the app and the command line put it in the person's Ibexx folder.
+    pub data: PathBuf,
 }
 
 impl ToolCtx {
     pub fn new(workspace: impl Into<PathBuf>) -> Self {
+        let workspace = workspace.into();
         ToolCtx {
-            workspace: workspace.into(),
+            data: workspace.join(STORE_DIR),
+            workspace,
             rules: PathRules::default(),
             stop: None,
             home: crate::home::dir(),
@@ -226,6 +232,11 @@ impl ToolCtx {
 
     pub fn with_rules(mut self, rules: PathRules) -> Self {
         self.rules = rules;
+        self
+    }
+
+    pub fn with_data(mut self, data: PathBuf) -> Self {
+        self.data = data;
         self
     }
 }

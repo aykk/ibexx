@@ -9,6 +9,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
+/// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
+/// never in the folder itself.
+fn data(ws: &std::path::Path) -> std::path::PathBuf {
+    ibexx::allowed::project_dir(&ws.parent().unwrap().join("home"), ws).join("store")
+}
+
 /// A project, the person's Ibexx folder, and their home folder.
 fn places() -> (TempDir, PathBuf, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -508,7 +514,7 @@ fn a_run_loads_a_skill_the_skills_command_lists_them_and_a_flag_leaves_them_out(
         args.extend_from_slice(extra);
         let out = ibexx(&ws, &isolated, &[], &args);
         assert!(out.status.success(), "{}", text(&out.stderr));
-        let mut sessions: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+        let mut sessions: Vec<PathBuf> = fs::read_dir(data(&ws).join("sessions"))
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .collect();

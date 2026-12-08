@@ -10,6 +10,12 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 use tempfile::TempDir;
 
+/// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
+/// never in the folder itself.
+fn data(ws: &std::path::Path) -> std::path::PathBuf {
+    ibexx::allowed::project_dir(&ws.parent().unwrap().join("home"), ws).join("store")
+}
+
 const SECRET: &str = "sk-ant-not-for-the-agent";
 
 struct Place {
@@ -76,7 +82,7 @@ fn text(bytes: &[u8]) -> String {
 
 /// What the agent was told, as the session kept it.
 fn conversation(ws: &Path) -> String {
-    let dir = fs::read_dir(ws.join(".ibexx/sessions"))
+    let dir = fs::read_dir(data(ws).join("sessions"))
         .unwrap()
         .map(|d| d.unwrap().path())
         .max()

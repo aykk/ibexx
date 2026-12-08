@@ -12,6 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
+/// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
+/// never in the folder itself.
+fn data(ws: &std::path::Path) -> std::path::PathBuf {
+    ibexx::allowed::project_dir(&ws.parent().unwrap().join("home"), ws).join("store")
+}
+
 fn places() -> (TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -191,7 +197,7 @@ fn a_session_reads_the_notes_and_the_memory_command_lists_and_forgets_them() {
         ],
     );
     assert!(run.status.success(), "{}", text(&run.stderr));
-    let session = fs::read_dir(ws.join(".ibexx/sessions"))
+    let session = fs::read_dir(data(&ws).join("sessions"))
         .unwrap()
         .next()
         .unwrap()

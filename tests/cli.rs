@@ -7,13 +7,20 @@ use tempfile::TempDir;
 
 /// The program, with the person's own Ibexx folder pointed at one kept for tests, so
 /// that their rules and settings stay out of a test.
+fn test_home() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home")
+}
+
 fn program() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
-    command.env(
-        "IBEXX_HOME",
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
-    );
+    command.env("IBEXX_HOME", test_home());
     command
+}
+
+/// Where Ibexx keeps what it writes for a folder: in the Ibexx folder, never
+/// in the folder itself.
+fn data(ws: &Path) -> PathBuf {
+    ibexx::allowed::project_dir(&test_home(), ws).join("store")
 }
 
 fn ibexx(workspace: &Path, args: &[&str]) -> Output {
@@ -181,11 +188,11 @@ fn snapshot_fork_and_restore_work_from_the_command_line() {
         "total = a - b\n"
     );
 
-    assert_eq!(
-        fs::read_to_string(ws.join(".ibexx/.gitignore")).unwrap(),
-        "*\n",
-        "the store keeps itself out of version control"
+    assert!(
+        !ws.join(".ibexx").exists(),
+        "save points were written into the folder"
     );
+    assert!(data(&ws).join("snapshots").is_dir());
     let bad = ibexx(&ws, &["restore", "zzzz"]);
     assert_eq!(bad.status.code(), Some(1));
 }
@@ -208,7 +215,7 @@ fn climb_project(script: &str) -> (TempDir, PathBuf, PathBuf) {
 
 /// Every session's event log, joined.
 fn all_session_events(ws: &Path) -> String {
-    let mut dirs: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+    let mut dirs: Vec<PathBuf> = fs::read_dir(data(ws).join("sessions"))
         .unwrap()
         .map(|d| d.unwrap().path())
         .collect();
@@ -868,7 +875,7 @@ fn a_run_that_fails_keeps_what_was_said_so_it_can_be_carried_on() {
         ],
     );
     assert!(again.status.success(), "{}", text(&again.stderr));
-    let sessions: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+    let sessions: Vec<PathBuf> = fs::read_dir(data(&ws).join("sessions"))
         .unwrap()
         .map(|d| d.unwrap().path())
         .collect();
@@ -934,7 +941,7 @@ fn a_run_that_is_killed_mid_turn_can_still_be_carried_on() {
     assert!(again.status.success(), "{}", text(&again.stderr));
     assert_eq!(text(&again.stdout).trim(), "Carried on.");
     // what it carried on is the run that was killed, up to its last finished step
-    let sessions: Vec<PathBuf> = fs::read_dir(ws.join(".ibexx/sessions"))
+    let sessions: Vec<PathBuf> = fs::read_dir(data(&ws).join("sessions"))
         .unwrap()
         .map(|d| d.unwrap().path())
         .collect();
@@ -1069,7 +1076,7 @@ fn a_run_reads_the_persons_rules_files_and_the_log_names_them() {
         "{}",
         text(&run.stderr)
     );
-    let session = fs::read_dir(ws.join(".ibexx/sessions"))
+    let session = fs::read_dir(ibexx::allowed::project_dir(&home, &ws).join("store/sessions"))
         .unwrap()
         .next()
         .unwrap()

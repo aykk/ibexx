@@ -206,6 +206,9 @@ impl Diff {
 
 pub struct Store {
     root: PathBuf,
+    /// The folder this store keeps save points of, as its own. A scan of
+    /// any other folder is a passing copy, a fork for one.
+    own: Option<PathBuf>,
     /// When true, snapshots also cover files matched by `.gitignore`.
     track_ignored: bool,
     /// the name this store gave itself when it was made
@@ -554,6 +557,7 @@ impl Store {
         };
         Ok(Store {
             root,
+            own: None,
             id,
             track_ignored: false,
             memory: None,
@@ -573,7 +577,7 @@ impl Store {
     /// for the workspace the store lives in: any other is a passing copy.
     fn seen_file(&self, workspace: &Path) -> Option<PathBuf> {
         let dir = self.memory.as_ref()?;
-        (self.root.parent() == Some(workspace)).then(|| dir.join("seen.json"))
+        (self.own.as_deref() == Some(workspace)).then(|| dir.join("seen.json"))
     }
 
     /// Take out what is remembered of a workspace's files. It goes back in
@@ -842,7 +846,15 @@ impl Store {
 
     /// The store that lives inside a workspace, at `<workspace>/.ibexx`.
     pub fn for_workspace(workspace: &Path) -> Result<Self> {
-        Self::open(workspace.join(STORE_DIR))
+        Self::kept_in(workspace.join(STORE_DIR), workspace)
+    }
+
+    /// The store of `workspace`, kept at `data`: where
+    /// [`crate::home::project_data`] says, outside the folder.
+    pub fn kept_in(data: impl Into<PathBuf>, workspace: &Path) -> Result<Self> {
+        let mut store = Self::open(data)?;
+        store.own = Some(workspace.to_path_buf());
+        Ok(store)
     }
 
     /// Also track files matched by `.gitignore`, so a restore puts every file
