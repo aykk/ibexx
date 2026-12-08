@@ -673,7 +673,7 @@ fn setup(
     }
     // it keeps out of hidden paths as the file tools do, so it stays with --hide
     if args.topo {
-        tools.register(Arc::new(ibexx::topo::Topo));
+        ibexx::topo::register(&mut tools);
     }
     // searching the web and reading a page, where the model's provider can
     web::register(&mut tools, &model);

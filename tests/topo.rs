@@ -656,7 +656,222 @@ fn outside_a_repository_there_is_no_history() {
 #[test]
 fn the_tool_only_reads_and_is_off_unless_asked_for() {
     assert_eq!(Topo.effect(&json!({})), Effect::Read);
-    assert!(Registry::builtin().get("topo").is_none());
+    let builtin = Registry::builtin();
+    let mut with = Registry::builtin();
+    ibexx::topo::register(&mut with);
+    for name in ["topo", "topo_impact", "topo_analyze", "topo_query"] {
+        assert!(builtin.get(name).is_none(), "{name} is on by default");
+        let tool = with.get(name).unwrap();
+        assert_eq!(tool.effect(&json!({})), Effect::Read, "{name}");
+    }
+}
+
+fn run(tool: &dyn Tool, ctx: &ToolCtx, args: Value) -> Result<String, String> {
+    tool.run(ctx, &args).map_err(|error| format!("{error:#}"))
+}
+
+fn chain(ws: &Path) {
+    write(ws, "src/a.rs", "pub fn base() {}\n");
+    write(ws, "src/b.rs", "pub fn middle() { base(); }\n");
+    write(ws, "src/c.rs", "pub fn top() { middle(); }\n");
+}
+
+#[test]
+fn impact_shows_what_a_change_reaches_step_by_step() {
+    use ibexx::topo::Impact;
+    let (_guard, ws) = places();
+    chain(&ws);
+    let ctx = ctx(&ws);
+    let radius = run(&Impact, &ctx, json!({"file": "src/a.rs"})).unwrap();
+    assert!(
+        radius.starts_with("src/a.rs (used by 1 file, 2 in all)"),
+        "{radius}"
+    );
+    assert!(
+        radius.contains("Uses it directly (1):\n  src/b.rs: base\n"),
+        "{radius}"
+    );
+    assert!(
+        radius.contains("2 steps away (1):\n  src/c.rs: middle\n"),
+        "{radius}"
+    );
+    let dependents = run(
+        &Impact,
+        &ctx,
+        json!({"file": "src/b.rs", "action": "dependents"}),
+    )
+    .unwrap();
+    assert!(
+        dependents.contains("Used by:\n  src/c.rs: middle\n"),
+        "{dependents}"
+    );
+    let dependencies = run(
+        &Impact,
+        &ctx,
+        json!({"file": "src/b.rs", "action": "dependencies"}),
+    )
+    .unwrap();
+    assert!(
+        dependencies.contains("Uses:\n  src/a.rs: base\n"),
+        "{dependencies}"
+    );
+    let history = run(
+        &Impact,
+        &ctx,
+        json!({"file": "src/a.rs", "action": "changes_with"}),
+    )
+    .unwrap();
+    assert!(history.contains("not in a git repository"), "{history}");
+    assert!(run(
+        &Impact,
+        &ctx,
+        json!({"file": "src/a.rs", "action": "everything"})
+    )
+    .is_err());
+    let leaf = run(&Impact, &ctx, json!({"file": "src/c.rs"})).unwrap();
+    assert!(leaf.contains("No other file depends on it."), "{leaf}");
+}
+
+#[test]
+fn analyze_finds_unused_code_but_not_what_runs_by_name() {
+    use ibexx::topo::Analyze;
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "src/lib.rs",
+        "pub fn used() {}\npub fn forgotten() {}\nfn private_one() {}\npub fn main() {}\n",
+    );
+    write(&ws, "src/user.rs", "pub fn go() { used(); }\n");
+    write(
+        &ws,
+        "tests/check.rs",
+        "pub fn test_it() {}\npub fn helper_only_here() {}\n",
+    );
+    let ctx = ctx(&ws);
+    let unused = run(&Analyze, &ctx, json!({"action": "unused"})).unwrap();
+    assert!(
+        unused.contains("src/lib.rs:2: pub fn forgotten() {}"),
+        "{unused}"
+    );
+    assert!(unused.contains("src/user.rs:1: pub fn go()"), "{unused}");
+    for kept in [
+        "src/lib.rs:1:",
+        "private_one",
+        "main",
+        "test_it",
+        "helper_only_here",
+    ] {
+        assert!(!unused.contains(kept), "{kept}: {unused}");
+    }
+}
+
+#[test]
+fn analyze_answers_about_folders_kinds_calls_members_and_names() {
+    use ibexx::topo::Analyze;
+    let (_guard, ws) = places();
+    write(&ws, "core/store.py", "class Store:\n    def open(self):\n        return load()\n\n    def close(self):\n        pass\n\ndef load():\n    pass\n");
+    write(
+        &ws,
+        "app/main.py",
+        "from core.store import Store, load\n\ndef start():\n    load()\n    return Store()\n",
+    );
+    write(&ws, "app/other.py", "def load():\n    pass\n");
+    let ctx = ctx(&ws);
+    let analyze = |args: Value| run(&Analyze, &ctx, args).unwrap();
+
+    let packages = analyze(json!({"action": "packages"}));
+    assert!(
+        packages.contains("core (1 files, 4 definitions)\n  used by: app (1)\n"),
+        "{packages}"
+    );
+    assert!(
+        packages.contains("app (2 files, 2 definitions)\n  uses: core (1)\n"),
+        "{packages}"
+    );
+
+    let classes = analyze(json!({"action": "symbols", "kind": "class"}));
+    assert!(
+        classes.contains("core/store.py:1: class Store: (used in 1 other files)"),
+        "{classes}"
+    );
+    let kinds = analyze(json!({"action": "symbols"}));
+    assert!(kinds.contains("class 1"), "{kinds}");
+
+    let graph = analyze(json!({"action": "call_graph", "name": "start"}));
+    assert!(
+        graph.contains("app/main.py:3: def start(): (function)"),
+        "{graph}"
+    );
+    assert!(graph.contains("load (core/store.py:8)"), "{graph}");
+    assert!(graph.contains("Store (core/store.py:1)"), "{graph}");
+    let callers = analyze(json!({"action": "call_graph", "name": "load"}));
+    assert!(
+        callers.contains("app/main.py: top level (1), start (4)"),
+        "{callers}"
+    );
+    assert!(callers.contains("core/store.py: open (3)"), "{callers}");
+
+    let members = analyze(json!({"action": "members", "name": "Store"}));
+    assert!(
+        members.contains("  2: def open(self): (method)\n  5: def close(self): (method)\n"),
+        "{members}"
+    );
+
+    let search = analyze(json!({"action": "search", "name": "STO"}));
+    assert!(search.contains("core/store.py:1: class Store:"), "{search}");
+
+    let duplicates = analyze(json!({"action": "duplicates"}));
+    assert!(
+        duplicates.contains("  load: app/other.py, core/store.py\n"),
+        "{duplicates}"
+    );
+
+    assert!(run(&Analyze, &ctx, json!({"action": "call_graph"})).is_err());
+    assert!(run(&Analyze, &ctx, json!({"action": "nothing"})).is_err());
+}
+
+#[test]
+fn query_chains_steps_and_shows_what_it_found() {
+    use ibexx::topo::Query;
+    let (_guard, ws) = places();
+    chain(&ws);
+    write(&ws, "notes.md", "base is where it starts\n");
+    write(
+        &ws,
+        "holdout/secret.rs",
+        "pub fn base_secret() { base(); }\n",
+    );
+    let rules = PathRules::new(&ws, &["holdout".to_string()], &[]).unwrap();
+    let ctx = ctx(&ws).with_rules(rules);
+    let query = |steps: Value| run(&Query, &ctx, json!({ "steps": steps })).unwrap();
+
+    let found = query(json!([{"op": "search", "pattern": "base"}]));
+    assert_eq!(
+        found, "search `base`: 3 files\n\nnotes.md\nsrc/a.rs\nsrc/b.rs\n",
+        "the hidden file is never in a set"
+    );
+    let outlined = query(json!([
+        {"op": "search", "pattern": "base"},
+        {"op": "filter", "ext": "rs"},
+        {"op": "outline"}
+    ]));
+    assert!(
+        outlined.starts_with("search `base`: 3 files -> filter: 2 files -> outline: 2 files\n"),
+        "{outlined}"
+    );
+    assert!(outlined.contains("  1-1: pub fn base() {}\n"), "{outlined}");
+    let moved =
+        query(json!([{"op": "find", "name": "base"}, {"op": "deps", "direction": "used_by"}]));
+    assert!(moved.ends_with("\nsrc/b.rs\n"), "{moved}");
+    let read =
+        query(json!([{"op": "find", "name": "middle"}, {"op": "read", "start": 1, "end": 1}]));
+    assert!(
+        read.contains("== src/b.rs (lines 1-1 of 1)\n    1  pub fn middle() { base(); }\n"),
+        "{read}"
+    );
+
+    assert!(run(&Query, &ctx, json!({"steps": []})).is_err());
+    assert!(run(&Query, &ctx, json!({"steps": [{"op": "jump"}]})).is_err());
 }
 
 fn program() -> Command {
