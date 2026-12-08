@@ -890,6 +890,7 @@ fn session_in(
         keep: None,
         shorten_wait: Default::default(),
         last_size: Default::default(),
+        shortened: Default::default(),
         planning: Default::default(),
         plan_model: setup.plan_model.clone(),
         hooks: ibexx::hooks::Hooks::new(

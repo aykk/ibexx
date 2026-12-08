@@ -297,13 +297,17 @@ async function showSessions() {
 let replaying = false; // an earlier session is being drawn from its log
 
 async function reopen(name) {
-  if (busy) return;
+  if (busy || starting) return;
   let opened;
+  // a message sent while the session opens would go to the one being left
+  starting = true;
   try {
     opened = await invoke("open_session", { workspace: folder, name });
   } catch (problem) {
     $("state").textContent = String(problem);
     return;
+  } finally {
+    starting = false;
   }
   const records = opened.records;
   resetConversation();
@@ -1902,7 +1906,7 @@ $("go").onclick = () => {
 $("folder").onclick = folderMenu;
 $("model-button").onclick = modelMenu;
 $("fresh").onclick = async () => {
-  if (busy) return;
+  if (busy || starting) return;
   await invoke("new_conversation");
   resetConversation();
   showSessions();
@@ -1922,7 +1926,7 @@ $("customize").onclick = () => {
 };
 placeParts();
 $("restore").onclick = async () => {
-  if (!chosen || busy) return;
+  if (!chosen || busy || starting) return;
   if (armed !== chosen) {
     const save = all.saves.find((save) => save.id === chosen);
     armed = chosen;
@@ -1932,10 +1936,13 @@ $("restore").onclick = async () => {
   }
   const id = chosen;
   disarm();
+  starting = true;
   try {
     $("restore-note").textContent = await invoke("restore", { workspace: folder, id });
   } catch (problem) {
     $("restore-note").textContent = String(problem);
+  } finally {
+    starting = false;
   }
   // the folder was put back: what counts as changed is not what it was
   refreshFiles();

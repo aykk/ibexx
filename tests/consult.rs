@@ -110,6 +110,7 @@ fn agent(ws: &Path, model: Arc<Routed>, ctx: ToolCtx) -> (Agent, PathBuf) {
         keep: None,
         shorten_wait: Default::default(),
         last_size: Default::default(),
+        shortened: Default::default(),
         planning: Default::default(),
         plan_model: None,
         hooks: None,

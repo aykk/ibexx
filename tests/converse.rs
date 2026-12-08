@@ -74,6 +74,7 @@ fn agent(ws: &Path, model: Arc<dyn Model>) -> (Agent, PathBuf, PathBuf) {
         keep: None,
         shorten_wait: Default::default(),
         last_size: Default::default(),
+        shortened: Default::default(),
         planning: Default::default(),
         plan_model: None,
         hooks: None,

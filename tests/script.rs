@@ -56,6 +56,7 @@ fn agent_running(ws: &Path, code: &str, allow: &[Effect]) -> (Agent, PathBuf) {
         keep: None,
         shorten_wait: Default::default(),
         last_size: Default::default(),
+        shortened: Default::default(),
         planning: Default::default(),
         plan_model: None,
         hooks: None,

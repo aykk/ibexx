@@ -67,6 +67,7 @@ fn rig(ws: &Path, model: Arc<dyn Model>, policy: Policy, tools: Registry, budget
         keep: None,
         shorten_wait: Default::default(),
         last_size: Default::default(),
+        shortened: Default::default(),
         planning: Default::default(),
         plan_model: None,
         hooks: None,
@@ -3089,6 +3090,73 @@ fn a_message_the_provider_declined_does_not_stay_in_the_conversation() {
     let seen = model.seen.lock().unwrap();
     assert!(!seen[1].contains("DECLINED-TEXT"), "{}", seen[1]);
     assert!(seen[1].contains("something else"));
+}
+
+/// A long conversation that is summarised, and a provider that declines
+/// any request holding the words DECLINED-TEXT.
+struct ShortensThenDeclines {
+    inner: Arc<Summarising>,
+}
+
+impl Model for ShortensThenDeclines {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        if messages.iter().any(|m| m.content.contains("DECLINED-TEXT")) {
+            return Err(anyhow::Error::new(ibexx::model::Refused("cyber".into())));
+        }
+        self.inner.complete(messages, tools)
+    }
+
+    fn compact(
+        &self,
+        older: &[Message],
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> anyhow::Result<Option<Compaction>> {
+        self.inner.compact(older, tools, instructions)
+    }
+}
+
+#[test]
+fn a_declined_message_goes_even_when_the_conversation_was_shortened_on_the_way() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "alpha");
+    let summarising = long_script(12, Some("SUMMARY"));
+    let model = Arc::new(ShortensThenDeclines {
+        inner: summarising.clone(),
+    });
+    let mut rig = rig(
+        &ws,
+        model,
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    // a long conversation first, kept whole
+    rig.agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert!(summarising.asked.lock().unwrap().is_empty());
+    // then it is long enough to shorten, and the next message is declined
+    rig.agent.shorten_at = Some(500);
+    let refused = rig
+        .agent
+        .follow_up(&mut messages, "DECLINED-TEXT do the thing");
+    assert!(format!("{:#}", refused.unwrap_err()).contains("declined"));
+    assert_eq!(
+        summarising.asked.lock().unwrap().len(),
+        1,
+        "shortened before the request"
+    );
+    assert!(
+        messages
+            .iter()
+            .all(|m| !m.content.contains("DECLINED-TEXT")),
+        "the declined message is still in the conversation"
+    );
+    // and what came before it stays: the summary and the latest turns
+    assert!(messages.iter().any(|m| m.content == "SUMMARY"));
+    assert_eq!(messages.last().unwrap().content, "Done.");
 }
 
 #[test]

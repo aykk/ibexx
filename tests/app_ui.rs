@@ -953,6 +953,39 @@ fn plan_first_sends_a_planning_turn_and_one_press_starts_the_work() {
 }
 
 #[test]
+fn a_message_waits_while_an_earlier_session_is_being_opened() {
+    let Some(result) = page(
+        r##"
+        replies.sessions = [
+          { name: "mine", first: "my own work", last: null, ago: "1 h ago", current: false, ours: true },
+        ];
+        let opened;
+        replies.open_session = () => new Promise((done) => { opened = done; });
+        await showSessions();
+        document.querySelector("#p-sessions li").click();
+        await tick();
+        // sent while the engine is still opening it, the message would run in the session being left
+        const box = document.getElementById("message");
+        box.value = "fix the tests";
+        press(box, "Enter");
+        for (let n = 0; n < 5; n++) await tick();
+        const whileOpening = made("send").length;
+        opened({ status: null, unread: null, records: [] });
+        for (let n = 0; n < 4; n++) await tick();
+        return { whileOpening, opened: made("open_session").length, kept: document.getElementById("message").value };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["opened"], 1, "{result}");
+    assert_eq!(result["whileOpening"], 0, "a message went out mid-switch");
+    assert_eq!(
+        result["kept"], "fix the tests",
+        "the words typed are not lost"
+    );
+}
+
+#[test]
 fn a_session_that_came_with_the_folder_is_marked_and_opens_on_a_second_press() {
     let Some(result) = page(
         r##"

@@ -58,6 +58,29 @@ impl Drop for Taken<'_> {
     }
 }
 
+/// The window's one piece of work at a time: a turn, or a change to what the
+/// window works in. Taken with a swap, so two cannot both begin. A message
+/// sent while an earlier session was being opened ran in the old one and was
+/// saved over the new one's conversation.
+struct Claim<'a>(&'a AtomicBool);
+
+impl<'a> Claim<'a> {
+    fn take(busy: &'a AtomicBool, refused: &str) -> Result<Self, String> {
+        if busy.swap(true, Ordering::SeqCst) {
+            return Err(refused.to_string());
+        }
+        Ok(Claim(busy))
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+const UNDER_WAY: &str = "Wait for the work under way to end.";
+
 /// A question on screen: its number, where its answer goes, and the kind of
 /// tool a yes for the whole session would cover.
 type Asking = (u64, Sender<Said>, Option<&'static str>);
@@ -604,6 +627,7 @@ fn turn(
         keep: Some(keep_in(&session_dir)),
         shorten_wait: Default::default(),
         last_size: Default::default(),
+        shortened: Default::default(),
         planning: Default::default(),
         plan_model: None,
         // the person's hooks from the settings file, as on the command line
@@ -945,9 +969,7 @@ fn answers(open: u64, id: u64) -> bool {
 /// Forget the conversation and start a fresh one with the next message.
 #[tauri::command(async)]
 fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
-    if state.busy.load(Ordering::SeqCst) {
-        return Err("Still working on the last message.".to_string());
-    }
+    let _claim = Claim::take(&state.busy, "Still working on the last message.")?;
     *state.conversation.lock().expect("conversation lock") = Conversation::default();
     state.allowed.lock().expect("allowed lock").clear();
     state.write_asks.store(false, Ordering::SeqCst);
@@ -1023,9 +1045,7 @@ fn open_session(
     workspace: String,
     name: String,
 ) -> Result<Opened, String> {
-    if state.busy.load(Ordering::SeqCst) {
-        return Err("Wait for the work under way to end.".to_string());
-    }
+    let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let reopen = || -> Result<Opened> {
         let workspace = PathBuf::from(&workspace)
             .canonicalize()
@@ -1125,9 +1145,7 @@ fn restore(
     workspace: String,
     id: String,
 ) -> Result<String, String> {
-    if state.busy.load(Ordering::SeqCst) {
-        return Err("Wait for the work under way to end.".to_string());
-    }
+    let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let put_back = || -> Result<String> {
         let workspace = PathBuf::from(&workspace).canonicalize()?;
         let undone = store_of(&workspace)?.restore_keeping(&id, &workspace)?;
@@ -1803,17 +1821,21 @@ fn run_own(
     workspace: String,
     command: String,
 ) -> Result<OwnRun, String> {
-    if state.busy.load(Ordering::SeqCst) {
-        return Err("Wait for the work under way to end.".to_string());
-    }
+    let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let run = || -> Result<OwnRun> {
         let workspace = PathBuf::from(&workspace)
             .canonicalize()
             .with_context(|| format!("the folder {workspace} was not found"))?;
-        let ran = ibexx::tools::run_sh(
+        // a closed window ends it, as it ends the agent's commands: left to
+        // run, it held the folder's files with no window to show it
+        state.stop.store(false, Ordering::SeqCst);
+        let ran = ibexx::tools::run_sh_until(
             &workspace,
             &command,
             Duration::from_secs(ibexx::agent::OWN_COMMAND_SECONDS),
+            None,
+            &[],
+            Some(&state.stop),
         )?;
         let output = ran.combined();
         let mut conversation = state.conversation.lock().expect("conversation lock");
@@ -2042,6 +2064,27 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_piece_of_work_at_a_time_and_the_claim_goes_with_it() {
+        let busy = AtomicBool::new(false);
+        let opening = Claim::take(&busy, UNDER_WAY).unwrap();
+        // a message, or a second switch, while a session is being opened
+        assert_eq!(Claim::take(&busy, "busy").err().as_deref(), Some("busy"));
+        assert!(
+            busy.swap(true, Ordering::SeqCst),
+            "send's own swap sees it taken"
+        );
+        drop(opening);
+        assert!(!busy.load(Ordering::SeqCst));
+        // and an error on the way lets go of it too
+        let failed = || -> Result<(), String> {
+            let _claim = Claim::take(&busy, UNDER_WAY)?;
+            Err("the folder was not found".to_string())
+        };
+        assert!(failed().is_err());
+        assert!(Claim::take(&busy, UNDER_WAY).is_ok());
+    }
 
     #[test]
     fn a_picked_folder_whose_own_git_config_names_a_filter_runs_nothing() {
