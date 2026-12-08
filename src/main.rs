@@ -469,6 +469,8 @@ struct Setup {
     policy: Policy,
     tools: Registry,
     rules: PathRules,
+    /// the OS sandbox the agent's shell runs in, when a path is hidden
+    sandbox: Option<Sandbox>,
     max_turns: usize,
     shorten_at: Option<u64>,
     /// what the person allowed for good in this project
@@ -635,10 +637,36 @@ fn setup(
     }
     let rules = PathRules::new(workspace, &args.hide, &args.protect)?;
     let mut tools = Registry::builtin();
-    if rules.has_hidden() && tools.remove("shell") && args.agent_cmd.is_none() {
-        eprintln!(
-            "ibexx: the shell tool is off for this run, because a shell command could read the hidden paths."
-        );
+    // with a path hidden, a shell command could read it. the shell then runs
+    // in the OS sandbox where this machine has one, and is off where not.
+    let mut shell_sandbox = None;
+    if rules.has_hidden() {
+        if args.agent_cmd.is_some() {
+            // an outside agent brings its own tools
+            tools.remove("shell");
+        } else if Sandbox::available() {
+            let mut sandbox = rules.sandbox();
+            // the save points and the climb record, which holds the held-out numbers
+            sandbox.hidden.push(workspace.join(STORE_DIR));
+            // the person's own settings, rules and memory, as the file tools keep out of them
+            if let Some(home) = home::dir().filter(|home| home.exists()) {
+                sandbox.masked.push(home);
+            }
+            eprintln!(
+                "ibexx: the shell runs inside {} for this run, so a command cannot read the hidden paths.",
+                Sandbox::backend()
+            );
+            shell_sandbox = Some(sandbox);
+        } else if tools.remove("shell") {
+            eprintln!(
+                "ibexx: the shell tool is off for this run, because a shell command could read the hidden paths{}.",
+                if cfg!(windows) {
+                    " and Windows has no sandbox Ibexx can hold it in (in WSL it can)"
+                } else {
+                    " and bubblewrap is not installed to hold it in"
+                }
+            );
+        }
     }
     for spec in &args.mcp {
         let (name, command) = spec
@@ -725,6 +753,7 @@ fn setup(
         policy,
         tools,
         rules,
+        sandbox: shell_sandbox,
         max_turns: args.max_turns,
         shorten_at: args.shorten_at.filter(|at| *at > 0),
         allowed,
@@ -773,6 +802,7 @@ fn session_in(
         // command under way then ends too. never set outside a climb.
         ctx: ToolCtx::new(workspace)
             .with_rules(setup.rules.clone())
+            .with_sandbox(setup.sandbox.clone())
             .with_stop(ibexx::interrupt::flag()),
         store: store.cloned(),
         inbox: Some(inbox),
@@ -2110,11 +2140,22 @@ fn real_main() -> Result<()> {
                 let (hidden, protected) = (from_the_top(&args.hide), from_the_top(&args.protect));
                 let in_copy = |_attempt: usize, prompt: &str, dir: &Path| -> Result<AttemptRun> {
                     let budget = total.child(args.max_tokens, args.max_tool_calls);
+                    let rules = PathRules::new(dir, &hidden, &protected)?;
+                    // the copy's own guarded paths, and out of sight what the
+                    // main folder hides. the copy sits in the store, so the
+                    // store is masked, which leaves the copy itself in view.
+                    let sandbox = setup.sandbox.as_ref().map(|main| {
+                        let mut copy = rules.sandbox();
+                        copy.masked = main.masked.clone();
+                        copy.masked.extend(main.hidden.iter().cloned());
+                        copy
+                    });
                     let place = Setup {
                         model: setup.model.clone(),
                         policy: setup.policy.clone(),
                         tools: setup.tools.clone(),
-                        rules: PathRules::new(dir, &hidden, &protected)?,
+                        rules,
+                        sandbox,
                         max_turns: setup.max_turns,
                         shorten_at: setup.shorten_at,
                         allowed: setup.allowed.clone(),
@@ -2653,7 +2694,7 @@ fn say_rules(agent: &Agent) {
 /// would let a person believe the shell tool runs inside it, so it is refused.
 fn no_sandbox_here(args: &AgentArgs) -> Result<()> {
     if args.sandbox || !args.sandbox_hide.is_empty() {
-        bail!("--sandbox would do nothing here: it holds scoring commands and an external agent (--agent), and the built-in agent's shell tool does not run inside it. Drop the flag. To keep paths away from the built-in agent use --hide and --protect");
+        bail!("--sandbox would do nothing here: it holds scoring commands and an external agent (--agent). Drop the flag. To keep paths away from the built-in agent use --hide and --protect: with --hide its shell tool runs in the sandbox by itself, where this machine has one");
     }
     Ok(())
 }

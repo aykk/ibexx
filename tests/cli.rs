@@ -482,7 +482,13 @@ fn climb_keeps_the_held_out_set_away_from_the_agent() {
     let stdout = text(&out.stdout);
     let stderr = text(&out.stderr);
     assert!(out.status.success(), "{stderr}\n{stdout}");
-    assert!(stderr.contains("the shell tool is off"), "{stderr}");
+    // the shell runs in the OS sandbox where there is one, and is off where not
+    let sandboxed = ibexx::sandbox::Sandbox::available();
+    if sandboxed {
+        assert!(stderr.contains("the shell runs inside"), "{stderr}");
+    } else {
+        assert!(stderr.contains("the shell tool is off"), "{stderr}");
+    }
     assert!(stdout.contains("1  kept"), "{stdout}");
     assert!(
         stdout.contains("Held-out check: 0.5 at the start, 0.5 for the best version."),
@@ -494,7 +500,9 @@ fn climb_keeps_the_held_out_set_away_from_the_agent() {
     let events = all_session_events(&ws);
     assert!(!events.contains("HELD-OUT-SENTINEL"), "{events}");
     assert!(events.contains("is hidden from the agent"), "{events}");
-    assert!(events.contains("Unknown tool `shell`"), "{events}");
+    if !sandboxed {
+        assert!(events.contains("Unknown tool `shell`"), "{events}");
+    }
     assert!(events.contains("harness's own store"), "{events}");
     assert!(events.contains("\"output\":\"value.txt\""), "{events}");
     assert_eq!(
