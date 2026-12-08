@@ -265,8 +265,14 @@ fn answer(
             }
         }
     }
-    // only the script holds the token: anything else on this machine is turned away
+    // only the script holds the token: anything else on this machine is turned away. what it
+    // sent is read first: closed with it unread, the connection was reset, and the caller saw
+    // that in place of the answer
     if !authorized {
+        let _ = std::io::copy(
+            &mut (&mut reader).take(length.min(MAX_BODY) as u64),
+            &mut std::io::sink(),
+        );
         return reply(stream, 403, &json!({"ok": false, "content": "wrong token"}));
     }
     if length > MAX_BODY {
