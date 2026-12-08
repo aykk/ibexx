@@ -21,7 +21,7 @@
     <div id="folder-menu" class="menu" role="menu" hidden></div>
   </span>
   <span class="spacer" data-tauri-drag-region></span>
-  <button id="panel-toggle" class="icon-button" title="Hide the side panel" aria-pressed="true">
+  <button id="panel-toggle" class="icon-button" title="Basecamp" aria-label="Basecamp" aria-pressed="true">
     <svg class="icon"><use href="#i-panel"/></svg>
   </button>
   <div id="window-buttons" hidden>
@@ -120,7 +120,23 @@
     </footer>
   </main>
 
-  <aside id="panel">
+  <aside id="panel" aria-label="Basecamp">
+    <!-- the parts, one shown at a time. each is named when hovered. -->
+    <nav id="parts" aria-label="Basecamp">
+      <button class="part on" data-part="now" title="Now" aria-label="Now" aria-pressed="true"><svg class="icon"><use href="#i-flag"/></svg></button>
+      <button class="part" data-part="done" title="Done" aria-label="Done" aria-pressed="false"><svg class="icon"><use href="#i-done"/></svg><span id="done-count"></span></button>
+      <button class="part" data-part="choices" title="Choices it made on its own" aria-label="Choices" aria-pressed="false"><svg class="icon"><use href="#i-choice"/></svg></button>
+      <button class="part" data-part="agents" title="Agents" aria-label="Agents" aria-pressed="false"><svg class="icon"><use href="#i-agents"/></svg></button>
+      <button class="part" data-part="history" title="Save points and sessions" aria-label="History" aria-pressed="false"><svg class="icon"><use href="#i-history"/></svg></button>
+      <span class="spacer"></span>
+      <button id="customize" class="part" title="Customize" aria-label="Customize" aria-expanded="false"><svg class="icon"><use href="#i-sliders"/></svg></button>
+    </nav>
+    <div id="customize-menu" hidden>
+      <p class="hint">Show, hide and order the parts</p>
+      <ul id="customize-list"></ul>
+    </div>
+
+    <div class="pane" data-part="now">
     <section id="now">
       <h2 title="The goal and the steps in the agent's own words, checked against what it actually did. The lines in small type under a step are from the record.">Now</h2>
       <p id="plan-goal" class="none">No plan yet</p>
@@ -155,6 +171,34 @@
         <dd><button class="gate-switch" data-row="shell" aria-pressed="false"><span id="g-irreversible">Ask</span><i></i></button></dd>
       </dl>
     </section>
+    </div>
+
+    <div class="pane" data-part="done" hidden>
+    <section>
+      <h2>Done</h2>
+      <ul id="done-list" class="cards"><li class="none">Nothing finished yet</li></ul>
+    </section>
+    </div>
+
+    <div class="pane" data-part="choices" hidden>
+    <section>
+      <h2 title="Choices the agent says it made on its own. Reject one to tell it what to do instead.">Choices</h2>
+      <ul id="choice-list" class="choices"><li class="none">None yet</li></ul>
+    </section>
+    <section id="unplanned-part" hidden>
+      <h2 class="warn" title="Files that changed, that no step of the plan and none of your messages names">Not in the plan</h2>
+      <ul id="unplanned" class="list"></ul>
+    </section>
+    </div>
+
+    <div class="pane" data-part="agents" hidden>
+    <section>
+      <h2>Agents</h2>
+      <ul id="agent-list" class="agents"></ul>
+    </section>
+    </div>
+
+    <div class="pane" data-part="history" hidden>
     <section>
       <h2>Save points</h2>
       <ul id="p-saves" class="list saves"><li class="none">None yet</li></ul>
@@ -167,6 +211,7 @@
       <h2>Sessions</h2>
       <ul id="p-sessions" class="list sessions"><li class="none">None yet</li></ul>
     </section>
+    </div>
   </aside>
 </div>
 
@@ -190,6 +235,12 @@
     <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 5.2c0-.7.5-1.2 1.2-1.2h2.9l1.4 1.5h5.3c.7 0 1.2.5 1.2 1.2v4.6c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2z"/></symbol>
     <symbol id="i-down" viewBox="0 0 16 16"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></symbol>
     <symbol id="i-panel" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 16 16"><path d="M4 14V2.5M4 3h7.5l-2 2.75 2 2.75H4"/></symbol>
+    <symbol id="i-done" viewBox="0 0 16 16"><path d="M2.5 4.5l1.5 1.5 2.5-3M2.5 10.5l1.5 1.5 2.5-3M9 5h4.5M9 11h4.5"/></symbol>
+    <symbol id="i-choice" viewBox="0 0 16 16"><path d="M8 14V9M8 9L4 4.5V2.5M8 9l4-4.5V2.5"/></symbol>
+    <symbol id="i-agents" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="3.5" rx="1"/><rect x="2" y="10.5" width="4" height="3.5" rx="1"/><rect x="10" y="10.5" width="4" height="3.5" rx="1"/><path d="M8 5.5v2.5M4 10.5V8h8v2.5"/></symbol>
+    <symbol id="i-history" viewBox="0 0 16 16"><path d="M5 6.5h5a3 3 0 0 1 0 6H6.5M5 6.5L7.5 4M5 6.5L7.5 9"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11M6 3v3M10.5 6.5v3M5 10v3"/></symbol>
     <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
     <symbol id="i-win-min" viewBox="0 0 16 16"><path d="M3.5 8h9"/></symbol>
     <symbol id="i-win-max" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></symbol>
