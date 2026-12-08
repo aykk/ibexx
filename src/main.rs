@@ -151,6 +151,15 @@ struct AgentArgs {
     /// included. Off unless asked for, until a test shows that it helps.
     #[arg(long)]
     topo: bool,
+    /// Give the agent the `script` tool: a short Python 3 script that calls
+    /// its other tools, so several look-ups and their sifting take one turn,
+    /// and only what the script prints comes back. Each call it makes is
+    /// allowed or asked about as if the agent made it; the script itself is
+    /// asked about as a shell command is. `"scripting": true` in your
+    /// settings turns it on everywhere. Off unless asked for, until a test
+    /// shows that it helps.
+    #[arg(long)]
+    scripting: bool,
     /// Whose skills are read, from the settings file. Not a flag.
     #[arg(skip)]
     skills_from: Option<Vec<String>>,
@@ -210,6 +219,9 @@ impl AgentArgs {
         }
         if !self.topo {
             self.topo = set.topo.unwrap_or(false);
+        }
+        if !self.scripting {
+            self.scripting = set.scripting.unwrap_or(false);
         }
         self.skills_from = set.skills_from.clone();
         self.skills_dirs = set.skills_dirs.clone();
@@ -709,6 +721,11 @@ fn setup(
         );
         own.skills = found.clone();
         skills::register(&mut tools, &rules, found);
+    }
+    // a script can do what a shell command can, so it is there only where
+    // the shell is: not with a hidden path and no sandbox to hold it
+    if args.scripting && tools.get("shell").is_some() {
+        tools.register(Arc::new(ibexx::script::ScriptTool));
     }
     // it keeps out of hidden paths as the file tools do, so it stays with --hide
     if args.topo {

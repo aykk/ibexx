@@ -28,6 +28,7 @@ pub mod mcp;
 pub mod memory;
 pub mod model;
 pub mod sandbox;
+pub mod script;
 pub mod sessions;
 pub mod settings;
 pub mod skills;

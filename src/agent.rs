@@ -1240,7 +1240,31 @@ impl Agent {
             deadline: self.deadline.or(self.ctx.deadline),
             ..self.ctx.clone()
         };
-        let (ok, content, image, spent) = match tool.run_full(&ctx, &call.args) {
+        // a script's own calls take this same path, one by one: the
+        // allowance, the hooks, the gate and the log hold for each of them
+        let ran = if call.name == "script" {
+            let made = std::sync::atomic::AtomicUsize::new(0);
+            let inner = |name: &str, args: serde_json::Value| -> (bool, String) {
+                let n = made.fetch_add(1, Ordering::SeqCst) + 1;
+                let inner = ToolCall {
+                    id: format!("{}.{n}", call.id),
+                    name: name.to_string(),
+                    args,
+                };
+                match self.run_call(&inner, None) {
+                    Ok(Ok(output)) => (output.ok, output.content),
+                    Ok(Err(_)) => (
+                        false,
+                        "The allowance is used up, so the call was not run.".to_string(),
+                    ),
+                    Err(error) => (false, format!("{error:#}")),
+                }
+            };
+            crate::script::run(&ctx, &call.args, &inner).map(crate::tools::Returned::from)
+        } else {
+            tool.run_full(&ctx, &call.args)
+        };
+        let (ok, content, image, spent) = match ran {
             Ok(returned) if returned.failed => (
                 false,
                 truncate(format!("Error: {}", returned.text)),
