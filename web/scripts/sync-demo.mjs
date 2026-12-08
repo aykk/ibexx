@@ -24,7 +24,7 @@ fs.copyFileSync(path.join(ui, "map.svg"), path.join(pub, "map.svg"));
 // the recording is played through the page's own functions. if one is renamed, say so here
 // instead of showing a page that does nothing.
 const script = fs.readFileSync(path.join(ui, "app.js"), "utf8");
-for (const name of ["function onEvent(", "function onAsk(", "function closeAsk(", "function onFinished(", "function open(", "function resetConversation(", "function showDiff(", "function closeDiff(", "function reopen(", "function frameBar(", "async function send(", "async function steer("]) {
+for (const name of ["function onEvent(", "function onAsk(", "function closeAsk(", "function onFinished(", "function open(", "function resetConversation(", "function showDiff(", "function closeDiff(", "function reopen(", "function frameBar(", "async function send(", "async function steer(", "function leaveHome("]) {
   if (!script.includes(name)) throw new Error(`the app's page no longer has \`${name}\`, which the recording is played through`);
 }
 
@@ -86,6 +86,8 @@ HTMLElement.prototype.focus = function () { focusOf.call(this, { preventScroll: 
 const after = `
 (() => {
 frameBar("windows");
+// the recording is of a session under way: past the home screen the app starts on
+leaveHome();
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 let run = 0;
 const records = DEMO.opened.records;
