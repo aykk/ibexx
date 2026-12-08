@@ -5,18 +5,18 @@
 //! only shows what the engine records: every event of its log is passed on as
 //! it is written.
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use ibexx::agent::{Agent, Stop, keep_in, leave_note, own_brief, save_conversation, take_note};
 use ibexx::allowed::{Allowed, Rule, printable};
 use ibexx::budget::Budget;
 use ibexx::effects::{Effect, Policy};
 use ibexx::eventlog::{Event, EventLog};
 use ibexx::mcp;
-use ibexx::model::{Anthropic, Cache, Live, Message, Model};
+use ibexx::model::{Anthropic, Cache, ChatGpt, GEMINI_URL, Live, Message, Model, OpenAiCompat};
 use ibexx::snapshot::Store;
 use ibexx::status::Tracker;
 use ibexx::tools::{Image, Registry, ToolCtx, picture_from_base64};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -380,7 +380,11 @@ fn turn(
     let workspace = PathBuf::from(workspace)
         .canonicalize()
         .with_context(|| format!("the folder {workspace} was not found"))?;
-    let key = api_key().ok_or_else(|| anyhow!("no Anthropic API key yet"))?;
+    // the provider's key or sign-in first: without it nothing is opened or written
+    let Models {
+        main: engine,
+        helper,
+    } = models_for(model, effort)?;
 
     // another folder is another conversation
     let aside;
@@ -520,15 +524,7 @@ fn turn(
             }
         }));
 
-    // a person pauses between messages, so the cache is kept for an hour
-    let mut model = Anthropic::new(Anthropic::DEFAULT_URL, model, Some(key), Cache::OneHour);
-    model.effort = effort.map(str::to_string);
-    // lookups go to the small model: as good at them in our tests, at a quarter of the cost
-    let consult_on_small = model.model != Anthropic::LOOKUP_MODEL;
-    if consult_on_small {
-        model.web_model = Some(Anthropic::LOOKUP_MODEL.to_string());
-    }
-    let model: Arc<dyn Model> = Arc::new(model);
+    let model = engine;
     let mut tools = Registry::builtin();
     // the skills on disk: the person's own and the project's
     // from the sources the person kept switched on, all of them if they never chose
@@ -563,20 +559,9 @@ fn turn(
     ibexx::web::register(&mut tools, &model);
     // consult agents: helpers that read and report. on the small model, like
     // lookups: the same answers in our tests, and a consult agent reads a lot.
-    if consult_on_small {
-        let small: Arc<dyn Model> = Arc::new(Anthropic::new(
-            Anthropic::DEFAULT_URL,
-            Anthropic::LOOKUP_MODEL,
-            api_key(),
-            Cache::OneHour,
-        ));
-        ibexx::consult::register(
-            &mut tools,
-            &small,
-            Some(Anthropic::LOOKUP_MODEL.to_string()),
-        );
-    } else {
-        ibexx::consult::register(&mut tools, &model, None);
+    match &helper {
+        Some((small, name)) => ibexx::consult::register(&mut tools, small, Some(name.clone())),
+        None => ibexx::consult::register(&mut tools, &model, None),
     }
     // a browser to drive, when the switch is on. its tools reach the network,
     // so the gate asks before the first one.
@@ -1060,7 +1045,9 @@ fn open_session(
         // the code map, made anew, when the settings turn it on
         let set = ibexx::settings::load(home.as_deref()).unwrap_or_default();
         if set.topo == Some(true) {
-            notes.push_str(&ibexx::topo::prompt_map(&ibexx::tools::ToolCtx::new(&workspace)));
+            notes.push_str(&ibexx::topo::prompt_map(&ibexx::tools::ToolCtx::new(
+                &workspace,
+            )));
         }
         own_brief(&mut messages, &notes);
         let records = EventLog::read(&entry.dir.join("events.jsonl"))?;
@@ -1316,11 +1303,6 @@ fn keep_skills(sources: Vec<String>) -> Result<(), String> {
     keep().map_err(|error| format!("{error:#}"))
 }
 
-#[tauri::command]
-fn has_key() -> bool {
-    api_key().is_some()
-}
-
 /// The rules files a session in this folder starts with: the person's own
 /// and the project's.
 #[tauri::command(async)]
@@ -1328,26 +1310,453 @@ fn rules(workspace: String) -> Vec<String> {
     ibexx::standing::load(Path::new(&workspace), ibexx::home::dir().as_deref()).from
 }
 
-/// Keep an API key typed into the window, in a file only its owner can read.
-#[tauri::command]
-fn save_key(key: String) -> Result<(), String> {
-    let file = key_file().ok_or("no home folder to keep the key in")?;
-    let write = || -> Result<()> {
-        if let Some(dir) = file.parent() {
-            fs::create_dir_all(dir)?;
+// ------------------------------------------------------------ providers and setup
+
+/// The models a turn runs on: the one picked, and a cheaper one of the same
+/// provider for lookups and helpers, with its name, when there is one.
+struct Models {
+    main: Arc<dyn Model>,
+    helper: Option<(Arc<dyn Model>, String)>,
+}
+
+/// The model the window picked: an Anthropic model by name, or another
+/// provider's as `provider:name`. A missing key or sign-in is said in words
+/// the window knows, so it can open the step that connects one.
+fn models_for(model: &str, effort: Option<&str>) -> Result<Models> {
+    let alone = |main: Arc<dyn Model>| Models { main, helper: None };
+    match model.split_once(':') {
+        Some(("chatgpt", name)) => {
+            let file = ibexx::auth::auth_file()?;
+            if !ibexx::auth::load(&file)?.is_some_and(|account| account.signed_in()) {
+                bail!("Not connected: sign in with ChatGPT first");
+            }
+            let mut main = ChatGpt::new(name, file);
+            // the plan's models go up to extra-high and refuse max
+            main.effort = effort.map(|e| if e == "max" { "xhigh" } else { e }.to_string());
+            Ok(alone(Arc::new(main)))
         }
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+        Some(("gemini", name)) => {
+            let key =
+                gemini_key().ok_or_else(|| anyhow!("Not connected: no Gemini API key yet"))?;
+            let mut main = OpenAiCompat::new(GEMINI_URL, name, Some(key));
+            // gemini takes low, medium or high
+            main.effort = effort.map(|e| match e {
+                "xhigh" | "max" => "high".to_string(),
+                other => other.to_string(),
+            });
+            Ok(alone(Arc::new(main)))
         }
-        use std::io::Write;
-        options.open(&file)?.write_all(key.trim().as_bytes())?;
-        Ok(())
+        Some(("other", name)) => {
+            let endpoint = endpoint()
+                .ok_or_else(|| anyhow!("Not connected: no address for another provider yet"))?;
+            let mut main = OpenAiCompat::new(endpoint.url, name, endpoint.key);
+            main.effort = effort.map(str::to_string);
+            Ok(alone(Arc::new(main)))
+        }
+        _ => {
+            let key = api_key().ok_or_else(|| anyhow!("no Anthropic API key yet"))?;
+            // a person pauses between messages, so the cache is kept for an hour
+            let mut main = Anthropic::new(
+                Anthropic::DEFAULT_URL,
+                model,
+                Some(key.clone()),
+                Cache::OneHour,
+            );
+            main.effort = effort.map(str::to_string);
+            if model == Anthropic::LOOKUP_MODEL {
+                return Ok(alone(Arc::new(main)));
+            }
+            // lookups and helpers go to the small model: as good at them in our tests, at a
+            // quarter of the cost
+            main.web_model = Some(Anthropic::LOOKUP_MODEL.to_string());
+            let small = Anthropic::new(
+                Anthropic::DEFAULT_URL,
+                Anthropic::LOOKUP_MODEL,
+                Some(key),
+                Cache::OneHour,
+            );
+            Ok(Models {
+                main: Arc::new(main),
+                helper: Some((Arc::new(small), Anthropic::LOOKUP_MODEL.to_string())),
+            })
+        }
+    }
+}
+
+fn in_home(name: &str) -> Option<PathBuf> {
+    Some(ibexx::home::dir()?.join(name))
+}
+
+fn saved_text(name: &str) -> Option<String> {
+    in_home(name).and_then(|file| fs::read_to_string(file).ok())
+}
+
+/// Write a file only its owner can read, under another name first, so a
+/// crash cannot leave half a key behind.
+fn write_private(file: &Path, text: &str) -> Result<()> {
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = file.with_extension("tmp");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    use std::io::Write;
+    options.open(&tmp)?.write_all(text.as_bytes())?;
+    fs::rename(&tmp, file)?;
+    Ok(())
+}
+
+fn gemini_key() -> Option<String> {
+    pick_key(
+        saved_text("gemini.key"),
+        std::env::var("GEMINI_API_KEY").ok(),
+    )
+}
+
+/// Another provider's address, and its key when it takes one.
+#[derive(Serialize, Deserialize)]
+struct Endpoint {
+    url: String,
+    #[serde(default)]
+    key: Option<String>,
+}
+
+fn endpoint() -> Option<Endpoint> {
+    serde_json::from_str(&saved_text("endpoint.json")?).ok()
+}
+
+/// What the window keeps between runs in the person's folder: how far through
+/// setup they are, and the models each provider listed when it was connected.
+#[derive(Serialize, Deserialize, Default)]
+struct AppState {
+    #[serde(default)]
+    setup: u32,
+    #[serde(default)]
+    models: std::collections::BTreeMap<String, Vec<(String, String)>>,
+}
+
+fn app_state() -> AppState {
+    saved_text("app.json")
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn keep_app_state(change: impl FnOnce(&mut AppState)) -> Result<()> {
+    let file = in_home("app.json").ok_or_else(|| anyhow!("no home folder to keep it in"))?;
+    let mut state = app_state();
+    change(&mut state);
+    write_private(&file, &serde_json::to_string_pretty(&state)?)
+}
+
+/// One provider as the window shows it. Never the key itself: only where one
+/// came from.
+#[derive(Serialize)]
+struct Connection {
+    provider: &'static str,
+    connected: bool,
+    /// "saved", "environment", or the account signed in with
+    from: Option<String>,
+    /// the environment variable that holds a key, when one does
+    found: Option<&'static str>,
+    models: Vec<(String, String)>,
+    url: Option<String>,
+}
+
+#[tauri::command(async)]
+fn connections() -> Vec<Connection> {
+    let state = app_state();
+    let cached = |provider: &str| state.models.get(provider).cloned().unwrap_or_default();
+    let keyed = |provider: &'static str, file: &str, variable: &'static str, models| {
+        let saved = saved_text(file).is_some_and(|key| !key.trim().is_empty());
+        let found = std::env::var(variable).is_ok_and(|key| !key.trim().is_empty());
+        Connection {
+            provider,
+            connected: saved || found,
+            from: if saved {
+                Some("saved".into())
+            } else {
+                found.then(|| "environment".into())
+            },
+            found: found.then_some(variable),
+            models,
+            url: None,
+        }
     };
-    write().map_err(|e| format!("the key could not be saved: {e:#}"))
+    let anthropic_models = ibexx::providers::ANTHROPIC_MODELS
+        .iter()
+        .map(|(id, name)| (id.to_string(), name.to_string()))
+        .collect();
+    let account = ibexx::auth::auth_file()
+        .ok()
+        .and_then(|file| ibexx::auth::load(&file).ok().flatten())
+        .filter(|account| account.signed_in());
+    let other = endpoint();
+    vec![
+        keyed(
+            "anthropic",
+            "anthropic.key",
+            "ANTHROPIC_API_KEY",
+            anthropic_models,
+        ),
+        Connection {
+            provider: "chatgpt",
+            connected: account.is_some(),
+            from: account.and_then(|account| account.email),
+            found: None,
+            models: cached("chatgpt"),
+            url: None,
+        },
+        keyed("gemini", "gemini.key", "GEMINI_API_KEY", cached("gemini")),
+        Connection {
+            provider: "other",
+            connected: other.is_some(),
+            from: other.is_some().then(|| "saved".into()),
+            found: None,
+            models: cached("other"),
+            url: other.map(|endpoint| endpoint.url),
+        },
+    ]
+}
+
+/// Check a key, or the one already kept, by asking the provider for its
+/// models. A key is kept only once the provider has taken it.
+#[tauri::command(async)]
+fn connect(
+    provider: String,
+    key: Option<String>,
+    url: Option<String>,
+) -> Result<Vec<(String, String)>, String> {
+    let key = key
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty());
+    let run = || -> Result<Vec<(String, String)>> {
+        let models = match provider.as_str() {
+            "anthropic" => {
+                let using = key
+                    .clone()
+                    .or_else(api_key)
+                    .ok_or_else(|| anyhow!("Paste a key first."))?;
+                let models = ibexx::providers::anthropic(&using)?;
+                if let Some(key) = &key {
+                    write_private(
+                        &key_file().ok_or_else(|| anyhow!("no home folder to keep the key in"))?,
+                        key,
+                    )?;
+                }
+                models
+            }
+            "gemini" => {
+                let using = key
+                    .clone()
+                    .or_else(gemini_key)
+                    .ok_or_else(|| anyhow!("Paste a key first."))?;
+                let models = ibexx::providers::gemini(&using)?;
+                if let Some(key) = &key {
+                    write_private(
+                        &in_home("gemini.key")
+                            .ok_or_else(|| anyhow!("no home folder to keep the key in"))?,
+                        key,
+                    )?;
+                }
+                models
+            }
+            "other" => {
+                let given = url.as_deref().map(str::trim).unwrap_or_default();
+                let parsed =
+                    url::Url::parse(given).map_err(|_| anyhow!("That is not a web address."))?;
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    bail!("The address starts with http:// or https://.");
+                }
+                let base = given.trim_end_matches('/').to_string();
+                let models = ibexx::providers::openai_compat(&base, key.as_deref())?;
+                let kept = Endpoint {
+                    url: base,
+                    key: key.clone(),
+                };
+                write_private(
+                    &in_home("endpoint.json")
+                        .ok_or_else(|| anyhow!("no home folder to keep the address in"))?,
+                    &serde_json::to_string_pretty(&kept)?,
+                )?;
+                models
+            }
+            _ => bail!("There is no provider called {provider}."),
+        };
+        if models.is_empty() {
+            bail!("It answered, but named no models.");
+        }
+        if provider != "anthropic" {
+            keep_app_state(|state| {
+                state.models.insert(provider.clone(), models.clone());
+            })?;
+        }
+        Ok(models)
+    };
+    run().map_err(|error| format!("{error:#}"))
+}
+
+#[derive(Serialize)]
+struct SignedIn {
+    email: Option<String>,
+    models: Vec<(String, String)>,
+}
+
+/// Sign in with ChatGPT in the person's browser, as `ibexx login chatgpt`
+/// does. The page is also handed to the window, for when no browser opened.
+#[tauri::command(async)]
+fn sign_in_chatgpt(app: AppHandle) -> Result<SignedIn, String> {
+    let run = || -> Result<SignedIn> {
+        let file = ibexx::auth::auth_file()?;
+        let endpoints = ibexx::auth::Endpoints::chatgpt();
+        let account = ibexx::auth::sign_in(&ibexx::auth::SignIn {
+            endpoints: &endpoints,
+            file: &file,
+            port: ibexx::auth::USUAL_PORT,
+            show: &|page| {
+                let _ = app.emit("ibexx-sign-in", page.to_string());
+                let _ = open_link(page.to_string());
+            },
+            wait: Duration::from_secs(600),
+        })?;
+        let token = ibexx::auth::access_token(&endpoints, &file)?;
+        let models = ibexx::auth::models(&endpoints, &token)?;
+        if models.is_empty() {
+            bail!("Signed in, but this plan lists no models.");
+        }
+        keep_app_state(|state| {
+            state.models.insert("chatgpt".into(), models.clone());
+        })?;
+        Ok(SignedIn {
+            email: account.email,
+            models,
+        })
+    };
+    run().map_err(|error| format!("{error:#}"))
+}
+
+/// Whether the provider of this model has its key or sign-in.
+#[tauri::command(async)]
+fn connected(model: String) -> bool {
+    match model.split_once(':') {
+        Some(("chatgpt", _)) => ibexx::auth::auth_file()
+            .ok()
+            .and_then(|file| ibexx::auth::load(&file).ok().flatten())
+            .is_some_and(|account| account.signed_in()),
+        Some(("gemini", _)) => gemini_key().is_some(),
+        Some(("other", _)) => endpoint().is_some(),
+        _ => api_key().is_some(),
+    }
+}
+
+/// How far through setup the person is: the version of the last setup they
+/// finished or skipped, 0 before the first.
+#[tauri::command(async)]
+fn setup_seen() -> u32 {
+    app_state().setup
+}
+
+#[tauri::command(async)]
+fn setup_done(version: u32) -> Result<(), String> {
+    keep_app_state(|state| state.setup = state.setup.max(version))
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// A changed file of the folder, with its lines added and taken away when
+/// git can count them.
+#[derive(Serialize, Debug, PartialEq)]
+struct Changed {
+    path: String,
+    added: Option<u64>,
+    removed: Option<u64>,
+    new: bool,
+}
+
+/// The folder at a glance, for a new session: its branch and what changed
+/// since the last commit. None outside a git repository.
+#[derive(Serialize, Debug, PartialEq)]
+struct Glance {
+    branch: Option<String>,
+    changed: Vec<Changed>,
+    more: usize,
+}
+
+/// The files shown on a new session's card. The rest are counted.
+const GLANCED: usize = 5;
+
+#[tauri::command(async)]
+fn glance(workspace: String) -> Option<Glance> {
+    let git = |args: &[&str]| -> Option<String> {
+        let mut command = std::process::Command::new("git");
+        command.arg("-C").arg(&workspace).args(args);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // no console window flashes up beside the app
+            command.creation_flags(0x0800_0000);
+        }
+        let out = command.output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let status = git(&["status", "--porcelain=v1", "-z", "--untracked-files=normal"])?;
+    let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"])
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty());
+    // a repository with no commit yet has nothing to count against
+    let counts = git(&["diff", "--numstat", "-z", "HEAD"]).unwrap_or_default();
+    Some(glance_of(&status, &counts, branch))
+}
+
+fn glance_of(status: &str, numstat: &str, branch: Option<String>) -> Glance {
+    let mut counted = std::collections::HashMap::new();
+    let mut fields = numstat.split('\0');
+    while let Some(field) = fields.next() {
+        let mut parts = field.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        // a move is written with an empty path, then where from and where to
+        let path = if path.is_empty() {
+            fields.next();
+            fields.next().unwrap_or_default().to_string()
+        } else {
+            path.to_string()
+        };
+        counted.insert(path, (added.parse().ok(), removed.parse().ok()));
+    }
+    let mut changed = Vec::new();
+    let mut fields = status.split('\0');
+    while let Some(field) = fields.next() {
+        if field.len() < 4 {
+            continue;
+        }
+        let (code, path) = field.split_at(3);
+        // a move or a copy is followed by where it came from
+        if code.contains('R') || code.contains('C') {
+            fields.next();
+        }
+        let (added, removed) = counted.get(path).copied().unwrap_or((None, None));
+        changed.push(Changed {
+            path: path.to_string(),
+            added,
+            removed,
+            new: code.starts_with("??"),
+        });
+    }
+    let more = changed.len().saturating_sub(GLANCED);
+    changed.truncate(GLANCED);
+    Glance {
+        branch,
+        changed,
+        more,
+    }
 }
 
 /// A command of the person's own, as it ended.
@@ -1576,13 +1985,18 @@ pub fn run() {
             answer,
             new_conversation,
             browser,
-            has_key,
+            connections,
+            connect,
+            sign_in_chatgpt,
+            connected,
+            setup_seen,
+            setup_done,
+            glance,
             rules,
             skills,
             keep_skills,
             sessions,
             open_session,
-            save_key,
             restore,
             file_diff,
             changed_files,
@@ -1601,6 +2015,40 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_glance_names_each_changed_file_with_its_lines_and_counts_the_rest() {
+        let status = "M  src/model.rs\0?? notes.md\0R  src/new.rs\0src/old.rs\0 M a\0 M b\0 M c\0";
+        let numstat = "14\t3\tsrc/model.rs\0-\t-\tlogo.png\x002\t0\t\0src/old.rs\0src/new.rs\0";
+        let glance = glance_of(status, numstat, Some("main".into()));
+        assert_eq!(glance.branch.as_deref(), Some("main"));
+        assert_eq!(glance.more, 1, "six changed, five shown");
+        assert_eq!(
+            glance.changed[0],
+            Changed {
+                path: "src/model.rs".into(),
+                added: Some(14),
+                removed: Some(3),
+                new: false
+            }
+        );
+        assert_eq!(
+            glance.changed[1],
+            Changed {
+                path: "notes.md".into(),
+                added: None,
+                removed: None,
+                new: true
+            }
+        );
+        // a moved file goes by where it is now
+        assert_eq!(glance.changed[2].path, "src/new.rs");
+        assert_eq!(glance.changed[2].added, Some(2));
+        // a clean folder: nothing changed, nothing more
+        let clean = glance_of("", "", None);
+        assert!(clean.changed.is_empty());
+        assert_eq!(clean.more, 0);
+    }
 
     #[test]
     fn a_row_of_the_gate_covers_its_own_kinds_of_tool_and_can_be_taken_back() {

@@ -28,6 +28,7 @@ pub mod jobs;
 pub mod mcp;
 pub mod memory;
 pub mod model;
+pub mod providers;
 pub mod sandbox;
 pub mod script;
 pub mod sessions;

@@ -71,12 +71,6 @@
       </div>
     </div>
 
-    <section id="key" hidden>
-      <svg class="icon dim"><use href="#i-key"/></svg>
-      <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="Anthropic API key" aria-label="Anthropic API key">
-      <button id="key-save" class="text-button">Save</button>
-    </section>
-
     <section id="skills" hidden>
       <div class="skills-head">
         <span>Skills from your other tools</span>
@@ -238,6 +232,70 @@
   <span id="session">No save point yet</span>
   <span class="spacer"></span>
   <span id="state">Ready</span>
+</div>
+
+<!-- setup: the workspace, a model, the gate. over the window, one step at a time, every one skippable -->
+<div id="setup" class="setup" role="dialog" aria-modal="true" aria-labelledby="setup-title" hidden>
+  <div class="setup-card">
+    <div class="setup-steps">
+      <b data-step="1">Workspace</b><i></i><b data-step="2">Model</b><i></i><b data-step="3">Gate</b>
+      <span id="setup-of" class="of"></span>
+    </div>
+    <h1 id="setup-title"></h1>
+    <p id="setup-sub" class="sub"></p>
+
+    <div class="setup-body" data-step="1">
+      <button id="setup-open" class="setup-open"><svg class="icon"><use href="#i-folder"/></svg>Open folder…</button>
+      <div id="setup-picked" class="setup-picked" hidden>
+        <svg class="icon dim"><use href="#i-folder"/></svg>
+        <span id="setup-folder"></span><span id="setup-path" class="path"></span>
+        <button id="setup-change" class="change">Change</button>
+      </div>
+    </div>
+
+    <div class="setup-body" data-step="2" hidden>
+      <div id="setup-providers" class="setup-rows" role="radiogroup" aria-label="Provider">
+        <button class="setup-row" role="radio" data-provider="anthropic"><span class="radio"></span><span class="what">Anthropic</span><span class="how">API key</span></button>
+        <button class="setup-row" role="radio" data-provider="chatgpt"><span class="radio"></span><span class="what">ChatGPT</span><span class="how">Sign in with your plan</span></button>
+        <button class="setup-row" role="radio" data-provider="gemini"><span class="radio"></span><span class="what">Gemini</span><span class="how">API key</span></button>
+        <button class="setup-row" role="radio" data-provider="other"><span class="radio"></span><span class="what">Other</span><span class="how">OpenAI-compatible address</span></button>
+      </div>
+      <input id="setup-url" class="setup-field" type="url" autocomplete="off" spellcheck="false" placeholder="https://…/v1" aria-label="Address" hidden>
+      <input id="setup-key" class="setup-field" type="password" autocomplete="off" spellcheck="false" aria-label="API key">
+      <button id="setup-sign-in" class="setup-open" hidden><svg class="icon"><use href="#i-key"/></svg>Sign in with ChatGPT</button>
+      <div class="setup-under">
+        <span id="setup-said"></span>
+        <span class="spacer"></span>
+        <button id="setup-use" class="link" hidden>Use it</button>
+        <button id="setup-get" class="link">Get a key</button>
+      </div>
+      <div id="setup-model-row" class="setup-model" hidden>
+        <span class="label">Default model</span>
+        <select id="setup-model" class="select" aria-label="Default model"></select>
+      </div>
+    </div>
+
+    <div class="setup-body" data-step="3" hidden>
+      <dl class="setup-gate">
+        <dt class="read">Read</dt><span class="say">Reading changes nothing</span><dd>Always</dd>
+        <dt class="write">Write</dt><span class="say">Edit files in the workspace</span>
+        <dd><button class="gate-switch" data-row="write" aria-pressed="true"><span>Auto</span><i></i></button></dd>
+        <dt class="network">Network</dt><span class="say">Search the web, open pages</span>
+        <dd><button class="gate-switch" data-row="network" aria-pressed="false"><span>Ask</span><i></i></button></dd>
+        <dt class="irreversible">Shell</dt><span class="say">Run commands</span>
+        <dd><button class="gate-switch" data-row="shell" aria-pressed="false"><span>Ask</span><i></i></button></dd>
+      </dl>
+      <div class="setup-note"><svg class="icon small"><use href="#i-history"/></svg><span>It can make mistakes. Every change gets a save point you can go back to, git or not.</span></div>
+    </div>
+
+    <div class="setup-foot">
+      <button id="setup-back" class="text-button">Back</button>
+      <span id="setup-keys" class="keys">Esc skip</span>
+      <span class="spacer"></span>
+      <button id="setup-skip" class="text-button">Skip</button>
+      <button id="setup-next" class="send">Continue</button>
+    </div>
+  </div>
 </div>
 
 <!-- every icon is drawn once here. 16 pixels, one stroke weight, round ends. -->
