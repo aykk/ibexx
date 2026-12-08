@@ -28,7 +28,8 @@
   - `--sandbox` runs the scorer and an `--agent` command in an OS sandbox; on Windows run `ibexx sandbox setup` once first
 - Command line and desktop app, sharing the same sessions.
   - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
-  - `cargo install --git https://github.com/aykk/ibexx ibexx` for the command line
+  - `curl -fsSL https://ibexx.dev/install.sh | sh` for the command line on Mac and Linux
+  - `irm https://ibexx.dev/install.ps1 | iex` in PowerShell for the command line on Windows
 - Shows the agent's plan, checked against what actually ran.
   - `ibexx log --plan` prints it in the terminal
 - Steer it mid-task: your message reaches the agent before its next step.
@@ -48,6 +49,6 @@
 - Uses your Claude Code skills and slash commands, takes hooks in Claude Code's format, and runs MCP servers.
   - `ibexx skills` lists the skills it found
   - `--mcp name=command` starts an MCP server
-- **7.0 MB** command line · starts in **37 ms** · **13,800** lines of Rust · **9** dependencies · Windows · macOS · Linux
+- Starts in **44 ms** on Windows · **18,800** lines of Rust · **25** dependencies · Windows · macOS · Linux
 
 Docs: [ibexx.dev/docs](https://www.ibexx.dev/docs)

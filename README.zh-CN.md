@@ -28,7 +28,8 @@
   - `--sandbox` 让评分命令和 `--agent` 命令在系统沙箱里运行；Windows 上先运行一次 `ibexx sandbox setup`
 - 命令行和桌面应用，共用同一批会话。
   - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
-  - 命令行：`cargo install --git https://github.com/aykk/ibexx ibexx`
+  - Mac 和 Linux 命令行：`curl -fsSL https://ibexx.dev/install.sh | sh`
+  - Windows 命令行：在 PowerShell 中运行 `irm https://ibexx.dev/install.ps1 | iex`
 - 显示智能体的计划，并和实际运行的内容逐项核对。
   - `ibexx log --plan` 在终端里显示计划
 - 任务进行中随时转向：你的消息会在智能体下一步之前送达。
@@ -48,6 +49,6 @@
 - 沿用你的 Claude Code 技能和斜杠命令，钩子用 Claude Code 的格式，还能运行 MCP 服务器。
   - `ibexx skills` 列出找到的技能
   - `--mcp name=command` 启动一个 MCP 服务器
-- **7.0 MB** 命令行 · **37 ms** 启动 · **13,800** 行 Rust · **9** 个依赖 · Windows · macOS · Linux
+- Windows 上 **44 ms** 启动 · **18,800** 行 Rust · **25** 个依赖 · Windows · macOS · Linux
 
 文档：[ibexx.dev/docs](https://www.ibexx.dev/docs)

@@ -28,7 +28,8 @@
   - `--sandbox`는 채점 명령과 `--agent` 명령을 OS 샌드박스에서 실행합니다. Windows에서는 먼저 `ibexx sandbox setup`을 한 번 실행하세요
 - 명령줄과 데스크톱 앱이 같은 세션을 함께 씁니다.
   - 데스크톱 앱: [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
-  - 명령줄: `cargo install --git https://github.com/aykk/ibexx ibexx`
+  - Mac과 Linux 명령줄: `curl -fsSL https://ibexx.dev/install.sh | sh`
+  - Windows 명령줄: PowerShell에서 `irm https://ibexx.dev/install.ps1 | iex`
 - 에이전트의 계획을 보여 주고, 실제로 실행된 내용과 대조합니다.
   - `ibexx log --plan`으로 터미널에서 계획을 봅니다
 - 작업 도중에도 방향을 바꿀 수 있고, 보낸 메시지는 에이전트의 다음 단계 전에 전달됩니다.
@@ -48,6 +49,6 @@
 - Claude Code의 스킬과 슬래시 명령을 그대로 쓰고, 훅은 Claude Code 형식으로 받으며, MCP 서버도 실행합니다.
   - `ibexx skills`는 찾은 스킬을 보여 줍니다
   - `--mcp name=command`는 MCP 서버를 시작합니다
-- **7.0 MB** 명령줄 · **37 ms** 만에 시작 · Rust **13,800**줄 · 의존성 **9**개 · Windows · macOS · Linux
+- Windows에서 **44 ms** 만에 시작 · Rust **18,800**줄 · 의존성 **25**개 · Windows · macOS · Linux
 
 문서: [ibexx.dev/docs](https://www.ibexx.dev/docs)

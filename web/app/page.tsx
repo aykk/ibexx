@@ -58,8 +58,6 @@ export default function Page() {
           <Buttons />
           <Command />
           <p className="meta">
-            <a href={release.windowsCli}>Command line for Windows</a>
-            <a href={release.macCli}>Command line for Mac</a>
             <a href={release.notes}>Release notes</a>
           </p>
           <StarButton large />
