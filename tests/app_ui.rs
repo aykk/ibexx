@@ -36,7 +36,7 @@ localStorage.clear();
 localStorage.setItem("folder", "C:/work");
 window.calls = [];
 window.handlers = {};
-window.replies = { has_key: true, opening: null, rules: ["rules.md", "AGENTS.md"] };
+window.replies = { connected: true, opening: null, rules: ["rules.md", "AGENTS.md"] };
 window.__TAURI__ = {
   core: {
     invoke: async (command, args) => {
@@ -1053,20 +1053,30 @@ fn a_question_under_an_open_diff_is_not_answered_by_the_keys_that_close_or_scrol
 }
 
 #[test]
-fn a_key_the_provider_refuses_brings_the_key_box_back() {
+fn a_key_the_provider_refuses_brings_back_the_step_that_connects_one() {
     let Some(result) = page(
         r##"
         await begin("hello");
         emit("ibexx-finished", { text: null, stop: "done", next: null, unread: null,
           error: 'Anthropic returned HTTP 401: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}' });
         await tick();
-        const shown = !document.getElementById("key").hidden;
-        // a key that cannot be saved says so, and the box stays
-        replies.save_key = () => { throw "no home folder to keep the key in"; };
-        document.getElementById("key-input").value = "sk-new";
-        document.getElementById("key-save").click();
-        for (let n = 0; n < 4; n++) await tick();
-        return { shown, stillShown: !document.getElementById("key").hidden, said: document.getElementById("key").innerText };
+        const card = document.getElementById("setup");
+        const shown = !card.hidden;
+        const title = document.getElementById("setup-title").textContent;
+        const button = document.getElementById("setup-next").textContent;
+        // a key the provider refuses again says so, and the step stays
+        replies.connect = () => { throw "the provider refused the key"; };
+        document.getElementById("setup-key").value = "sk-new";
+        document.getElementById("setup-next").click();
+        for (let n = 0; n < 6; n++) await tick();
+        const stillShown = !card.hidden;
+        const said = document.getElementById("setup-said").textContent;
+        // one it takes closes the step
+        replies.connect = () => [["claude-opus-5-5", "Opus 5.5"]];
+        document.getElementById("setup-key").value = "sk-good";
+        document.getElementById("setup-next").click();
+        for (let n = 0; n < 8; n++) await tick();
+        return { shown, title, button, stillShown, said, closed: card.hidden, keys: made("connect").map((call) => call.key), done: made("setup_done").length };
         "##,
     ) else {
         return;
@@ -1075,11 +1085,18 @@ fn a_key_the_provider_refuses_brings_the_key_box_back() {
         result["shown"], true,
         "a refused key left no way to enter another"
     );
+    assert_eq!(result["title"], "Connect a model");
+    assert_eq!(
+        result["button"], "Done",
+        "the step alone, not the whole setup"
+    );
     assert_eq!(result["stillShown"], true);
-    assert!(
-        result["said"].as_str().unwrap().contains("no home folder"),
-        "{}",
-        result["said"]
+    assert_eq!(result["said"], "the provider refused the key");
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["keys"], serde_json::json!(["sk-new", "sk-good"]));
+    assert_eq!(
+        result["done"], 0,
+        "one step opened on its own marked the whole setup done"
     );
 }
 
@@ -1143,7 +1160,7 @@ fn two_presses_of_start_the_work_start_it_once_and_enter_mid_composition_sends_n
         await tick();
         // the engine answers about the key a moment late, and the button is pressed twice
         let release;
-        replies.has_key = () => new Promise((done) => { release = () => done(true); });
+        replies.connected = () => new Promise((done) => { release = () => done(true); });
         const go = document.querySelector(".go-ahead");
         go.click();
         go.click();
@@ -1381,7 +1398,7 @@ fn a_reopened_session_shows_how_each_turn_ended_and_when_it_was_said() {
           said: all(".said"),
           problems: all(".problem"),
           notes: document.querySelectorAll("li.noted").length,
-          keyBox: !document.getElementById("key").hidden,
+          setupShown: !document.getElementById("setup").hidden,
           timesAreNow: all(".turn .time").filter((time) => time === today).length,
           times: all(".turn .time").length,
         };
@@ -1400,7 +1417,10 @@ fn a_reopened_session_shows_how_each_turn_ended_and_when_it_was_said() {
         problems.contains("HTTP 529") && problems.contains("Stopped"),
         "{problems}"
     );
-    assert_eq!(result["keyBox"], false, "an old error opened the key box");
+    assert_eq!(
+        result["setupShown"], false,
+        "an old error opened the step that connects a model"
+    );
     assert_eq!(
         result["timesAreNow"], 0,
         "messages of three days ago are stamped with this minute"
@@ -1768,7 +1788,8 @@ fn the_effort_is_picked_in_the_model_menu_shown_on_its_button_and_sent() {
         const before = { sent: made("send")[0].effort, shown: document.getElementById("effort-name").hidden };
         button.click();
         await tick();
-        const offered = words().slice(4);
+        // the four models and the way to connect another come first
+        const offered = words().slice(5);
         button.click();
         await tick();
         await pick("Extra-high");
@@ -2025,7 +2046,7 @@ fn a_choice_already_made_is_not_asked_again_and_the_side_panel_row_opens_the_box
 }
 
 #[test]
-fn the_skills_box_waits_for_the_key_and_stays_away_when_no_other_tool_has_skills() {
+fn the_skills_box_waits_for_a_model_and_stays_away_when_no_other_tool_has_skills() {
     let found = SKILLS_FOUND.replace("ANTIGRAVITY", "true");
     let Some(result) = page(&format!(
         r#"
@@ -2035,16 +2056,16 @@ fn the_skills_box_waits_for_the_key_and_stays_away_when_no_other_tool_has_skills
         showFolder();
         for (let n = 0; n < 6; n++) await tick();
         const nothing = box.hidden;
-        // found, but the key is not in yet: the key box comes first
+        // found, but no model is connected yet: connecting one comes first
         replies.skills = () => ({{ chosen: false, sources: {found} }});
-        replies.has_key = false;
+        replies.connected = false;
         showFolder();
         for (let n = 0; n < 6; n++) await tick();
         const waits = box.hidden;
-        // the key is saved: now it asks
-        replies.has_key = true;
-        document.getElementById("key-input").value = "sk-test";
-        document.getElementById("key-save").click();
+        // a model is connected and the step closes: now it asks
+        replies.connected = true;
+        openSetup(2, true);
+        document.getElementById("setup-next").click();
         for (let n = 0; n < 8; n++) await tick();
         return {{ nothing, waits, asks: !box.hidden }};
         "#
@@ -2394,4 +2415,258 @@ fn with_no_climb_the_dashboard_says_so() {
     };
     assert_eq!(result["none"], true);
     assert_eq!(result["chart"], false);
+}
+
+/// A first run: no folder kept, no setup seen, nothing connected.
+const FIRST_RUN: &str = r#"
+localStorage.removeItem("folder");
+window.linked = { anthropic: false };
+replies.setup_seen = 0;
+replies.connected = () => window.linked.anthropic;
+replies.connections = () => [
+  { provider: "anthropic", connected: window.linked.anthropic, from: window.linked.anthropic ? "saved" : null, found: null, url: null,
+    models: [["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"], ["claude-fable-5-2", "Fable 5.2"]] },
+  { provider: "chatgpt", connected: false, from: null, found: null, url: null, models: [] },
+  { provider: "gemini", connected: false, from: null, found: null, url: null, models: [] },
+  { provider: "other", connected: false, from: null, found: null, url: null, models: [] },
+];
+replies.connect = (args) => { window.linked.anthropic = true; return [["claude-opus-5-5", "Opus 5.5"], ["claude-haiku-5-5", "Haiku 5.5"]]; };
+replies.set_gate = (args) => ({ write: true, network: args.row === "network" ? args.open : false, shell: false });
+"#;
+
+#[test]
+fn a_first_run_walks_through_workspace_model_and_gate_and_is_kept_as_done() {
+    let Some(result) = page_after(
+        FIRST_RUN,
+        r##"
+        for (let n = 0; n < 8; n++) await tick();
+        const card = document.getElementById("setup");
+        const text = (id) => document.getElementById(id).textContent;
+        const first = { shown: !card.hidden, title: text("setup-title"), of: text("setup-of"), blocked: document.getElementById("setup-next").disabled };
+        // the workspace: the system's picker, then the folder it gave
+        document.getElementById("setup-open").click();
+        for (let n = 0; n < 8; n++) await tick();
+        const picked = { name: text("setup-folder"), open: !document.getElementById("setup-next").disabled };
+        document.getElementById("setup-next").click();
+        await tick();
+        const second = { title: text("setup-title"), checked: document.querySelector('.setup-row[aria-checked="true"]').dataset.provider };
+        // a key typed and Continue: checked with the provider before the next step
+        document.getElementById("setup-key").value = " sk-test ";
+        document.getElementById("setup-next").click();
+        for (let n = 0; n < 10; n++) await tick();
+        const third = { title: text("setup-title"), button: text("setup-next"), skip: document.getElementById("setup-skip").hidden };
+        // a switch here is the gate's own: Basecamp's row says the same
+        document.querySelector('#setup .gate-switch[data-row="network"]').click();
+        for (let n = 0; n < 4; n++) await tick();
+        const network = text("g-network");
+        document.getElementById("setup-next").click();
+        for (let n = 0; n < 4; n++) await tick();
+        return { first, picked, second, connect: made("connect"), third, network, closed: card.hidden,
+          done: made("setup_done"), model: document.getElementById("model").value, folder: localStorage.getItem("folder") };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["first"]["shown"], true,
+        "a first run showed no setup"
+    );
+    assert_eq!(result["first"]["title"], "Choose your workspace");
+    assert_eq!(result["first"]["of"], "Step 1 of 3");
+    assert_eq!(
+        result["first"]["blocked"], true,
+        "Continue before a folder was chosen"
+    );
+    assert_eq!(result["picked"]["name"], "work");
+    assert_eq!(result["picked"]["open"], true);
+    assert_eq!(result["folder"], "C:/work");
+    assert_eq!(result["second"]["title"], "Connect a model");
+    assert_eq!(result["second"]["checked"], "anthropic");
+    assert_eq!(result["connect"][0]["provider"], "anthropic");
+    assert_eq!(result["connect"][0]["key"], "sk-test");
+    assert_eq!(result["third"]["title"], "What it may do without asking");
+    assert_eq!(result["third"]["button"], "Start");
+    assert_eq!(result["third"]["skip"], true);
+    assert_eq!(result["network"], "Allowed");
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["done"], serde_json::json!([{ "version": 1 }]));
+    assert_eq!(result["model"], "claude-opus-5-5");
+}
+
+#[test]
+fn setup_stays_away_once_seen_and_esc_skips_each_step() {
+    // the stub's engine never answers setup_seen: the card stays away, as for anyone who saw it
+    let Some(seen) = page(
+        r##"
+        for (let n = 0; n < 6; n++) await tick();
+        return { hidden: document.getElementById("setup").hidden };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(seen["hidden"], true);
+    let Some(result) = page_after(
+        &format!(
+            "{FIRST_RUN}\nlocalStorage.setItem('folder', 'C:/work');\n{}",
+            r#"replies.connections = () => [{ provider: "anthropic", connected: true, from: "environment", found: "ANTHROPIC_API_KEY", url: null, models: [["claude-opus-5-5", "Opus 5.5"]] }];"#
+        ),
+        r##"
+        for (let n = 0; n < 8; n++) await tick();
+        const titles = [document.getElementById("setup-title").textContent];
+        // a folder kept from before: the step shows it and goes on
+        const kept = document.getElementById("setup-folder").textContent;
+        press(document, "Escape");
+        await tick();
+        titles.push(document.getElementById("setup-title").textContent);
+        // a key in the environment: found, and one press uses it
+        const found = document.getElementById("setup-said").textContent;
+        const use = !document.getElementById("setup-use").hidden;
+        document.getElementById("setup-use").click();
+        for (let n = 0; n < 6; n++) await tick();
+        const usedKey = made("connect")[0]?.key;
+        press(document, "Escape");
+        await tick();
+        titles.push(document.getElementById("setup-title").textContent);
+        press(document, "Escape");
+        await tick();
+        return { titles, kept, found, use, usedKey, closed: document.getElementById("setup").hidden, done: made("setup_done").length };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["titles"],
+        serde_json::json!([
+            "Choose your workspace",
+            "Connect a model",
+            "What it may do without asking"
+        ])
+    );
+    assert_eq!(result["kept"], "work");
+    assert_eq!(
+        result["found"],
+        "Found ANTHROPIC_API_KEY in your environment"
+    );
+    assert_eq!(result["use"], true);
+    assert_eq!(
+        result["usedKey"],
+        serde_json::Value::Null,
+        "the key in the environment is the engine's to read"
+    );
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["done"], 1, "skipped to the end is seen");
+}
+
+#[test]
+fn chatgpt_sign_in_waits_for_the_browser_then_its_models_run_the_next_message() {
+    let Some(result) = page(
+        r##"
+        let release;
+        let signed = false;
+        replies.sign_in_chatgpt = () => new Promise((done) => { release = () => { signed = true; done({ email: "me@example.com", models: [["gpt-5.5", "GPT-5.5"]] }); }; });
+        replies.connections = () => [
+          { provider: "anthropic", connected: true, from: "saved", found: null, url: null, models: [["claude-opus-5-5", "Opus 5.5"]] },
+          { provider: "chatgpt", connected: signed, from: signed ? "me@example.com" : null, found: null, url: null, models: signed ? [["gpt-5.5", "GPT-5.5"]] : [] },
+        ];
+        // from the model menu: the one step
+        document.getElementById("model-button").click();
+        const connect = [...document.querySelectorAll("#model-menu .menu-item")].find((item) => item.textContent.includes("Connect a model"));
+        connect.click();
+        await tick();
+        document.querySelector('.setup-row[data-provider="other"]').click();
+        const other = { url: !document.getElementById("setup-url").hidden, key: document.getElementById("setup-key").placeholder };
+        document.querySelector('.setup-row[data-provider="chatgpt"]').click();
+        const asks = { key: document.getElementById("setup-key").hidden, signIn: !document.getElementById("setup-sign-in").hidden };
+        document.getElementById("setup-sign-in").click();
+        await tick();
+        const waiting = document.getElementById("setup-said").textContent;
+        emit("ibexx-sign-in", "https://auth.openai.com/api/accounts/authorize?x=1");
+        const again = document.getElementById("setup-get").textContent;
+        release();
+        for (let n = 0; n < 8; n++) await tick();
+        const said = document.getElementById("setup-said").textContent;
+        document.getElementById("setup-next").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const model = document.getElementById("model").value;
+        const name = document.getElementById("model-name").textContent;
+        document.getElementById("model-button").click();
+        const rules = document.querySelectorAll("#model-menu .menu-rule").length;
+        document.getElementById("model-button").click();
+        await begin("hello");
+        return { other, asks, waiting, again, said, model, name, rules, sent: made("send")[0]?.model, closed: document.getElementById("setup").hidden };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["other"]["url"], true);
+    assert_eq!(result["other"]["key"], "API key, if it takes one");
+    assert_eq!(result["asks"]["key"], true, "a sign-in asked for a key");
+    assert_eq!(result["asks"]["signIn"], true);
+    assert!(
+        result["waiting"].as_str().unwrap().contains("browser"),
+        "{}",
+        result["waiting"]
+    );
+    assert_eq!(result["again"], "Open the page again");
+    assert_eq!(result["said"], "Signed in as me@example.com · 1 model");
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["model"], "chatgpt:gpt-5.5");
+    assert_eq!(result["name"], "GPT-5.5");
+    assert!(
+        result["rules"].as_u64().unwrap() >= 2,
+        "no rule between the providers' models"
+    );
+    assert_eq!(result["sent"], "chatgpt:gpt-5.5");
+}
+
+#[test]
+fn a_new_session_card_shows_the_branch_the_changes_and_ways_to_start() {
+    let Some(result) = page_after(
+        r#"replies.glance = () => ({ branch: "main", more: 4, changed: [
+             { path: "src/model.rs", added: 14, removed: 3, new: false },
+             { path: "notes.md", added: null, removed: null, new: true } ] });"#,
+        r##"
+        for (let n = 0; n < 6; n++) await tick();
+        const card = document.querySelector("#empty .glance");
+        const tries = [...card.querySelectorAll(".try button")].map((button) => button.textContent);
+        card.querySelector(".try button").click();
+        const box = document.getElementById("message").value;
+        // outside git: the folder, and the ways that need no changes
+        replies.glance = null;
+        resetConversation();
+        for (let n = 0; n < 6; n++) await tick();
+        const plain = document.querySelector("#empty .glance");
+        const plainTries = plain.querySelectorAll(".try button").length;
+        // no folder yet: one line
+        folder = "";
+        resetConversation();
+        return { text: card.innerText, tries, box, sends: made("send").length, plainBranch: plain.querySelector(".branch") === null, plainTries,
+          none: document.getElementById("empty").innerText.trim() };
+        "##,
+    ) else {
+        return;
+    };
+    let text = result["text"].as_str().unwrap();
+    for part in [
+        "work",
+        "main",
+        "6 changed",
+        "src/model.rs",
+        "+14",
+        "−3",
+        "notes.md",
+        "new",
+        "and 4 more",
+    ] {
+        assert!(text.contains(part), "the card is missing {part}: {text}");
+    }
+    assert_eq!(result["tries"][0], "Review my 6 uncommitted changes");
+    assert_eq!(result["box"], "Review my 6 uncommitted changes");
+    assert_eq!(
+        result["sends"], 0,
+        "a way to start was sent without the person"
+    );
+    assert_eq!(result["plainBranch"], true);
+    assert_eq!(result["plainTries"], 2);
+    assert_eq!(result["none"], "Choose a folder as your workspace.");
 }

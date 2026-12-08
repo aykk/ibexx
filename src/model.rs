@@ -772,7 +772,7 @@ impl std::str::FromStr for Cache {
 }
 
 /// The version of the Messages API these requests are written for.
-const ANTHROPIC_VERSION: &str = "2026-10-21";
+pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// The most one reply may hold. A reply is read as a stream, so a long one
 /// does not run into a timeout; this only stops a reply that never ends.
 const MAX_REPLY_TOKENS: u64 = 64_000;

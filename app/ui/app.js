@@ -36,6 +36,8 @@ const TOOLS = {
 };
 
 let folder = localStorage.getItem("folder") || "";
+// the setup card while it is open: { step, only, provider, models, signing, page }
+let setup = null;
 let busy = false;
 let turn = null; // the reply now being filled
 let asked = null; // the question now on screen
@@ -388,8 +390,8 @@ async function showSkills(ask) {
   $("p-skills").textContent = read ? String(read) : "None";
   const others = found.sources.filter((source) => source.count && !["ibexx", "project"].includes(source.word));
   if (!others.length || (found.chosen && !ask)) return;
-  // the key comes first: one box at a time
-  if (!ask && !(await invoke("has_key"))) return;
+  // a model comes first: one box at a time
+  if (!ask && (setup || !(await invoke("connected", { model: $("model").value })))) return;
   const rows = $("skills-rows");
   rows.replaceChildren();
   for (const source of others) {
@@ -998,8 +1000,73 @@ function disarm() {
 function emptyState() {
   const empty = el("div");
   empty.id = "empty";
-  empty.append(mark("mark big"), el("p", "", folder ? "Say what you want done" : "Choose a folder as your workspace."));
+  fillEmpty(empty);
   return empty;
+}
+
+// a new session. with a folder: a card of what is going on in it, and a few ways to start that
+// fit it. what git says arrives a moment later; until then the card shows the folder alone.
+function fillEmpty(empty) {
+  empty.replaceChildren(mark("mark big"));
+  if (!folder) {
+    empty.append(el("p", "", "Choose a folder as your workspace."));
+    return;
+  }
+  const card = el("div", "glance");
+  empty.append(card);
+  showGlance(card, null);
+  const asked = folder;
+  invoke("glance", { workspace: folder })
+    .then((seen) => {
+      if (folder === asked && card.isConnected && seen) showGlance(card, seen);
+    })
+    .catch(() => {});
+}
+function showGlance(card, seen) {
+  const top = el("div", "top");
+  top.append(icon("i-folder", "dim"), el("span", "", leaf(folder)), el("span", "dim", "· " + modelName($("model").value)));
+  const count = seen ? seen.changed.length + seen.more : 0;
+  if (seen) {
+    const branch = el("span", "branch");
+    branch.append(icon("i-branch", "small"), el("span", "", seen.branch ? `${seen.branch} · ` : ""));
+    branch.append(count ? el("b", "", `${count} changed`) : el("span", "", "clean"));
+    top.append(branch);
+  }
+  card.replaceChildren(top);
+  if (count) {
+    card.append(el("h3", "", "Your changes"));
+    const files = el("div", "files");
+    for (const file of seen.changed) {
+      const lines = el("span", "n");
+      if (file.new) lines.textContent = "new";
+      else {
+        if (file.added) lines.append(el("span", "add", `+${file.added}`));
+        if (file.added && file.removed) lines.append(" ");
+        if (file.removed) lines.append(el("span", "del", `−${file.removed}`));
+      }
+      files.append(el("span", "", file.path), lines);
+    }
+    if (seen.more) files.append(el("span", "n", `and ${seen.more} more`), el("span"));
+    card.append(files);
+  }
+  card.append(el("h3", "", "Try"));
+  const tries = el("div", "try");
+  const ways = [
+    count ? ["i-search", `Review my ${count} uncommitted change${count === 1 ? "" : "s"}`] : null,
+    ["i-list", "Explain how this project is laid out"],
+    ["i-shell", "Run the tests and fix what fails"],
+  ].filter(Boolean);
+  for (const [glyph, words] of ways) {
+    const button = el("button");
+    button.append(icon(glyph), el("span", "", words));
+    // into the box, not sent: the person reads it and presses Enter
+    button.onclick = () => {
+      $("message").value = words;
+      $("message").focus();
+    };
+    tries.append(button);
+  }
+  card.append(tries);
 }
 
 function resetConversation() {
@@ -1233,9 +1300,8 @@ async function begin(text) {
     await chooseFolder();
     if (!folder) return;
   }
-  if (!(await invoke("has_key"))) {
-    $("key").hidden = false;
-    $("key-input").focus();
+  if (!(await invoke("connected", { model: $("model").value }))) {
+    openSetup(2, true);
     return;
   }
   $("message").value = "";
@@ -1409,15 +1475,23 @@ const effort = () => localStorage.getItem("effort") || "";
 // list in the page, the effort in local storage.
 function modelMenu() {
   const select = $("model");
-  const items = [...select.options].map((option) => ({
-    glyph: option.value === select.value ? "i-check" : "i-model",
-    words: option.textContent,
-    current: option.value === select.value,
-    act: () => {
-      select.value = option.value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    },
-  }));
+  const items = [];
+  // a rule between one provider's models and the next one's
+  let group = null;
+  for (const option of select.options) {
+    if (group !== null && option.dataset.provider !== group) items.push(null);
+    group = option.dataset.provider;
+    items.push({
+      glyph: option.value === select.value ? "i-check" : "i-model",
+      words: option.textContent,
+      current: option.value === select.value,
+      act: () => {
+        select.value = option.value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+    });
+  }
+  items.push({ glyph: "i-plus", words: "Connect a model", act: () => openSetup(2, true) });
   items.push(null);
   for (const [value, words] of EFFORTS) {
     items.push({
@@ -1623,13 +1697,14 @@ const GATE = {
   network: { id: "g-network", open: "Allowed", shut: "Ask", toOpen: "Web lookups and the browser ask first. Click to allow them for this session", toShut: "Web lookups and the browser run without asking, for this session. Click to be asked again" },
   shell: { id: "g-irreversible", open: "Allowed", shut: "Ask", toOpen: "Commands ask first. Click to allow them for this session", toShut: "Commands run without asking, for this session. Click to be asked again" },
 };
+// every switch of the row says the same: the one in Basecamp and the one in setup
 function showGate(row, open) {
   const words = GATE[row];
-  const value = $(words.id);
-  const button = value.closest("button");
-  value.textContent = open ? words.open : words.shut;
-  button.setAttribute("aria-pressed", String(open));
-  button.title = open ? words.toShut : words.toOpen;
+  for (const button of document.querySelectorAll(`.gate-switch[data-row="${row}"]`)) {
+    button.querySelector("span").textContent = open ? words.open : words.shut;
+    button.setAttribute("aria-pressed", String(open));
+    button.title = open ? words.toShut : words.toOpen;
+  }
 }
 for (const button of document.querySelectorAll(".gate-switch")) {
   const row = button.dataset.row;
@@ -1725,11 +1800,10 @@ function onFinished(finished) {
   else if (finished.stop !== "done") turn.box.append(el("div", "problem", finished.stop === "stopped" ? "Stopped" : `Stopped: ${finished.stop}`));
   all.ms += Date.now() - turn.started;
   tally();
-  // no key yet, or one the provider refuses: the box to enter one comes back. a refused key
+  // no key yet, or one the provider refuses: the step that connects one comes back. a refused key
   // was a dead end before, every message failing with nowhere to put another.
-  if (!replaying && finished.error && /API key|HTTP 401|authentication_error|x-api-key/i.test(finished.error)) {
-    $("key").hidden = false;
-    $("key-input").focus();
+  if (!replaying && finished.error && /API key|HTTP 401|authentication_error|x-api-key|Not connected|not signed in|sign-in has ended/i.test(finished.error)) {
+    openSetup(2, true, "The provider refused the key or the sign-in. Connect again.");
   }
   // a plan was asked for and came: one press starts the work on it
   // only when one was laid out. a message that needed no work was simply answered, and a
@@ -1944,7 +2018,8 @@ $("message").addEventListener("keydown", (event) => {
   }
 });
 document.addEventListener("keydown", (event) => {
-  if (!asked) return;
+  // a question behind the setup card waits for the card to close
+  if (!asked || setup) return;
   // a key pressed in a text box is text, never an answer. a note such as "use port 2" allowed the
   // network for the whole conversation, because its 2 was taken as the second choice.
   if (event.target instanceof Element && event.target.closest("textarea, input, select, [contenteditable]")) return;
@@ -1958,24 +2033,6 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") invoke("answer", { id: asked.id, allow: false, always: false, effect: asked.effect });
   if (["1", "2", "3", "4"].includes(event.key)) asked.buttons[Number(event.key) - 1]?.click();
 });
-$("key-save").onclick = async () => {
-  const key = $("key-input").value.trim();
-  if (!key) return;
-  let note = $("key").querySelector(".problem");
-  try {
-    await invoke("save_key", { key });
-  } catch (problem) {
-    // said in the box, which stays: a key that was not kept must not look kept
-    if (!note) note = $("key").appendChild(el("div", "problem"));
-    note.textContent = `The key was not saved: ${problem}`;
-    return;
-  }
-  note?.remove();
-  $("key-input").value = "";
-  $("key").hidden = true;
-  $("message").focus();
-  showSkills(false);
-};
 $("skills-keep").onclick = async () => {
   const on = [...$("skills-rows").querySelectorAll('.skill-switch[aria-pressed="true"]')].map((button) => button.dataset.word);
   const rest = ($("skills").dataset.rest || "").split(" ").filter(Boolean);
@@ -1998,6 +2055,8 @@ $("model").value = localStorage.getItem("model") || $("model").value;
 $("model").onchange = () => {
   localStorage.setItem("model", $("model").value);
   showModel();
+  // a new session's card names the model
+  if ($("empty")) fillEmpty($("empty"));
 };
 showModel();
 
@@ -2061,18 +2120,283 @@ function frameBar(system) {
 }
 frameBar(/Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "mac" : "linux");
 
+// ------------------------------------------------------------ providers and their models
+
+// what each provider is called on the card, and where a key for it is got
+const PROVIDERS = {
+  anthropic: { key: "Paste your Anthropic API key", kept: "Kept. Paste another to replace it", get: "https://console.anthropic.com/settings/keys" },
+  chatgpt: {},
+  gemini: { key: "Paste your Gemini API key", kept: "Kept. Paste another to replace it", get: "https://aistudio.google.com/apikey" },
+  other: { key: "API key, if it takes one", kept: "API key, if it takes one" },
+};
+// the providers as the engine last said: which are connected, and the models each listed
+let connections = [];
+// a model in the list goes by its name for Anthropic, and as provider:name for the others
+const modelValue = (provider, id) => (provider === "anthropic" ? id : `${provider}:${id}`);
+const providerOf = (value) => (value.includes(":") ? value.slice(0, value.indexOf(":")) : "anthropic");
+
+// the model list: the models of every provider connected. with none connected yet, Anthropic's,
+// so the window looks as it will once one is
+function showModels() {
+  const on = connections.filter((one) => one.connected && one.models.length);
+  const shown = on.length ? on : connections.filter((one) => one.provider === "anthropic");
+  if (!shown.length) return;
+  const select = $("model");
+  const kept = localStorage.getItem("model") || select.value;
+  select.replaceChildren();
+  for (const one of shown) {
+    for (const [id, name] of one.models) {
+      const option = el("option", "", name);
+      option.value = modelValue(one.provider, id);
+      option.dataset.provider = one.provider;
+      select.append(option);
+    }
+  }
+  if ([...select.options].some((option) => option.value === kept)) select.value = kept;
+  showModel();
+}
+async function loadConnections() {
+  const list = await invoke("connections").catch(() => null);
+  if (!Array.isArray(list)) return;
+  connections = list;
+  showModels();
+}
+
+// ------------------------------------------------------------ setup
+
+// three steps over the window: the workspace, a model, the gate. shown once; a step added in a
+// later version is shown to those who saw the rest. every step can be skipped, and each says
+// where to change it afterwards. "Connect a model" in the model menu opens the middle step alone.
+const SETUP_VERSION = 1;
+const SETUP_STEPS = {
+  1: ["Choose your workspace", "The folder Ibexx works in. Its file tools stay inside it."],
+  2: ["Connect a model", "Pick where the model runs. Add more any time from the model menu."],
+  3: ["What it may do without asking", "Everything else waits for your yes. Change it any time in Basecamp; the agent can't."],
+};
+
+function openSetup(step = 1, only = false, note = "") {
+  const provider = only ? providerOf($("model").value) : (connections.find((one) => one.connected) || { provider: "anthropic" }).provider;
+  setup = { step, only, provider, models: {}, signing: false, page: null };
+  $("setup").hidden = false;
+  setupStep(step);
+  if (note) said(note, "problem");
+}
+function closeSetup() {
+  const was = setup;
+  $("setup").hidden = true;
+  setup = null;
+  // the whole of it, finished or skipped, is not shown again. one step opened on its own is not the whole.
+  if (was && !was.only) invoke("setup_done", { version: SETUP_VERSION }).catch(() => {});
+  $("message").focus();
+  showSkills(false);
+}
+function setupStep(step) {
+  setup.step = step;
+  const [title, sub] = SETUP_STEPS[step];
+  $("setup-title").textContent = title;
+  $("setup-sub").textContent = sub;
+  for (const body of document.querySelectorAll(".setup-body")) body.hidden = Number(body.dataset.step) !== step;
+  for (const name of document.querySelectorAll(".setup-steps b")) {
+    const n = Number(name.dataset.step);
+    name.className = n === step ? "on" : n < step ? "done" : "";
+  }
+  document.querySelector(".setup-steps").hidden = setup.only;
+  $("setup-of").textContent = `Step ${step} of 3`;
+  $("setup-back").hidden = setup.only || step === 1;
+  $("setup-keys").hidden = !$("setup-back").hidden;
+  $("setup-keys").textContent = setup.only ? "Esc close" : "Esc skip";
+  // the last step's button starts; skipping it would do the same
+  $("setup-skip").hidden = setup.only || step === 3;
+  $("setup-next").textContent = setup.only ? "Done" : step === 3 ? "Start" : "Continue";
+  $("setup-next").disabled = false;
+  if (step === 1) showSetupFolder();
+  if (step === 2) showProvider(setup.provider);
+  (step === 2 && !$("setup-key").hidden ? $("setup-key") : $("setup-next")).focus();
+}
+
+function showSetupFolder() {
+  $("setup-open").hidden = Boolean(folder);
+  $("setup-picked").hidden = !folder;
+  if (folder) {
+    $("setup-folder").textContent = leaf(folder);
+    $("setup-path").textContent = tail(above(folder));
+    $("setup-picked").title = folder;
+  }
+  $("setup-next").disabled = !folder;
+}
+$("setup-open").onclick = $("setup-change").onclick = async () => {
+  await chooseFolder();
+  if (setup?.step === 1) showSetupFolder();
+};
+
+function said(text, kind) {
+  $("setup-said").textContent = text;
+  $("setup-said").className = kind || "";
+}
+function showProvider(provider) {
+  setup.provider = provider;
+  const about = PROVIDERS[provider];
+  const one = connections.find((each) => each.provider === provider) || {};
+  for (const row of document.querySelectorAll(".setup-row")) row.setAttribute("aria-checked", String(row.dataset.provider === provider));
+  const keyed = provider !== "chatgpt";
+  $("setup-key").hidden = !keyed;
+  $("setup-key").value = "";
+  $("setup-key").placeholder = (one.connected && one.from === "saved" ? about.kept : about.key) || "";
+  $("setup-url").hidden = provider !== "other";
+  $("setup-url").value = one.url || "";
+  $("setup-sign-in").hidden = keyed;
+  $("setup-sign-in").disabled = setup.signing;
+  $("setup-get").hidden = !about.get;
+  $("setup-get").textContent = "Get a key";
+  // a key in the environment and none kept: one click checks and uses it
+  const fromEnvironment = one.found && one.from === "environment";
+  $("setup-use").hidden = !fromEnvironment;
+  if (setup.models[provider]) said(`Connected · ${count(setup.models[provider].length, "model")}`, "ok");
+  else if (fromEnvironment) said(`Found ${one.found} in your environment`);
+  else if (one.connected) said(provider === "chatgpt" && one.from ? `Signed in as ${one.from}` : "Connected", "ok");
+  else said("");
+  showSetupModels(provider, setup.models[provider] || (one.connected ? one.models || [] : []));
+}
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+function showSetupModels(provider, models) {
+  const select = $("setup-model");
+  select.replaceChildren();
+  for (const [id, name] of models) {
+    const option = el("option", "", name);
+    option.value = modelValue(provider, id);
+    select.append(option);
+  }
+  $("setup-model-row").hidden = !models.length;
+  if ([...select.options].some((option) => option.value === $("model").value)) select.value = $("model").value;
+}
+for (const row of document.querySelectorAll(".setup-row")) row.onclick = () => showProvider(row.dataset.provider);
+$("setup-get").onclick = () => {
+  const page = setup?.provider === "chatgpt" ? setup.page : PROVIDERS[setup?.provider]?.get;
+  if (page) invoke("open_link", { url: page }).catch((problem) => said(String(problem), "problem"));
+};
+$("setup-use").onclick = () => checkProvider(true);
+for (const field of [$("setup-key"), $("setup-url")]) {
+  field.onkeydown = (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    setupNext();
+  };
+}
+
+// a key is checked by asking the provider for its models: one it refuses gets none, and says so
+// here, before the first message rather than after it
+async function checkProvider(useKept) {
+  const provider = setup.provider;
+  const key = $("setup-key").value.trim();
+  if (!key && !useKept && provider !== "other") return false;
+  said("Checking…");
+  try {
+    const models = await invoke("connect", { provider, key: key || null, url: provider === "other" ? $("setup-url").value.trim() : null });
+    if (setup?.provider !== provider) return false;
+    setup.models[provider] = models;
+    $("setup-key").value = "";
+    $("setup-use").hidden = true;
+    said(`${provider === "other" ? "Connected" : "Key works"} · ${count(models.length, "model")}`, "ok");
+    showSetupModels(provider, models);
+    await loadConnections();
+    return true;
+  } catch (problem) {
+    if (setup?.provider === provider) said(String(problem), "problem");
+    return false;
+  }
+}
+$("setup-sign-in").onclick = async () => {
+  if (!setup || setup.signing) return;
+  const now = setup;
+  now.signing = true;
+  $("setup-sign-in").disabled = true;
+  said("Continue in your browser. Waiting for you to finish there…");
+  try {
+    const signed = await invoke("sign_in_chatgpt");
+    now.models.chatgpt = signed.models;
+    await loadConnections();
+    if (setup === now && now.provider === "chatgpt") {
+      said(`Signed in${signed.email ? " as " + signed.email : ""} · ${count(signed.models.length, "model")}`, "ok");
+      showSetupModels("chatgpt", signed.models);
+    }
+  } catch (problem) {
+    if (setup === now && now.provider === "chatgpt") said(String(problem), "problem");
+  } finally {
+    now.signing = false;
+    if (setup === now) $("setup-sign-in").disabled = false;
+  }
+};
+// the sign-in page, for when no browser opened by itself
+listen("ibexx-sign-in", (message) => {
+  if (!setup?.signing) return;
+  setup.page = message.payload;
+  if (setup.provider !== "chatgpt") return;
+  $("setup-get").textContent = "Open the page again";
+  $("setup-get").hidden = false;
+});
+
+async function setupNext() {
+  if (!setup || $("setup-next").disabled) return;
+  const now = setup;
+  if (now.step === 1 && !folder) return;
+  if (now.step === 2) {
+    // a key or an address typed and not checked yet is checked first; one refused keeps the step
+    const typed = $("setup-key").value.trim() || (now.provider === "other" && $("setup-url").value.trim() && !now.models.other);
+    if (typed) {
+      $("setup-next").disabled = true;
+      const took = await checkProvider(false);
+      if (setup === now) $("setup-next").disabled = false;
+      if (!took || setup !== now) return;
+    }
+    const chosen = $("setup-model").value;
+    if (chosen && [...$("model").options].some((option) => option.value === chosen)) {
+      $("model").value = chosen;
+      $("model").dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+  if (now.only || now.step === 3) return closeSetup();
+  setupStep(now.step + 1);
+}
+function setupSkip() {
+  if (!setup) return;
+  if (setup.only || setup.step === 3) return closeSetup();
+  setupStep(setup.step + 1);
+}
+$("setup-next").onclick = setupNext;
+$("setup-skip").onclick = setupSkip;
+$("setup-back").onclick = () => setup && setupStep(setup.step - 1);
+// Esc skips the step, before any other key handler takes it: behind the card, Esc would decline
+// a question nobody can see
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (!setup || openMenu || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    setupSkip();
+  },
+  true,
+);
+
+// the first run, and a run after a version that added a step
+async function firstRun() {
+  await loadConnections();
+  const seen = await invoke("setup_seen").catch(() => SETUP_VERSION);
+  if (typeof seen === "number" && seen < SETUP_VERSION && !setup) openSetup(1);
+}
+
 // the side panel is out unless it was put away
 if (localStorage.getItem("panel") === "hidden") $("panel-toggle").click();
 showFolder();
 showPanel();
 // the folder in use is on the list of folders worked in, whichever way it was first chosen
 if (folder) keepFolders([folder, ...recentFolders().filter((one) => one !== folder)]);
-if (folder) $("empty").lastElementChild.textContent = "Say what you want done";
+if (folder) fillEmpty($("empty"));
 $("message").focus();
 
 // started from a script with a folder and a task: begin at once
 invoke("opening").then((opening) => {
-  if (!opening) return;
+  if (!opening) return firstRun();
   const [startFolder, task, model, withBrowser] = opening;
   folder = startFolder;
   keepFolders([folder, ...recentFolders().filter((one) => one !== folder)]);
