@@ -127,6 +127,8 @@ struct Shared {
     unwritten: Mutex<Vec<Event>>,
     /// the person's own tool servers, from the settings file
     servers: Mutex<Servers>,
+    /// the person said to close while the agent works: the next close goes through
+    closing: AtomicBool,
 }
 
 /// The tool servers named in the settings file, kept running from one
@@ -643,6 +645,13 @@ fn turn(
             ibexx::home::dir().as_deref(),
         )),
         stop: Some(shared.stop.clone()),
+        // a save point on a big folder takes a while: the window says so meanwhile
+        on_saving: Some(Arc::new({
+            let app = app.clone();
+            move |saving: bool| {
+                let _ = app.emit("ibexx-saving", saving);
+            }
+        })),
         // the reply shows on screen while it is written
         on_text: Some(Arc::new({
             let app = app.clone();
@@ -993,6 +1002,8 @@ struct Past {
     first: String,
     last: Option<String>,
     ago: String,
+    /// when it was last worked in, so the sessions of several folders can be put in one order
+    last_ms: u64,
     /// the one the window is showing now
     current: bool,
     /// started on this computer or picked here before. false for one that
@@ -1020,6 +1031,7 @@ fn sessions(state: State<'_, Arc<Shared>>, workspace: String) -> Vec<Past> {
             ours: entry.ours,
             current: showing.as_deref() == Some(entry.dir.as_path()),
             ago: ibexx::sessions::ago(now, entry.last_ms),
+            last_ms: entry.last_ms,
             name: entry.name,
             first: entry.first,
             last: entry.last,
@@ -1684,6 +1696,20 @@ fn connected(model: String) -> bool {
     }
 }
 
+/// Whether a close is held to ask first: while the agent works, unless the
+/// person already said to close.
+fn hold_close(busy: bool, closing: bool) -> bool {
+    busy && !closing
+}
+
+/// The person chose to close while the agent works: the work is stopped as
+/// for any close, and the window goes.
+#[tauri::command]
+fn close_anyway(window: tauri::Window, state: State<'_, Arc<Shared>>) -> Result<(), String> {
+    state.closing.store(true, Ordering::SeqCst);
+    window.close().map_err(|error| error.to_string())
+}
+
 /// A changed file of the folder, with its lines added and taken away when
 /// git can count them.
 #[derive(Serialize, Debug, PartialEq)]
@@ -2010,8 +2036,18 @@ pub fn run() {
             // stop, which ends a command that is running, and gets a moment to
             // do so. before this the command ran on with no window, to be
             // found only in the system's list of processes.
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let shared = window.state::<Arc<Shared>>();
+                // work under way is not thrown away by a click on the cross: the window asks
+                // first, and a close it was told to make goes through
+                if hold_close(
+                    shared.busy.load(Ordering::SeqCst),
+                    shared.closing.load(Ordering::SeqCst),
+                ) {
+                    api.prevent_close();
+                    let _ = window.emit("ibexx-close-asked", ());
+                    return;
+                }
                 if shared.busy.load(Ordering::SeqCst) {
                     shared.stop.store(true, Ordering::SeqCst);
                     for _ in 0..40 {
@@ -2026,6 +2062,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            close_anyway,
             send,
             note,
             stop,
@@ -2060,6 +2097,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_close_while_the_agent_works_is_held_until_the_person_says_so() {
+        assert!(
+            hold_close(true, false),
+            "work under way was closed without asking"
+        );
+        assert!(
+            !hold_close(true, true),
+            "a close the person confirmed was held again"
+        );
+        assert!(
+            !hold_close(false, false),
+            "an idle window asked before closing"
+        );
+    }
 
     #[test]
     fn slow_work_runs_beside_the_shared_threads_and_hands_back_what_it_gave() {

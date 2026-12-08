@@ -3487,3 +3487,33 @@ fn one_connection_carries_request_after_request() {
     // each new connection is a handshake more with a real provider
     assert_eq!(connections.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_watcher_is_told_when_each_save_point_begins_and_ends() {
+    let (_dir, ws) = workspace();
+    write(&ws, "notes.txt", "original");
+    let model = script(json!([
+        {"tool_calls": [{"name": "write_file", "args": {"path": "notes.txt", "content": "rewritten"}}]},
+        {"text": "Done."}
+    ]));
+    let policy = Policy::allowing([Effect::Read, Effect::Write]);
+    let mut rig = rig(&ws, model, policy, Registry::builtin(), Budget::unlimited());
+    let told = Arc::new(Mutex::new(Vec::new()));
+    rig.agent.on_saving = Some(Arc::new({
+        let told = told.clone();
+        move |saving: bool| told.lock().unwrap().push(saving)
+    }));
+    rig.agent.run("rewrite the notes").unwrap();
+
+    let points = events(&rig.log_path)
+        .into_iter()
+        .filter(|event| matches!(event, Event::Snapshot { .. }))
+        .count();
+    assert!(points >= 1, "no save point was taken");
+    let told = told.lock().unwrap().clone();
+    assert_eq!(
+        told,
+        [true, false].repeat(points),
+        "a save point began or ended unsaid"
+    );
+}

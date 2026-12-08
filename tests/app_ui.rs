@@ -2495,7 +2495,7 @@ fn a_first_run_asks_for_the_key_and_a_folder_on_the_home_screen_and_nothing_else
         // the chat, and its message box, are not there before a folder is
         const chat = getComputedStyle(document.querySelector(".body")).display;
         const first = { home: document.body.classList.contains("at-home"), title: document.getElementById("home-title").textContent,
-          key: shown("home-key"), going: shown("home-continue"), recent: shown("home-recent"), card: shown("setup"), chat,
+          key: shown("home-key"), going: shown("home-sessions-part"), recent: shown("home-recent"), card: shown("setup"), chat,
           model: document.getElementById("model-name").textContent,
           // the home screen is two columns across the window, the window's page itself untouched
           body: getComputedStyle(document.body).display, width: innerWidth,
@@ -2558,14 +2558,14 @@ fn a_first_run_asks_for_the_key_and_a_folder_on_the_home_screen_and_nothing_else
 }
 
 #[test]
-fn the_home_screen_continues_the_last_session_or_opens_a_folder_worked_in() {
+fn the_home_screen_lists_recent_sessions_of_every_folder_and_numbers_the_folders() {
     let before = r#"
 window.keepHome = true;
 localStorage.setItem("folders", JSON.stringify(["C:/work", "C:/old"]));
 replies.connections = () => [{ provider: "anthropic", connected: true, from: "environment", found: "ANTHROPIC_API_KEY", url: null, models: [["claude-opus-5-5", "Opus 5.5"]] }];
 replies.sessions = (args) => args.workspace === "C:/work"
-  ? [{ name: "came", first: "someone else's", ago: "1h ago", ours: false }, { name: "s1", first: "fix the failing tests", ago: "2h ago", ours: true }]
-  : [];
+  ? [{ name: "came", first: "someone else's", ago: "1h ago", last_ms: 900, ours: false }, { name: "s1", first: "fix the failing tests", ago: "2h ago", last_ms: 500, ours: true }]
+  : [{ name: "s2", first: "write the notes", ago: "5m ago", last_ms: 990, ours: true }];
 replies.is_folder = true;
 replies.open_session = { status: null, unread: null, records: [
   { seq: 1, ts_ms: 1000, type: "session_start", task: "fix the failing tests", snapshot: null },
@@ -2576,18 +2576,20 @@ replies.open_session = { status: null, unread: null, records: [
         r##"
         for (let n = 0; n < 10; n++) await tick();
         const shown = (id) => !document.getElementById(id).hidden;
-        const first = { title: document.getElementById("home-title").textContent, key: shown("home-key"),
-          going: document.getElementById("home-continue-sub").textContent,
-          folders: [...document.querySelectorAll("#home-folders .f")].map((one) => one.textContent) };
-        document.getElementById("home-continue").click();
+        const first = { title: document.getElementById("home-title").textContent, key: shown("home-key"), model: shown("home-model"),
+          sessions: [...document.querySelectorAll("#home-sessions .f")].map((one) => one.textContent),
+          folders: [...document.querySelectorAll("#home-folders .f")].map((one) => one.textContent),
+          keys: [...document.querySelectorAll("#home-folders kbd")].map((one) => one.textContent.slice(-1)) };
+        // the latest session of all, from the second folder
+        document.querySelector("#home-sessions button").click();
         for (let n = 0; n < 10; n++) await tick();
-        const went = { opened: made("open_session"), home: document.body.classList.contains("at-home") };
-        // and from home again, a folder worked in before
+        const went = { opened: made("open_session"), home: document.body.classList.contains("at-home"), folder: localStorage.getItem("folder") };
+        // and from home again, a folder by its number: the one just opened is first now, work second
         showHome();
         for (let n = 0; n < 6; n++) await tick();
-        [...document.querySelectorAll("#home-folders button")].find((one) => one.textContent.startsWith("old")).click();
+        press(document, "2", /Mac/.test(navigator.userAgent) ? { metaKey: true } : { ctrlKey: true });
         for (let n = 0; n < 10; n++) await tick();
-        return { first, went, folder: localStorage.getItem("folder"), home: document.body.classList.contains("at-home"), fresh: made("new_conversation").length };
+        return { first, went, folder: localStorage.getItem("folder"), home: document.body.classList.contains("at-home") };
         "##,
     ) else {
         return;
@@ -2598,24 +2600,30 @@ replies.open_session = { status: null, unread: null, records: [
         "a key in the environment was asked for again"
     );
     assert_eq!(
-        result["first"]["going"], "fix the failing tests · work · 2h ago",
-        "the session to continue is the person's own, not one that came with the folder"
+        result["first"]["model"], true,
+        "the model in use was not shown"
+    );
+    assert_eq!(
+        result["first"]["sessions"],
+        serde_json::json!(["write the notes", "fix the failing tests"]),
+        "sessions not in the order last worked in, or one that came with a folder was offered"
     );
     assert_eq!(
         result["first"]["folders"],
         serde_json::json!(["work", "old"])
     );
+    assert_eq!(result["first"]["keys"], serde_json::json!(["1", "2"]));
     assert_eq!(
         result["went"]["opened"],
-        serde_json::json!([{ "workspace": "C:/work", "name": "s1" }])
+        serde_json::json!([{ "workspace": "C:/old", "name": "s2" }])
     );
     assert_eq!(result["went"]["home"], false);
-    assert_eq!(result["folder"], "C:/old");
-    assert_eq!(result["home"], false);
-    assert!(
-        result["fresh"].as_u64().unwrap() >= 1,
-        "another folder kept the conversation"
+    assert_eq!(result["went"]["folder"], "C:/old");
+    assert_eq!(
+        result["folder"], "C:/work",
+        "the numbered key did not open its folder"
     );
+    assert_eq!(result["home"], false);
 }
 
 #[test]
@@ -3007,4 +3015,67 @@ fn streamed_text_is_shown_where_no_frame_is_drawn() {
         return;
     };
     assert_eq!(result, "words that must show");
+}
+
+#[test]
+fn the_folder_itself_is_named_by_the_verb_alone_and_a_save_point_shows_while_it_is_made() {
+    let Some(result) = page(
+        r##"
+        await begin("what is here?");
+        emit("ibexx-saving", true);
+        await tick();
+        const saving = document.querySelector("#transcript .saving")?.textContent || null;
+        emit("ibexx-saving", false);
+        await tick();
+        const after = document.querySelectorAll("#transcript .saving").length;
+        emit("ibexx-event", { type: "model_response", text: null,
+          tool_calls: [{ id: "c1", name: "list_dir", args: { path: "." } }, { id: "c2", name: "list_dir", args: { path: "src" } }],
+          usage: { input_tokens: 10, output_tokens: 5 } });
+        await tick();
+        const targets = [...document.querySelectorAll("#transcript li.step .target")].map((one) => one.textContent);
+        return { saving, after, targets };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["saving"], "Making a save point…");
+    assert_eq!(
+        result["after"], 0,
+        "the line stayed after the save point was made"
+    );
+    assert_eq!(
+        result["targets"],
+        serde_json::json!(["", "src"]),
+        "the folder itself was shown as a dot"
+    );
+}
+
+#[test]
+fn closing_while_the_agent_works_asks_first_and_esc_keeps_it_working() {
+    let Some(result) = page(
+        r##"
+        const card = document.getElementById("closing");
+        const before = card.hidden;
+        emit("ibexx-close-asked", null);
+        await tick();
+        const asked = !card.hidden;
+        press(document, "Escape");
+        await tick();
+        const kept = card.hidden && made("close_anyway").length === 0;
+        emit("ibexx-close-asked", null);
+        await tick();
+        document.getElementById("closing-go").click();
+        await tick();
+        return { before, asked, kept, closed: made("close_anyway").length };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["before"], true);
+    assert_eq!(
+        result["asked"], true,
+        "a close during work was not asked about"
+    );
+    assert_eq!(result["kept"], true, "Esc closed the window");
+    assert_eq!(result["closed"], 1);
 }
