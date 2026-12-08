@@ -157,6 +157,10 @@ pub struct Scorer {
     /// When set, run the command in this sandbox, so code it runs cannot read a
     /// hidden path or write a protected one.
     pub sandbox: Option<Sandbox>,
+    /// How many times a climb measures the starting version, to learn how
+    /// far the score moves when nothing changed. An attempt then has to beat
+    /// the best by more than that spread. 1 measures it once and learns nothing.
+    pub noise_runs: usize,
 }
 
 /// One measurement of a version.
@@ -178,6 +182,7 @@ impl Scorer {
             timeout: Duration::from_secs(600),
             repeat: 1,
             sandbox: None,
+            noise_runs: 1,
         }
     }
 
@@ -377,6 +382,10 @@ pub enum ClimbEvent {
         snapshot: String,
         score: Measured,
         holdout: Option<Measured>,
+        /// how far the score of the unchanged start moved between its
+        /// measurements. absent when it was measured once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        noise: Option<f64>,
     },
     Attempt(Attempt),
     End {
@@ -423,6 +432,7 @@ pub fn describe(event: &ClimbEvent) -> String {
             score,
             holdout,
             goal,
+            noise,
             ..
         } => {
             let mut line = format!(
@@ -431,6 +441,9 @@ pub fn describe(event: &ClimbEvent) -> String {
                 show(score),
                 goal.better()
             );
+            if let Some(noise) = noise.filter(|n| *n > 0.0) {
+                let _ = write!(line, "  noise {}", fmt_num(noise));
+            }
             if let Some(holdout) = holdout {
                 let _ = write!(line, "  held-out {}", show(holdout));
             }
@@ -673,6 +686,9 @@ struct Standing {
     first: usize,
     /// set when the record of a cut-off climb shows it was already over
     over: Option<Ended>,
+    /// how far the score of the unchanged start moved: a gain within it is
+    /// no gain. 0 when the start was measured once.
+    noise: f64,
 }
 
 /// How an attempt of a round is run: its number, what it is told, and the
@@ -725,6 +741,7 @@ struct Earlier {
     start_score: Measured,
     start_holdout: Option<Measured>,
     attempts: Vec<Attempt>,
+    noise: f64,
 }
 
 impl Climb<'_> {
@@ -752,6 +769,7 @@ impl Climb<'_> {
             mut misses,
             first,
             over,
+            noise,
         } = self.begin(on_event, 1)?;
         let mut ended = Ended::AttemptsUsed;
 
@@ -767,7 +785,14 @@ impl Climb<'_> {
                     ended = Ended::Stopped;
                     break;
                 }
-                let prompt = self.prompt(n, start_score.value, best_score, &best_tail, &history);
+                let prompt = self.prompt_with_noise(
+                    n,
+                    start_score.value,
+                    best_score,
+                    &best_tail,
+                    &history,
+                    noise,
+                );
                 let agent_started = Instant::now();
                 let run = match runner(n, &prompt) {
                     Ok(run) => run,
@@ -834,7 +859,7 @@ impl Climb<'_> {
                         Ok(measured) => {
                             if self
                                 .goal
-                                .improves(measured.value, best_score, self.min_delta)
+                                .improves(measured.value, best_score, self.bar(noise))
                             {
                                 self.store.restore(&after, ws)?;
                                 let mut held_value = None;
@@ -882,7 +907,8 @@ impl Climb<'_> {
                                     best_attempt = Some(n);
                                 }
                             } else {
-                                attempt.reason = Some(self.not_better(measured.value, best_score));
+                                attempt.reason =
+                                    Some(self.not_better(measured.value, best_score, noise));
                                 self.store.restore(&best, ws)?;
                             }
                             attempt.score = Some(measured);
@@ -932,6 +958,7 @@ impl Climb<'_> {
                 misses,
                 first,
                 over: None,
+                noise,
             },
             ended,
             on_event,
@@ -1053,12 +1080,13 @@ impl Climb<'_> {
         for (i, n) in numbers.iter().enumerate() {
             let dir = copies.join(format!("attempt-{n}"));
             self.store.materialize(&standing.best, &dir)?;
-            let mut prompt = self.prompt(
+            let mut prompt = self.prompt_with_noise(
                 *n,
                 standing.start_score.value,
                 standing.best_score,
                 &standing.best_tail,
                 &standing.history,
+                standing.noise,
             );
             if numbers.len() > 1 {
                 let _ = write!(prompt, "\n\n{}", alongside(i + 1, numbers.len()));
@@ -1160,8 +1188,9 @@ impl Climb<'_> {
         let mut ranked: Vec<&Left> = left
             .iter()
             .filter(|c| {
-                c.score
-                    .is_some_and(|value| self.goal.improves(value, before, self.min_delta))
+                c.score.is_some_and(|value| {
+                    self.goal.improves(value, before, self.bar(standing.noise))
+                })
             })
             .collect();
         ranked.sort_by(|a, b| {
@@ -1242,7 +1271,7 @@ impl Climb<'_> {
             let attempt = &mut attempts[candidate.at];
             if attempt.verdict == Verdict::Rejected && attempt.reason.is_none() {
                 if let Some(value) = candidate.score {
-                    attempt.reason = Some(self.not_better(value, before));
+                    attempt.reason = Some(self.not_better(value, before, standing.noise));
                 }
             }
         }
@@ -1250,13 +1279,25 @@ impl Climb<'_> {
         Ok((attempts, allowance_gone))
     }
 
-    fn not_better(&self, value: f64, best: f64) -> String {
-        if self.min_delta > 0.0 {
+    /// How much an attempt has to beat the best by: `--min-delta`, or how
+    /// far the score moved with nothing changed, whichever is more.
+    fn bar(&self, noise: f64) -> f64 {
+        self.min_delta.max(noise)
+    }
+
+    fn not_better(&self, value: f64, best: f64, noise: f64) -> String {
+        let bar = self.bar(noise);
+        if bar > 0.0 {
+            let why = if noise > self.min_delta {
+                ", the noise of the score"
+            } else {
+                ""
+            };
             format!(
-                "{} does not beat {} by more than {}",
+                "{} does not beat {} by more than {}{why}",
                 fmt_num(value),
                 fmt_num(best),
-                fmt_num(self.min_delta)
+                fmt_num(bar)
             )
         } else {
             format!("{} is not better than {}", fmt_num(value), fmt_num(best))
@@ -1274,11 +1315,11 @@ impl Climb<'_> {
         let ws = self.workspace;
         let earlier = self.earlier()?;
         let resumed = earlier.is_some();
-        let (start, start_score, start_holdout, history) = match earlier {
-            Some(e) => (e.start, e.start_score, e.start_holdout, e.attempts),
+        let (start, start_score, start_holdout, history, noise) = match earlier {
+            Some(e) => (e.start, e.start_score, e.start_holdout, e.attempts, e.noise),
             None => {
-                let (start, score, holdout) = self.measure_start(on_event)?;
-                (start, score, holdout, Vec::new())
+                let (start, score, holdout, noise) = self.measure_start(on_event)?;
+                (start, score, holdout, Vec::new(), noise)
             }
         };
 
@@ -1362,6 +1403,7 @@ impl Climb<'_> {
             misses,
             first,
             over,
+            noise,
         })
     }
 
@@ -1441,15 +1483,40 @@ impl Climb<'_> {
     fn measure_start(
         &self,
         on_event: &mut dyn FnMut(&ClimbEvent),
-    ) -> Result<(String, Measured, Option<Measured>)> {
+    ) -> Result<(String, Measured, Option<Measured>, f64)> {
         let ws = self.workspace;
         let start = self.store.snapshot(ws)?;
-        let start_score = self.score.measure(ws).map_err(|why| {
+        let mut start_score = self.score.measure(ws).map_err(|why| {
             anyhow!("the scoring command gave no score for the starting version: {why}")
         })?;
         // Scoring may write files. Putting the save point back after every
         // measurement keeps the workspace equal to a known version.
         self.store.restore(&start, ws)?;
+        // the same version, measured again: how far the score moves when
+        // nothing changed. a gain inside that spread is luck, not a gain.
+        let mut noise = None;
+        if self.score.noise_runs > 1 {
+            let mut values = vec![start_score.value];
+            let mut ms = start_score.ms;
+            for _ in 1..self.score.noise_runs {
+                let again = self.score.measure(ws).map_err(|why| {
+                    anyhow!("the scoring command gave no score for the starting version when measured again: {why}")
+                })?;
+                self.store.restore(&start, ws)?;
+                values.push(again.value);
+                ms += again.ms;
+            }
+            let low = values.iter().copied().fold(f64::INFINITY, f64::min);
+            let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            noise = Some(high - low);
+            // the start's score is then the middle of what it was measured
+            // at. a score that never moved stays as it was shown.
+            if high > low {
+                start_score.value = median(&values);
+                start_score.runs = values;
+                start_score.ms = ms;
+            }
+        }
         let start_holdout = match &self.holdout {
             Some(holdout) => {
                 let mut measured = holdout.measure(ws).map_err(|why| {
@@ -1475,10 +1542,11 @@ impl Climb<'_> {
                 snapshot: start.clone(),
                 score: start_score.clone(),
                 holdout: start_holdout.clone(),
+                noise,
             },
             on_event,
         )?;
-        Ok((start, start_score, start_holdout))
+        Ok((start, start_score, start_holdout, noise.unwrap_or(0.0)))
     }
 
     /// Read `self.resume`. Refuses a record of a different climb: carrying on
@@ -1500,6 +1568,7 @@ impl Climb<'_> {
             snapshot,
             score,
             holdout,
+            noise,
             ..
         } = first
         else {
@@ -1534,6 +1603,7 @@ impl Climb<'_> {
             start_score: score.clone(),
             start_holdout: holdout.clone(),
             attempts,
+            noise: noise.unwrap_or(0.0),
         }))
     }
 
@@ -1566,6 +1636,20 @@ impl Climb<'_> {
         best_tail: &str,
         history: &[Attempt],
     ) -> String {
+        self.prompt_with_noise(attempt, start_score, best_score, best_tail, history, 0.0)
+    }
+
+    /// As [`Climb::prompt`], for a climb whose score moved by `noise` with
+    /// nothing changed.
+    fn prompt_with_noise(
+        &self,
+        attempt: usize,
+        start_score: f64,
+        best_score: f64,
+        best_tail: &str,
+        history: &[Attempt],
+        noise: f64,
+    ) -> String {
         let mut text = String::new();
         text.push_str(self.task.trim());
         text.push_str("\n\n");
@@ -1577,8 +1661,12 @@ impl Climb<'_> {
              {better}",
             self.attempts
         );
-        if self.min_delta > 0.0 {
-            let _ = write!(text, " by more than {}", fmt_num(self.min_delta));
+        let bar = self.bar(noise);
+        if bar > 0.0 {
+            let _ = write!(text, " by more than {}", fmt_num(bar));
+            if noise > self.min_delta {
+                text.push_str(" (the score moves that much with nothing changed)");
+            }
         }
         text.push_str(
             "; otherwise they are thrown away and the next attempt starts again from the best \

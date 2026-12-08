@@ -101,6 +101,94 @@ fn scores_are_shown_without_noise_digits() {
 }
 
 #[test]
+fn a_gain_within_the_noise_of_the_score_is_not_kept() {
+    let (guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    // the unchanged start scores 5, 5.4 and 5.2; after that the score is
+    // the number in the file. the counter lives outside the workspace.
+    let counter = guard.path().join("count.txt");
+    let script = guard.path().join("score.sh");
+    fs::write(
+        &script,
+        format!(
+            "n=$(cat '{c}' 2>/dev/null || echo 0)\necho $((n + 1)) > '{c}'\ncase $n in 0) echo 5;; 1) echo 5.4;; 2) echo 5.2;; *) cat value.txt;; esac\n",
+            c = counter.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let command = format!("sh '{}'", script.to_string_lossy().replace('\\', "/"));
+    let mut climb = climb(&ws, &store, &rules, &command);
+    climb.score = Scorer {
+        noise_runs: 3,
+        ..Scorer::new(command.clone())
+    };
+    climb.attempts = 2;
+    let plan = ["5.5", "6"];
+    let mut events = Vec::new();
+    let mut prompts = Vec::new();
+    let report = climb
+        .run(
+            &mut |n, prompt| {
+                prompts.push(prompt.to_string());
+                write(&ws, "value.txt", plan[n - 1]);
+                Ok(done())
+            },
+            &mut |event| events.push(event.clone()),
+        )
+        .unwrap();
+    // the start is the middle of its three runs, and moved by 0.4
+    assert_eq!(report.start_score.value, 5.2);
+    let ClimbEvent::Start { noise, .. } = &events[0] else {
+        panic!("{events:?}")
+    };
+    assert!((noise.unwrap() - 0.4).abs() < 1e-9);
+    assert!(ibexx::climb::describe(&events[0]).contains("noise 0.4"));
+    // 5.5 beats 5.2 by 0.3, inside the noise; 6 beats it by 0.8
+    assert_eq!(verdicts(&report), vec![Verdict::Rejected, Verdict::Kept]);
+    let reason = report.attempts[0].reason.clone().unwrap();
+    assert!(
+        reason.contains("does not beat 5.2 by more than 0.4, the noise of the score"),
+        "{reason}"
+    );
+    assert!(
+        prompts[0].contains("by more than 0.4 (the score moves that much with nothing changed)"),
+        "{}",
+        prompts[0]
+    );
+    assert_eq!(read(&ws, "value.txt"), "6");
+}
+
+#[test]
+fn a_score_that_never_moves_keeps_its_start_as_it_was() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut climb = climb(&ws, &store, &rules, "cat value.txt");
+    climb.score = Scorer {
+        noise_runs: 3,
+        ..Scorer::new("cat value.txt")
+    };
+    climb.attempts = 1;
+    let mut events = Vec::new();
+    let report = climb
+        .run(
+            &mut |_, _| {
+                write(&ws, "value.txt", "5.1");
+                Ok(done())
+            },
+            &mut |event| events.push(event.clone()),
+        )
+        .unwrap();
+    assert_eq!(report.start_score.runs, vec![5.0]);
+    let line = ibexx::climb::describe(&events[0]);
+    assert!(!line.contains("noise"), "{line}");
+    assert_eq!(verdicts(&report), vec![Verdict::Kept]);
+}
+
+#[test]
 fn better_attempts_are_kept_and_worse_ones_are_put_back() {
     let (_guard, ws) = workspace();
     write(&ws, "value.txt", "5");
