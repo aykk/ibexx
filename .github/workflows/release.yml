@@ -52,7 +52,8 @@ jobs:
           # the program and its grammars, which belong in the same folder
           mkdir "ibexx-$version"
           cp target/release/ibexx.exe target/release/ibexx_grammars.dll "ibexx-$version/"
-          powershell -NoProfile -Command "Compress-Archive -Path 'ibexx-$version' -DestinationPath 'out/ibexx-$version-windows-x64.zip'"
+          # PowerShell 7: the older one writes paths in a zip with backslashes, which other tools warn about
+          pwsh -NoProfile -Command "Compress-Archive -Path 'ibexx-$version' -DestinationPath 'out/ibexx-$version-windows-x64.zip'"
       - uses: actions/upload-artifact@v4
         with:
           name: ibexx-windows
