@@ -25,6 +25,7 @@
   - `ibexx climb "raise the accuracy of train.py" --score "python score.py dev" --holdout "python score.py heldout"`
   - `--score`는 넘어야 할 점수를 출력하고, `--holdout`은 에이전트가 볼 수 없는 데이터로 채점합니다
   - `--hide data/heldout`은 폴더를 에이전트에게서 숨기고, `--protect score.py`는 채점 스크립트를 고치지 못하게 합니다
+  - `--sandbox`는 채점 명령과 `--agent` 명령을 OS 샌드박스에서 실행합니다. Windows에서는 먼저 `ibexx sandbox setup`을 한 번 실행하세요
 - 명령줄과 데스크톱 앱이 같은 세션을 함께 씁니다.
   - 데스크톱 앱: [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
   - 명령줄: `cargo install --git https://github.com/aykk/ibexx ibexx`

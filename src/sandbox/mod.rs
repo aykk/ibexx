@@ -12,10 +12,15 @@
 //! read-only, and every hidden path replaced by an empty file or an empty
 //! tmpfs. On macOS the same is said as rules that refuse: writing outside
 //! the workspace, the writable paths and the temporary folders; writing a
-//! protected path; reading or writing a hidden one. Windows has none yet.
+//! protected path; reading or writing a hidden one. On Windows the command
+//! runs as a second local account whose permissions say the same (see
+//! `windows.rs`), once `ibexx sandbox setup` has made it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+#[cfg(windows)]
+pub mod windows;
 
 /// Paths the untrusted command must not read (`hidden`) or write (`protected`),
 /// as absolute paths. Both cover everything beneath a directory.
@@ -47,6 +52,9 @@ impl Sandbox {
         } else if cfg!(target_os = "macos") {
             Path::new(SANDBOX_EXEC).exists()
         } else {
+            #[cfg(windows)]
+            return windows::available();
+            #[cfg(not(windows))]
             false
         }
     }
@@ -55,14 +63,40 @@ impl Sandbox {
     pub fn backend() -> &'static str {
         if cfg!(target_os = "macos") {
             "sandbox-exec"
+        } else if cfg!(windows) {
+            "the IbexxSandbox account"
         } else {
             "bubblewrap"
         }
     }
 
+    /// How to get the backend, for a message that says it is missing.
+    pub fn how_to_get() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "it comes with macOS, at /usr/bin/sandbox-exec"
+        } else if cfg!(windows) {
+            "run `ibexx sandbox setup` once"
+        } else {
+            "install bubblewrap (bwrap)"
+        }
+    }
+
+    /// In a process Ibexx started to run a sandboxed command on Windows: run
+    /// it and give back its exit code. None everywhere else. Every program
+    /// that sandboxes a command calls this first thing in `main`.
+    pub fn launched() -> Option<i32> {
+        #[cfg(windows)]
+        return windows::launched();
+        #[cfg(not(windows))]
+        None
+    }
+
     /// Build a [`Command`] that runs `command` under the sandbox, confined to
     /// `workspace`. The caller still sets stdio and the working directory.
     pub fn wrap(&self, workspace: &Path, command: &str) -> Command {
+        #[cfg(windows)]
+        return windows::wrap(self, workspace, command);
+        #[allow(unreachable_code)]
         if cfg!(target_os = "macos") {
             let mut c = Command::new(SANDBOX_EXEC);
             c.arg("-p")
