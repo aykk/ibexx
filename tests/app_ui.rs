@@ -68,6 +68,8 @@ window.emit = (name, payload) => {
   return window.handlers[name]({ payload });
 };
 window.tick = () => new Promise((done) => setTimeout(done, 0));
+// the next frame drawn: streamed text is drawn once a frame
+window.frame = () => new Promise((done) => requestAnimationFrame(() => done()));
 // long enough for a question to start taking answers
 window.settle = () => new Promise((done) => setTimeout(done, 600));
 window.press = (target, key, more) =>
@@ -1160,7 +1162,7 @@ fn the_view_stays_where_the_person_scrolled_while_the_agent_writes() {
         await begin("write a lot");
         const lines = Array.from({ length: 200 }, (_, n) => "line " + n).join("\n");
         emit("ibexx-text", lines);
-        await tick();
+        await frame();
         const transcript = document.getElementById("transcript");
         const tall = transcript.scrollHeight > transcript.clientHeight + 200;
         const atBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
@@ -1168,13 +1170,13 @@ fn the_view_stays_where_the_person_scrolled_while_the_agent_writes() {
         transcript.scrollTop = 0;
         transcript.dispatchEvent(new Event("scroll"));
         emit("ibexx-text", "\nmore\nand more");
-        await tick();
+        await frame();
         const held = transcript.scrollTop;
         // back at the bottom, it follows again
         transcript.scrollTop = transcript.scrollHeight;
         transcript.dispatchEvent(new Event("scroll"));
         emit("ibexx-text", "\n" + lines);
-        await tick();
+        await frame();
         const follows = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
         return { tall, atBottom, held, follows };
         "##,
@@ -2865,4 +2867,28 @@ fn the_window_runs_whole_under_its_content_policy() {
     };
     assert!(result["out"].get("failed").is_none(), "{result}");
     assert_eq!(result["breaches"], serde_json::json!([]), "{result}");
+}
+
+/// How long the page takes to show a long reply that comes in 2,000 pieces.
+/// Run by hand: `cargo test --test app_ui -- --ignored --nocapture time_a_long_reply`
+#[test]
+#[ignore]
+fn time_a_long_reply_in_the_window() {
+    let Some(result) = page(
+        r##"
+        await begin("write a lot");
+        const began = performance.now();
+        for (let n = 0; n < 2000; n++) emit("ibexx-text", n % 40 === 39 ? "word.\n\n" : "word " + n + " ");
+        await new Promise((done) => requestAnimationFrame(() => done()));
+        await tick();
+        const took = performance.now() - began;
+        return { took, shown: document.querySelector(".reply.live").textContent.length };
+        "##,
+    ) else {
+        return;
+    };
+    println!(
+        "2000 pieces shown in {} ms ({} characters)",
+        result["took"], result["shown"]
+    );
 }

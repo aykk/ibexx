@@ -81,6 +81,18 @@ impl Drop for Claim<'_> {
 
 const UNDER_WAY: &str = "Wait for the work under way to end.";
 
+/// Run `work`, which waits on something slow, on the pool kept for such work,
+/// and hand back what it gave. A plain command marked async runs on one of a
+/// few shared threads, one per core: two long waits held them all, and every
+/// other command of the window waited too.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|error| Err(format!("the work stopped: {error}")))
+}
+
 /// A question on screen: its number, where its answer goes, and the kind of
 /// tool a yes for the whole session would cover.
 type Asking = (u64, Sender<Said>, Option<&'static str>);
@@ -789,7 +801,7 @@ fn inbox_of(shared: &Shared) -> Option<PathBuf> {
 
 /// Send a message from the person, with the pictures pasted beside it, each
 /// in base64. Answers at once; what happens arrives as events.
-#[tauri::command]
+#[tauri::command(async)]
 #[allow(clippy::too_many_arguments)] // the page names each one
 fn send(
     app: AppHandle,
@@ -1284,7 +1296,7 @@ struct SkillsFound {
 
 /// The skills on disk, counted by whose they are. Every source is counted,
 /// switched on or not, so the person sees what a switch would bring.
-#[tauri::command]
+#[tauri::command(async)]
 fn skills(workspace: Option<String>) -> SkillsFound {
     use ibexx::skills::Source;
     let home = ibexx::home::dir();
@@ -1639,8 +1651,14 @@ struct SignedIn {
 
 /// Sign in with ChatGPT in the person's browser, as `ibexx login chatgpt`
 /// does. The page is also handed to the window, for when no browser opened.
-#[tauri::command(async)]
-fn sign_in_chatgpt(app: AppHandle) -> Result<SignedIn, String> {
+#[tauri::command]
+async fn sign_in_chatgpt(app: AppHandle) -> Result<SignedIn, String> {
+    // it waits for the browser for minutes: on the pool for waiting work,
+    // not on one of the few threads every other command runs on
+    blocking(move || sign_in_chatgpt_now(app)).await
+}
+
+fn sign_in_chatgpt_now(app: AppHandle) -> Result<SignedIn, String> {
     let run = || -> Result<SignedIn> {
         let file = ibexx::auth::auth_file()?;
         let endpoints = ibexx::auth::Endpoints::chatgpt();
@@ -1826,12 +1844,18 @@ struct OwnRun {
 /// Run a command the person typed after a `!`: at once, by them and not by
 /// the model, so nothing is asked and no reply is paid for. The agent is
 /// told what it printed with their next message.
-#[tauri::command(async)]
-fn run_own(
+#[tauri::command]
+async fn run_own(
     state: State<'_, Arc<Shared>>,
     workspace: String,
     command: String,
 ) -> Result<OwnRun, String> {
+    // it may run for minutes, as sign-in may wait: on the pool for that
+    let shared = state.inner().clone();
+    blocking(move || run_own_now(&shared, workspace, command)).await
+}
+
+fn run_own_now(state: &Arc<Shared>, workspace: String, command: String) -> Result<OwnRun, String> {
     let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let run = || -> Result<OwnRun> {
         let workspace = PathBuf::from(&workspace)
@@ -1930,7 +1954,7 @@ fn open_link(url: String) -> Result<(), String> {
 /// A switch of the gate, flipped by the person in the side panel. Nothing
 /// else calls this: no tool of the agent's reaches the window's commands.
 /// A change is written into the session's record as the person's own.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_gate(state: State<'_, Arc<Shared>>, row: String, open: bool) -> Result<Gate, String> {
     let before = gate_of(&state);
     let now = change_gate(&state, &row, open)?;
@@ -2075,6 +2099,33 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_work_runs_beside_the_shared_threads_and_hands_back_what_it_gave() {
+        // more waits at once than any machine has cores: none holds the others up
+        let began = std::time::Instant::now();
+        let waits: Vec<_> = (0..64)
+            .map(|n| {
+                tauri::async_runtime::spawn(blocking(move || {
+                    std::thread::sleep(Duration::from_millis(200));
+                    Ok(n)
+                }))
+            })
+            .collect();
+        let got: Vec<usize> = waits
+            .into_iter()
+            .map(|wait| tauri::async_runtime::block_on(wait).unwrap().unwrap())
+            .collect();
+        assert_eq!(got, (0..64).collect::<Vec<_>>());
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
+        let failed: Result<(), String> =
+            tauri::async_runtime::block_on(blocking(|| Err("no".to_string())));
+        assert_eq!(failed, Err("no".to_string()));
+    }
 
     #[test]
     fn one_piece_of_work_at_a_time_and_the_claim_goes_with_it() {
