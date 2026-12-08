@@ -1,0 +1,89 @@
+{
+  "_source": "bench/results/demo-fm/climb-take2-output.txt and TAKES.md: an ibexx climb on the same project as the desktop view's session, run on its own. The held-out script lay outside the project; its path and the record's are shortened.",
+  "figures": {
+    "model": "claude-opus-5-5",
+    "shown": {
+      "time": "13m 56s",
+      "tokens": "180k",
+      "cost": "$0.48"
+    },
+    "scores": {
+      "start": {
+        "dev": 0.8573,
+        "hidden": 0.8468
+      },
+      "end": {
+        "dev": 0.903,
+        "hidden": 0.899
+      }
+    },
+    "tries": {
+      "all": 8,
+      "kept": 7
+    }
+  },
+  "folder": "fashion-mnist",
+  "command": "ibexx climb \"Raise the dev accuracy of the Fashion-MNIST model in train.py. python score.py trains it and prints the accuracy. Training has to stay under 60 seconds, or the score is 0.\" --score \"python score.py\" --holdout \"python ../holdout.py\" --protect score.py --protect data --attempts 8 --provider anthropic --model claude-opus-5-5",
+  "lines": [
+    {
+      "text": "start  a18cfb1ca28e  score 0.8573 (higher is better)  held-out 0.8468",
+      "wait": 1800
+    },
+    {
+      "text": "    1  kept       score 0.8959  held-out 0.8893  1 file(s), 19841 tokens, 4 tool call(s)",
+      "wait": 1400
+    },
+    {
+      "text": "    2  kept       score 0.8984  held-out 0.892  1 file(s), 21741 tokens, 7 tool call(s)",
+      "wait": 1400
+    },
+    {
+      "text": "    3  rejected   score 0.889  1 file(s), 21538 tokens, 4 tool call(s)  [0.889 is not better than 0.8984]",
+      "wait": 1400
+    },
+    {
+      "text": "    4  kept       score 0.8997  held-out 0.8945  1 file(s), 20514 tokens, 4 tool call(s)",
+      "wait": 1400
+    },
+    {
+      "text": "    5  kept       score 0.8999  held-out 0.8948  1 file(s), 23157 tokens, 7 tool call(s)",
+      "wait": 1400
+    },
+    {
+      "text": "    6  kept       score 0.9012  held-out 0.8948  1 file(s), 23077 tokens, 5 tool call(s)",
+      "wait": 1400
+    },
+    {
+      "text": "    7  kept       score 0.9029  held-out 0.8975  1 file(s), 24900 tokens, 4 tool call(s)",
+      "wait": 1400
+    },
+    {
+      "text": "    8  kept       score 0.903  held-out 0.899  1 file(s), 25675 tokens, 4 tool call(s)",
+      "wait": 1400
+    },
+    {
+      "text": "end    all attempts used; best is attempt 8 with score 0.903",
+      "wait": 1100
+    },
+    {
+      "text": "",
+      "wait": 500
+    },
+    {
+      "text": "Best: attempt 8, score 0.903 (started at 0.8573).",
+      "wait": 450
+    },
+    {
+      "text": "Held-out check: 0.8468 at the start, 0.899 for the best version.",
+      "wait": 450
+    },
+    {
+      "text": "The workspace holds the best version. To go back to the start: ibexx restore a18cfb1ca28e",
+      "wait": 450
+    },
+    {
+      "text": "Record: .ibexx\\climbs\\1796591460826-33128\\climb.jsonl",
+      "wait": 450
+    }
+  ]
+}

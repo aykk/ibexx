@@ -222,6 +222,11 @@ async function play(hold, from = 0) {
   if (then !== asked) return;
   tell("undo");
   await shows.undo();
+  // and from the start again: the session plays on a loop
+  await pause(8000);
+  if (then !== asked) return;
+  tell("watch");
+  play(false);
 }
 
 const shows = {

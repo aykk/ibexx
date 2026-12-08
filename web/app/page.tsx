@@ -1,6 +1,6 @@
 import { Benchmarks } from "@/components/Benchmarks";
 import { Demo } from "@/components/Demo";
-import { Buttons, Command } from "@/components/Download";
+import { Choices } from "@/components/Download";
 import { Foot } from "@/components/Foot";
 import { Mark } from "@/components/Icons";
 import { Nav, StarButton } from "@/components/Nav";
@@ -23,8 +23,7 @@ export default function Page() {
           </div>
           <h1>ibexx</h1>
           <p className="tagline">A coding agent harness built for hill-climbing</p>
-          <Buttons />
-          <Command />
+          <Choices />
           <p className="meta">
             <span>Fully open-source and written in Rust</span>
           </p>
@@ -55,8 +54,7 @@ export default function Page() {
             <Mark size={64} />
           </div>
           <h2>Get Ibexx</h2>
-          <Buttons />
-          <Command />
+          <Choices />
           <p className="meta">
             <a href={release.notes}>Release notes</a>
           </p>

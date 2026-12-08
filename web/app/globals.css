@@ -248,6 +248,26 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 .tabs button:hover { color: var(--bright); }
 .tabs button[aria-selected="true"] { background: var(--peach); color: var(--ink); font-weight: 600; }
 .shows .line { font-size: 14.5px; color: var(--body); text-shadow: 0 0 10px var(--backdrop); }
+.beats { display: flex; gap: 6px 16px; margin: 0; padding: 0; list-style: none; font: 13px var(--mono); color: var(--label); }
+.beats li.now { color: var(--peach); }
+.beats li + li::before { content: "→"; margin-right: 16px; color: var(--line-strong); }
+.terminal-room { position: absolute; inset: 0 auto auto 0; transform-origin: top left; }
+.terminal { display: flex; flex-direction: column; height: 100%; background: #0b0c10; }
+.terminal-bar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); font: 13px var(--mono); color: var(--label); }
+.terminal-bar i { width: 12px; height: 12px; border-radius: 50%; background: var(--line-strong); }
+.terminal-bar span { margin-left: 10px; }
+.terminal-body { flex: 1; margin: 0; padding: 22px 26px; overflow: hidden; white-space: pre-wrap; font: 17px/1.7 var(--mono); color: var(--bright); }
+.terminal-body .prompt { color: var(--peach); }
+.terminal-body .kept { color: var(--bright); }
+.terminal-body .dim { color: var(--label); }
+.terminal-body .caret { display: inline-block; width: 9px; height: 19px; vertical-align: -3px; background: var(--bright); animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.choices { display: flex; flex-direction: column; align-items: center; width: 100%; margin-top: clamp(22px, 3vw, 32px); }
+.choice { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; }
+.choice .buttons, .choice .install { margin-top: 0; }
+.choice-label { font: 12.5px var(--mono); color: var(--label); }
+.or { display: flex; align-items: center; gap: 12px; margin: 18px 0 16px; font: 12.5px var(--mono); color: var(--label); }
+.or::before, .or::after { content: ""; width: 48px; height: 1px; background: var(--line); }
 .demo-room { width: 100%; }
 .demo-window { position: relative; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--window); box-shadow: 0 44px 90px -34px #000; }
 .demo-window iframe { display: block; border: 0; transform-origin: top left; }
