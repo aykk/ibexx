@@ -194,6 +194,26 @@ pub struct RemoteTool {
     pub schema: Value,
 }
 
+/// Start several servers side by side, each `(name, command)` in `dir`, and
+/// hand back how each went, in the order given. One after another, each
+/// silent one held the start up for its whole wait before the next began.
+pub fn start_all(servers: &[(&str, &str)], dir: &Path) -> Vec<Result<Arc<Server>>> {
+    thread::scope(|scope| {
+        let starting: Vec<_> = servers
+            .iter()
+            .map(|(name, command)| scope.spawn(move || Server::start(name, command, dir)))
+            .collect();
+        starting
+            .into_iter()
+            .map(|started| {
+                started
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow!("the tool server's start panicked")))
+            })
+            .collect()
+    })
+}
+
 /// A running tool server.
 pub struct Server {
     name: String,

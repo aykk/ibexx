@@ -406,6 +406,8 @@ pub struct OpenAiCompat {
     /// How hard the model thinks, sent as `reasoning_effort`. Left out, the
     /// server's own default.
     pub effort: Option<String>,
+    /// One client for every request, so the connection is kept between them.
+    http: ureq::Agent,
 }
 
 impl OpenAiCompat {
@@ -419,6 +421,10 @@ impl OpenAiCompat {
             model: model.into(),
             api_key,
             effort: None,
+            // a server that never answers must not hold a run forever
+            http: ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(600))
+                .build(),
         }
     }
 
@@ -720,10 +726,7 @@ impl Model for OpenAiCompat {
         // one 503 from Gemini ended the person's turn
         let response = loop {
             tries += 1;
-            // a server that never answers must not hold a run forever
-            let mut request = ureq::post(&url)
-                .timeout(std::time::Duration::from_secs(600))
-                .set("content-type", "application/json");
+            let mut request = self.http.post(&url).set("content-type", "application/json");
             if let Some(key) = &self.api_key {
                 request = request.set("authorization", &format!("Bearer {key}"));
             }
@@ -742,6 +745,7 @@ impl Model for OpenAiCompat {
                     }
                     bail!("model endpoint returned HTTP {code}: {detail}");
                 }
+                Err(ref error) if tries < 2 && closed_under_it(error) => continue,
                 Err(other) => return Err(anyhow!(other)).context("calling model endpoint"),
             }
         };
@@ -785,6 +789,39 @@ impl std::str::FromStr for Cache {
             )),
         }
     }
+}
+
+/// A client for streamed replies, kept by an adapter for all its requests:
+/// each new connection costs a TLS handshake, 70 to 170 ms here. No limit on
+/// the whole reply, which may take long; only on silence, `read_secs`. A
+/// reply that thought for more than ten minutes was cut off at the end of a
+/// limit on the whole, paid for, and not asked again.
+fn streaming_client(read_secs: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(30))
+        .timeout_read(Duration::from_secs(read_secs))
+        .timeout_write(Duration::from_secs(120))
+        .build()
+}
+
+/// Whether a request failed on a kept connection the server had closed in
+/// the meantime, as one does after a pause. It is asked again at once, on a
+/// new connection: waiting would gain nothing.
+fn closed_under_it(error: &ureq::Error) -> bool {
+    let ureq::Error::Transport(transport) = error else {
+        return false;
+    };
+    std::error::Error::source(transport)
+        .and_then(|source| source.downcast_ref::<std::io::Error>())
+        .is_some_and(|io| {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::UnexpectedEof
+            )
+        })
 }
 
 /// The version of the Messages API these requests are written for.
@@ -851,6 +888,8 @@ pub struct Anthropic {
     pub effort: Option<String>,
     /// Set from outside when the person says stop, see [`Model::watch`].
     stop: Mutex<Option<Arc<AtomicBool>>>,
+    /// One client for every request, so the connection is kept between them.
+    http: ureq::Agent,
 }
 
 impl Anthropic {
@@ -888,6 +927,7 @@ impl Anthropic {
             web_model: None,
             effort: None,
             stop: Mutex::new(None),
+            http: streaming_client(300),
         }
     }
 
@@ -1151,11 +1191,7 @@ impl Anthropic {
     /// its streamed reply to the end. `what` names it in an error.
     fn send_apart(&self, body: &Value, what: &str) -> Result<Value> {
         let url = format!("{}/v1/messages", self.base_url);
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(30))
-            .timeout_read(Duration::from_secs(300))
-            .timeout_write(Duration::from_secs(120))
-            .build();
+        let agent = &self.http;
         let mut tries = 0;
         loop {
             tries += 1;
@@ -1190,6 +1226,7 @@ impl Anthropic {
                     }
                     bail!("Anthropic returned HTTP {code} to {what}: {detail}");
                 }
+                Err(ref error) if tries < 2 && closed_under_it(error) => {}
                 Err(_) if tries < 2 => std::thread::sleep(Duration::from_secs(2)),
                 Err(other) => {
                     return Err(anyhow!(other)).context(format!("asking Anthropic for {what}"))
@@ -1244,9 +1281,11 @@ impl Anthropic {
                         continue;
                     };
                     let piece = |key: &str| delta.get(key).and_then(Value::as_str).unwrap_or("");
-                    let mut add = |field: &str, more: &str| {
-                        let so_far = block.get(field).and_then(Value::as_str).unwrap_or("");
-                        block[field] = Value::String(format!("{so_far}{more}"));
+                    // added to in place: copied whole for every piece, a long
+                    // reply cost time that grew with the square of its length
+                    let mut add = |field: &str, more: &str| match block.get_mut(field) {
+                        Some(Value::String(so_far)) => so_far.push_str(more),
+                        _ => block[field] = Value::String(more.to_string()),
                     };
                     match delta.get("type").and_then(Value::as_str) {
                         Some("text_delta") => {
@@ -1630,11 +1669,7 @@ impl Model for Anthropic {
         instructions: &str,
     ) -> Result<Option<Compaction>> {
         let url = format!("{}/v1/messages", self.base_url);
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(30))
-            .timeout_read(Duration::from_secs(300))
-            .timeout_write(Duration::from_secs(120))
-            .build();
+        let agent = &self.http;
         let mut body = self.body(older, tools, self.drop_reasoning.load(Ordering::Relaxed));
         body["max_tokens"] = json!(SUMMARY_TOKENS);
         body["compaction"] = json!({"type": "summarize", "instructions": instructions});
@@ -1704,6 +1739,7 @@ impl Model for Anthropic {
                     }
                     bail!("Anthropic returned HTTP {code} to the request for a summary: {detail}");
                 }
+                Err(ref error) if tries < 2 && closed_under_it(error) => continue,
                 Err(_) if tries < 2 => {
                     std::thread::sleep(Duration::from_secs(2));
                     continue;
@@ -1722,11 +1758,7 @@ impl Model for Anthropic {
         let url = format!("{}/v1/messages", self.base_url);
         // no limit on the whole reply, which may take long. only on silence:
         // the API sends a ping now and then while a model is still thinking.
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(30))
-            .timeout_read(Duration::from_secs(300))
-            .timeout_write(Duration::from_secs(120))
-            .build();
+        let agent = &self.http;
         let mut drop_reasoning = self.drop_reasoning.load(Ordering::Relaxed);
         // the first refusal, kept while the same request is tried without
         // its reasoning
@@ -1798,6 +1830,7 @@ impl Model for Anthropic {
                         .and_then(|s| s.trim().parse::<u64>().ok());
                     (code, wait, response.into_string().unwrap_or_default())
                 }
+                Err(ref error) if tries < 2 && closed_under_it(error) => continue,
                 Err(_) if tries < 2 => {
                     // a dropped connection is worth one more try
                     std::thread::sleep(Duration::from_secs(2));
@@ -1859,6 +1892,8 @@ pub struct ChatGpt {
     pub effort: Option<String>,
     /// Set when the person presses Stop: the reply is given up at once.
     stop: Mutex<Option<Arc<AtomicBool>>>,
+    /// One client for every request, so the connection is kept between them.
+    http: ureq::Agent,
 }
 
 impl ChatGpt {
@@ -1869,6 +1904,7 @@ impl ChatGpt {
             model: model.into(),
             effort: None,
             stop: Mutex::new(None),
+            http: streaming_client(600),
         }
     }
 
@@ -2130,14 +2166,7 @@ impl Model for ChatGpt {
         let body = self.request_body(messages, tools);
         let stop = self.stop.lock().expect("stop lock poisoned").clone();
         let stopped = || stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst));
-        // a limit on each wait for the next piece, not on the whole reply: a
-        // reply that thought for more than ten minutes was cut off at the
-        // end, paid for, and not asked again
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(30))
-            .timeout_read(Duration::from_secs(600))
-            .timeout_write(Duration::from_secs(120))
-            .build();
+        let agent = &self.http;
         let mut tries = 0;
         loop {
             tries += 1;
@@ -2162,6 +2191,7 @@ impl Model for ChatGpt {
                         .and_then(|s| s.trim().parse::<u64>().ok());
                     (code, wait, response.into_string().unwrap_or_default())
                 }
+                Err(ref error) if tries < 2 && closed_under_it(error) => continue,
                 Err(_) if tries < 2 => {
                     std::thread::sleep(Duration::from_secs(2));
                     continue;
@@ -2199,6 +2229,52 @@ impl Model for ChatGpt {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A long reply as Anthropic streams it: text and thinking in many small pieces.
+    fn long_stream(pieces: usize) -> String {
+        let mut out = String::from(
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n\
+             event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n",
+        );
+        for _ in 0..pieces {
+            out.push_str("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"a step of thought \"}}\n\n");
+        }
+        out.push_str("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n");
+        for _ in 0..pieces {
+            out.push_str("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"some words \"}}\n\n");
+        }
+        out.push_str("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
+        out
+    }
+
+    #[test]
+    fn a_long_reply_is_put_together_whole() {
+        let message = Anthropic::read_stream(long_stream(2_000).as_bytes(), &|_| {}, &|| false)
+            .ok()
+            .unwrap();
+        assert_eq!(
+            message["content"][0]["thinking"].as_str().unwrap().len(),
+            2_000 * 18
+        );
+        assert_eq!(
+            message["content"][1]["text"].as_str().unwrap(),
+            "some words ".repeat(2_000)
+        );
+    }
+
+    /// How long a 20,000-piece reply takes to put together. Run by hand:
+    /// `cargo test --release --lib -- --ignored --nocapture time_a_long_reply`
+    #[test]
+    #[ignore]
+    fn time_a_long_reply() {
+        let stream = long_stream(20_000);
+        for _ in 0..3 {
+            let began = std::time::Instant::now();
+            let message = Anthropic::read_stream(stream.as_bytes(), &|_| {}, &|| false).ok();
+            assert!(message.is_some());
+            println!("20000 pieces each: {:?}", began.elapsed());
+        }
+    }
 
     fn tools() -> Vec<ToolSpec> {
         vec![ToolSpec {

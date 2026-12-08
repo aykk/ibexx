@@ -740,6 +740,7 @@ fn setup(
             );
         }
     }
+    let mut servers = Vec::new();
     for spec in &args.mcp {
         let (name, command) = spec
             .split_once('=')
@@ -750,8 +751,11 @@ fn setup(
             // Same reason the shell tool is switched off above.
             bail!("--mcp cannot be used with --hide, because an outside tool server could read the hidden paths");
         }
-        let server = mcp::Server::start(name, command, workspace)?;
-        for tool in mcp::tools_of(&server, Effect::Irreversible)? {
+        servers.push((name, command));
+    }
+    // started side by side, and taken in the order they were given
+    for started in mcp::start_all(&servers, workspace) {
+        for tool in mcp::tools_of(&started?, Effect::Irreversible)? {
             tools.register(tool);
         }
     }

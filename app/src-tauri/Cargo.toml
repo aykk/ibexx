@@ -9,6 +9,9 @@ rust-version = "1.92"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+# a project of its own, with its own lockfile, beside the engine's workspace
+[workspace]
+
 [lib]
 name = "ibexx_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

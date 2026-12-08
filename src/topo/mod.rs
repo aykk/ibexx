@@ -70,11 +70,13 @@ fn visible(ctx: &ToolCtx, rel: &str) -> bool {
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tree_sitter_tags::{TagsConfiguration, TagsContext};
@@ -292,9 +294,11 @@ impl Lang {
     /// The grammar, the tags query and the locals query.
     fn parts(self) -> (tree_sitter::Language, String, &'static str) {
         let mut locals = "";
+        // every grammar comes through `grammar`, which knows where they are
+        let grammar = |lang: Lang| grammar(lang).expect("the grammars were found before reading");
         let (language, queries): (tree_sitter::Language, Vec<String>) = match self {
             Lang::Rust => (
-                tree_sitter_rust::LANGUAGE.into(),
+                grammar(Lang::Rust),
                 vec![
                     RUST_FIRST.into(),
                     tree_sitter_rust::TAGS_QUERY.into(),
@@ -302,7 +306,7 @@ impl Lang {
                 ],
             ),
             Lang::Python => (
-                tree_sitter_python::LANGUAGE.into(),
+                grammar(Lang::Python),
                 vec![
                     PYTHON_FIRST.into(),
                     tree_sitter_python::TAGS_QUERY.into(),
@@ -310,15 +314,15 @@ impl Lang {
                 ],
             ),
             Lang::JavaScript => (
-                tree_sitter_javascript::LANGUAGE.into(),
+                grammar(Lang::JavaScript),
                 vec![tree_sitter_javascript::TAGS_QUERY.into(), JS_MORE.into()],
             ),
             // typescript's own query has only what javascript lacks
             Lang::TypeScript | Lang::Tsx => (
                 if self == Lang::Tsx {
-                    tree_sitter_typescript::LANGUAGE_TSX.into()
+                    grammar(Lang::Tsx)
                 } else {
-                    tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+                    grammar(Lang::TypeScript)
                 },
                 vec![
                     tree_sitter_javascript::TAGS_QUERY.into(),
@@ -327,20 +331,17 @@ impl Lang {
                     TS_MORE.into(),
                 ],
             ),
-            Lang::Go => (
-                tree_sitter_go::LANGUAGE.into(),
-                vec![tree_sitter_go::TAGS_QUERY.into()],
-            ),
+            Lang::Go => (grammar(Lang::Go), vec![tree_sitter_go::TAGS_QUERY.into()]),
             Lang::Java => (
-                tree_sitter_java::LANGUAGE.into(),
+                grammar(Lang::Java),
                 vec![tree_sitter_java::TAGS_QUERY.into(), JAVA_MORE.into()],
             ),
             Lang::C => (
-                tree_sitter_c::LANGUAGE.into(),
+                grammar(Lang::C),
                 vec![tree_sitter_c::TAGS_QUERY.into(), C_MORE.into()],
             ),
             Lang::Cpp => (
-                tree_sitter_cpp::LANGUAGE.into(),
+                grammar(Lang::Cpp),
                 vec![
                     tree_sitter_cpp::TAGS_QUERY.into(),
                     C_MORE.into(),
@@ -349,7 +350,7 @@ impl Lang {
             ),
             // the shipped query captures `@module`, which the tags reader refuses
             Lang::CSharp => (
-                tree_sitter_c_sharp::LANGUAGE.into(),
+                grammar(Lang::CSharp),
                 vec![
                     tree_sitter_c_sharp::TAGS_QUERY
                         .lines()
@@ -363,12 +364,12 @@ impl Lang {
             Lang::Ruby => {
                 locals = tree_sitter_ruby::LOCALS_QUERY;
                 (
-                    tree_sitter_ruby::LANGUAGE.into(),
+                    grammar(Lang::Ruby),
                     vec![tree_sitter_ruby::TAGS_QUERY.into()],
                 )
             }
             Lang::Php => (
-                tree_sitter_php::LANGUAGE_PHP.into(),
+                grammar(Lang::Php),
                 vec![
                     PHP_FIRST.into(),
                     tree_sitter_php::TAGS_QUERY.into(),
@@ -386,6 +387,83 @@ impl Lang {
             .get_or_init(|| self.build().ok())
             .as_ref()
     }
+}
+
+/// The grammar for a language, from inside the program.
+#[cfg(not(feature = "split-grammars"))]
+fn grammar(lang: Lang) -> Result<tree_sitter::Language, String> {
+    Ok(match lang {
+        Lang::Rust => tree_sitter_rust::LANGUAGE.into(),
+        Lang::Python => tree_sitter_python::LANGUAGE.into(),
+        Lang::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+        Lang::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+        Lang::Go => tree_sitter_go::LANGUAGE.into(),
+        Lang::Java => tree_sitter_java::LANGUAGE.into(),
+        Lang::C => tree_sitter_c::LANGUAGE.into(),
+        Lang::Cpp => tree_sitter_cpp::LANGUAGE.into(),
+        Lang::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
+        Lang::Ruby => tree_sitter_ruby::LANGUAGE.into(),
+        Lang::Php => tree_sitter_php::LANGUAGE_PHP.into(),
+    })
+}
+
+/// The grammar for a language, from the grammars' own file beside the
+/// program, opened the first time the map needs one.
+#[cfg(feature = "split-grammars")]
+fn grammar(lang: Lang) -> Result<tree_sitter::Language, String> {
+    use tree_sitter_language::LanguageFn;
+    type Pick = unsafe extern "C" fn(u32) -> *const ();
+    static FILE: OnceLock<Result<libloading::Library, String>> = OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        // beside the program, unless IBEXX_GRAMMARS names the file
+        let name = libloading::library_filename("ibexx_grammars");
+        let at = std::env::var_os("IBEXX_GRAMMARS")
+            .filter(|given| !given.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| Some(std::env::current_exe().ok()?.parent()?.join(&name)))
+            .ok_or_else(|| "the program's own folder is not known".to_string())?;
+        let shown = at.display().to_string();
+        // SAFETY: the file is the one built beside this program, from grammars/
+        let file = unsafe { libloading::Library::new(&at) }.map_err(|error| {
+            format!("the code map reads code with the grammars in {shown}, which did not open: {error}. It comes with this program; put it back beside it")
+        })?;
+        // SAFETY: a function of no arguments, as grammars/lib.rs defines it
+        let revision = unsafe { file.get::<unsafe extern "C" fn() -> u32>(b"ibexx_grammars_revision") }
+            .map(|revision| unsafe { revision() })
+            .map_err(|_| format!("{shown} is not the grammars of this program"))?;
+        if revision != GRAMMARS_REVISION {
+            return Err(format!("{shown} is from another build of this program"));
+        }
+        Ok(file)
+    });
+    let file = file.as_ref().map_err(Clone::clone)?;
+    // SAFETY: as grammars/lib.rs defines it, and the revision matched
+    let pick = unsafe { file.get::<Pick>(b"ibexx_grammar") }.map_err(|e| e.to_string())?;
+    let table = unsafe { pick(lang as u32) };
+    if table.is_null() {
+        return Err(format!("the grammars have no {}", lang.name()));
+    }
+    // a function that hands back the table the file already gave
+    thread_local! {
+        static HANDED: std::cell::Cell<*const ()> = const { std::cell::Cell::new(std::ptr::null()) };
+    }
+    unsafe extern "C" fn handed() -> *const () {
+        HANDED.with(|handed| handed.get())
+    }
+    HANDED.with(|handed| handed.set(table));
+    // SAFETY: `handed` returns the grammar's static table, set just above
+    Ok(unsafe { LanguageFn::from_raw(handed) }.into())
+}
+
+/// The revision of grammars/lib.rs this program reads.
+#[cfg(feature = "split-grammars")]
+const GRAMMARS_REVISION: u32 = 1;
+
+/// Whether the grammars can be had: always from inside the program, and from
+/// the file beside it when it is there. Said before the map is made.
+pub fn grammars_ready() -> Result<(), String> {
+    grammar(Lang::Rust).map(|_| ())
 }
 
 /// A name a file defines.
@@ -702,10 +780,36 @@ pub struct Map {
     history: git::History,
 }
 
+/// The map made last, what it was made from, and the size and time of the
+/// cache on disk it left. One is kept, for the project the program works in.
+static LAST: Mutex<Option<(MadeFrom, OnDisk, Arc<Map>)>> = Mutex::new(None);
+
+/// What a map was made from: its workspace, and a hash of its files as found.
+type MadeFrom = (PathBuf, u64);
+
+/// A file's size and time, when it is there.
+type OnDisk = Option<(u64, u64)>;
+
+/// One file that defines a name, and what it says of that name.
+struct Definer {
+    file: usize,
+    family: u8,
+    /// it defines the name as a method
+    method: bool,
+    /// it keeps the name to itself
+    private: bool,
+    /// it shares the name with its own folder only
+    folder_only: bool,
+    /// it defines the name as something other than a method
+    plain: bool,
+}
+
 impl Map {
     /// Walk the workspace, read what changed since the cache was written,
     /// and rank the files.
-    pub fn build(ctx: &ToolCtx) -> Result<Map> {
+    pub fn build(ctx: &ToolCtx) -> Result<Arc<Map>> {
+        // said once and plainly, not as a file that failed to read
+        grammars_ready().map_err(anyhow::Error::msg)?;
         let now = SystemTime::now();
         let mut found = Vec::new();
         let mut left_out = 0;
@@ -747,7 +851,31 @@ impl Map {
         }
         found.sort_by(|a, b| a.rel.cmp(&b.rel));
 
+        // the map made last in this program, when nothing it was made from
+        // has changed: the same files, sizes, times and recent marks, and the
+        // same commit. made afresh for every call, it took seconds each time
+        // on a large project
+        let head = git::head(&ctx.workspace);
+        let mut seen = DefaultHasher::new();
+        for file in &found {
+            (&file.rel, file.lang, file.size, file.modified, file.recent).hash(&mut seen);
+        }
+        (left_out, &head).hash(&mut seen);
+        // and the cache on disk as it was left: written by another program,
+        // or by hand, it is read again
         let cache_path = cache_file(&ctx.workspace);
+        let on_disk = |path: &Path| {
+            fs::metadata(path)
+                .ok()
+                .map(|meta| (meta.len(), meta.modified().ok().map(nanos).unwrap_or(0)))
+        };
+        let made_from = (ctx.workspace.clone(), seen.finish());
+        if let Some((from, disk, map)) = LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            if *from == made_from && *disk == on_disk(&cache_path) {
+                return Ok(map.clone());
+            }
+        }
+
         let mut old = load(&cache_path);
         let mut entries: Vec<Option<Entry>> = Vec::with_capacity(found.len());
         let mut to_read = Vec::new();
@@ -796,7 +924,9 @@ impl Map {
             .filter(|file| file.recent)
             .map(|file| file.rel.as_str())
             .collect();
-        let history = git::history(&ctx.workspace).unwrap_or_default();
+        let history = head
+            .and_then(|head| git::history_at(&ctx.workspace, head))
+            .unwrap_or_default();
         let files = cache
             .files
             .into_iter()
@@ -810,7 +940,10 @@ impl Map {
                 methods: entry.methods,
             })
             .collect();
-        Ok(Map::from_files(files, left_out, history))
+        let map = Arc::new(Map::from_files(files, left_out, history));
+        *LAST.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((made_from, on_disk(&cache_path), map.clone()));
+        Ok(map)
     }
 
     fn from_files(mut files: Vec<MapFile>, left_out: usize, history: git::History) -> Map {
@@ -876,8 +1009,29 @@ impl Map {
         let mut uses: Vec<BTreeMap<usize, BTreeSet<String>>> = vec![BTreeMap::new(); n];
         let mut used_by: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         let mut edges: Vec<BTreeMap<usize, f64>> = vec![BTreeMap::new(); n];
+        // what each file that defines a name says of it, worked out once per
+        // name. asked afresh for every file that uses the name, a common one
+        // such as `get` cost millions of lookups, and the map seconds
+        let mut said: HashMap<&str, Vec<Definer>> = HashMap::new();
+        for (name, defined_in) in &definers {
+            let name = name.as_str();
+            let of = |j: usize| Definer {
+                file: j,
+                family: files[j].lang.family(),
+                method: method_names[j].contains(name),
+                private: private[j].contains(name),
+                folder_only: folder_only[j].contains(name),
+                plain: plain_names[j].contains(name),
+            };
+            said.insert(name, defined_in.iter().map(|&j| of(j)).collect());
+        }
+        let strong_names: HashSet<(u8, &str)> = strong
+            .iter()
+            .map(|(family, name)| (*family, name.as_str()))
+            .collect();
         for (i, file) in files.iter().enumerate() {
             let family = file.lang.family();
+            let here = folder(&file.path);
             // a name the file defines itself is, where it uses it, its own
             let own: HashSet<&str> = file.defs.iter().map(|def| def.name.as_str()).collect();
             let as_name = file.refs.iter().map(|(name, lines)| (name, lines, false));
@@ -886,26 +1040,26 @@ impl Map {
                 if own.contains(name.as_str()) {
                     continue;
                 }
-                let Some(defined_in) = definers.get(name) else {
+                let Some(defined_in) = said.get(name.as_str()) else {
                     continue;
                 };
-                let strong_name = !method && strong.contains(&(family, name.clone()));
+                let strong_name = !method && strong_names.contains(&(family, name.as_str()));
                 // used often counts for more, though not in proportion
                 let mut weight = (lines.len() as f64).sqrt();
                 // a leading underscore says private, in several languages
                 if name.starts_with('_') {
                     weight *= 0.1;
                 }
-                for &j in defined_in.iter().filter(|&&j| {
-                    j != i
-                        && files[j].lang.family() == family
-                        && (!method || method_names[j].contains(name.as_str()))
-                        && !private[j].contains(name.as_str())
-                        && (!folder_only[j].contains(name.as_str())
-                            || folder(&files[j].path) == folder(&file.path))
+                for definer in defined_in.iter().filter(|d| {
+                    d.file != i
+                        && d.family == family
+                        && (!method || d.method)
+                        && !d.private
+                        && (!d.folder_only || folder(&files[d.file].path) == here)
                 }) {
+                    let j = definer.file;
                     // where the name is only a method, the use may be of another
-                    let is_strong = strong_name && plain_names[j].contains(name.as_str());
+                    let is_strong = strong_name && definer.plain;
                     *edges[i].entry(j).or_default() +=
                         if is_strong { weight } else { weight * 0.1 };
                     if is_strong {
@@ -1133,9 +1287,12 @@ impl Map {
                 files
                     .iter()
                     .filter(|&&j| {
+                        // the files that define a name are in order and once
+                        // each: looked through one by one, a common name such
+                        // as `get` took seconds on a large project
                         j != i
                             && self.files[j].lang.family() == family
-                            && !defining.is_some_and(|d| d.contains(&j))
+                            && !defining.is_some_and(|d| d.binary_search(&j).is_ok())
                     })
                     .count()
             })
@@ -1460,16 +1617,31 @@ fn page_rank(edges: &[BTreeMap<usize, f64>], start: &[f64]) -> Vec<f64> {
     }
     let total: f64 = start.iter().sum();
     let start: Vec<f64> = start.iter().map(|w| w / total).collect();
-    let out: Vec<f64> = edges.iter().map(|to| to.values().sum()).collect();
+    // the links laid out flat, file after file, in the order the trees hold
+    // them, so every sum is made in the same order as before. walked sixty
+    // times as trees, they took most of a large project's map time
+    let mut row = Vec::with_capacity(n + 1);
+    let (mut to, mut weights) = (Vec::new(), Vec::new());
+    row.push(0);
+    for links in edges {
+        for (&j, &weight) in links {
+            to.push(j);
+            weights.push(weight);
+        }
+        row.push(to.len());
+    }
+    let out: Vec<f64> = (0..n)
+        .map(|i| weights[row[i]..row[i + 1]].iter().sum())
+        .collect();
     let mut rank = start.clone();
     for _ in 0..ROUNDS {
         let mut next = vec![0.0; n];
         // a file that uses nothing hands its rank back to where readers begin
         let mut dangling = 0.0;
-        for (i, to) in edges.iter().enumerate() {
+        for i in 0..n {
             if out[i] > 0.0 {
-                for (&j, &weight) in to {
-                    next[j] += DAMPING * rank[i] * weight / out[i];
+                for k in row[i]..row[i + 1] {
+                    next[to[k]] += DAMPING * rank[i] * weights[k] / out[i];
                 }
             } else {
                 dangling += rank[i];

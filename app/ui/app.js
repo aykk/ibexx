@@ -1880,11 +1880,24 @@ function onText(piece) {
     turn.liveText = "";
     turn.box.append(turn.live);
   }
-  // shown as it will be when whole, so a table does not sit there as bars and dashes
   turn.liveText += piece;
-  turn.live.replaceChildren();
-  prose(turn.live, turn.liveText);
-  follow();
+  // drawn once a frame, however many pieces came since: drawn for every piece, a long reply
+  // was drawn whole thousands of times, and the window lagged behind it
+  if (turn.drawing) return;
+  const drawn = turn;
+  drawn.drawing = true;
+  const draw = () => {
+    if (!drawn.drawing) return;
+    drawn.drawing = false;
+    if (!drawn.live) return;
+    // shown as it will be when whole, so a table does not sit there as bars and dashes
+    drawn.live.replaceChildren();
+    prose(drawn.live, drawn.liveText);
+    follow();
+  };
+  requestAnimationFrame(draw);
+  // where no frame comes, as for a window out of sight, it is drawn all the same
+  setTimeout(draw, 100);
 }
 
 listen("ibexx-event", (message) => onEvent(message.payload));

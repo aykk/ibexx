@@ -59,11 +59,19 @@ struct Kept {
     history: History,
 }
 
+/// The commit the workspace stands on, or none outside a repository.
+pub fn head(workspace: &Path) -> Option<String> {
+    git(workspace, &["rev-parse", "HEAD"]).map(|head| head.trim().to_string())
+}
+
 /// The history of the workspace, or none when it is not in a repository or
 /// git cannot be run. Paths are relative to the workspace.
 pub fn history(workspace: &Path) -> Option<History> {
-    let head = git(workspace, &["rev-parse", "HEAD"])?;
-    let head = head.trim().to_string();
+    history_at(workspace, head(workspace)?)
+}
+
+/// [`history`], with the commit already looked up.
+pub(crate) fn history_at(workspace: &Path, head: String) -> Option<History> {
     let kept_at = workspace
         .join(crate::snapshot::STORE_DIR)
         .join("topo")
