@@ -67,6 +67,9 @@ pub struct Settings {
     /// that it helps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scripting: Option<bool>,
+    /// `false`: no line saying a newer release is out, and no looking for one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_check: Option<bool>,
     /// Commands run at fixed points of the work, in Claude Code's shape: see
     /// [`crate::hooks`].
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
