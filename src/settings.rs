@@ -63,6 +63,10 @@ pub struct Settings {
     /// top of its prompt. Off unless set, until a test shows that it helps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topo: Option<bool>,
+    /// Give the agent the `script` tool. Off unless set, until a test shows
+    /// that it helps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scripting: Option<bool>,
     /// Commands run at fixed points of the work, in Claude Code's shape: see
     /// [`crate::hooks`].
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
