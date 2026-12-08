@@ -52,6 +52,11 @@ pub enum Event {
         id: String,
         label: String,
     },
+    /// No save point could be taken: the folder has more files than one
+    /// holds. The work goes on without them.
+    SavePointsOff {
+        files: usize,
+    },
     BudgetExceeded {
         reason: String,
     },

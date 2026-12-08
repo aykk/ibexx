@@ -3079,3 +3079,24 @@ fn closing_while_the_agent_works_asks_first_and_esc_keeps_it_working() {
     assert_eq!(result["kept"], true, "Esc closed the window");
     assert_eq!(result["closed"], 1);
 }
+
+#[test]
+fn a_folder_too_big_for_save_points_is_said_once_in_a_conversation() {
+    let Some(result) = page(
+        r##"
+        await begin("tidy the desktop");
+        emit("ibexx-event", { type: "save_points_off", files: 31583 });
+        emit("ibexx-event", { type: "save_points_off", files: 31583 });
+        await tick();
+        return [...document.querySelectorAll("#transcript .saving.off")].map((one) => one.textContent);
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result,
+        serde_json::json!([
+            "Save points are off here: 31,583 files, more than 20,000. A .gitignore can leave some out."
+        ])
+    );
+}

@@ -53,6 +53,8 @@ tree-sitter-rust = "0.24.2"
 tree-sitter-tags = "0.27.2"
 tree-sitter-typescript = "0.23.2"
 ureq = { version = "2", features = ["json"] }
+# save points keep what they store compressed. already built for ureq, so nothing new is fetched
+flate2 = "1"
 libloading = { version = "0.8", optional = true }
 tree-sitter-language = { version = "0.1", optional = true }
 # the address parser ureq itself uses, so a redirect is judged the way it is followed

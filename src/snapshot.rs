@@ -11,6 +11,15 @@
 //! Not tracked in this version: symlinks, empty directories, and anything
 //! matched by `.gitignore`.
 //!
+//! An everyday save point (not a climb's, which keeps everything) leaves out
+//! files over 5 MB and files that are only in the cloud, such as OneDrive's
+//! "online only" ones, which reading would download. Each is named in the
+//! save point as left out, and undo leaves it as it is. A folder of more than
+//! 20,000 files gets no save point at all: the first one of a Desktop on
+//! OneDrive copied 5.4 GB into it and took 52 seconds. What is stored is
+//! compressed when that makes it smaller, and save points older than 30 days
+//! are cleared, the newest kept whatever its age.
+//!
 //! A save point reads only the files that changed. What a file looked like
 //! when it was last hashed, its size and the time it was modified, is
 //! remembered, and a file that still looks the same is not opened again.
@@ -25,17 +34,19 @@
 //! and leave the store itself: what is remembered says what it holds.
 
 use anyhow::{bail, Context, Result};
+use flate2::read::DeflateDecoder;
+use flate2::write::DeflateEncoder;
 use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Directory inside a workspace that holds the store and the sessions.
 pub const STORE_DIR: &str = ".ibexx";
@@ -56,6 +67,69 @@ pub struct Entry {
 pub struct Manifest {
     /// Workspace-relative path (forward slashes) to file entry.
     pub files: BTreeMap<String, Entry>,
+    /// Files that were there and left out: over [`MAX_STORED_BYTES`], or
+    /// only in the cloud. Undo leaves them as they are. Not written when
+    /// empty, so a save point of a folder with none is named as before.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub skipped: BTreeSet<String>,
+}
+
+/// A file larger than this is left out of an everyday save point.
+pub const MAX_STORED_BYTES: u64 = 5 * 1024 * 1024;
+/// A folder with more files than this, after its ignore files, gets no
+/// everyday save point.
+pub const MAX_SAVED_FILES: usize = 20_000;
+/// Save points older than this are cleared, the newest kept whatever its age.
+pub const KEEP_DAYS: u64 = 30;
+/// A stored file no save point names is cleared only once it is this old: a
+/// save point being taken in another program may be about to name it.
+const SPARE_NEW_OBJECTS: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Too many files in the folder for a save point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooManyFiles {
+    pub found: usize,
+}
+
+impl std::fmt::Display for TooManyFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "save points are off in this folder: it has {} files, more than {MAX_SAVED_FILES}. A .gitignore can leave some out",
+            self.found
+        )
+    }
+}
+
+impl std::error::Error for TooManyFiles {}
+
+/// Whether an everyday save point leaves a file out, by what its folder
+/// listing says: too big, or not on this computer.
+fn left_out(meta: &fs::Metadata) -> bool {
+    meta.len() > MAX_STORED_BYTES || only_in_cloud(meta)
+}
+
+/// A file whose content is in the cloud and not on disk: reading it would
+/// download it. OneDrive marks these on Windows, iCloud on a Mac.
+#[cfg(windows)]
+fn only_in_cloud(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    meta.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+}
+
+#[cfg(target_os = "macos")]
+fn only_in_cloud(meta: &fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    const SF_DATALESS: u32 = 0x4000_0000;
+    meta.st_flags() & SF_DATALESS != 0
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn only_in_cloud(_meta: &fs::Metadata) -> bool {
+    false
 }
 
 /// What became of one file since a save point, for showing to a person.
@@ -275,7 +349,11 @@ fn gone(error: &anyhow::Error) -> bool {
 }
 
 fn hash_file(path: &Path) -> Result<(String, u64)> {
-    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    hash_reader(file)
+}
+
+fn hash_reader(mut file: impl Read) -> Result<(String, u64)> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut size = 0u64;
@@ -288,6 +366,15 @@ fn hash_file(path: &Path) -> Result<(String, u64)> {
         size += n as u64;
     }
     Ok((to_hex(&hasher.finalize()), size))
+}
+
+/// Compress `path` into `to`, and say how long the result is.
+fn compress(path: &Path, to: &Path) -> Result<u64> {
+    let mut source = File::open(path)?;
+    let mut packed = DeflateEncoder::new(File::create(to)?, flate2::Compression::fast());
+    std::io::copy(&mut source, &mut packed)?;
+    let file = packed.finish()?;
+    Ok(file.metadata()?.len())
 }
 
 #[cfg(unix)]
@@ -535,26 +622,87 @@ impl Store {
 
     /// Copy a file into the store under its hash, if it is not there yet.
     fn keep_object(&self, path: &Path, hash: &str) -> Result<()> {
-        let object = self.object_path(hash);
-        // a file of that name is there already: it is the same content only
-        // if it hashes to its name. a store can arrive with a project, with
+        // one of that name is there already: it is the same content only if
+        // it hashes to its name. a store can arrive with a project, with
         // other content filed under the name of one of the project's own
         // files, and undo then wrote that content into the folder.
-        if object.exists() && hash_file(&object).is_ok_and(|(found, _)| found == hash) {
+        if self.holds_object(hash) {
             return Ok(());
         }
+        let object = self.object_path(hash);
         let dir = object.parent().expect("object path has a parent");
         fs::create_dir_all(dir)?;
         let n = self.arriving.fetch_add(1, Ordering::Relaxed);
         let tmp = dir.join(format!(".tmp-{}-{n}-{}", std::process::id(), &hash[2..10]));
-        fs::copy(path, &tmp).with_context(|| format!("storing {}", path.display()))?;
-        if let Err(error) = fs::rename(&tmp, &object) {
+        // compressed when that saves a tenth or more; as it is otherwise,
+        // which keeps a plain copy (and copy-on-write) for what does not shrink
+        let size = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        let packed = compress(path, &tmp).with_context(|| format!("storing {}", path.display()))?;
+        let (made, place) = if packed.saturating_mul(10) <= size.saturating_mul(9) {
+            (Ok(()), self.packed_path(hash))
+        } else {
+            let _ = fs::remove_file(&tmp);
+            let copied = fs::copy(path, &tmp).map(|_| ());
+            (copied, object)
+        };
+        made.with_context(|| format!("storing {}", path.display()))?;
+        if let Err(error) = fs::rename(&tmp, &place) {
             let _ = fs::remove_file(&tmp);
             // another thread put the same content there first
-            if !hash_file(&object).is_ok_and(|(found, _)| found == hash) {
+            if !self.holds_object(hash) {
                 return Err(error).with_context(|| format!("storing {}", path.display()));
             }
         }
+        Ok(())
+    }
+
+    /// Whether the store holds the content `hash` names, as it is or
+    /// compressed, and that content hashes to the name.
+    fn holds_object(&self, hash: &str) -> bool {
+        let plain = self.object_path(hash);
+        if plain.is_file() && hash_file(&plain).is_ok_and(|(found, _)| found == hash) {
+            return true;
+        }
+        let packed = self.packed_path(hash);
+        packed.is_file()
+            && File::open(&packed)
+                .map_err(anyhow::Error::from)
+                .and_then(|file| hash_reader(DeflateDecoder::new(file)))
+                .is_ok_and(|(found, _)| found == hash)
+    }
+
+    /// Whether a file of the content `hash` names is in the store at all.
+    fn has_object(&self, hash: &str) -> bool {
+        self.object_path(hash).is_file() || self.packed_path(hash).is_file()
+    }
+
+    /// The content `hash` names, read from the store.
+    fn open_object(&self, hash: &str) -> Result<Box<dyn Read>> {
+        let plain = self.object_path(hash);
+        if plain.is_file() {
+            return Ok(Box::new(File::open(plain)?));
+        }
+        let file = File::open(self.packed_path(hash))?;
+        Ok(Box::new(DeflateDecoder::new(file)))
+    }
+
+    fn read_object(&self, hash: &str) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.open_object(hash)?.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Write the content `hash` names to `dest`: a plain copy where the
+    /// store keeps it plain, so copy-on-write still makes a fork cheap.
+    fn copy_object(&self, hash: &str, dest: &Path) -> Result<()> {
+        let plain = self.object_path(hash);
+        if plain.is_file() {
+            fs::copy(&plain, dest)?;
+            return Ok(());
+        }
+        let mut out = File::create(dest)?;
+        std::io::copy(&mut self.open_object(hash)?, &mut out)?;
+        out.flush()?;
         Ok(())
     }
 
@@ -726,6 +874,14 @@ impl Store {
         self.root.join("objects").join(&hash[..2]).join(&hash[2..])
     }
 
+    /// Where the content `hash` names lies when it is kept compressed.
+    fn packed_path(&self, hash: &str) -> PathBuf {
+        self.root
+            .join("objects")
+            .join(&hash[..2])
+            .join(format!("{}.z", &hash[2..]))
+    }
+
     fn manifest_path(&self, id: &str) -> PathBuf {
         self.root.join("snapshots").join(format!("{id}.json"))
     }
@@ -733,7 +889,23 @@ impl Store {
     /// Describe the workspace as it is now. With `store_objects`, also copy
     /// any file contents the store does not have yet.
     pub fn scan(&self, workspace: &Path, store_objects: bool) -> Result<Manifest> {
-        let files = walk(workspace, self.track_ignored)?;
+        let mut files = walk(workspace, self.track_ignored)?;
+        // an everyday save point, not a climb's: too big, too many, or only in
+        // the cloud is left out, by what the listing says and before anything
+        // is read
+        let mut skipped = BTreeSet::new();
+        if !self.track_ignored {
+            files.retain(|(key, _, meta)| {
+                let out = meta.as_ref().is_some_and(left_out);
+                if out {
+                    skipped.insert(key.clone());
+                }
+                !out
+            });
+            if files.len() > MAX_SAVED_FILES {
+                return Err(TooManyFiles { found: files.len() }.into());
+            }
+        }
         let seen = self.remembered(workspace);
         // on several threads: opening a file is most of what a scan costs,
         // and the first save point of a project stores every file in it
@@ -774,7 +946,10 @@ impl Store {
                 .map(|handle| handle.join().expect("scan thread panicked"))
                 .collect()
         });
-        let mut manifest = Manifest::default();
+        let mut manifest = Manifest {
+            skipped,
+            ..Manifest::default()
+        };
         let mut next = HashMap::with_capacity(files.len());
         let mut changed = false;
         let mut failed = None;
@@ -894,7 +1069,9 @@ impl Store {
             bail!("no snapshot `{id}`");
         }
         let path = self.manifest_path(id);
-        let bytes = fs::read(&path).with_context(|| format!("no snapshot `{id}`"))?;
+        let bytes = fs::read(&path).with_context(|| {
+            format!("no save point `{id}`: it was never taken here, or it was cleared after {KEEP_DAYS} days")
+        })?;
         // a save point is named after what it says. one that says something
         // else was changed after it was taken, or was never taken here.
         if to_hex(&Sha256::digest(&bytes)) != id {
@@ -904,6 +1081,11 @@ impl Store {
         // a save point is a file on disk, and a project can arrive with a
         // `.ibexx` folder somebody else made. what it names is checked
         // before anything is written or removed on its word.
+        if let Some(key) = manifest.skipped.iter().find(|key| !key_stays_inside(key)) {
+            bail!(
+                "snapshot `{id}` names `{key}`, which is not a file of the folder it was taken of"
+            );
+        }
         for (key, entry) in &manifest.files {
             if !key_stays_inside(key) {
                 bail!("snapshot `{id}` names `{key}`, which is not a file of the folder it was taken of");
@@ -936,7 +1118,7 @@ impl Store {
         let name = dest.file_name().unwrap_or_default().to_string_lossy();
         let fresh = dest.with_file_name(format!(".{name}.ibexx-restore"));
         let made = (|| -> Result<()> {
-            fs::copy(self.object_path(&entry.hash), &fresh)
+            self.copy_object(&entry.hash, &fresh)
                 .with_context(|| format!("writing {}", dest.display()))?;
             // what was written is what the save point named, or it does not stay
             if !hash_file(&fresh).is_ok_and(|(found, _)| found == entry.hash) {
@@ -1006,7 +1188,7 @@ impl Store {
             }
             // every file it takes is in the store, or nothing starts: one
             // found missing half way left the folder half put back
-            if !self.object_path(&target.files[key].hash).is_file() {
+            if !self.has_object(&target.files[key].hash) {
                 bail!("the store no longer holds what `{key}` was in save point `{id}`. Nothing was changed.");
             }
         }
@@ -1129,7 +1311,7 @@ impl Store {
         }
         let before = match &was {
             Some(entry) => Some(
-                fs::read(self.object_path(&entry.hash))
+                self.read_object(&entry.hash)
                     .with_context(|| format!("reading `{key}` as it was at the save point"))?,
             ),
             None => None,
@@ -1205,7 +1387,7 @@ impl Store {
                 Some(dir) => workspace.join(dir),
                 None => workspace.to_path_buf(),
             };
-            let text = fs::read(self.object_path(&entry.hash)).unwrap_or_default();
+            let text = self.read_object(&entry.hash).unwrap_or_default();
             let mut builder = ignore::gitignore::GitignoreBuilder::new(&root);
             for line in String::from_utf8_lossy(&text).lines() {
                 // a line that is not a rule is skipped, as git skips it
@@ -1216,10 +1398,112 @@ impl Store {
         Ok(out)
     }
 
+    /// Clear save points older than [`KEEP_DAYS`], the newest kept whatever
+    /// its age, and then the stored files no save point names any more.
+    /// Done at most once a day; says how many save points went.
+    ///
+    /// A stored file is cleared only when no save point left names it and it
+    /// is a day old: another program may be taking a save point that is
+    /// about to name it. What is remembered of the folder's files is
+    /// forgotten when any stored file goes, since it would vouch for content
+    /// that is no longer here.
+    pub fn tidy(&self, workspace: &Path) -> Result<usize> {
+        let marker = self.root.join("tidied");
+        let now = SystemTime::now();
+        let age = |path: &Path| {
+            fs::metadata(path)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| now.duration_since(at).ok())
+        };
+        if age(&marker).is_some_and(|since| since < Duration::from_secs(24 * 60 * 60)) {
+            return Ok(0);
+        }
+        let keep = Duration::from_secs(KEEP_DAYS * 24 * 60 * 60);
+        let mut records: Vec<(PathBuf, Duration)> = Vec::new();
+        for entry in fs::read_dir(self.root.join("snapshots"))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                records.push((path.clone(), age(&path).unwrap_or_default()));
+            }
+        }
+        // the newest stays, so a folder left alone for months can still be put back once
+        records.sort_by_key(|(_, since)| *since);
+        let mut cleared = 0;
+        for (path, since) in records.iter().skip(1) {
+            if *since > keep && fs::remove_file(path).is_ok() {
+                cleared += 1;
+            }
+        }
+        // every stored file a save point still names. one that cannot be read
+        // stops the clearing of files: what it names is not known.
+        let mut named: HashSet<String> = HashSet::new();
+        for entry in fs::read_dir(self.root.join("snapshots"))? {
+            let path = entry?.path();
+            let Some(id) = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            match self.manifest(id) {
+                Ok(manifest) => named.extend(manifest.files.into_values().map(|entry| entry.hash)),
+                Err(_) => {
+                    fs::write(&marker, "")?;
+                    return Ok(cleared);
+                }
+            }
+        }
+        let mut gone = false;
+        for dir in fs::read_dir(self.root.join("objects"))? {
+            let dir = dir?.path();
+            let Some(head) = dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            if !dir.is_dir() || head.len() != 2 {
+                continue;
+            }
+            for file in fs::read_dir(&dir)? {
+                let path = file?.path();
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                // what is on its way in is left to the program bringing it
+                if name.starts_with('.') {
+                    continue;
+                }
+                let hash = format!("{head}{}", name.trim_end_matches(".z"));
+                let old = age(&path).is_some_and(|since| since > SPARE_NEW_OBJECTS);
+                if !named.contains(&hash) && old && fs::remove_file(&path).is_ok() {
+                    gone = true;
+                }
+            }
+        }
+        if gone {
+            self.seen.lock().expect("seen lock").remove(workspace);
+            if let Some(file) = self.seen_file(workspace) {
+                let _ = fs::remove_file(file);
+            }
+        }
+        fs::write(&marker, "")?;
+        Ok(cleared)
+    }
+
     /// What it takes to get from `from` to `to`.
     pub fn diff(from: &Manifest, to: &Manifest) -> Diff {
         let mut diff = Diff::default();
+        // a file left out on either side is left as it is: what it held is
+        // not known, so undo neither writes it nor removes it
+        let left = |key: &String| from.skipped.contains(key) || to.skipped.contains(key);
         for (key, entry) in &to.files {
+            if left(key) {
+                continue;
+            }
             match from.files.get(key) {
                 None => diff.added.push(key.clone()),
                 Some(old) if old != entry => diff.changed.push(key.clone()),
@@ -1227,7 +1511,7 @@ impl Store {
             }
         }
         for key in from.files.keys() {
-            if !to.files.contains_key(key) {
+            if !to.files.contains_key(key) && !left(key) {
                 diff.removed.push(key.clone());
             }
         }
