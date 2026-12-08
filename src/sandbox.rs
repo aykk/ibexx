@@ -69,7 +69,9 @@ impl Sandbox {
                 .arg(self.profile(workspace))
                 .arg("sh")
                 .arg("-c")
-                .arg(command);
+                .arg(command)
+                // its temporary files go to the one temporary folder it may write
+                .env("TMPDIR", own_temp());
             return c;
         }
         let mut c = Command::new("bwrap");
@@ -136,8 +138,12 @@ impl Sandbox {
         for path in &self.writable {
             may_write.push(format!("(subpath {})", quoted(path)));
         }
-        // the temporary folders, and the devices a shell writes to (/dev/null, a terminal)
-        for path in ["/private/tmp", "/private/var/folders", "/dev"] {
+        // a temporary folder of its own, not the whole of the user's: the
+        // workspace often sits in that, and so do other programs' files.
+        // /tmp, which many tools write to by name, and the devices a shell
+        // writes to (/dev/null, a terminal).
+        may_write.push(format!("(subpath {})", quoted(&own_temp())));
+        for path in ["/private/tmp", "/dev"] {
             may_write.push(format!("(subpath \"{path}\")"));
         }
         let mut profile = String::from("(version 1)\n(allow default)\n");
@@ -172,3 +178,11 @@ impl Sandbox {
 
 /// Where macOS keeps the Seatbelt command.
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// The one temporary folder a command in the macOS sandbox may write, made
+/// when first needed.
+fn own_temp() -> PathBuf {
+    let dir = std::env::temp_dir().join("ibexx-sandbox");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.canonicalize().unwrap_or(dir)
+}

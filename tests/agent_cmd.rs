@@ -169,10 +169,11 @@ fn a_sandboxed_external_agent_cannot_read_hidden_paths_or_the_record_or_edit_the
             .contains("TOPSECRET"),
         "the hidden file leaked to the agent"
     );
-    assert_eq!(
-        fs::read_to_string(ws.join("store.txt")).unwrap().trim(),
-        "",
-        "the agent could list the climb record"
+    // on Linux the store is an empty folder to it; on macOS reading it is refused
+    let listed = fs::read_to_string(ws.join("store.txt")).unwrap();
+    assert!(
+        !listed.lines().any(|line| line.starts_with(".ibexx/")),
+        "the agent could list the climb record: {listed}"
     );
     assert_eq!(
         fs::read_to_string(ws.join("grade.sh")).unwrap(),
