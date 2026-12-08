@@ -105,3 +105,171 @@ fn an_unguarded_file_in_the_workspace_stays_writable() {
         "a normal workspace write was blocked"
     );
 }
+
+fn shell(ctx: &ibexx::tools::ToolCtx, command: &str) -> String {
+    let tool = ibexx::tools::Registry::builtin().get("shell").unwrap();
+    match tool.run(ctx, &serde_json::json!({ "command": command })) {
+        Ok(out) => out,
+        Err(error) => format!("{error:#}"),
+    }
+}
+
+/// A workspace with a hidden folder and a protected file, and a context
+/// whose shell runs in the sandbox, as a run with --hide sets it up.
+fn guarded() -> (tempfile::TempDir, std::path::PathBuf, ibexx::tools::ToolCtx) {
+    let dir = tempdir().unwrap();
+    let ws = fs::canonicalize(dir.path()).unwrap().join("ws");
+    fs::create_dir_all(ws.join("holdout")).unwrap();
+    fs::write(ws.join("holdout/answers.txt"), "TOPSECRET").unwrap();
+    fs::write(ws.join("grader.py"), "ORIGINAL").unwrap();
+    let rules =
+        ibexx::tools::PathRules::new(&ws, &["holdout".to_string()], &["grader.py".to_string()])
+            .unwrap();
+    let mut sandbox = rules.sandbox();
+    sandbox.hidden.push(ws.join(".ibexx"));
+    let mut ctx = ibexx::tools::ToolCtx::new(&ws)
+        .with_rules(rules)
+        .with_sandbox(Some(sandbox));
+    ctx.home = None;
+    (dir, ws, ctx)
+}
+
+#[test]
+fn the_agents_shell_cannot_read_a_hidden_path_or_write_a_protected_one() {
+    if skip_without_backend() {
+        return;
+    }
+    let (_guard, ws, ctx) = guarded();
+    let read = shell(&ctx, "cat holdout/answers.txt; echo done");
+    assert!(!read.contains("TOPSECRET"), "{read}");
+    shell(&ctx, "echo CHANGED > grader.py");
+    assert_eq!(
+        fs::read_to_string(ws.join("grader.py")).unwrap(),
+        "ORIGINAL"
+    );
+    // work in the workspace goes on as before
+    let wrote = shell(&ctx, "echo made > made.txt && cat made.txt");
+    assert!(wrote.contains("made"), "{wrote}");
+    assert_eq!(
+        fs::read_to_string(ws.join("made.txt")).unwrap().trim(),
+        "made"
+    );
+    // and nothing outside it can be written
+    let outside = ws.parent().unwrap().join("outside.txt");
+    shell(&ctx, &format!("echo x > '{}'", outside.display()));
+    assert!(
+        !outside.exists(),
+        "a write outside the workspace went through"
+    );
+}
+
+#[test]
+fn a_background_job_runs_in_the_same_sandbox() {
+    if skip_without_backend() {
+        return;
+    }
+    let (_guard, _ws, ctx) = guarded();
+    let tool = ibexx::tools::Registry::builtin().get("shell").unwrap();
+    let started = tool
+        .run(
+            &ctx,
+            &serde_json::json!({"command": "cat holdout/answers.txt; echo finished", "background": true}),
+        )
+        .unwrap();
+    let output = ibexx::tools::Registry::builtin().get("job_output").unwrap();
+    let number = started
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|part| !part.is_empty())
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    let mut seen = String::new();
+    for _ in 0..50 {
+        seen.push_str(
+            &output
+                .run(&ctx, &serde_json::json!({ "id": number }))
+                .unwrap_or_default(),
+        );
+        if seen.contains("finished") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(seen.contains("finished"), "{seen}");
+    assert!(!seen.contains("TOPSECRET"), "{seen}");
+    ibexx::jobs::end_all();
+}
+
+#[test]
+fn a_copy_inside_a_masked_folder_stays_in_view_while_the_rest_is_masked() {
+    if skip_without_backend() {
+        return;
+    }
+    // as a parallel climb lays it out: the copy sits in the store, and the
+    // store and the main folder's hidden files are masked
+    let dir = tempdir().unwrap();
+    let main = fs::canonicalize(dir.path()).unwrap().join("ws");
+    let store = main.join(".ibexx");
+    let copy = store.join("forks/attempt-1");
+    fs::create_dir_all(&copy).unwrap();
+    fs::create_dir_all(main.join("holdout")).unwrap();
+    fs::write(main.join("holdout/answers.txt"), "TOPSECRET").unwrap();
+    fs::write(store.join("climb.jsonl"), "HELDOUT-NUMBERS").unwrap();
+    fs::write(copy.join("value.txt"), "5").unwrap();
+    let sandbox = Sandbox {
+        masked: vec![store.clone(), main.join("holdout")],
+        ..Sandbox::default()
+    };
+    let mut ctx = ibexx::tools::ToolCtx::new(&copy).with_sandbox(Some(sandbox));
+    ctx.home = None;
+    let mine = shell(&ctx, "cat value.txt && echo 6 > value.txt && cat value.txt");
+    assert!(mine.contains('5') && mine.contains('6'), "{mine}");
+    let theirs = shell(
+        &ctx,
+        &format!(
+            "cat '{}' '{}'; echo done",
+            main.join("holdout/answers.txt").display(),
+            store.join("climb.jsonl").display()
+        ),
+    );
+    assert!(
+        !theirs.contains("TOPSECRET") && !theirs.contains("HELDOUT"),
+        "{theirs}"
+    );
+}
+
+#[test]
+fn the_seatbelt_profile_refuses_and_never_allows() {
+    let dir = tempdir().unwrap();
+    let ws = fs::canonicalize(dir.path()).unwrap();
+    let sandbox = Sandbox {
+        hidden: vec![ws.join("holdout")],
+        protected: vec![ws.join("grader.py")],
+        masked: vec![ws.join(".ibexx")],
+        writable: vec![],
+    };
+    let profile = sandbox.profile(&ws);
+    let ws_text = ws.to_string_lossy().replace('\\', "\\\\");
+    assert!(
+        profile.starts_with("(version 1)\n(allow default)\n"),
+        "{profile}"
+    );
+    // every rule after the default refuses
+    for line in profile.lines().skip(2) {
+        assert!(line.starts_with("(deny "), "{line}");
+    }
+    assert!(
+        profile.contains(&format!(
+            "(deny file-write* (require-not (require-any (subpath \"{ws_text}\")"
+        )),
+        "{profile}"
+    );
+    assert!(profile.contains("grader.py"), "{profile}");
+    assert!(
+        profile.contains(&format!(
+            "(deny file-read* file-write* (subpath \"{ws_text}"
+        )),
+        "{profile}"
+    );
+    assert!(profile.contains("(require-not (require-any"), "{profile}");
+}

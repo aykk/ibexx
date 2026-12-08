@@ -195,6 +195,10 @@ pub struct ToolCtx {
     /// limit. A tool that starts work of its own, as a consult agent does,
     /// holds that work to it.
     pub deadline: Option<std::time::Instant>,
+    /// The OS sandbox the agent's shell commands run in, when a path is
+    /// hidden and this machine has one: then the shell stays on, and a
+    /// command cannot read what the file tools would not.
+    pub sandbox: Option<Sandbox>,
 }
 
 impl ToolCtx {
@@ -206,7 +210,13 @@ impl ToolCtx {
             home: crate::home::dir(),
             allowance: None,
             deadline: None,
+            sandbox: None,
         }
+    }
+
+    pub fn with_sandbox(mut self, sandbox: Option<Sandbox>) -> Self {
+        self.sandbox = sandbox;
+        self
     }
 
     pub fn with_stop(mut self, stop: Arc<std::sync::atomic::AtomicBool>) -> Self {
@@ -1553,7 +1563,7 @@ impl Tool for Shell {
             &ctx.workspace,
             command,
             timeout,
-            None,
+            ctx.sandbox.as_ref(),
             &[],
             ctx.stop.as_deref(),
         )?;

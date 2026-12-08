@@ -64,10 +64,16 @@ pub fn start(ctx: &ToolCtx, command: &str, limit: Duration) -> Result<usize> {
     if running(&jobs) >= MAX_RUNNING {
         bail!("{MAX_RUNNING} background jobs are running already; stop one with job_stop first");
     }
-    let mut builder = Command::new(shell());
+    // in the sandbox when the run has one, as the shell's other commands are
+    let mut builder = match &ctx.sandbox {
+        Some(sandbox) => sandbox.wrap(&ctx.workspace, command),
+        None => {
+            let mut plain = Command::new(shell());
+            plain.arg("-c").arg(command);
+            plain
+        }
+    };
     builder
-        .arg("-c")
-        .arg(command)
         .current_dir(&ctx.workspace)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

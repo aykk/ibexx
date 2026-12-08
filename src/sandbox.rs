@@ -1,14 +1,18 @@
 //! An optional OS sandbox for untrusted commands: the scoring command, the
-//! held-out command and an external agent. Without it, those commands run as
-//! the user and a hidden or protected path is only guarded against the file
+//! held-out command, an external agent, and the built-in agent's own shell
+//! when a path is hidden from it. Without it, those commands run as the
+//! user and a hidden or protected path is only guarded against the file
 //! tools, so code the agent writes and the scorer runs can still read the
 //! held-out set or rewrite the grader. With it, the kernel's guarantee holds
 //! against arbitrary code, not just the built-in tools.
 //!
-//! Backend: bubblewrap (`bwrap`) on Linux. The command runs with the whole
-//! root bound read-only, the workspace bound read-write on top, every protected
-//! path re-bound read-only, and every hidden path replaced by an empty file or
-//! an empty tmpfs. macOS (seatbelt) and Windows (restricted token) are later.
+//! Backends: bubblewrap (`bwrap`) on Linux, Seatbelt (`sandbox-exec`) on
+//! macOS. On Linux the command runs with the whole root bound read-only,
+//! the workspace bound read-write on top, every protected path re-bound
+//! read-only, and every hidden path replaced by an empty file or an empty
+//! tmpfs. On macOS the same is said as rules that refuse: writing outside
+//! the workspace, the writable paths and the temporary folders; writing a
+//! protected path; reading or writing a hidden one. Windows has none yet.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -23,31 +27,51 @@ pub struct Sandbox {
     /// directory of an external agent. Everything else outside the workspace
     /// is read-only.
     pub writable: Vec<PathBuf>,
-    /// Paths outside the workspace that must not be visible at all, such as
-    /// held-out data kept elsewhere on the machine.
+    /// Paths that must not be visible at all, except where the workspace or
+    /// a writable path lies beneath one: held-out data kept elsewhere, or the
+    /// store a copy of the workspace sits in.
     pub masked: Vec<PathBuf>,
 }
 
 impl Sandbox {
     /// True if the backend is usable on this machine.
     pub fn available() -> bool {
-        Command::new("bwrap")
-            .arg("--version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        if cfg!(target_os = "linux") {
+            Command::new("bwrap")
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        } else if cfg!(target_os = "macos") {
+            Path::new(SANDBOX_EXEC).exists()
+        } else {
+            false
+        }
     }
 
     /// The name of the backend, for messages.
     pub fn backend() -> &'static str {
-        "bubblewrap"
+        if cfg!(target_os = "macos") {
+            "sandbox-exec"
+        } else {
+            "bubblewrap"
+        }
     }
 
     /// Build a [`Command`] that runs `command` under the sandbox, confined to
     /// `workspace`. The caller still sets stdio and the working directory.
     pub fn wrap(&self, workspace: &Path, command: &str) -> Command {
+        if cfg!(target_os = "macos") {
+            let mut c = Command::new(SANDBOX_EXEC);
+            c.arg("-p")
+                .arg(self.profile(workspace))
+                .arg("sh")
+                .arg("-c")
+                .arg(command);
+            return c;
+        }
         let mut c = Command::new("bwrap");
         // own pid namespace: when the sandbox is killed, everything in it dies.
         c.arg("--unshare-pid")
@@ -61,8 +85,11 @@ impl Sandbox {
             .arg("/proc")
             .arg("--tmpfs")
             .arg("/tmp");
+        // a path that is not there is left out: binding over it would make an
+        // empty file of that name in the real workspace
+        let there = |path: &&PathBuf| path.exists();
         // masks go first, so a workspace or writable path beneath one still shows.
-        for path in &self.masked {
+        for path in self.masked.iter().filter(there) {
             if path.is_dir() {
                 c.arg("--tmpfs").arg(path);
             } else {
@@ -74,11 +101,11 @@ impl Sandbox {
         }
         c.arg("--bind").arg(workspace).arg(workspace);
         // read-only on top of the read-write workspace: the grader and visible tests.
-        for path in &self.protected {
+        for path in self.protected.iter().filter(there) {
             c.arg("--ro-bind").arg(path).arg(path);
         }
         // hidden: an empty file over a file, an empty tmpfs over a directory.
-        for path in &self.hidden {
+        for path in self.hidden.iter().filter(there) {
             if path.is_dir() {
                 c.arg("--tmpfs").arg(path);
             } else {
@@ -92,4 +119,56 @@ impl Sandbox {
             .arg(command);
         c
     }
+
+    /// The Seatbelt profile for macOS. Everything is allowed but what the
+    /// rules refuse, and every rule refuses, so no rule has to win over
+    /// another. Paths are written as the system resolves them: on macOS
+    /// `/var` and `/tmp` lead to `/private`, and a rule on the short name
+    /// would match nothing.
+    pub fn profile(&self, workspace: &Path) -> String {
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let quoted = |path: &Path| {
+            let text = real(path).to_string_lossy().into_owned();
+            format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+        };
+        let ws = quoted(workspace);
+        let mut may_write = vec![format!("(subpath {ws})")];
+        for path in &self.writable {
+            may_write.push(format!("(subpath {})", quoted(path)));
+        }
+        // the temporary folders, and the devices a shell writes to (/dev/null, a terminal)
+        for path in ["/private/tmp", "/private/var/folders", "/dev"] {
+            may_write.push(format!("(subpath \"{path}\")"));
+        }
+        let mut profile = String::from("(version 1)\n(allow default)\n");
+        profile.push_str(&format!(
+            "(deny file-write* (require-not (require-any {})))\n",
+            may_write.join(" ")
+        ));
+        for path in &self.protected {
+            profile.push_str(&format!("(deny file-write* (subpath {}))\n", quoted(path)));
+        }
+        // masked: out of sight, but for the workspace or a writable path within
+        let mut shown = vec![format!("(subpath {ws})")];
+        for path in &self.writable {
+            shown.push(format!("(subpath {})", quoted(path)));
+        }
+        for path in &self.masked {
+            profile.push_str(&format!(
+                "(deny file-read* file-write* (require-all (subpath {}) (require-not (require-any {}))))\n",
+                quoted(path),
+                shown.join(" ")
+            ));
+        }
+        for path in &self.hidden {
+            profile.push_str(&format!(
+                "(deny file-read* file-write* (subpath {}))\n",
+                quoted(path)
+            ));
+        }
+        profile
+    }
 }
+
+/// Where macOS keeps the Seatbelt command.
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
