@@ -2245,3 +2245,78 @@ fn a_part_the_person_hides_stays_hidden_after_a_restart() {
     );
     assert_eq!(result["kept"]["order"], result["moved"]);
 }
+
+#[test]
+fn work_that_finishes_while_the_person_reads_further_up_is_said_in_one_line_not_by_moving_the_view()
+{
+    let Some(result) = page(
+        r##"
+        await begin("tune the batch size");
+        const lines = Array.from({ length: 200 }, (_, n) => "line " + n).join("\n");
+        emit("ibexx-event", { type: "model_response", text: lines, tool_calls: [], usage: { input_tokens: 10, output_tokens: 10 } });
+        await tick();
+        const transcript = document.getElementById("transcript");
+        // the person scrolls up to read
+        transcript.scrollTop = 0;
+        transcript.dispatchEvent(new Event("scroll"));
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null });
+        for (let n = 0; n < 4; n++) await tick();
+        const line = document.getElementById("unread");
+        const shown = !line.hidden;
+        const text = document.getElementById("unread-text").textContent;
+        const held = transcript.scrollTop;
+        const unreadBefore = document.querySelector("#done-list .card").classList.contains("unread");
+        document.getElementById("unread-open").click();
+        await tick();
+        return {
+          shown, text, held, unreadBefore,
+          goneAfterOpen: line.hidden,
+          readAfterOpen: !document.querySelector("#done-list .card").classList.contains("unread"),
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["shown"], true);
+    assert_eq!(
+        result["text"],
+        "Tune the batch size finished while this reply was unread"
+    );
+    assert_eq!(result["held"], 0, "the view moved while the person read");
+    assert_eq!(result["unreadBefore"], true);
+    assert_eq!(result["goneAfterOpen"], true);
+    assert_eq!(result["readAfterOpen"], true);
+}
+
+#[test]
+fn at_the_bottom_nothing_is_unread_and_scrolling_down_clears_the_line() {
+    let Some(result) = page(
+        r##"
+        await begin("short one");
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null });
+        for (let n = 0; n < 4; n++) await tick();
+        const quiet = document.getElementById("unread").hidden;
+
+        await begin("long one");
+        const lines = Array.from({ length: 200 }, (_, n) => "line " + n).join("\n");
+        emit("ibexx-event", { type: "model_response", text: lines, tool_calls: [], usage: { input_tokens: 10, output_tokens: 10 } });
+        await tick();
+        const transcript = document.getElementById("transcript");
+        transcript.scrollTop = 0;
+        transcript.dispatchEvent(new Event("scroll"));
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null });
+        for (let n = 0; n < 4; n++) await tick();
+        const raised = !document.getElementById("unread").hidden;
+        // the person reads down to the end
+        transcript.scrollTop = transcript.scrollHeight;
+        transcript.dispatchEvent(new Event("scroll"));
+        await tick();
+        return { quiet, raised, cleared: document.getElementById("unread").hidden };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["quiet"], true, "the person saw it finish");
+    assert_eq!(result["raised"], true);
+    assert_eq!(result["cleared"], true);
+}
