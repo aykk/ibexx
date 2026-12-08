@@ -4,7 +4,13 @@ const { listen } = window.__TAURI__.event;
 const pick = window.__TAURI__.dialog.open;
 
 const $ = (id) => document.getElementById(id);
-const transcript = $("transcript");
+// the box the conversation scrolls in. it holds a pane for each tab, the one on screen shown
+const scroller = $("transcript");
+// the pane of the tab on screen: what is drawn of a conversation goes into it
+let transcript = document.createElement("div");
+transcript.className = "tab-pane";
+transcript.append(...scroller.childNodes);
+scroller.append(transcript);
 const SVG = "http://www.w3.org/2000/svg";
 
 // list prices per million tokens: prompt, output, the share a cache read costs, and for one model the
@@ -39,9 +45,6 @@ let folder = localStorage.getItem("folder") || "";
 // the tab this page is showing. the engine keeps a session for each, and says
 // which one everything it sends is about
 let TAB = 0;
-// whether what the engine sent is about the tab on screen. a message without
-// a tab is about the first one, as an engine before tabs sent them
-const mine = (message) => (message.payload?.tab ?? 0) === TAB;
 // what was sent as a plain value comes in `value`, beside its tab
 const valueOf = (payload) => (payload !== null && typeof payload === "object" && "value" in payload ? payload.value : payload);
 // the setup card while it is open: { step, only, provider, models, signing, page }
@@ -50,11 +53,11 @@ let busy = false;
 let turn = null; // the reply now being filled
 let asked = null; // the question now on screen
 let chosen = null; // the save point picked in the side panel
-const queued = new Map(); // notes sent while the agent works, until it has read them
+let queued = new Map(); // notes sent while the agent works, until it has read them
 // where the work stands, in the agent's own words: the goal, the steps, and how long each took
-const plan = { goal: "", steps: [], behind: 0, finished: false, from: new Map(), clocks: [] };
+let plan = { goal: "", steps: [], behind: 0, finished: false, from: new Map(), clocks: [] };
 // the whole conversation, for the side panel
-const all = { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] };
+let all = { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] };
 
 function short(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
@@ -240,8 +243,8 @@ function prose(node, text) {
 // the view follows the work only while it is at the bottom. a person who scrolled up to read
 // an earlier step was thrown back down by every piece of text that came in.
 let pinned = true;
-transcript.addEventListener("scroll", () => {
-  pinned = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+scroller.addEventListener("scroll", () => {
+  pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   // back at the bottom, what finished is in view
   if (pinned) hideUnread();
 });
@@ -250,7 +253,7 @@ function follow(always = false) {
     pinned = true;
     hideUnread();
   }
-  if (pinned) transcript.scrollTop = transcript.scrollHeight;
+  if (pinned) scroller.scrollTop = scroller.scrollHeight;
 }
 
 // the unread guard: work that finished while the person read further up is said in one line
@@ -457,9 +460,8 @@ function setBusy(now, state) {
   $("go").title = now ? "Stop. A reply being written is cut off and a command that is running is ended, at once" : "Send (Enter)";
   $("message").placeholder = now ? "Add a note for its next step" : "Ask anything, ! to run a command.";
   $("state").textContent = state || (now ? "Working" : "Ready");
-  $("tab").classList.toggle("working", now);
-  $("tab").classList.toggle("done", !now && any);
-  $("tab-icon").firstElementChild.setAttribute("href", now ? "#i-working" : any ? "#i-check" : "#i-dot");
+  void any;
+  showTabs();
 }
 
 // `summed` is for a tool's own requests, which the log gives as one total. the higher price for
@@ -609,7 +611,7 @@ const layout = (() => {
 })();
 // what basecamp knows of this conversation beyond the plan: finished requests, the person's verdicts
 // on the agent's choices, what the person said, and the helpers sent
-const camp = { part: "now", cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map() };
+let camp = { part: "now", cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map() };
 
 const fileName = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 
@@ -1112,7 +1114,7 @@ function resetConversation() {
   $("tokens-in").textContent = "0";
   $("tokens-out").textContent = "0";
   $("session").textContent = "No save point yet";
-  $("tab-title").textContent = "New session";
+  nameTab("New session");
   // what was allowed for one session does not pass to the next, and the engine starts over too
   showGate("write", true);
   showGate("network", false);
@@ -1127,7 +1129,7 @@ function resetConversation() {
 // `at` is when it was said, for a session drawn again from its log: every message of a
 // session three days old was stamped with the minute it was reopened.
 function block(isYou, at = 0) {
-  $("empty")?.remove();
+  transcript.querySelector("#empty")?.remove();
   const box = el("div", "turn");
   const who = el("div", "who");
   if (isYou) who.append(el("span", "avatar"), el("span", "speaker", "You"));
@@ -1231,7 +1233,7 @@ function open(text, pictures = [], logged = 0, at = 0, ranOn = null) {
     if (!pictures.length) strip.textContent = logged === 1 ? "with 1 picture" : `with ${logged} pictures`;
     you.box.append(strip);
   }
-  if (first) $("tab-title").textContent = text.split("\n")[0].slice(0, 60);
+  if (first) nameTab(text.split("\n")[0].slice(0, 60));
   const { box, who } = block(false, at);
   const count = el("span", "count", "");
   who.append(count);
@@ -1300,7 +1302,7 @@ async function runOwn(command) {
 }
 
 function showRan(command, ran) {
-  $("empty")?.remove();
+  transcript.querySelector("#empty")?.remove();
   const box = el("div", "ran");
   const out = el("pre", "ran-out", "Running");
   box.append(el("div", "ran-line", `! ${command}`), out);
@@ -1892,27 +1894,27 @@ function onText(piece) {
   setTimeout(draw, 100);
 }
 
-listen("ibexx-event", (message) => mine(message) && onEvent(message.payload));
-listen("ibexx-text", (message) => mine(message) && onText(valueOf(message.payload)));
+listen("ibexx-event", (message) => route(message, onEvent));
+listen("ibexx-text", (message) => route(message, (payload) => onText(valueOf(payload))));
 // another tab is at work in this folder: the message waits for it, and says so
-listen("ibexx-waiting", (message) => {
-  if (!mine(message) || !turn) return;
+listen("ibexx-waiting", (message) => route(message, () => {
+  if (!turn) return;
   turn.waiting?.remove();
   turn.waiting = el("div", "saving", "Waiting for the other tab working in this folder");
   turn.box.append(turn.waiting);
   follow();
-});
+}));
 // a save point under way: on a big folder it takes a while, and the turn says so meanwhile
-listen("ibexx-saving", (message) => {
-  if (!mine(message) || !turn) return;
+listen("ibexx-saving", (message) => route(message, (payload) => {
+  if (!turn) return;
   turn.waiting?.remove();
   turn.saving?.remove();
   turn.saving = null;
-  if (!valueOf(message.payload)) return;
+  if (!valueOf(payload)) return;
   turn.saving = el("div", "saving", "Making a save point…");
   turn.box.append(turn.saving);
   follow();
-});
+}));
 
 // closing while the agent works: the engine holds the close and asks here
 listen("ibexx-close-asked", () => {
@@ -1934,19 +1936,21 @@ document.addEventListener(
   },
   true,
 );
-listen("ibexx-status", (message) => {
-  if (!mine(message)) return;
-  // a plan was laid out in this turn: after a planning turn that is what "Start the work" starts
-  if (turn && message.payload?.steps?.length) turn.laidOut = true;
-  onStatus(message.payload);
-});
-listen("ibexx-text-restart", (message) => {
-  if (!mine(message)) return;
-  turn?.live?.remove();
-  if (turn) turn.live = null;
-});
-listen("ibexx-ask", (message) => mine(message) && onAsk(message.payload));
-listen("ibexx-finished", (message) => mine(message) && onFinished(message.payload));
+listen("ibexx-status", (message) =>
+  route(message, (payload) => {
+    // a plan was laid out in this turn: after a planning turn that is what "Start the work" starts
+    if (turn && payload?.steps?.length) turn.laidOut = true;
+    onStatus(payload);
+  }),
+);
+listen("ibexx-text-restart", (message) =>
+  route(message, () => {
+    turn?.live?.remove();
+    if (turn) turn.live = null;
+  }),
+);
+listen("ibexx-ask", (message) => route(message, onAsk));
+listen("ibexx-finished", (message) => route(message, onFinished));
 
 // a click on Send is not taken before this moment
 let sendAfter = 0;
@@ -1957,12 +1961,6 @@ $("go").onclick = () => {
 };
 $("folder").onclick = folderMenu;
 $("model-button").onclick = modelMenu;
-$("fresh").onclick = async () => {
-  if (busy || starting) return;
-  await invoke("new_conversation", { tab: TAB });
-  resetConversation();
-  showSessions();
-};
 $("panel-toggle").onclick = () => {
   const hidden = document.body.classList.toggle("no-panel");
   localStorage.setItem("panel", hidden ? "hidden" : "shown");
@@ -2135,7 +2133,7 @@ $("model").onchange = () => {
   localStorage.setItem("model", $("model").value);
   showModel();
   // a new session's card names the model
-  if ($("empty")) fillEmpty($("empty"));
+  if (transcript.querySelector("#empty")) fillEmpty(transcript.querySelector("#empty"));
 };
 showModel();
 
@@ -2553,13 +2551,229 @@ window.__TAURI__.app
   .then((version) => ($("home-version").textContent = `v${version}`))
   .catch(() => {});
 
+// ------------------------------------------------------------ tabs
+
+// a tab is a session of its own: its folder, its conversation as drawn, its plan, what it cost and
+// the question it put. the page shows one; the others keep working, and what the engine sends for
+// one of them is drawn into its own pane meanwhile, out of sight.
+const tabs = new Map();
+let current = null;
+let tabsMade = 0;
+
+// the words of the page that belong to the tab on screen, put away when it leaves and written back
+// when it comes again
+const OWN_TEXT = ["context", "tokens-in", "tokens-out", "session", "restore-note", "state"];
+const GATE_ROWS = ["write", "network", "shell"];
+
+function makeTab(id, folderOf, pane = el("div", "tab-pane")) {
+  const tab = {
+    id,
+    folder: folderOf || "",
+    busy: false,
+    turn: null,
+    asked: null,
+    chosen: null,
+    queued: new Map(),
+    plan: { goal: "", steps: [], behind: 0, finished: false, from: new Map(), clocks: [] },
+    all: { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] },
+    camp: { part: camp.part, cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map() },
+    pinned: true,
+    replaying: false,
+    armed: null,
+    pasted: [],
+    starting: false,
+    pane,
+    draft: "",
+    scroll: 0,
+    title: "New session",
+    gate: { write: true, network: false, shell: false },
+    text: { context: "0%", "tokens-in": "0", "tokens-out": "0", session: "No save point yet", "restore-note": "", state: "Ready" },
+    bar: "0",
+    closing: false,
+  };
+  tabs.set(id, tab);
+  return tab;
+}
+
+// the page's working state is the tab's: put away into it, and taken out of it
+function keep(tab) {
+  Object.assign(tab, { folder, busy, turn, asked, chosen, queued, plan, all, camp, pinned, replaying, armed, pasted, starting });
+  for (const id of OWN_TEXT) tab.text[id] = $(id).textContent;
+  tab.bar = $("context-bar").style.width;
+  for (const row of GATE_ROWS) tab.gate[row] = document.querySelector(`.gate-switch[data-row="${row}"]`)?.getAttribute("aria-pressed") === "true";
+}
+function take(tab) {
+  // which part of basecamp is open is the person's choice, not the tab's
+  const part = camp.part;
+  ({ folder, busy, turn, asked, chosen, queued, plan, all, camp, pinned, replaying, armed, pasted, starting } = tab);
+  camp.part = part;
+  transcript = tab.pane;
+  TAB = tab.id;
+  for (const id of OWN_TEXT) $(id).textContent = tab.text[id];
+  $("context-bar").style.width = tab.bar;
+  for (const row of GATE_ROWS) showGate(row, tab.gate[row]);
+}
+
+// what the engine sent for a tab off screen: handled as for the one on screen, in its state and
+// its pane, and the page is the shown tab's again before anything is drawn
+function withTab(tab, handle) {
+  const shown = current;
+  keep(shown);
+  current = tab;
+  take(tab);
+  try {
+    handle();
+  } finally {
+    keep(tab);
+    current = shown;
+    take(shown);
+    showPanel();
+    showCards();
+    showAgents();
+  }
+}
+
+// news of a tab: to the tab it names. a message without a tab is the first tab's
+function route(message, handle) {
+  const tab = tabs.get(message.payload?.tab ?? 0);
+  if (!tab) return;
+  if (tab === current) handle(message.payload);
+  else withTab(tab, () => handle(message.payload));
+  showTabs();
+}
+
+function nameTab(title) {
+  if (current) current.title = title;
+  showTabs();
+}
+
+// the strip: each tab with what it is doing, its folder, and a way to close it
+function showTabs() {
+  const list = $("tab-list");
+  if (!list || !current) return;
+  list.replaceChildren();
+  for (const tab of tabs.values()) {
+    const shown = tab === current;
+    const working = shown ? busy : tab.busy;
+    const asking = (shown ? asked : tab.asked) !== null;
+    const any = tab.pane.querySelector(".turn") !== null;
+    const where = shown ? folder : tab.folder;
+    const kind = working && asking ? "asking" : working ? "working" : any ? "done" : "";
+    const item = el("div", `tab ${kind}${shown ? " on" : ""}`);
+    item.setAttribute("role", "tab");
+    item.setAttribute("aria-selected", String(shown));
+    item.dataset.tab = String(tab.id);
+    item.title = [tab.title, where, asking ? "Waiting for your answer" : working ? "Working" : ""].filter(Boolean).join("\n");
+    item.append(icon(kind === "asking" ? "i-dot" : working ? "i-working" : any ? "i-check" : "i-dot"), el("span", "title", tab.title));
+    if (where) item.append(el("small", "tab-folder", fileName(where)));
+    const close = el("button", "tab-close");
+    close.append(icon("i-cross", "small"));
+    close.title = tab.closing ? "Press again to stop the work and close" : "Close tab (Ctrl+W)";
+    close.setAttribute("aria-label", close.title);
+    if (tab.closing) item.classList.add("closing");
+    close.onclick = (event) => {
+      event.stopPropagation();
+      closeTab(tab.id);
+    };
+    item.append(close);
+    item.onclick = () => switchTo(tab.id);
+    list.append(item);
+  }
+}
+
+function switchTo(id) {
+  const tab = tabs.get(id);
+  if (!tab || tab === current) return;
+  closeDiff();
+  closeMenu();
+  hideUnread();
+  current.draft = $("message").value;
+  current.scroll = scroller.scrollTop;
+  keep(current);
+  current.pane.classList.remove("on");
+  current = tab;
+  take(tab);
+  tab.pane.classList.add("on");
+  $("message").value = tab.draft;
+  showPasted();
+  showFolder();
+  showPanel();
+  showCards();
+  showAgents();
+  setBusy(busy, tab.text.state);
+  scroller.scrollTop = tab.scroll;
+  showTabs();
+  $("message").focus();
+}
+
+// a new tab, in the folder of the one on screen, with a new conversation
+function newTab() {
+  const tab = makeTab(++tabsMade, folder);
+  scroller.append(tab.pane);
+  switchTo(tab.id);
+  resetConversation();
+  return tab;
+}
+
+// a tab at work closes on a second press, which stops the work. the last tab is not closed: it
+// starts over, as a new tab would.
+async function closeTab(id) {
+  const tab = tabs.get(id);
+  if (!tab) return;
+  const working = tab === current ? busy : tab.busy;
+  if (working && !tab.closing) {
+    tab.closing = true;
+    showTabs();
+    setTimeout(() => {
+      tab.closing = false;
+      showTabs();
+    }, 3000);
+    return;
+  }
+  tab.closing = false;
+  invoke("close_tab", { tab: id }).catch(() => {});
+  if (tabs.size === 1) {
+    if (working) await invoke("stop", { tab: id }).catch(() => {});
+    tab.busy = busy = false;
+    await invoke("new_conversation", { tab: id }).catch(() => {});
+    resetConversation();
+    showSessions();
+    return;
+  }
+  const ids = [...tabs.keys()];
+  const at = ids.indexOf(id);
+  if (tab === current) switchTo(ids[at + 1] ?? ids[at - 1]);
+  tab.pane.remove();
+  tabs.delete(id);
+  showTabs();
+}
+
+$("fresh").onclick = () => newTab();
+// Ctrl+T a new tab, Ctrl+W closes the one on screen, Ctrl+Tab and Ctrl+Shift+Tab go to the next and the one before
+document.addEventListener("keydown", (event) => {
+  if (!event.ctrlKey || event.altKey || event.metaKey || atHome() || setup) return;
+  const ids = [...tabs.keys()];
+  const at = ids.indexOf(current.id);
+  if (event.key.toLowerCase() === "t" && !event.shiftKey) newTab();
+  else if (event.key.toLowerCase() === "w" && !event.shiftKey) closeTab(current.id);
+  else if (event.key === "Tab") switchTo(ids[(at + (event.shiftKey ? ids.length - 1 : 1)) % ids.length]);
+  else return;
+  event.preventDefault();
+});
+
+// the first tab: the page as it was made
+current = makeTab(0, folder, transcript);
+transcript.classList.add("on");
+keep(current);
+showTabs();
+
 // the side panel is out unless it was put away
 if (localStorage.getItem("panel") === "hidden") $("panel-toggle").click();
 showFolder();
 showPanel();
 // the folder in use is on the list of folders worked in, whichever way it was first chosen
 if (folder) rememberFolder(folder);
-if (folder) fillEmpty($("empty"));
+if (folder && transcript.querySelector("#empty")) fillEmpty(transcript.querySelector("#empty"));
 showHome();
 
 // started from a script with a folder and a task: begin at once, past the home screen
