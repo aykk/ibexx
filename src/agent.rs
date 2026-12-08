@@ -560,6 +560,11 @@ impl Agent {
             self.ctx.home.as_deref(),
             &self.ctx.workspace,
         ));
+        // the code map, when the agent has its tools: made now, kept all
+        // session. before the rules, which have to come last.
+        if self.tools.get("topo").is_some() {
+            brief.push_str(&crate::topo::prompt_map(&self.ctx));
+        }
         if let Some(standing) = self.standing.as_ref().filter(|s| !s.text.is_empty()) {
             brief.push_str(&standing.opening());
             self.log.append(Event::Rules {

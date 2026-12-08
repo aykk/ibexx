@@ -38,6 +38,30 @@ pub fn register(tools: &mut crate::tools::Registry) {
     tools.register(std::sync::Arc::new(Query));
 }
 
+/// How long the map at the top of a prompt may be, in characters: about
+/// 1,500 tokens.
+const PROMPT_MAP_CHARS: usize = 6_000;
+/// Names listed for each file in that map.
+const PROMPT_DEFS: usize = 6;
+
+/// The map for the top of an agent's prompt, or nothing when there is none.
+/// Made once, when a session starts or is carried on, and kept for the
+/// whole session: a map that changed every turn would change the prompt,
+/// and the provider's cache of it would be lost each time. The tools show
+/// the map as it is now.
+pub fn prompt_map(ctx: &ToolCtx) -> String {
+    let Ok(map) = Map::build(ctx) else {
+        return String::new();
+    };
+    if map.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n## Code map\n\nThe files of this project the rest of the code uses most, with their main definitions, as when this session started. `topo` and the `topo_*` tools give more, and as the code is now.\n\n{}",
+        map.compact(PROMPT_MAP_CHARS)
+    )
+}
+
 /// Whether a path the map or git names may be shown: it is there, and not
 /// hidden, in the store or in the person's own folder.
 fn visible(ctx: &ToolCtx, rel: &str) -> bool {
@@ -1009,34 +1033,7 @@ impl Map {
             out.push_str(&self.header(i));
             out.push('\n');
             let file = &self.files[i];
-            // the definitions other files use most, by strong links first,
-            // shown in the order of the file
-            let family = file.lang.family();
-            let mut defs: Vec<(DefKey, &Def)> = file
-                .defs
-                .iter()
-                .map(|def| {
-                    let reach = reach_of(file.lang, def);
-                    // the users of another thing of the same name, where this one is private
-                    let users = if reach == Reach::File {
-                        0
-                    } else {
-                        self.other_users(&def.name, i)
-                    };
-                    let strong = self.strong.contains(&(family, def.name.clone()));
-                    let key = (
-                        if strong { users } else { 0 },
-                        reach,
-                        def.kind != "method",
-                        users,
-                    );
-                    (key, def)
-                })
-                .collect();
-            defs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.line.cmp(&b.1.line)));
-            let mut shown: Vec<&Def> = defs.iter().take(DEFS_SHOWN).map(|(_, def)| *def).collect();
-            shown.sort_by_key(|def| def.line);
-            for def in shown {
+            for def in self.main_defs(i, DEFS_SHOWN) {
                 out.push_str(&format!("  {}: {}\n", def.line, def.text));
             }
             if file.defs.len() > DEFS_SHOWN {
@@ -1054,6 +1051,73 @@ impl Map {
                 "\n{} files were left out: one map reads {MAX_FILES} at most.\n",
                 self.left_out
             ));
+        }
+        out
+    }
+
+    /// The `n` definitions of file `i` other files use most, by strong
+    /// links first, in the order of the file.
+    fn main_defs(&self, i: usize, n: usize) -> Vec<&Def> {
+        let file = &self.files[i];
+        let family = file.lang.family();
+        let mut defs: Vec<(DefKey, &Def)> = file
+            .defs
+            .iter()
+            .map(|def| {
+                let reach = reach_of(file.lang, def);
+                // the users of another thing of the same name, where this one is private
+                let users = if reach == Reach::File {
+                    0
+                } else {
+                    self.other_users(&def.name, i)
+                };
+                let strong = self.strong.contains(&(family, def.name.clone()));
+                let key = (
+                    if strong { users } else { 0 },
+                    reach,
+                    def.kind != "method",
+                    users,
+                );
+                (key, def)
+            })
+            .collect();
+        defs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.line.cmp(&b.1.line)));
+        let mut shown: Vec<&Def> = defs.iter().take(n).map(|(_, def)| *def).collect();
+        shown.sort_by_key(|def| def.line);
+        shown
+    }
+
+    /// The map for the top of a prompt, at most `budget` characters: the
+    /// best ranked files, one line each, with their main names.
+    fn compact(&self, budget: usize) -> String {
+        let mut out = String::new();
+        let mut listed = 0;
+        let with_defs: Vec<usize> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&i| !self.files[i].defs.is_empty())
+            .collect();
+        for &i in &with_defs {
+            let names: Vec<&str> = self
+                .main_defs(i, PROMPT_DEFS)
+                .iter()
+                .map(|def| def.name.as_str())
+                .collect();
+            let line = format!(
+                "{} ({}): {}\n",
+                self.files[i].path,
+                self.used_by_words(i),
+                names.join(", ")
+            );
+            if out.len() + line.len() > budget {
+                break;
+            }
+            out.push_str(&line);
+            listed += 1;
+        }
+        if with_defs.len() > listed {
+            out.push_str(&format!("and {} more files\n", with_defs.len() - listed));
         }
         out
     }

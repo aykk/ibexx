@@ -59,6 +59,10 @@ pub struct Settings {
     /// skills kept somewhere none of the tools look. Read as your own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills_dirs: Vec<String>,
+    /// Give the agent the code map: the `topo` tools, and a short map at the
+    /// top of its prompt. Off unless set, until a test shows that it helps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topo: Option<bool>,
     /// Commands run at fixed points of the work, in Claude Code's shape: see
     /// [`crate::hooks`].
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

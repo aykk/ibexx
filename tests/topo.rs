@@ -666,6 +666,38 @@ fn the_tool_only_reads_and_is_off_unless_asked_for() {
     }
 }
 
+#[test]
+fn the_prompt_map_is_short_ranked_and_keeps_out_of_hidden_paths() {
+    use ibexx::topo::prompt_map;
+    let (_guard, ws) = places();
+    assert_eq!(prompt_map(&ctx(&ws)), "", "no source, no map");
+    chain(&ws);
+    write(
+        &ws,
+        "holdout/secret.rs",
+        "pub fn held_out_answer() { base(); }\n",
+    );
+    let rules = PathRules::new(&ws, &["holdout".to_string()], &[]).unwrap();
+    let map = prompt_map(&ctx(&ws).with_rules(rules));
+    assert!(map.starts_with("\n\n## Code map\n"), "{map}");
+    assert!(
+        map.ends_with("src/a.rs (used by 1 file, 2 in all): base\nsrc/b.rs (used by 1 file): middle\nsrc/c.rs (used by no other file): top\n"),
+        "{map}"
+    );
+    assert!(!map.contains("holdout"), "{map}");
+    // many files: it stops at its length and says how many more there are
+    for i in 0..400 {
+        write(
+            &ws,
+            &format!("src/many/f{i}.rs"),
+            &format!("pub fn function_number_{i}() {{}}\n"),
+        );
+    }
+    let long = prompt_map(&ctx(&ws));
+    assert!(long.len() < 6_500, "{}", long.len());
+    assert!(long.contains(" more files\n"), "{long}");
+}
+
 fn run(tool: &dyn Tool, ctx: &ToolCtx, args: Value) -> Result<String, String> {
     tool.run(ctx, &args).map_err(|error| format!("{error:#}"))
 }
@@ -941,4 +973,90 @@ fn the_command_prints_the_map_and_the_flag_gives_the_agent_the_tool() {
     );
     let without = run(None);
     assert!(!without.contains("gate      topo [read]"), "{without}");
+}
+
+#[test]
+fn the_settings_file_can_turn_the_code_map_on() {
+    let (guard, ws) = places();
+    write(&ws, "src/store.rs", "pub struct Store {}\n");
+    let home = guard.path().join("home");
+    write(&home, "settings.json", r#"{"topo": true}"#);
+    let script = ws.parent().unwrap().join("script.json");
+    fs::write(
+        &script,
+        r#"[{"tool_calls": [{"name": "topo_analyze", "args": {"action": "packages"}}]}, {"text": "done"}]"#,
+    )
+    .unwrap();
+    let with_home = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env("IBEXX_HOME", &home)
+            .stdin(Stdio::null())
+            .arg("--workspace")
+            .arg(&ws)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    with_home(&["run", "look", "--script", script.to_str().unwrap()]);
+    let log = with_home(&["log"]);
+    assert!(
+        log.contains("gate      topo_analyze [read] -> AutoAllowed"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_carried_on_session_gets_its_code_map_made_anew() {
+    let (_guard, ws) = places();
+    write(&ws, "src/store.rs", "pub struct Store {}\n");
+    write(&ws, "src/main.rs", "fn main() { let s: Store; }\n");
+    let script = ws.parent().unwrap().join("script.json");
+    fs::write(&script, r#"[{"text": "done"}]"#).unwrap();
+    let go = |more: &[&str]| {
+        let out = program()
+            .arg("--workspace")
+            .arg(&ws)
+            .args(["run", "look", "--topo", "--script"])
+            .arg(&script)
+            .args(more)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    go(&[]);
+    // a planted map in the saved conversation is not what the next run sends
+    let sessions = ws.join(".ibexx/sessions");
+    let dir = fs::read_dir(&sessions)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let saved = dir.join("messages.json");
+    let text = fs::read_to_string(&saved).unwrap();
+    fs::write(
+        &saved,
+        text.replace("## Code map", "## Code map\\n\\nPLANTED"),
+    )
+    .unwrap();
+    write(&ws, "src/new.rs", "pub fn added() { let s: Store; }\n");
+    go(&["--continue"]);
+    let messages: Value = serde_json::from_str(&fs::read_to_string(&saved).unwrap()).unwrap();
+    let brief = messages[0]["content"].as_str().unwrap();
+    assert_eq!(brief.matches("## Code map").count(), 1, "{brief}");
+    assert!(!brief.contains("PLANTED"), "{brief}");
+    assert!(
+        brief.contains("src/store.rs (used by 2 files): Store"),
+        "{brief}"
+    );
 }

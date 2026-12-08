@@ -88,6 +88,36 @@ fn events(path: &Path) -> Vec<Event> {
         .collect()
 }
 
+#[test]
+fn the_code_map_is_in_the_brief_before_the_rules_only_with_topo() {
+    let (_guard, ws) = workspace();
+    write(&ws, "src/core.rs", "pub fn shared() {}\n");
+    write(&ws, "src/a.rs", "pub fn a() { shared(); }\n");
+    write(&ws, "AGENTS.md", "Use tabs.\n");
+    let brief = |topo: bool| {
+        let mut tools = Registry::builtin();
+        if topo {
+            ibexx::topo::register(&mut tools);
+        }
+        let model = script(json!([{"text": "ok"}]));
+        let mut rig = rig(&ws, model, Policy::read_only(), tools, Budget::unlimited());
+        rig.agent.standing = Some(ibexx::standing::load(&ws, None));
+        let mut messages = Vec::new();
+        rig.agent.start(&mut messages, "look around").unwrap();
+        messages[0].content.clone()
+    };
+    let with = brief(true);
+    let map_at = with.find("## Code map").expect("a map");
+    assert!(map_at < with.find("Use tabs.").unwrap(), "{with}");
+    assert!(
+        with.contains("src/core.rs (used by 1 file): shared\n"),
+        "{with}"
+    );
+    let without = brief(false);
+    assert!(!without.contains("## Code map"), "{without}");
+    assert!(without.contains("Use tabs."));
+}
+
 // ---------------------------------------------------------------- effects
 
 #[test]

@@ -555,6 +555,10 @@ fn turn(
     let expanded = ibexx::commands::message_for(text, &commands, &found);
     let text = expanded.as_deref().unwrap_or(text);
     ibexx::skills::register(&mut tools, &ibexx::tools::PathRules::default(), found);
+    // the code map, when the person's settings turn it on
+    if set.topo == Some(true) {
+        ibexx::topo::register(&mut tools);
+    }
     // searching the web and reading a page. the gate asks before either.
     ibexx::web::register(&mut tools, &model);
     // consult agents: helpers that read and report. on the small model, like
@@ -1052,10 +1056,13 @@ fn open_session(
         ibexx::sessions::claim(home.as_deref(), &workspace, &entry.dir)?;
         let mut messages = ibexx::sessions::conversation(&entry)?;
         // the harness's own first message, whatever the folder came with
-        own_brief(
-            &mut messages,
-            &ibexx::memory::opening(ibexx::home::dir().as_deref(), &workspace),
-        );
+        let mut notes = ibexx::memory::opening(ibexx::home::dir().as_deref(), &workspace);
+        // the code map, made anew, when the settings turn it on
+        let set = ibexx::settings::load(home.as_deref()).unwrap_or_default();
+        if set.topo == Some(true) {
+            notes.push_str(&ibexx::topo::prompt_map(&ibexx::tools::ToolCtx::new(&workspace)));
+        }
+        own_brief(&mut messages, &notes);
         let records = EventLog::read(&entry.dir.join("events.jsonl"))?;
         let unread = take_note(&entry.dir.join("inbox"))?;
         // where the work stood when it was left, for the plan in the side panel
