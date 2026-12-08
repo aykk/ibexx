@@ -28,8 +28,8 @@
   - `--sandbox`는 채점 명령과 `--agent` 명령을 OS 샌드박스에서 실행합니다. Windows에서는 먼저 `ibexx sandbox setup`을 한 번 실행하세요
 - 명령줄과 데스크톱 앱이 같은 세션을 함께 씁니다.
   - 데스크톱 앱: [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
-  - Mac과 Linux 명령줄: `curl -fsSL https://ibexx.dev/install.sh | sh`
-  - Windows 명령줄: PowerShell에서 `irm https://ibexx.dev/install.ps1 | iex`
+  - Mac과 Linux 명령줄: `curl -fsSL https://www.ibexx.dev/install.sh | sh`
+  - Windows 명령줄: PowerShell에서 `irm https://www.ibexx.dev/install.ps1 | iex`
 - 에이전트의 계획을 보여 주고, 실제로 실행된 내용과 대조합니다.
   - `ibexx log --plan`으로 터미널에서 계획을 봅니다
 - 작업 도중에도 방향을 바꿀 수 있고, 보낸 메시지는 에이전트의 다음 단계 전에 전달됩니다.

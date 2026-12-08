@@ -14,8 +14,8 @@ export const release = {
   // one line installs the latest command line, checked against the release's checksums.
   // the scripts are in public/
   install: {
-    unix: "curl -fsSL https://ibexx.dev/install.sh | sh",
-    windows: "irm https://ibexx.dev/install.ps1 | iex",
+    unix: "curl -fsSL https://www.ibexx.dev/install.sh | sh",
+    windows: "irm https://www.ibexx.dev/install.ps1 | iex",
   },
   // builds the command line from source on Windows, macOS and Linux. checked on Windows.
   cargo: `cargo install --git ${repo} ibexx`,

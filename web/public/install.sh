@@ -2,7 +2,7 @@
 # Installs Ibexx's command line on macOS and Linux: the latest release, in
 # ~/.local/bin. No root and no Rust needed.
 #
-#   curl -fsSL https://ibexx.dev/install.sh | sh
+#   curl -fsSL https://www.ibexx.dev/install.sh | sh
 #
 # Everything is in functions, called on the last line, so a download cut
 # short runs nothing.
@@ -21,7 +21,7 @@ main() {
         *) fail "there is no build of Ibexx for $(uname -m) yet. Build it from source: $cargo_line" ;;
         esac
         ;;
-    *) fail "this is for macOS and Linux. On Windows, in PowerShell: irm https://ibexx.dev/install.ps1 | iex" ;;
+    *) fail "this is for macOS and Linux. On Windows, in PowerShell: irm https://www.ibexx.dev/install.ps1 | iex" ;;
     esac
     need curl
     tag=$(curl -fsL "https://api.github.com/repos/$repo/releases/latest" |
