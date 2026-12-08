@@ -780,12 +780,15 @@ pub struct Map {
     history: git::History,
 }
 
-/// The map made last, and what it was made from: the workspace and a hash of
-/// its files as found. One is kept, for the project the program works in.
-static LAST: Mutex<Option<(MadeFrom, Arc<Map>)>> = Mutex::new(None);
+/// The map made last, what it was made from, and the size and time of the
+/// cache on disk it left. One is kept, for the project the program works in.
+static LAST: Mutex<Option<(MadeFrom, OnDisk, Arc<Map>)>> = Mutex::new(None);
 
 /// What a map was made from: its workspace, and a hash of its files as found.
 type MadeFrom = (PathBuf, u64);
+
+/// A file's size and time, when it is there.
+type OnDisk = Option<(u64, u64)>;
 
 /// One file that defines a name, and what it says of that name.
 struct Definer {
@@ -858,14 +861,21 @@ impl Map {
             (&file.rel, file.lang, file.size, file.modified, file.recent).hash(&mut seen);
         }
         (left_out, &head).hash(&mut seen);
+        // and the cache on disk as it was left: written by another program,
+        // or by hand, it is read again
+        let cache_path = cache_file(&ctx.workspace);
+        let on_disk = |path: &Path| {
+            fs::metadata(path)
+                .ok()
+                .map(|meta| (meta.len(), meta.modified().ok().map(nanos).unwrap_or(0)))
+        };
         let made_from = (ctx.workspace.clone(), seen.finish());
-        if let Some((from, map)) = LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-            if *from == made_from {
+        if let Some((from, disk, map)) = LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            if *from == made_from && *disk == on_disk(&cache_path) {
                 return Ok(map.clone());
             }
         }
 
-        let cache_path = cache_file(&ctx.workspace);
         let mut old = load(&cache_path);
         let mut entries: Vec<Option<Entry>> = Vec::with_capacity(found.len());
         let mut to_read = Vec::new();
@@ -931,7 +941,8 @@ impl Map {
             })
             .collect();
         let map = Arc::new(Map::from_files(files, left_out, history));
-        *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((made_from, map.clone()));
+        *LAST.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((made_from, on_disk(&cache_path), map.clone()));
         Ok(map)
     }
 
