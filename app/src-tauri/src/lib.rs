@@ -1456,12 +1456,10 @@ fn endpoint() -> Option<Endpoint> {
     serde_json::from_str(&saved_text("endpoint.json")?).ok()
 }
 
-/// What the window keeps between runs in the person's folder: how far through
-/// setup they are, and the models each provider listed when it was connected.
+/// What the window keeps between runs in the person's folder: the models each
+/// provider listed when it was connected.
 #[derive(Serialize, Deserialize, Default)]
 struct AppState {
-    #[serde(default)]
-    setup: u32,
     #[serde(default)]
     models: std::collections::BTreeMap<String, Vec<(String, String)>>,
 }
@@ -1684,19 +1682,6 @@ fn connected(model: String) -> bool {
         Some(("other", _)) => endpoint().is_some(),
         _ => api_key().is_some(),
     }
-}
-
-/// How far through setup the person is: the version of the last setup they
-/// finished or skipped, 0 before the first.
-#[tauri::command(async)]
-fn setup_seen() -> u32 {
-    app_state().setup
-}
-
-#[tauri::command(async)]
-fn setup_done(version: u32) -> Result<(), String> {
-    keep_app_state(|state| state.setup = state.setup.max(version))
-        .map_err(|error| format!("{error:#}"))
 }
 
 /// A changed file of the folder, with its lines added and taken away when
@@ -2051,8 +2036,6 @@ pub fn run() {
             connect,
             sign_in_chatgpt,
             connected,
-            setup_seen,
-            setup_done,
             glance,
             rules,
             skills,

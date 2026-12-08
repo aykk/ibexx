@@ -31,6 +31,41 @@
   </div>
 </header>
 
+<!-- the home screen: at the start, until a folder or a session is open. there is no message box
+     before a folder, so nothing is sent before there is somewhere to work -->
+<div id="home" class="home" hidden>
+  <div class="home-art" data-tauri-drag-region>
+    <div class="home-brand" data-tauri-drag-region><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><use href="#mark"/></svg><span class="name">ibexx</span></div>
+    <span id="home-version" class="home-version"></span>
+  </div>
+  <div class="home-side">
+    <h1 id="home-title">Welcome</h1>
+    <div id="home-key" class="home-key" hidden>
+      <span class="menu-holder">
+        <button id="home-provider" class="home-provider" aria-haspopup="menu" aria-expanded="false"><span id="home-provider-name">Anthropic</span><svg class="icon small"><use href="#i-down"/></svg></button>
+        <div id="home-provider-menu" class="menu" role="menu" hidden></div>
+      </span>
+      <input id="home-key-field" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API key" aria-label="API key">
+      <button id="home-get" class="link">Get a key</button>
+    </div>
+    <p id="home-said" class="home-said" hidden></p>
+    <button id="home-continue" class="home-row" hidden>
+      <span class="glyph"><svg class="icon"><use href="#i-history"/></svg></span>
+      <span class="words"><span class="what">Continue</span><span id="home-continue-sub" class="sub"></span></span>
+      <svg class="icon go"><use href="#i-down"/></svg>
+    </button>
+    <button id="home-open" class="home-row">
+      <span class="glyph"><svg class="icon"><use href="#i-folder"/></svg></span>
+      <span class="words"><span class="what">Open a folder</span></span>
+      <svg class="icon go"><use href="#i-down"/></svg>
+    </button>
+    <div id="home-recent" hidden>
+      <div class="home-label">Recent</div>
+      <ul id="home-folders" class="home-folders"></ul>
+    </div>
+  </div>
+</div>
+
 <div class="frame tabs">
   <div id="tab" class="tab">
     <svg class="icon" id="tab-icon"><use href="#i-dot"/></svg>
@@ -130,12 +165,7 @@
       <button class="part" data-part="history" title="Save points and sessions" aria-label="History" aria-pressed="false"><svg class="icon"><use href="#i-history"/></svg></button>
       <button class="part" data-part="dashboard" title="Dashboard" aria-label="Dashboard" aria-pressed="false"><svg class="icon"><use href="#i-chart"/></svg></button>
       <span class="spacer"></span>
-      <button id="customize" class="part" title="Customize" aria-label="Customize" aria-expanded="false"><svg class="icon"><use href="#i-sliders"/></svg></button>
     </nav>
-    <div id="customize-menu" hidden>
-      <p class="hint">Show, hide and order the parts</p>
-      <ul id="customize-list"></ul>
-    </div>
 
     <div class="pane" data-part="now">
     <section id="now">
@@ -224,6 +254,14 @@
       <ul id="p-sessions" class="list sessions"><li class="none">None yet</li></ul>
     </section>
     </div>
+
+    <footer id="camp-foot">
+      <div id="customize-menu" hidden>
+        <p class="hint">Show, hide and order the parts</p>
+        <ul id="customize-list"></ul>
+      </div>
+      <button id="customize" class="icon-button" title="Customize" aria-label="Customize" aria-expanded="false"><svg class="icon"><use href="#i-sliders"/></svg></button>
+    </footer>
   </aside>
 </div>
 
@@ -234,26 +272,12 @@
   <span id="state">Ready</span>
 </div>
 
-<!-- setup: the workspace, a model, the gate. over the window, one step at a time, every one skippable -->
+<!-- connecting a model: over the window, below its bar, which still moves and closes it -->
 <div id="setup" class="setup" role="dialog" aria-modal="true" aria-labelledby="setup-title" hidden>
   <div class="setup-card">
-    <div class="setup-steps">
-      <b data-step="1">Workspace</b><i></i><b data-step="2">Model</b><i></i><b data-step="3">Gate</b>
-      <span id="setup-of" class="of"></span>
-    </div>
-    <h1 id="setup-title"></h1>
-    <p id="setup-sub" class="sub"></p>
+    <h1 id="setup-title">Connect a model</h1>
 
-    <div class="setup-body" data-step="1">
-      <button id="setup-open" class="setup-open"><svg class="icon"><use href="#i-folder"/></svg>Open folder…</button>
-      <div id="setup-picked" class="setup-picked" hidden>
-        <svg class="icon dim"><use href="#i-folder"/></svg>
-        <span id="setup-folder"></span><span id="setup-path" class="path"></span>
-        <button id="setup-change" class="change">Change</button>
-      </div>
-    </div>
-
-    <div class="setup-body" data-step="2" hidden>
+    <div class="setup-body">
       <div id="setup-providers" class="setup-rows" role="radiogroup" aria-label="Provider">
         <button class="setup-row" role="radio" data-provider="anthropic"><span class="radio"></span><span class="what">Anthropic</span><span class="how">API key</span></button>
         <button class="setup-row" role="radio" data-provider="chatgpt"><span class="radio"></span><span class="what">ChatGPT</span><span class="how">Sign in with your plan</span></button>
@@ -275,25 +299,10 @@
       </div>
     </div>
 
-    <div class="setup-body" data-step="3" hidden>
-      <dl class="setup-gate">
-        <dt class="read">Read</dt><span class="say">Reading changes nothing</span><dd>Always</dd>
-        <dt class="write">Write</dt><span class="say">Edit files in the workspace</span>
-        <dd><button class="gate-switch" data-row="write" aria-pressed="true"><span>Auto</span><i></i></button></dd>
-        <dt class="network">Network</dt><span class="say">Search the web, open pages</span>
-        <dd><button class="gate-switch" data-row="network" aria-pressed="false"><span>Ask</span><i></i></button></dd>
-        <dt class="irreversible">Shell</dt><span class="say">Run commands</span>
-        <dd><button class="gate-switch" data-row="shell" aria-pressed="false"><span>Ask</span><i></i></button></dd>
-      </dl>
-      <div class="setup-note"><svg class="icon small"><use href="#i-history"/></svg><span>It can make mistakes. Every change gets a save point you can go back to, git or not.</span></div>
-    </div>
-
     <div class="setup-foot">
-      <button id="setup-back" class="text-button">Back</button>
-      <span id="setup-keys" class="keys">Esc skip</span>
+      <span class="keys">Esc close</span>
       <span class="spacer"></span>
-      <button id="setup-skip" class="text-button">Skip</button>
-      <button id="setup-next" class="send">Continue</button>
+      <button id="setup-next" class="send">Done</button>
     </div>
   </div>
 </div>

@@ -611,6 +611,7 @@ function keepLayout() {
 
 function showPart(name) {
   camp.part = name;
+  closeCustomize();
   for (const button of document.querySelectorAll("#parts .part[data-part]")) {
     const on = button.dataset.part === name;
     button.classList.toggle("on", on);
@@ -911,6 +912,8 @@ setInterval(() => {
 }, 3000);
 
 const modelName = (model) => [...$("model").options].find((option) => option.value === model)?.textContent || model || "";
+// the model on a new session's card: none named while none is connected
+const glanceModel = () => ($("model").value ? "· " + modelName($("model").value) : "");
 
 function showAgents() {
   const list = $("agent-list");
@@ -1034,7 +1037,7 @@ function fillEmpty(empty) {
 }
 function showGlance(card, seen) {
   const top = el("div", "top");
-  top.append(icon("i-folder", "dim"), el("span", "", fileName(folder)), el("span", "dim", "· " + modelName($("model").value)));
+  top.append(icon("i-folder", "dim"), el("span", "", fileName(folder)), el("span", "dim glance-model", glanceModel()));
   const count = seen ? seen.changed.length + seen.more : 0;
   if (seen) {
     const branch = el("span", "branch");
@@ -1311,7 +1314,7 @@ async function begin(text) {
     if (!folder) return;
   }
   if (!(await invoke("connected", { model: $("model").value }))) {
-    openSetup(2, true);
+    openSetup();
     return;
   }
   $("message").value = "";
@@ -1337,9 +1340,11 @@ async function begin(text) {
 
 // the system's own picker, opened where the work is and not wherever it was last used
 async function chooseFolder() {
-  if (busy) return;
+  if (busy) return null;
   const picked = await pick({ directory: true, multiple: false, title: "Project folder", defaultPath: folder || undefined });
-  if (typeof picked === "string" && picked) await useFolder(picked);
+  if (typeof picked !== "string" || !picked) return null;
+  await useFolder(picked);
+  return picked;
 }
 
 // the folders worked in before, the latest first, kept by the window: the way back to one is a click
@@ -1487,6 +1492,8 @@ const effort = () => localStorage.getItem("effort") || "";
 // list in the page, the effort in local storage.
 function modelMenu() {
   const select = $("model");
+  // nothing connected: the button is the way to connect
+  if (!select.options.length) return openSetup();
   const items = [];
   // a rule between one provider's models and the next one's
   let group = null;
@@ -1503,7 +1510,7 @@ function modelMenu() {
       },
     });
   }
-  items.push({ glyph: "i-plus", words: "Connect a model", act: () => openSetup(2, true) });
+  items.push({ glyph: "i-plus", words: "Connect a model", act: () => openSetup() });
   items.push(null);
   for (const [value, words] of EFFORTS) {
     items.push({
@@ -1522,7 +1529,9 @@ function modelMenu() {
 }
 function showModel() {
   const select = $("model");
-  $("model-name").textContent = select.selectedOptions[0]?.textContent || select.value;
+  $("model-name").textContent = select.selectedOptions[0]?.textContent || select.value || "Connect a model";
+  const card = document.querySelector("#empty .glance-model");
+  if (card) card.textContent = glanceModel();
   const shown = EFFORTS.find(([value]) => value === effort())?.[2] || "";
   $("effort-name").textContent = shown;
   $("effort-name").hidden = !shown;
@@ -1779,7 +1788,7 @@ function onFinished(finished) {
   // no key yet, or one the provider refuses: the step that connects one comes back. a refused key
   // was a dead end before, every message failing with nowhere to put another.
   if (!replaying && finished.error && /API key|HTTP 401|authentication_error|x-api-key|Not connected|not signed in|sign-in has ended/i.test(finished.error)) {
-    openSetup(2, true, "The provider refused the key or the sign-in. Connect again.");
+    openSetup("The provider refused the key or the sign-in. Connect again.");
   }
   // a plan was asked for and came: one press starts the work on it
   // only when one was laid out. a message that needed no work was simply answered, and a
@@ -1909,6 +1918,26 @@ $("customize").onclick = () => {
   $("customize").setAttribute("aria-expanded", String(open));
   if (open) showCustomize();
 };
+function closeCustomize() {
+  $("customize-menu").hidden = true;
+  $("customize").setAttribute("aria-expanded", "false");
+}
+// the path is the one the click took: a row redrawn by the click itself is no longer in the list
+document.addEventListener("click", (event) => {
+  const path = event.composedPath();
+  if (!$("customize-menu").hidden && !path.includes($("customize-menu")) && !path.includes($("customize"))) closeCustomize();
+});
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if ($("customize-menu").hidden || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeCustomize();
+    $("customize").focus();
+  },
+  true,
+);
 placeParts();
 $("restore").onclick = async () => {
   if (!chosen || busy || starting) return;
@@ -2119,7 +2148,7 @@ const PROVIDERS = {
   anthropic: { key: "Paste your Anthropic API key", kept: "Kept. Paste another to replace it", get: "https://console.anthropic.com/settings/keys" },
   chatgpt: {},
   gemini: { key: "Paste your Gemini API key", kept: "Kept. Paste another to replace it", get: "https://aistudio.google.com/apikey" },
-  other: { key: "API key, if it takes one", kept: "API key, if it takes one" },
+  other: { key: "API key", kept: "Kept. Paste another to replace it" },
 };
 // the providers as the engine last said: which are connected, and the models each listed
 let connections = [];
@@ -2127,13 +2156,16 @@ let connections = [];
 const modelValue = (provider, id) => (provider === "anthropic" ? id : `${provider}:${id}`);
 const providerOf = (value) => (value.includes(":") ? value.slice(0, value.indexOf(":")) : "anthropic");
 
-// the model list: the models of every provider connected. with none connected yet, Anthropic's,
-// so the window looks as it will once one is
+// the model list: the models of every provider connected. with none connected, none: a model
+// shown before there is a key to run it would say it is ready when it is not
 function showModels() {
-  const on = connections.filter((one) => one.connected && one.models.length);
-  const shown = on.length ? on : connections.filter((one) => one.provider === "anthropic");
-  if (!shown.length) return;
+  const shown = connections.filter((one) => one.connected && one.models.length);
   const select = $("model");
+  if (!shown.length) {
+    select.replaceChildren();
+    showModel();
+    return;
+  }
   const kept = localStorage.getItem("model") || select.value;
   select.replaceChildren();
   for (const one of shown) {
@@ -2154,72 +2186,26 @@ async function loadConnections() {
   showModels();
 }
 
-// ------------------------------------------------------------ setup
+// ------------------------------------------------------------ connecting a model
 
-// three steps over the window: the workspace, a model, the gate. shown once; a step added in a
-// later version is shown to those who saw the rest. every step can be skipped, and each says
-// where to change it afterwards. "Connect a model" in the model menu opens the middle step alone.
-const SETUP_VERSION = 1;
-const SETUP_STEPS = {
-  1: ["Choose your workspace", "The folder Ibexx works in. Its file tools stay inside it."],
-  2: ["Connect a model", "Pick where the model runs. Add more any time from the model menu."],
-  3: ["What it may do without asking", "Everything else waits for your yes. Change it any time in Basecamp; the agent can't."],
-};
-
-function openSetup(step = 1, only = false, note = "") {
-  const provider = only ? providerOf($("model").value) : (connections.find((one) => one.connected) || { provider: "anthropic" }).provider;
-  setup = { step, only, provider, models: {}, signing: false, page: null };
+// the card over the window that connects a model: from the model menu, from the model button
+// while none is connected, from the home screen for a sign-in or an address, and after a key the
+// provider refused
+function openSetup(note = "", provider = null) {
+  setup = { provider: provider || providerOf($("model").value), models: {}, signing: false, page: null };
   $("setup").hidden = false;
-  setupStep(step);
+  $("setup-next").disabled = false;
+  showProvider(setup.provider);
   if (note) said(note, "problem");
+  ($("setup-key").hidden ? $("setup-next") : $("setup-key")).focus();
 }
 function closeSetup() {
-  const was = setup;
   $("setup").hidden = true;
   setup = null;
-  // the whole of it, finished or skipped, is not shown again. one step opened on its own is not the whole.
-  if (was && !was.only) invoke("setup_done", { version: SETUP_VERSION }).catch(() => {});
+  if (atHome()) return fillHome();
   $("message").focus();
   showSkills(false);
 }
-function setupStep(step) {
-  setup.step = step;
-  const [title, sub] = SETUP_STEPS[step];
-  $("setup-title").textContent = title;
-  $("setup-sub").textContent = sub;
-  for (const body of document.querySelectorAll(".setup-body")) body.hidden = Number(body.dataset.step) !== step;
-  for (const name of document.querySelectorAll(".setup-steps b")) {
-    const n = Number(name.dataset.step);
-    name.className = n === step ? "on" : n < step ? "done" : "";
-  }
-  document.querySelector(".setup-steps").hidden = setup.only;
-  $("setup-of").textContent = `Step ${step} of 3`;
-  $("setup-back").hidden = setup.only || step === 1;
-  $("setup-keys").hidden = !$("setup-back").hidden;
-  $("setup-keys").textContent = setup.only ? "Esc close" : "Esc skip";
-  // the last step's button starts; skipping it would do the same
-  $("setup-skip").hidden = setup.only || step === 3;
-  $("setup-next").textContent = setup.only ? "Done" : step === 3 ? "Start" : "Continue";
-  $("setup-next").disabled = false;
-  if (step === 1) showSetupFolder();
-  if (step === 2) showProvider(setup.provider);
-  (step === 2 && !$("setup-key").hidden ? $("setup-key") : $("setup-next")).focus();
-}
-
-function showSetupFolder() {
-  $("setup-open").hidden = Boolean(folder);
-  $("setup-picked").hidden = !folder;
-  if (folder) {
-    $("setup-folder").textContent = fileName(folder);
-    $("setup-path").textContent = tail(above(folder));
-    $("setup-picked").title = folder;
-  }
-  $("setup-next").disabled = !folder;
-}
-$("setup-open").onclick = $("setup-change").onclick = async () => {
-  await chooseFolder();
-  if (setup?.step === 1) showSetupFolder();
-};
 
 function said(text, kind) {
   $("setup-said").textContent = text;
@@ -2330,34 +2316,23 @@ listen("ibexx-sign-in", (message) => {
 async function setupNext() {
   if (!setup || $("setup-next").disabled) return;
   const now = setup;
-  if (now.step === 1 && !folder) return;
-  if (now.step === 2) {
-    // a key or an address typed and not checked yet is checked first; one refused keeps the step
-    const typed = $("setup-key").value.trim() || (now.provider === "other" && $("setup-url").value.trim() && !now.models.other);
-    if (typed) {
-      $("setup-next").disabled = true;
-      const took = await checkProvider(false);
-      if (setup === now) $("setup-next").disabled = false;
-      if (!took || setup !== now) return;
-    }
-    const chosen = $("setup-model").value;
-    if (chosen && [...$("model").options].some((option) => option.value === chosen)) {
-      $("model").value = chosen;
-      $("model").dispatchEvent(new Event("change", { bubbles: true }));
-    }
+  // a key or an address typed and not checked yet is checked first; one refused keeps the card
+  const typed = $("setup-key").value.trim() || (now.provider === "other" && $("setup-url").value.trim() && !now.models.other);
+  if (typed) {
+    $("setup-next").disabled = true;
+    const took = await checkProvider(false);
+    if (setup === now) $("setup-next").disabled = false;
+    if (!took || setup !== now) return;
   }
-  if (now.only || now.step === 3) return closeSetup();
-  setupStep(now.step + 1);
-}
-function setupSkip() {
-  if (!setup) return;
-  if (setup.only || setup.step === 3) return closeSetup();
-  setupStep(setup.step + 1);
+  const chosen = $("setup-model").value;
+  if (chosen && [...$("model").options].some((option) => option.value === chosen)) {
+    $("model").value = chosen;
+    $("model").dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  closeSetup();
 }
 $("setup-next").onclick = setupNext;
-$("setup-skip").onclick = setupSkip;
-$("setup-back").onclick = () => setup && setupStep(setup.step - 1);
-// Esc skips the step, before any other key handler takes it: behind the card, Esc would decline
+// Esc closes the card, before any other key handler takes it: behind the card, Esc would decline
 // a question nobody can see
 document.addEventListener(
   "keydown",
@@ -2365,17 +2340,122 @@ document.addEventListener(
     if (!setup || openMenu || event.key !== "Escape") return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    setupSkip();
+    closeSetup();
   },
   true,
 );
 
-// the first run, and a run after a version that added a step
-async function firstRun() {
-  await loadConnections();
-  const seen = await invoke("setup_seen").catch(() => SETUP_VERSION);
-  if (typeof seen === "number" && seen < SETUP_VERSION && !setup) openSetup(1);
+// ------------------------------------------------------------ home
+
+// the home screen, at the start: the key while no model is connected, the last session, a folder
+// to open and the folders worked in before. the chat comes once a folder or a session is open.
+const atHome = () => document.body.classList.contains("at-home");
+function showHome() {
+  document.body.classList.add("at-home");
+  $("home").hidden = false;
+  fillHome();
 }
+function leaveHome() {
+  if (!atHome()) return;
+  closeMenu();
+  document.body.classList.remove("at-home");
+  $("home").hidden = true;
+  $("message").focus();
+}
+// what the key on the home screen is for. a ChatGPT sign-in and an address of one's own are done
+// on the card that connects a model
+const PROVIDER_NAMES = { anthropic: "Anthropic", chatgpt: "ChatGPT", gemini: "Gemini", other: "Other" };
+let homeProvider = "anthropic";
+function homeSaid(text, kind) {
+  $("home-said").hidden = !text;
+  $("home-said").textContent = text;
+  $("home-said").className = kind ? `home-said ${kind}` : "home-said";
+}
+async function fillHome() {
+  $("home-key").hidden = connections.some((one) => one.connected);
+  $("home-provider-name").textContent = PROVIDER_NAMES[homeProvider];
+  $("home-get").hidden = !PROVIDERS[homeProvider].get;
+  const folders = recentFolders();
+  $("home-title").textContent = folders.length ? "Welcome back" : "Welcome";
+  $("home-recent").hidden = !folders.length;
+  const list = $("home-folders");
+  list.replaceChildren();
+  for (const one of folders) {
+    const button = el("button");
+    button.title = one;
+    button.append(el("span", "f", fileName(one)), el("span", "p", tail(above(one))));
+    button.onclick = () => homeFolder(one);
+    const item = el("li");
+    item.append(button);
+    list.append(item);
+  }
+  // the latest session of the folder used last, to carry on where it was left
+  const last = folders[0];
+  const past = last ? await invoke("sessions", { workspace: last }).catch(() => []) : [];
+  const latest = (Array.isArray(past) ? past : []).find((one) => one.ours !== false);
+  $("home-continue").hidden = !latest;
+  if (!latest) return;
+  $("home-continue-sub").textContent = `${latest.first} · ${fileName(last)} · ${latest.ago}`;
+  $("home-continue").title = `${latest.first}\n${last}`;
+  $("home-continue").onclick = async () => {
+    await useFolder(last);
+    if (folder !== last) return fillHome();
+    await reopen(latest.name);
+    leaveHome();
+  };
+}
+// a folder from the home screen: the chat opens on it, in a new session. one that is gone is
+// taken off the list, and the list shown again
+async function homeFolder(path) {
+  await useFolder(path);
+  if (folder === path) leaveHome();
+  else fillHome();
+}
+$("home-open").onclick = async () => {
+  const picked = await chooseFolder();
+  if (picked && folder === picked) leaveHome();
+  else fillHome();
+};
+$("home-provider").onclick = () =>
+  showMenu(
+    $("home-provider"),
+    $("home-provider-menu"),
+    Object.entries(PROVIDER_NAMES).map(([provider, words]) => ({
+      glyph: provider === homeProvider ? "i-check" : "i-model",
+      words,
+      current: provider === homeProvider,
+      act: () => {
+        if (!PROVIDERS[provider].key || provider === "other") return openSetup("", provider);
+        homeProvider = provider;
+        homeSaid("");
+        fillHome();
+        $("home-key-field").focus();
+      },
+    })),
+  );
+$("home-get").onclick = () => invoke("open_link", { url: PROVIDERS[homeProvider].get }).catch((problem) => homeSaid(String(problem), "problem"));
+// a key is checked by asking the provider for its models, as on the card
+$("home-key-field").onkeydown = async (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  const key = $("home-key-field").value.trim();
+  if (!key) return;
+  const provider = homeProvider;
+  homeSaid("Checking…");
+  try {
+    const models = await invoke("connect", { provider, key, url: null });
+    $("home-key-field").value = "";
+    await loadConnections();
+    homeSaid(`Key works · ${count(models.length, "model")}`, "ok");
+    fillHome();
+  } catch (problem) {
+    homeSaid(String(problem), "problem");
+  }
+};
+window.__TAURI__.app
+  ?.getVersion?.()
+  .then((version) => ($("home-version").textContent = `v${version}`))
+  .catch(() => {});
 
 // the side panel is out unless it was put away
 if (localStorage.getItem("panel") === "hidden") $("panel-toggle").click();
@@ -2384,12 +2464,16 @@ showPanel();
 // the folder in use is on the list of folders worked in, whichever way it was first chosen
 if (folder) rememberFolder(folder);
 if (folder) fillEmpty($("empty"));
-$("message").focus();
+showHome();
 
-// started from a script with a folder and a task: begin at once
-invoke("opening").then((opening) => {
-  if (!opening) return firstRun();
+// started from a script with a folder and a task: begin at once, past the home screen
+invoke("opening").then(async (opening) => {
+  if (!opening) {
+    await loadConnections();
+    return fillHome();
+  }
   const [startFolder, task, model, withBrowser] = opening;
+  leaveHome();
   folder = startFolder;
   rememberFolder(folder);
   showFolder();

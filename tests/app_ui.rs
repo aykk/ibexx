@@ -115,7 +115,7 @@ fn page_after(before: &str, scenario: &str) -> Option<Value> {
         r#"<script>{STUB}</script><script>{before}</script><script src="app.js"></script><script>
 (async () => {{
   let out;
-  try {{ out = await (async () => {{ {scenario} }})(); }} catch (problem) {{ out = {{ failed: String(problem && problem.stack || problem) }}; }}
+  try {{ if (!window.keepHome) leaveHome(); out = await (async () => {{ {scenario} }})(); }} catch (problem) {{ out = {{ failed: String(problem && problem.stack || problem) }}; }}
   const result = document.createElement("script");
   result.id = "result";
   result.type = "application/json";
@@ -1135,7 +1135,7 @@ fn a_key_the_provider_refuses_brings_back_the_step_that_connects_one() {
         document.getElementById("setup-key").value = "sk-good";
         document.getElementById("setup-next").click();
         for (let n = 0; n < 8; n++) await tick();
-        return { shown, title, button, stillShown, said, closed: card.hidden, keys: made("connect").map((call) => call.key), done: made("setup_done").length };
+        return { shown, title, button, stillShown, said, closed: card.hidden, keys: made("connect").map((call) => call.key) };
         "##,
     ) else {
         return;
@@ -1145,18 +1145,11 @@ fn a_key_the_provider_refuses_brings_back_the_step_that_connects_one() {
         "a refused key left no way to enter another"
     );
     assert_eq!(result["title"], "Connect a model");
-    assert_eq!(
-        result["button"], "Done",
-        "the step alone, not the whole setup"
-    );
+    assert_eq!(result["button"], "Done");
     assert_eq!(result["stillShown"], true);
     assert_eq!(result["said"], "the provider refused the key");
     assert_eq!(result["closed"], true);
     assert_eq!(result["keys"], serde_json::json!(["sk-new", "sk-good"]));
-    assert_eq!(
-        result["done"], 0,
-        "one step opened on its own marked the whole setup done"
-    );
 }
 
 #[test]
@@ -2123,7 +2116,7 @@ fn the_skills_box_waits_for_a_model_and_stays_away_when_no_other_tool_has_skills
         const waits = box.hidden;
         // a model is connected and the step closes: now it asks
         replies.connected = true;
-        openSetup(2, true);
+        openSetup();
         document.getElementById("setup-next").click();
         for (let n = 0; n < 8; n++) await tick();
         return {{ nothing, waits, asks: !box.hidden }};
@@ -2478,9 +2471,9 @@ fn with_no_climb_the_dashboard_says_so() {
 
 /// A first run: no folder kept, no setup seen, nothing connected.
 const FIRST_RUN: &str = r#"
+window.keepHome = true;
 localStorage.removeItem("folder");
 window.linked = { anthropic: false };
-replies.setup_seen = 0;
 replies.connected = () => window.linked.anthropic;
 replies.connections = () => [
   { provider: "anthropic", connected: window.linked.anthropic, from: window.linked.anthropic ? "saved" : null, found: null, url: null,
@@ -2490,130 +2483,233 @@ replies.connections = () => [
   { provider: "other", connected: false, from: null, found: null, url: null, models: [] },
 ];
 replies.connect = (args) => { window.linked.anthropic = true; return [["claude-opus-5-5", "Opus 5.5"], ["claude-haiku-5-5", "Haiku 5.5"]]; };
-replies.set_gate = (args) => ({ write: true, network: args.row === "network" ? args.open : false, shell: false });
 "#;
 
 #[test]
-fn a_first_run_walks_through_workspace_model_and_gate_and_is_kept_as_done() {
+fn a_first_run_asks_for_the_key_and_a_folder_on_the_home_screen_and_nothing_else() {
     let Some(result) = page_after(
         FIRST_RUN,
         r##"
         for (let n = 0; n < 8; n++) await tick();
-        const card = document.getElementById("setup");
-        const text = (id) => document.getElementById(id).textContent;
-        const first = { shown: !card.hidden, title: text("setup-title"), of: text("setup-of"), blocked: document.getElementById("setup-next").disabled };
-        // the workspace: the system's picker, then the folder it gave
-        document.getElementById("setup-open").click();
-        for (let n = 0; n < 8; n++) await tick();
-        const picked = { name: text("setup-folder"), open: !document.getElementById("setup-next").disabled };
-        document.getElementById("setup-next").click();
-        await tick();
-        const second = { title: text("setup-title"), checked: document.querySelector('.setup-row[aria-checked="true"]').dataset.provider };
-        // a key typed and Continue: checked with the provider before the next step
-        document.getElementById("setup-key").value = " sk-test ";
-        document.getElementById("setup-next").click();
+        const shown = (id) => !document.getElementById(id).hidden;
+        // the chat, and its message box, are not there before a folder is
+        const chat = getComputedStyle(document.querySelector(".body")).display;
+        const first = { home: document.body.classList.contains("at-home"), title: document.getElementById("home-title").textContent,
+          key: shown("home-key"), going: shown("home-continue"), recent: shown("home-recent"), card: shown("setup"), chat,
+          model: document.getElementById("model-name").textContent,
+          // the home screen is two columns across the window, the window's page itself untouched
+          body: getComputedStyle(document.body).display, width: innerWidth,
+          art: document.querySelector(".home-art").getBoundingClientRect().width, side: document.querySelector(".home-side").getBoundingClientRect().width };
+        // the key, checked with the provider when Enter is pressed
+        const field = document.getElementById("home-key-field");
+        field.value = " sk-test ";
+        press(field, "Enter");
         for (let n = 0; n < 10; n++) await tick();
-        const third = { title: text("setup-title"), button: text("setup-next"), skip: document.getElementById("setup-skip").hidden };
-        // a switch here is the gate's own: Basecamp's row says the same
-        document.querySelector('#setup .gate-switch[data-row="network"]').click();
-        for (let n = 0; n < 4; n++) await tick();
-        const network = text("g-network");
-        document.getElementById("setup-next").click();
-        for (let n = 0; n < 4; n++) await tick();
-        return { first, picked, second, connect: made("connect"), third, network, closed: card.hidden,
-          done: made("setup_done"), model: document.getElementById("model").value, folder: localStorage.getItem("folder") };
+        const keyed = { key: shown("home-key"), said: document.getElementById("home-said").textContent,
+          model: document.getElementById("model").value, name: document.getElementById("model-name").textContent };
+        // a folder from the system's picker, and the chat opens on it
+        document.getElementById("home-open").click();
+        for (let n = 0; n < 10; n++) await tick();
+        return { first, connect: made("connect"), keyed, picker: made("dialog").length, folder: localStorage.getItem("folder"),
+          home: document.body.classList.contains("at-home"), chat: getComputedStyle(document.querySelector(".body")).display };
         "##,
     ) else {
         return;
     };
     assert_eq!(
-        result["first"]["shown"], true,
-        "a first run showed no setup"
+        result["first"]["home"], true,
+        "a first run opened on the chat"
     );
-    assert_eq!(result["first"]["title"], "Choose your workspace");
-    assert_eq!(result["first"]["of"], "Step 1 of 3");
+    assert_eq!(result["first"]["title"], "Welcome");
+    assert_eq!(result["first"]["key"], true, "no key asked for");
     assert_eq!(
-        result["first"]["blocked"], true,
-        "Continue before a folder was chosen"
+        result["first"]["going"], false,
+        "a session to continue on a first run"
     );
-    assert_eq!(result["picked"]["name"], "work");
-    assert_eq!(result["picked"]["open"], true);
+    assert_eq!(result["first"]["recent"], false);
+    assert_eq!(
+        result["first"]["card"], false,
+        "a card over the home screen"
+    );
+    assert_eq!(result["first"]["chat"], "none");
+    assert_eq!(result["first"]["body"], "flex");
+    let width = |name: &str| result["first"][name].as_f64().unwrap();
+    assert!(
+        (width("art") + width("side") - width("width")).abs() < 2.0 && width("side") > width("art"),
+        "the home screen does not fill the window in two columns: {}",
+        result["first"]
+    );
+    assert_eq!(
+        result["first"]["model"], "Connect a model",
+        "a model was shown as ready with no key to run it"
+    );
+    assert_eq!(
+        result["connect"],
+        serde_json::json!([{ "provider": "anthropic", "key": "sk-test", "url": null }])
+    );
+    assert_eq!(result["keyed"]["key"], false);
+    assert_eq!(result["keyed"]["said"], "Key works · 2 models");
+    assert_eq!(result["keyed"]["model"], "claude-opus-5-5");
+    assert_eq!(result["keyed"]["name"], "Opus 5.5");
+    assert_eq!(result["picker"], 1);
     assert_eq!(result["folder"], "C:/work");
-    assert_eq!(result["second"]["title"], "Connect a model");
-    assert_eq!(result["second"]["checked"], "anthropic");
-    assert_eq!(result["connect"][0]["provider"], "anthropic");
-    assert_eq!(result["connect"][0]["key"], "sk-test");
-    assert_eq!(result["third"]["title"], "What it may do without asking");
-    assert_eq!(result["third"]["button"], "Start");
-    assert_eq!(result["third"]["skip"], true);
-    assert_eq!(result["network"], "Allowed");
-    assert_eq!(result["closed"], true);
-    assert_eq!(result["done"], serde_json::json!([{ "version": 1 }]));
-    assert_eq!(result["model"], "claude-opus-5-5");
+    assert_eq!(result["home"], false);
+    assert_ne!(result["chat"], "none");
 }
 
 #[test]
-fn setup_stays_away_once_seen_and_esc_skips_each_step() {
-    // the stub's engine never answers setup_seen: the card stays away, as for anyone who saw it
-    let Some(seen) = page(
-        r##"
-        for (let n = 0; n < 6; n++) await tick();
-        return { hidden: document.getElementById("setup").hidden };
-        "##,
-    ) else {
-        return;
-    };
-    assert_eq!(seen["hidden"], true);
+fn the_home_screen_continues_the_last_session_or_opens_a_folder_worked_in() {
+    let before = r#"
+window.keepHome = true;
+localStorage.setItem("folders", JSON.stringify(["C:/work", "C:/old"]));
+replies.connections = () => [{ provider: "anthropic", connected: true, from: "environment", found: "ANTHROPIC_API_KEY", url: null, models: [["claude-opus-5-5", "Opus 5.5"]] }];
+replies.sessions = (args) => args.workspace === "C:/work"
+  ? [{ name: "came", first: "someone else's", ago: "1h ago", ours: false }, { name: "s1", first: "fix the failing tests", ago: "2h ago", ours: true }]
+  : [];
+replies.is_folder = true;
+replies.open_session = { status: null, unread: null, records: [
+  { seq: 1, ts_ms: 1000, type: "session_start", task: "fix the failing tests", snapshot: null },
+] };
+"#;
     let Some(result) = page_after(
-        &format!(
-            "{FIRST_RUN}\nlocalStorage.setItem('folder', 'C:/work');\n{}",
-            r#"replies.connections = () => [{ provider: "anthropic", connected: true, from: "environment", found: "ANTHROPIC_API_KEY", url: null, models: [["claude-opus-5-5", "Opus 5.5"]] }];"#
-        ),
+        before,
         r##"
-        for (let n = 0; n < 8; n++) await tick();
-        const titles = [document.getElementById("setup-title").textContent];
-        // a folder kept from before: the step shows it and goes on
-        const kept = document.getElementById("setup-folder").textContent;
-        press(document, "Escape");
-        await tick();
-        titles.push(document.getElementById("setup-title").textContent);
-        // a key in the environment: found, and one press uses it
-        const found = document.getElementById("setup-said").textContent;
-        const use = !document.getElementById("setup-use").hidden;
-        document.getElementById("setup-use").click();
+        for (let n = 0; n < 10; n++) await tick();
+        const shown = (id) => !document.getElementById(id).hidden;
+        const first = { title: document.getElementById("home-title").textContent, key: shown("home-key"),
+          going: document.getElementById("home-continue-sub").textContent,
+          folders: [...document.querySelectorAll("#home-folders .f")].map((one) => one.textContent) };
+        document.getElementById("home-continue").click();
+        for (let n = 0; n < 10; n++) await tick();
+        const went = { opened: made("open_session"), home: document.body.classList.contains("at-home") };
+        // and from home again, a folder worked in before
+        showHome();
         for (let n = 0; n < 6; n++) await tick();
-        const usedKey = made("connect")[0]?.key;
-        press(document, "Escape");
-        await tick();
-        titles.push(document.getElementById("setup-title").textContent);
-        press(document, "Escape");
-        await tick();
-        return { titles, kept, found, use, usedKey, closed: document.getElementById("setup").hidden, done: made("setup_done").length };
+        [...document.querySelectorAll("#home-folders button")].find((one) => one.textContent.startsWith("old")).click();
+        for (let n = 0; n < 10; n++) await tick();
+        return { first, went, folder: localStorage.getItem("folder"), home: document.body.classList.contains("at-home"), fresh: made("new_conversation").length };
         "##,
     ) else {
         return;
     };
+    assert_eq!(result["first"]["title"], "Welcome back");
     assert_eq!(
-        result["titles"],
-        serde_json::json!([
-            "Choose your workspace",
-            "Connect a model",
-            "What it may do without asking"
-        ])
+        result["first"]["key"], false,
+        "a key in the environment was asked for again"
     );
-    assert_eq!(result["kept"], "work");
     assert_eq!(
-        result["found"],
-        "Found ANTHROPIC_API_KEY in your environment"
+        result["first"]["going"], "fix the failing tests · work · 2h ago",
+        "the session to continue is the person's own, not one that came with the folder"
     );
-    assert_eq!(result["use"], true);
     assert_eq!(
-        result["usedKey"],
-        serde_json::Value::Null,
-        "the key in the environment is the engine's to read"
+        result["first"]["folders"],
+        serde_json::json!(["work", "old"])
+    );
+    assert_eq!(
+        result["went"]["opened"],
+        serde_json::json!([{ "workspace": "C:/work", "name": "s1" }])
+    );
+    assert_eq!(result["went"]["home"], false);
+    assert_eq!(result["folder"], "C:/old");
+    assert_eq!(result["home"], false);
+    assert!(
+        result["fresh"].as_u64().unwrap() >= 1,
+        "another folder kept the conversation"
+    );
+}
+
+#[test]
+fn the_card_that_connects_a_model_leaves_the_window_bar_free_and_esc_closes_it() {
+    let Some(result) = page(
+        r##"
+        replies.connections = () => [{ provider: "anthropic", connected: false, from: null, found: null, url: null, models: [] }];
+        await loadConnections();
+        const name = document.getElementById("model-name").textContent;
+        const card = document.querySelector("#empty .glance-model")?.textContent;
+        // with nothing connected, the model button opens the card
+        document.getElementById("model-button").click();
+        await tick();
+        const bar = document.querySelector(".frame.top").getBoundingClientRect();
+        const top = document.getElementById("setup").getBoundingClientRect().top;
+        const atBar = document.querySelector(".frame.top").contains(document.elementFromPoint(bar.left + bar.width / 2, bar.top + bar.height / 2));
+        const shown = !document.getElementById("setup").hidden;
+        press(document, "Escape");
+        await tick();
+        return { name, onCard: card, shown, top, barBottom: bar.bottom, atBar, closed: document.getElementById("setup").hidden };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["name"], "Connect a model");
+    assert_eq!(
+        result["onCard"], "",
+        "the new session's card named a model with no key"
+    );
+    assert_eq!(result["shown"], true);
+    assert!(
+        result["top"].as_f64().unwrap() >= result["barBottom"].as_f64().unwrap(),
+        "the card covers the window's bar: {result}"
+    );
+    assert_eq!(
+        result["atBar"], true,
+        "the window's bar cannot be reached under the card"
     );
     assert_eq!(result["closed"], true);
-    assert_eq!(result["done"], 1, "skipped to the end is seen");
+}
+
+#[test]
+fn customize_sits_at_the_foot_of_basecamp_and_closes_when_left() {
+    let Some(result) = page(
+        r##"
+        const button = document.getElementById("customize");
+        const menu = document.getElementById("customize-menu");
+        const place = { inParts: document.getElementById("parts").contains(button), inFoot: document.getElementById("camp-foot").contains(button) };
+        // the button itself, at the right edge: the first to move when a scrollbar takes room
+        const left = () => button.getBoundingClientRect().left;
+        // basecamp just tall enough for what it holds: a list that took room in it would bring a scrollbar
+        const panel = document.getElementById("panel");
+        panel.style.height = `${panel.scrollHeight + 2}px`;
+        panel.style.alignSelf = "flex-start";
+        const before = left();
+        button.click();
+        await tick();
+        // the button stays where it was
+        const after = left();
+        // a row moved is redrawn under the click: the list stays open
+        document.querySelector('#customize-list [aria-label="Move Now down"]').click();
+        await tick();
+        const afterMove = !menu.hidden;
+        // another part shown: the list goes
+        document.querySelector('#parts [data-part="done"]').click();
+        await tick();
+        const afterPart = menu.hidden;
+        button.click();
+        await tick();
+        document.getElementById("message").click();
+        await tick();
+        const afterElsewhere = menu.hidden;
+        button.click();
+        await tick();
+        press(document, "Escape");
+        await tick();
+        return { place, before, after, afterMove, afterPart, afterElsewhere, afterEsc: menu.hidden };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["place"]["inParts"], false);
+    assert_eq!(result["place"]["inFoot"], true);
+    assert_eq!(
+        result["before"], result["after"],
+        "opening customize moved its button"
+    );
+    assert_eq!(result["afterMove"], true, "moving a part closed the list");
+    assert_eq!(
+        result["afterPart"], true,
+        "the list stayed open over another part"
+    );
+    assert_eq!(result["afterElsewhere"], true);
+    assert_eq!(result["afterEsc"], true);
 }
 
 #[test]
@@ -2658,7 +2754,7 @@ fn chatgpt_sign_in_waits_for_the_browser_then_its_models_run_the_next_message() 
         return;
     };
     assert_eq!(result["other"]["url"], true);
-    assert_eq!(result["other"]["key"], "API key, if it takes one");
+    assert_eq!(result["other"]["key"], "API key");
     assert_eq!(result["asks"]["key"], true, "a sign-in asked for a key");
     assert_eq!(result["asks"]["signIn"], true);
     assert!(
@@ -2763,7 +2859,7 @@ fn under_policy(scenario: &str) -> Option<Value> {
     let run = format!(
         r#"(async () => {{
   let out;
-  try {{ out = await (async () => {{ {scenario} }})(); }} catch (problem) {{ out = {{ failed: String(problem && problem.stack || problem) }}; }}
+  try {{ if (!window.keepHome) leaveHome(); out = await (async () => {{ {scenario} }})(); }} catch (problem) {{ out = {{ failed: String(problem && problem.stack || problem) }}; }}
   await new Promise((done) => setTimeout(done, 300));
   const result = document.createElement("script");
   result.id = "result";
