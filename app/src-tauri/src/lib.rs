@@ -17,6 +17,7 @@ use ibexx::status::Tracker;
 use ibexx::tools::{Image, Registry, ToolCtx, picture_from_base64};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -96,16 +97,118 @@ async fn blocking<T: Send + 'static>(
 /// tool a yes for the whole session would cover.
 type Asking = (u64, Sender<Said>, Option<&'static str>);
 
+/// The app's state: one session for each tab, and what all tabs share.
 #[derive(Default)]
 struct Shared {
+    tabs: Mutex<HashMap<u32, Arc<Tab>>>,
+    common: Arc<Common>,
+}
+
+impl Shared {
+    /// The session of a tab, made the first time the tab asks for it.
+    fn tab(&self, id: Option<u32>) -> Arc<Tab> {
+        let id = id.unwrap_or(0);
+        self.tabs
+            .lock()
+            .expect("tabs lock")
+            .entry(id)
+            .or_insert_with(|| {
+                Arc::new(Tab {
+                    id,
+                    common: self.common.clone(),
+                    ..Tab::default()
+                })
+            })
+            .clone()
+    }
+
+    fn all(&self) -> Vec<Arc<Tab>> {
+        self.tabs
+            .lock()
+            .expect("tabs lock")
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    /// Whether any tab is working.
+    fn any_busy(&self) -> bool {
+        self.all().iter().any(|tab| tab.busy.load(Ordering::SeqCst))
+    }
+}
+
+/// What every tab shares: the numbers of questions, the browser, the tool
+/// servers, the window's closing, and which tab works in which folder.
+#[derive(Default)]
+struct Common {
+    /// the number of the last question put, in any tab
+    asked: AtomicU64,
+    /// the browser the agent may drive, when the person switched it on
+    browser: Mutex<Browser>,
+    /// the person's own tool servers, from the settings file
+    servers: Mutex<Servers>,
+    /// the person said to close while the agent works: the next close goes through
+    closing: AtomicBool,
+    folders: Folders,
+}
+
+/// Which tab is working in which folder. A folder takes one working tab at a
+/// time: two at once each took save points of the other's half-made changes,
+/// and an undo in one took back the other's edits.
+#[derive(Default)]
+struct Folders(Mutex<HashMap<PathBuf, u32>>);
+
+impl Folders {
+    /// Take the folder for a tab, or say which tab has it.
+    fn claim(&self, folder: &Path, tab: u32) -> Result<(), u32> {
+        let mut held = self.0.lock().expect("folders lock");
+        match held.get(folder) {
+            Some(&other) if other != tab => Err(other),
+            _ => {
+                held.insert(folder.to_path_buf(), tab);
+                Ok(())
+            }
+        }
+    }
+
+    fn release(&self, folder: &Path, tab: u32) {
+        let mut held = self.0.lock().expect("folders lock");
+        if held.get(folder) == Some(&tab) {
+            held.remove(folder);
+        }
+    }
+
+    /// The tab working in a folder now, if it is another one.
+    fn other_than(&self, folder: &Path, tab: u32) -> Option<u32> {
+        let held = self.0.lock().expect("folders lock");
+        held.get(folder).copied().filter(|&other| other != tab)
+    }
+}
+
+/// A folder taken for the length of a message, let go however it ends.
+struct FolderHeld {
+    common: Arc<Common>,
+    folder: PathBuf,
+    tab: u32,
+}
+
+impl Drop for FolderHeld {
+    fn drop(&mut self) {
+        self.common.folders.release(&self.folder, self.tab);
+    }
+}
+
+/// One tab's session: its conversation and the work under way in it.
+#[derive(Default)]
+struct Tab {
+    id: u32,
+    common: Arc<Common>,
     conversation: Mutex<Conversation>,
     busy: AtomicBool,
     stop: Arc<AtomicBool>,
     /// the question now open: its number, where its answer goes, and what
     /// a yes for the whole session would cover
     asking: Mutex<Option<Asking>>,
-    /// the number of the last question put
-    asked: AtomicU64,
     /// held while a turn is declared over and while a note is left, so that
     /// a note cannot land in the inbox just after its last look
     ending: Mutex<()>,
@@ -114,8 +217,6 @@ struct Shared {
     allowed: Mutex<Vec<&'static str>>,
     /// where the work stands: the agent's plan held against what happened
     status: Mutex<Tracker>,
-    /// the browser the agent may drive, when the person switched it on
-    browser: Mutex<Browser>,
     /// the person switched "ask before a file change" on in the side panel
     write_asks: AtomicBool,
     /// the log of the turn under way, so that what the person does in the
@@ -125,10 +226,18 @@ struct Shared {
     /// they go in as the record begins, so it shows how the gate stood
     /// from the first call on.
     unwritten: Mutex<Vec<Event>>,
-    /// the person's own tool servers, from the settings file
-    servers: Mutex<Servers>,
-    /// the person said to close while the agent works: the next close goes through
-    closing: AtomicBool,
+}
+
+/// What the window is sent for one tab: the payload, with the tab's number.
+/// An object gets it beside its own fields; anything else is put in `value`.
+fn on_tab(tab: u32, payload: impl Serialize) -> Value {
+    match serde_json::to_value(payload).unwrap_or(Value::Null) {
+        Value::Object(mut fields) => {
+            fields.insert("tab".to_string(), tab.into());
+            Value::Object(fields)
+        }
+        other => serde_json::json!({ "tab": tab, "value": other }),
+    }
 }
 
 /// The tool servers named in the settings file, kept running from one
@@ -187,7 +296,7 @@ fn session_kind(tool: &str) -> Option<&'static str> {
 
 /// Takes the turn's log out of the shared state when the turn is over,
 /// however it ends.
-struct Logging<'a>(&'a Shared);
+struct Logging<'a>(&'a Tab);
 
 impl Drop for Logging<'_> {
     fn drop(&mut self) {
@@ -215,7 +324,7 @@ fn kinds_of(row: &str) -> Option<&'static [&'static str]> {
     }
 }
 
-fn gate_of(shared: &Shared) -> Gate {
+fn gate_of(shared: &Tab) -> Gate {
     let allowed = shared.allowed.lock().expect("allowed lock");
     let open =
         |row| kinds_of(row).is_some_and(|kinds| kinds.iter().any(|kind| allowed.contains(kind)));
@@ -234,7 +343,7 @@ fn left_a_folder(was: Option<&Path>, workspace: &Path) -> bool {
 }
 
 /// Change one row of the gate, and say how the gate stands then.
-fn change_gate(shared: &Shared, row: &str, open: bool) -> Result<Gate, String> {
+fn change_gate(shared: &Tab, row: &str, open: bool) -> Result<Gate, String> {
     match (row, kinds_of(row)) {
         ("write", _) => shared.write_asks.store(!open, Ordering::SeqCst),
         (_, Some(kinds)) => {
@@ -402,7 +511,7 @@ const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 #[allow(clippy::too_many_arguments)] // each is one thing the message came with
 fn turn(
     app: &AppHandle,
-    shared: &Arc<Shared>,
+    shared: &Arc<Tab>,
     workspace: &str,
     text: &str,
     model: &str,
@@ -467,11 +576,11 @@ fn turn(
     log.observe({
         let (app, shared) = (app.clone(), shared.clone());
         move |event| {
-            let _ = app.emit("ibexx-event", event.clone());
+            let _ = app.emit("ibexx-event", on_tab(shared.id, event));
             let at = ibexx::eventlog::now_ms();
             let mut tracker = shared.status.lock().expect("status lock");
             if tracker.take(event, at) {
-                let _ = app.emit("ibexx-status", tracker.status().clone());
+                let _ = app.emit("ibexx-status", on_tab(shared.id, tracker.status()));
             }
         }
     });
@@ -514,23 +623,26 @@ fn turn(
                     return true;
                 }
                 let (answer, waiting) = mpsc::channel();
-                let id = shared.asked.fetch_add(1, Ordering::SeqCst) + 1;
+                let id = shared.common.asked.fetch_add(1, Ordering::SeqCst) + 1;
                 *shared.asking.lock().expect("asking lock") = Some((id, answer, kind));
                 // the work stands still until the person answers
                 nudge(&app, true);
                 let _ = app.emit(
                     "ibexx-ask",
-                    Ask {
-                        id,
-                        tool: tool.to_string(),
-                        effect: effect.to_string(),
-                        detail: detail_of(tool, args),
-                        forever: kept
-                            .file()
-                            .and(Rule::for_call(tool, args))
-                            .map(|rule| rule.label()),
-                        session: kind.map(str::to_string),
-                    },
+                    on_tab(
+                        shared.id,
+                        Ask {
+                            id,
+                            tool: tool.to_string(),
+                            effect: effect.to_string(),
+                            detail: detail_of(tool, args),
+                            forever: kept
+                                .file()
+                                .and(Rule::for_call(tool, args))
+                                .map(|rule| rule.label()),
+                            session: kind.map(str::to_string),
+                        },
+                    ),
                 );
                 // wait for the person, but not past a press of Stop
                 let said = loop {
@@ -647,18 +759,18 @@ fn turn(
         stop: Some(shared.stop.clone()),
         // a save point on a big folder takes a while: the window says so meanwhile
         on_saving: Some(Arc::new({
-            let app = app.clone();
+            let (app, tab) = (app.clone(), shared.id);
             move |saving: bool| {
-                let _ = app.emit("ibexx-saving", saving);
+                let _ = app.emit("ibexx-saving", on_tab(tab, saving));
             }
         })),
         // the reply shows on screen while it is written
         on_text: Some(Arc::new({
-            let app = app.clone();
+            let (app, tab) = (app.clone(), shared.id);
             move |piece: Live<'_>| {
                 let _ = match piece {
-                    Live::Text(text) => app.emit("ibexx-text", text.to_string()),
-                    Live::Restart => app.emit("ibexx-text-restart", ()),
+                    Live::Text(text) => app.emit("ibexx-text", on_tab(tab, text)),
+                    Live::Restart => app.emit("ibexx-text-restart", on_tab(tab, ())),
                 };
             }
         })),
@@ -706,10 +818,10 @@ fn turn(
 /// helper is downloaded.
 fn browser_for(
     app: &AppHandle,
-    shared: &Arc<Shared>,
+    shared: &Arc<Tab>,
     workspace: &Path,
 ) -> Result<Option<Arc<mcp::Server>>> {
-    let mut browser = shared.browser.lock().expect("browser lock");
+    let mut browser = shared.common.browser.lock().expect("browser lock");
     if !browser.on {
         return Ok(None);
     }
@@ -735,11 +847,11 @@ fn browser_for(
 /// out: the conversation goes on without it rather than not at all.
 fn servers_for(
     app: &AppHandle,
-    shared: &Arc<Shared>,
+    shared: &Arc<Tab>,
     workspace: &Path,
     specs: &[String],
 ) -> Vec<Arc<mcp::Server>> {
-    let mut servers = shared.servers.lock().expect("servers lock");
+    let mut servers = shared.common.servers.lock().expect("servers lock");
     let wanted = (workspace.to_path_buf(), specs.to_vec());
     if servers.started_for.as_ref() == Some(&wanted) {
         return servers.running.clone();
@@ -788,7 +900,7 @@ fn server_spec(spec: &str) -> Result<(&str, &str), String> {
 }
 
 /// The file the agent reads notes from, once the conversation has one.
-fn inbox_of(shared: &Shared) -> Option<PathBuf> {
+fn inbox_of(shared: &Tab) -> Option<PathBuf> {
     let conversation = shared.conversation.lock().expect("conversation lock");
     conversation
         .session_dir
@@ -803,6 +915,7 @@ fn inbox_of(shared: &Shared) -> Option<PathBuf> {
 fn send(
     app: AppHandle,
     state: State<'_, Arc<Shared>>,
+    tab: Option<u32>,
     workspace: String,
     text: String,
     model: String,
@@ -837,13 +950,32 @@ fn send(
         .map(picture_from_base64)
         .collect::<Result<Vec<Image>>>()
         .map_err(|error| format!("{error:#}"))?;
-    if state.busy.swap(true, Ordering::SeqCst) {
+    let shared = state.tab(tab);
+    if shared.busy.swap(true, Ordering::SeqCst) {
         return Err("Still working on the last message.".to_string());
     }
-    state.stop.store(false, Ordering::SeqCst);
-    let shared = state.inner().clone();
+    shared.stop.store(false, Ordering::SeqCst);
     std::thread::spawn(move || {
         let mut text = text;
+        // the folder is this tab's alone while it works. another tab at work
+        // in it is waited for, and the window says so; Stop ends the wait.
+        let _held = match wait_for_folder(&app, &shared, &workspace) {
+            Some(held) => held,
+            None => {
+                let _order = shared.ending.lock().expect("ending lock");
+                shared.busy.store(false, Ordering::SeqCst);
+                let stopped = Finished {
+                    text: None,
+                    stop: "stopped".to_string(),
+                    turns: 0,
+                    error: None,
+                    next: None,
+                    unread: None,
+                };
+                let _ = app.emit("ibexx-finished", on_tab(shared.id, stopped));
+                return;
+            }
+        };
         loop {
             // the pictures go with the message they were pasted beside, not
             // with a note that is carried on as the next one
@@ -877,15 +1009,47 @@ fn send(
                     }
                 }
                 nudge(&app, false);
-                let _ = app.emit("ibexx-finished", finished);
+                let _ = app.emit("ibexx-finished", on_tab(shared.id, finished));
                 break;
             };
             finished.next = Some(next.clone());
-            let _ = app.emit("ibexx-finished", finished);
+            let _ = app.emit("ibexx-finished", on_tab(shared.id, finished));
             text = next;
         }
     });
     Ok(())
+}
+
+/// Take the folder of a message for its tab, waiting while another tab works
+/// in it. None when the person pressed Stop meanwhile. A folder that cannot be
+/// found is not waited for: the message says so when it runs.
+fn wait_for_folder(app: &AppHandle, shared: &Arc<Tab>, workspace: &str) -> Option<FolderHeld> {
+    let folder = PathBuf::from(workspace).canonicalize().ok()?;
+    let mut said = false;
+    loop {
+        match shared.common.folders.claim(&folder, shared.id) {
+            Ok(()) => {
+                return Some(FolderHeld {
+                    common: shared.common.clone(),
+                    folder,
+                    tab: shared.id,
+                });
+            }
+            Err(other) => {
+                if !said {
+                    said = true;
+                    let _ = app.emit(
+                        "ibexx-waiting",
+                        on_tab(shared.id, serde_json::json!({ "on": other })),
+                    );
+                }
+                if shared.stop.load(Ordering::SeqCst) {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
 }
 
 /// Call for the person when the window is not the one they are looking at:
@@ -927,7 +1091,8 @@ fn leftover(inbox: Option<&Path>, finished: &Finished) -> (Option<String>, Optio
 
 /// A note for the agent while it works. It reads it at its next step.
 #[tauri::command]
-fn note(state: State<'_, Arc<Shared>>, text: String) -> Result<(), String> {
+fn note(state: State<'_, Arc<Shared>>, tab: Option<u32>, text: String) -> Result<(), String> {
+    let state = state.tab(tab);
     let _order = state.ending.lock().expect("ending lock");
     if !state.busy.load(Ordering::SeqCst) {
         return Err("Nothing is running to take a note.".to_string());
@@ -938,8 +1103,8 @@ fn note(state: State<'_, Arc<Shared>>, text: String) -> Result<(), String> {
 
 /// Stop after the step now under way.
 #[tauri::command]
-fn stop(state: State<'_, Arc<Shared>>) {
-    state.stop.store(true, Ordering::SeqCst);
+fn stop(state: State<'_, Arc<Shared>>, tab: Option<u32>) {
+    state.tab(tab).stop.store(true, Ordering::SeqCst);
 }
 
 /// The person's answer to a step that asked. `always` covers everything of
@@ -948,12 +1113,14 @@ fn stop(state: State<'_, Arc<Shared>>) {
 #[tauri::command]
 fn answer(
     state: State<'_, Arc<Shared>>,
+    tab: Option<u32>,
     id: u64,
     allow: bool,
     always: bool,
     effect: String,
     forever: Option<bool>,
 ) {
+    let state = state.tab(tab);
     let asking = state.asking.lock().expect("asking lock");
     let Some((open, waiting, kind)) = asking.as_ref() else {
         return;
@@ -985,7 +1152,8 @@ fn answers(open: u64, id: u64) -> bool {
 
 /// Forget the conversation and start a fresh one with the next message.
 #[tauri::command(async)]
-fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
+fn new_conversation(state: State<'_, Arc<Shared>>, tab: Option<u32>) -> Result<(), String> {
+    let state = state.tab(tab);
     let _claim = Claim::take(&state.busy, "Still working on the last message.")?;
     *state.conversation.lock().expect("conversation lock") = Conversation::default();
     state.allowed.lock().expect("allowed lock").clear();
@@ -993,7 +1161,7 @@ fn new_conversation(state: State<'_, Arc<Shared>>) -> Result<(), String> {
     state.unwritten.lock().expect("unwritten lock").clear();
     *state.status.lock().expect("status lock") = Tracker::new();
     // a new conversation gets a fresh browser, with nothing left open in it
-    state.browser.lock().expect("browser lock").running = None;
+    state.common.browser.lock().expect("browser lock").running = None;
     Ok(())
 }
 
@@ -1016,7 +1184,8 @@ struct Past {
 /// The sessions of a folder that can be carried on, the one worked in most
 /// recently first.
 #[tauri::command(async)]
-fn sessions(state: State<'_, Arc<Shared>>, workspace: String) -> Vec<Past> {
+fn sessions(state: State<'_, Arc<Shared>>, tab: Option<u32>, workspace: String) -> Vec<Past> {
+    let state = state.tab(tab);
     let Ok(workspace) = PathBuf::from(&workspace).canonicalize() else {
         return Vec::new();
     };
@@ -1059,9 +1228,11 @@ struct Opened {
 #[tauri::command(async)]
 fn open_session(
     state: State<'_, Arc<Shared>>,
+    tab: Option<u32>,
     workspace: String,
     name: String,
 ) -> Result<Opened, String> {
+    let state = state.tab(tab);
     let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let reopen = || -> Result<Opened> {
         let workspace = PathBuf::from(&workspace)
@@ -1110,7 +1281,7 @@ fn open_session(
         state.allowed.lock().expect("allowed lock").clear();
         state.write_asks.store(false, Ordering::SeqCst);
         state.unwritten.lock().expect("unwritten lock").clear();
-        state.browser.lock().expect("browser lock").running = None;
+        state.common.browser.lock().expect("browser lock").running = None;
         Ok(Opened {
             records,
             status,
@@ -1124,7 +1295,7 @@ fn open_session(
 /// effect with the next message, which is when the helper is started.
 #[tauri::command(async)]
 fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
-    if state.busy.load(Ordering::SeqCst) {
+    if state.any_busy() {
         return Err("Wait for the work under way to end.".to_string());
     }
     if on {
@@ -1138,17 +1309,18 @@ fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
             return Err("The browser needs Node.js on this computer (nodejs.org).".to_string());
         }
     }
-    let mut browser = state.browser.lock().expect("browser lock");
+    let mut browser = state.common.browser.lock().expect("browser lock");
     browser.on = on;
     if !on {
         browser.running = None;
     } else {
-        // a browser switched on again is asked about anew
-        state
-            .allowed
-            .lock()
-            .expect("allowed lock")
-            .retain(|kind| *kind != "the browser");
+        // a browser switched on again is asked about anew, in every tab
+        for tab in state.all() {
+            tab.allowed
+                .lock()
+                .expect("allowed lock")
+                .retain(|kind| *kind != "the browser");
+        }
     }
     Ok(())
 }
@@ -1160,12 +1332,19 @@ fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
 fn restore(
     app: AppHandle,
     state: State<'_, Arc<Shared>>,
+    tab: Option<u32>,
     workspace: String,
     id: String,
 ) -> Result<String, String> {
+    let state = state.tab(tab);
     let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let put_back = || -> Result<String> {
         let workspace = PathBuf::from(&workspace).canonicalize()?;
+        // another tab at work in the folder: putting files back under it
+        // would take back its edits while it makes them
+        if let Some(other) = state.common.folders.other_than(&workspace, state.id) {
+            bail!("Another tab is working in this folder ({other}). Restore when it is done.");
+        }
         let undone = store_of(&workspace)?.restore_keeping(&id, &workspace)?;
         let changed = undone.diff.len();
         if changed == 0 {
@@ -1189,7 +1368,7 @@ fn restore(
             // and the save point that holds what was there is in the session's record
             EventLog::open(dir.join("events.jsonl"))?.append(kept.clone())?;
         }
-        let _ = app.emit("ibexx-event", kept);
+        let _ = app.emit("ibexx-event", on_tab(state.id, kept));
         let short = &undone.kept[..undone.kept.len().min(7)];
         Ok(match changed {
             1 => format!("1 file put back. What was there is kept as save point {short}"),
@@ -1713,7 +1892,7 @@ fn hold_close(busy: bool, closing: bool) -> bool {
 /// for any close, and the window goes.
 #[tauri::command]
 fn close_anyway(window: tauri::Window, state: State<'_, Arc<Shared>>) -> Result<(), String> {
-    state.closing.store(true, Ordering::SeqCst);
+    state.common.closing.store(true, Ordering::SeqCst);
     window.close().map_err(|error| error.to_string())
 }
 
@@ -1849,15 +2028,16 @@ struct OwnRun {
 #[tauri::command]
 async fn run_own(
     state: State<'_, Arc<Shared>>,
+    tab: Option<u32>,
     workspace: String,
     command: String,
 ) -> Result<OwnRun, String> {
     // it may run for minutes, as sign-in may wait: on the pool for that
-    let shared = state.inner().clone();
+    let shared = state.tab(tab);
     blocking(move || run_own_now(&shared, workspace, command)).await
 }
 
-fn run_own_now(state: &Arc<Shared>, workspace: String, command: String) -> Result<OwnRun, String> {
+fn run_own_now(state: &Arc<Tab>, workspace: String, command: String) -> Result<OwnRun, String> {
     let _claim = Claim::take(&state.busy, UNDER_WAY)?;
     let run = || -> Result<OwnRun> {
         let workspace = PathBuf::from(&workspace)
@@ -1951,7 +2131,13 @@ fn open_link(url: String) -> Result<(), String> {
 /// else calls this: no tool of the agent's reaches the window's commands.
 /// A change is written into the session's record as the person's own.
 #[tauri::command(async)]
-fn set_gate(state: State<'_, Arc<Shared>>, row: String, open: bool) -> Result<Gate, String> {
+fn set_gate(
+    state: State<'_, Arc<Shared>>,
+    tab: Option<u32>,
+    row: String,
+    open: bool,
+) -> Result<Gate, String> {
+    let state = state.tab(tab);
     let before = gate_of(&state);
     let now = change_gate(&state, &row, open)?;
     if now != before {
@@ -2048,17 +2234,19 @@ pub fn run() {
                 // work under way is not thrown away by a click on the cross: the window asks
                 // first, and a close it was told to make goes through
                 if hold_close(
-                    shared.busy.load(Ordering::SeqCst),
-                    shared.closing.load(Ordering::SeqCst),
+                    shared.any_busy(),
+                    shared.common.closing.load(Ordering::SeqCst),
                 ) {
                     api.prevent_close();
                     let _ = window.emit("ibexx-close-asked", ());
                     return;
                 }
-                if shared.busy.load(Ordering::SeqCst) {
-                    shared.stop.store(true, Ordering::SeqCst);
+                if shared.any_busy() {
+                    for tab in shared.all() {
+                        tab.stop.store(true, Ordering::SeqCst);
+                    }
                     for _ in 0..40 {
-                        if !shared.busy.load(Ordering::SeqCst) {
+                        if !shared.any_busy() {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(50));
@@ -2104,6 +2292,79 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_tab_has_a_session_of_its_own_and_shares_the_rest() {
+        let shared = Shared::default();
+        let (one, two) = (shared.tab(Some(1)), shared.tab(Some(2)));
+        one.conversation.lock().unwrap().messages = vec![Message::user("in tab one")];
+        assert!(two.conversation.lock().unwrap().messages.is_empty());
+        // asked for again, the same session
+        assert_eq!(
+            shared
+                .tab(Some(1))
+                .conversation
+                .lock()
+                .unwrap()
+                .messages
+                .len(),
+            1
+        );
+        // no number is the first tab's
+        assert!(Arc::ptr_eq(&shared.tab(None), &shared.tab(Some(0))));
+        assert!(Arc::ptr_eq(&one.common, &two.common));
+        assert!(!shared.any_busy());
+        two.busy.store(true, Ordering::SeqCst);
+        assert!(
+            shared.any_busy(),
+            "a busy tab was not seen when the window closed"
+        );
+    }
+
+    #[test]
+    fn a_folder_takes_one_working_tab_at_a_time_and_is_let_go_however_the_work_ends() {
+        let common = Arc::new(Common::default());
+        let folder = PathBuf::from("/some/folder");
+        assert_eq!(common.folders.claim(&folder, 1), Ok(()));
+        // the same tab again, as a note carried on as the next message
+        assert_eq!(common.folders.claim(&folder, 1), Ok(()));
+        assert_eq!(common.folders.claim(&folder, 2), Err(1));
+        assert_eq!(common.folders.other_than(&folder, 2), Some(1));
+        assert_eq!(common.folders.other_than(&folder, 1), None);
+        // another folder is free
+        assert_eq!(common.folders.claim(Path::new("/elsewhere"), 2), Ok(()));
+        // let go when the hold ends, even when the work panicked
+        let held = FolderHeld {
+            common: common.clone(),
+            folder: folder.clone(),
+            tab: 1,
+        };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _held = held;
+            panic!("the work broke off");
+        }));
+        assert_eq!(common.folders.claim(&folder, 2), Ok(()));
+        // a tab cannot let go of a folder another holds
+        common.folders.release(&folder, 1);
+        assert_eq!(common.folders.other_than(&folder, 1), Some(2));
+    }
+
+    #[test]
+    fn what_the_window_is_sent_names_its_tab() {
+        let event = Event::Snapshot {
+            id: "abc".to_string(),
+            label: "start".to_string(),
+        };
+        let sent = on_tab(3, &event);
+        assert_eq!(sent["tab"], 3);
+        assert_eq!(sent["type"], "snapshot");
+        assert_eq!(sent["id"], "abc");
+        assert_eq!(
+            on_tab(2, "words"),
+            serde_json::json!({ "tab": 2, "value": "words" })
+        );
+        assert_eq!(on_tab(1, true)["value"], true);
+    }
 
     #[test]
     fn a_close_while_the_agent_works_is_held_until_the_person_says_so() {
@@ -2248,7 +2509,7 @@ mod tests {
 
     #[test]
     fn a_row_of_the_gate_covers_its_own_kinds_of_tool_and_can_be_taken_back() {
-        let shared = Shared::default();
+        let shared = Tab::default();
         let gate = |write, network, shell| Gate {
             write,
             network,
@@ -2417,7 +2678,7 @@ mod tests {
 
     #[test]
     fn a_turn_that_ends_early_puts_the_conversation_back() {
-        let shared = Shared::default();
+        let shared = Tab::default();
         shared.conversation.lock().unwrap().messages =
             vec![Message::user("first"), Message::user("second")];
 

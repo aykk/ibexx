@@ -36,6 +36,14 @@ const TOOLS = {
 };
 
 let folder = localStorage.getItem("folder") || "";
+// the tab this page is showing. the engine keeps a session for each, and says
+// which one everything it sends is about
+let TAB = 0;
+// whether what the engine sent is about the tab on screen. a message without
+// a tab is about the first one, as an engine before tabs sent them
+const mine = (message) => (message.payload?.tab ?? 0) === TAB;
+// what was sent as a plain value comes in `value`, beside its tab
+const valueOf = (payload) => (payload !== null && typeof payload === "object" && "value" in payload ? payload.value : payload);
 // the setup card while it is open: { step, only, provider, models, signing, page }
 let setup = null;
 let busy = false;
@@ -273,7 +281,7 @@ function showFolder() {
 async function showSessions() {
   const list = $("p-sessions");
   const asked = folder;
-  const past = folder ? await invoke("sessions", { workspace: folder }).catch(() => []) : [];
+  const past = folder ? await invoke("sessions", { tab: TAB, workspace: folder }).catch(() => []) : [];
   // asked of another folder, the list is that folder's
   if (folder !== asked) return;
   list.replaceChildren();
@@ -317,7 +325,7 @@ async function reopen(name) {
   // a message sent while the session opens would go to the one being left
   starting = true;
   try {
-    opened = await invoke("open_session", { workspace: folder, name });
+    opened = await invoke("open_session", { tab: TAB, workspace: folder, name });
   } catch (problem) {
     $("state").textContent = String(problem);
     return;
@@ -1169,7 +1177,7 @@ async function steer(text) {
   $("message").value = "";
   follow();
   try {
-    await invoke("note", { text });
+    await invoke("note", { tab: TAB, text });
   } catch (problem) {
     line.lastChild.textContent = String(problem);
     line.classList.add("failed");
@@ -1243,7 +1251,7 @@ function open(text, pictures = [], logged = 0, at = 0, ranOn = null) {
 
 async function halt() {
   setBusy(true, "Stopping");
-  await invoke("stop");
+  await invoke("stop", { tab: TAB });
 }
 
 // a message is on its way to the engine: between the Enter and the turn that shows it
@@ -1281,7 +1289,7 @@ async function runOwn(command) {
   $("message").value = "";
   const shown = showRan(command, null);
   try {
-    fillRan(shown, await invoke("run_own", { workspace: folder, command }));
+    fillRan(shown, await invoke("run_own", { tab: TAB, workspace: folder, command }));
   } catch (problem) {
     shown.out.textContent = String(problem);
     shown.box.classList.add("failed");
@@ -1327,7 +1335,7 @@ async function begin(text) {
   const { box, model } = open(text, pictures);
   turn.planned = planFirst;
   try {
-    await invoke("send", { workspace: folder, text, model, effort: effort() || null, pictures: pictures.map((picture) => picture.data), planFirst });
+    await invoke("send", { tab: TAB, workspace: folder, text, model, effort: effort() || null, pictures: pictures.map((picture) => picture.data), planFirst });
   } catch (problem) {
     box.append(el("div", "problem", String(problem)));
     turn = null;
@@ -1381,7 +1389,7 @@ async function useFolder(picked) {
   showFolder();
   if (camp.part === "dashboard") refreshClimb();
   // another folder is another conversation
-  await invoke("new_conversation");
+  await invoke("new_conversation", { tab: TAB });
   resetConversation();
 }
 
@@ -1705,7 +1713,7 @@ for (const button of document.querySelectorAll(".gate-switch")) {
   button.onclick = async () => {
     const open = button.getAttribute("aria-pressed") !== "true";
     try {
-      const now = await invoke("set_gate", { row, open });
+      const now = await invoke("set_gate", { tab: TAB, row, open });
       // every row, as the engine holds it now
       for (const name of Object.keys(GATE)) if (now && typeof now[name] === "boolean") showGate(name, now[name]);
     } catch (problem) {
@@ -1758,7 +1766,7 @@ function onAsk(ask) {
     button.onclick = () => {
       if (!answerable() || asked.box !== box) return;
       if (allow && always) showGate(ask.effect === "network" ? "network" : "shell", true);
-      invoke("answer", { id: ask.id, allow, always, effect: ask.effect, forever });
+      invoke("answer", { tab: TAB, id: ask.id, allow, always, effect: ask.effect, forever });
     };
     box.append(button);
     // by its number, which is the key that picks it: a choice that is not offered leaves a gap
@@ -1884,14 +1892,23 @@ function onText(piece) {
   setTimeout(draw, 100);
 }
 
-listen("ibexx-event", (message) => onEvent(message.payload));
-listen("ibexx-text", (message) => onText(message.payload));
+listen("ibexx-event", (message) => mine(message) && onEvent(message.payload));
+listen("ibexx-text", (message) => mine(message) && onText(valueOf(message.payload)));
+// another tab is at work in this folder: the message waits for it, and says so
+listen("ibexx-waiting", (message) => {
+  if (!mine(message) || !turn) return;
+  turn.waiting?.remove();
+  turn.waiting = el("div", "saving", "Waiting for the other tab working in this folder");
+  turn.box.append(turn.waiting);
+  follow();
+});
 // a save point under way: on a big folder it takes a while, and the turn says so meanwhile
 listen("ibexx-saving", (message) => {
-  if (!turn) return;
+  if (!mine(message) || !turn) return;
+  turn.waiting?.remove();
   turn.saving?.remove();
   turn.saving = null;
-  if (!message.payload) return;
+  if (!valueOf(message.payload)) return;
   turn.saving = el("div", "saving", "Making a save point…");
   turn.box.append(turn.saving);
   follow();
@@ -1918,16 +1935,18 @@ document.addEventListener(
   true,
 );
 listen("ibexx-status", (message) => {
+  if (!mine(message)) return;
   // a plan was laid out in this turn: after a planning turn that is what "Start the work" starts
   if (turn && message.payload?.steps?.length) turn.laidOut = true;
   onStatus(message.payload);
 });
-listen("ibexx-text-restart", () => {
+listen("ibexx-text-restart", (message) => {
+  if (!mine(message)) return;
   turn?.live?.remove();
   if (turn) turn.live = null;
 });
-listen("ibexx-ask", (message) => onAsk(message.payload));
-listen("ibexx-finished", (message) => onFinished(message.payload));
+listen("ibexx-ask", (message) => mine(message) && onAsk(message.payload));
+listen("ibexx-finished", (message) => mine(message) && onFinished(message.payload));
 
 // a click on Send is not taken before this moment
 let sendAfter = 0;
@@ -1940,7 +1959,7 @@ $("folder").onclick = folderMenu;
 $("model-button").onclick = modelMenu;
 $("fresh").onclick = async () => {
   if (busy || starting) return;
-  await invoke("new_conversation");
+  await invoke("new_conversation", { tab: TAB });
   resetConversation();
   showSessions();
 };
@@ -1991,7 +2010,7 @@ $("restore").onclick = async () => {
   disarm();
   starting = true;
   try {
-    $("restore-note").textContent = await invoke("restore", { workspace: folder, id });
+    $("restore-note").textContent = await invoke("restore", { tab: TAB, workspace: folder, id });
   } catch (problem) {
     $("restore-note").textContent = String(problem);
   } finally {
@@ -2090,7 +2109,7 @@ document.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") event.preventDefault();
     return;
   }
-  if (event.key === "Escape") invoke("answer", { id: asked.id, allow: false, always: false, effect: asked.effect });
+  if (event.key === "Escape") invoke("answer", { tab: TAB, id: asked.id, allow: false, always: false, effect: asked.effect });
   if (["1", "2", "3", "4"].includes(event.key)) asked.buttons[Number(event.key) - 1]?.click();
 });
 $("skills-keep").onclick = async () => {
