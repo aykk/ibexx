@@ -441,3 +441,189 @@ fn a_helpers_new_file_does_not_go_through_a_link_out_of_the_folder() {
     );
     assert!(said.contains("Not put into the project"), "{said}");
 }
+
+/// A helper's model that needs no script: it writes the one file its task
+/// names, then says so. Each helper has a conversation of its own, so one
+/// model serves several at once, and it keeps count of how many are at work
+/// in the same moment.
+#[derive(Default)]
+struct ByTask {
+    at_work: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+}
+
+impl Model for ByTask {
+    fn complete(&self, messages: &[Message], _tools: &[ToolSpec]) -> Result<Completion> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = self.at_work.fetch_add(1, SeqCst) + 1;
+        self.most.fetch_max(now, SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        self.at_work.fetch_sub(1, SeqCst);
+        let task = messages
+            .iter()
+            .find(|m| m.role == ibexx::model::Role::User)
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        if messages.iter().any(|m| m.role == ibexx::model::Role::Tool) {
+            return Ok(Completion {
+                text: Some(format!("Did: {task}")),
+                ..Completion::default()
+            });
+        }
+        // a task reads "write <path> <content>"
+        let mut words = task.split_whitespace().skip(1);
+        let (path, content) = (words.next().unwrap(), words.next().unwrap());
+        Ok(Completion {
+            tool_calls: vec![ibexx::tools::ToolCall {
+                id: "w1".to_string(),
+                name: "write_file".to_string(),
+                args: json!({"path": path, "content": content}),
+            }],
+            ..Completion::default()
+        })
+    }
+}
+
+/// An agent that sends the helpers its script names, and what its helpers' model counted.
+fn sending(ws: &Path, data: &Path, steps: Value) -> (ibexx::agent::Agent, Arc<ByTask>, PathBuf) {
+    let helpers = Arc::new(ByTask::default());
+    let mut tools = Registry::builtin();
+    let model: Arc<dyn Model> = helpers.clone();
+    ibexx::delegate::register(&mut tools, &model, None, false);
+    let log_path = data.join("sender").join("events.jsonl");
+    let agent = ibexx::agent::Agent::new(
+        script(steps),
+        tools,
+        ibexx::effects::Policy::allowing([
+            ibexx::effects::Effect::Read,
+            ibexx::effects::Effect::Write,
+        ]),
+        Arc::new(EventLog::open(&log_path).unwrap()),
+        ctx(ws, data),
+    );
+    (agent, helpers, log_path)
+}
+
+#[test]
+fn helpers_sent_in_one_reply_work_at_the_same_time_and_each_change_comes_back() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old a\n").unwrap();
+    fs::write(ws.join("b.txt"), "old b\n").unwrap();
+    let (agent, helpers, log_path) = sending(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [
+                {"name": "delegate", "args": {"task": "write a.txt new-a"}},
+                {"name": "delegate", "args": {"task": "write b.txt new-b"}},
+                {"name": "delegate", "args": {"task": "write sub/c.txt new-c"}}
+            ]},
+            {"text": "All three are done."}
+        ]),
+    );
+    let mut messages = Vec::new();
+    let outcome = agent
+        .start(&mut messages, "Change the three files.")
+        .unwrap();
+    assert_eq!(outcome.text.as_deref(), Some("All three are done."));
+    // side by side: one after another, no two were ever at work in the same moment
+    assert!(
+        helpers.most.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+        "the helpers worked one after another"
+    );
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "new-a");
+    assert_eq!(fs::read_to_string(ws.join("b.txt")).unwrap(), "new-b");
+    assert_eq!(fs::read_to_string(ws.join("sub/c.txt")).unwrap(), "new-c");
+    // each answer in its call's place, whichever helper was done first
+    let answers: Vec<&Message> = messages
+        .iter()
+        .filter(|m| m.role == ibexx::model::Role::Tool)
+        .collect();
+    assert_eq!(answers.len(), 3);
+    for (answer, file) in answers.iter().zip(["a.txt", "b.txt", "sub/c.txt"]) {
+        assert!(
+            answer
+                .content
+                .contains(&format!("Put into the project: {file}.")),
+            "{}",
+            answer.content
+        );
+    }
+    // every call passed the gate, in the order it was made, before any helper began
+    let gated: Vec<String> = EventLog::read(&log_path)
+        .unwrap()
+        .into_iter()
+        .take_while(|record| !matches!(record.event, Event::ToolResult { .. }))
+        .filter_map(|record| match record.event {
+            Event::GateDecision { call_id, .. } => Some(call_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(gated.len(), 3, "{gated:?}");
+}
+
+#[test]
+fn of_two_helpers_that_change_one_file_the_first_is_put_back_and_the_other_is_said() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old a\n").unwrap();
+    let (agent, _helpers, _log) = sending(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [
+                {"name": "delegate", "args": {"task": "write a.txt from-one"}},
+                {"name": "delegate", "args": {"task": "write a.txt from-two"}}
+            ]},
+            {"text": "Done."}
+        ]),
+    );
+    let mut messages = Vec::new();
+    agent
+        .start(&mut messages, "Change the file twice.")
+        .unwrap();
+    let answers: Vec<String> = messages
+        .iter()
+        .filter(|m| m.role == ibexx::model::Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert_eq!(answers.len(), 2);
+    let put: Vec<bool> = answers
+        .iter()
+        .map(|answer| answer.contains("Put into the project: a.txt."))
+        .collect();
+    let left: Vec<bool> = answers
+        .iter()
+        .map(|answer| answer.contains("Left as the project has them") && answer.contains("a.txt"))
+        .collect();
+    // one of the two, and the other is told its change was left out: never both written over each other unsaid
+    assert_eq!(put.iter().filter(|yes| **yes).count(), 1, "{answers:?}");
+    assert_eq!(left.iter().filter(|yes| **yes).count(), 1, "{answers:?}");
+    let now = fs::read_to_string(ws.join("a.txt")).unwrap();
+    let winner = if put[0] { "from-one" } else { "from-two" };
+    assert_eq!(now, winner);
+}
+
+#[test]
+fn a_single_helper_and_other_tools_still_run_in_the_order_they_were_called() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old a\n").unwrap();
+    // a write, then a helper, then a write: nothing here is side by side
+    let (agent, helpers, _log) = sending(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [
+                {"name": "write_file", "args": {"path": "first.txt", "content": "1"}},
+                {"name": "delegate", "args": {"task": "write a.txt new-a"}},
+                {"name": "write_file", "args": {"path": "last.txt", "content": "3"}}
+            ]},
+            {"text": "Done."}
+        ]),
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Do the three.").unwrap();
+    assert_eq!(helpers.most.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "new-a");
+    assert_eq!(fs::read_to_string(ws.join("first.txt")).unwrap(), "1");
+    assert_eq!(fs::read_to_string(ws.join("last.txt")).unwrap(), "3");
+}

@@ -402,6 +402,12 @@ pub trait Tool: Send + Sync {
     fn run_full(&self, ctx: &ToolCtx, args: &Value) -> Result<Returned> {
         self.run(ctx, args).map(Returned::from)
     }
+    /// Whether calls of this tool made in one reply can run at the same
+    /// time, once each has been let through: its work is done in a place of
+    /// its own, as a helper's is in its copy of the folder.
+    fn apart(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Default)]
