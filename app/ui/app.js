@@ -1336,10 +1336,14 @@ async function begin(text) {
   // a button from an earlier plan would start work on a plan that is no longer the last word
   transcript.querySelectorAll(".go-ahead").forEach((button) => button.remove());
   const planFirst = $("plan-first").getAttribute("aria-pressed") === "true";
+  // until done: the checks typed, and a fresh reviewer. for this message, not the ones after it
+  const checked = $("until").getAttribute("aria-pressed") === "true";
+  const until = checked ? $("until-checks").value.split(",").map((check) => check.trim()).filter(Boolean) : null;
+  if (checked) setUntil(false);
   const { box, model } = open(text, pictures);
   turn.planned = planFirst;
   try {
-    await invoke("send", { tab: TAB, workspace: folder, text, model, effort: effort() || null, pictures: pictures.map((picture) => picture.data), planFirst });
+    await invoke("send", { tab: TAB, workspace: folder, text, model, effort: effort() || null, pictures: pictures.map((picture) => picture.data), planFirst, until, review: checked });
   } catch (problem) {
     box.append(el("div", "problem", String(problem)));
     turn = null;
@@ -1549,7 +1553,23 @@ function showModel() {
   $("effort-name").hidden = !shown;
 }
 
+// a round of work until done: each check and each verdict as a line under the turn
+function roundLine(kind, words) {
+  if (!turn) return;
+  turn.box.append(el("div", `round ${kind}`, words));
+  follow();
+}
+
 function onEvent(event) {
+  if (event.type === "check") {
+    const how = event.passed ? "passed" : event.code == null ? "failed" : `failed (exit ${event.code})`;
+    roundLine(event.passed ? "passed" : "failed", `Round ${event.round}: ${event.command} ${how}`);
+  }
+  if (event.type === "review") {
+    const said = (event.said || "").trim();
+    roundLine(event.passed ? "passed" : "failed", `Round ${event.round}: the reviewer says ${event.passed ? "PASS" : "FAIL"}${said && !event.passed ? ": " + said : ""}`);
+  }
+  if (event.type === "round_undone") roundLine("failed", `Round ${event.round}: its changes broke a check that passed before, and were undone`);
   if (event.type === "snapshot") {
     // a save point is named by what the folder held, so two in a row with nothing changed between are one
     if (all.saves.at(-1)?.id !== event.id) all.saves.push({ id: event.id, label: event.label, when: stamp(event.ts_ms) });
@@ -2118,7 +2138,7 @@ $("message").addEventListener("keydown", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   // a question behind the setup card waits for the card to close
-  if (!asked || setup) return;
+  if (!asked || setup || !$("prefs").hidden) return;
   // a key pressed in a text box is text, never an answer. a note such as "use port 2" allowed the
   // network for the whole conversation, because its 2 was taken as the second choice.
   if (event.target instanceof Element && event.target.closest("textarea, input, select, [contenteditable]")) return;
@@ -2181,7 +2201,26 @@ $("browser").onclick = () => setBrowser($("browser").getAttribute("aria-pressed"
 // plan first: while it is on, a message is answered with a plan and nothing is changed
 $("plan-first").onclick = () => {
   const button = $("plan-first");
-  button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+  const on = button.getAttribute("aria-pressed") !== "true";
+  button.setAttribute("aria-pressed", String(on));
+  // a plan changes nothing, so there is nothing to check
+  if (on) setUntil(false);
+};
+function setUntil(on) {
+  $("until").setAttribute("aria-pressed", String(on));
+  $("until-checks").hidden = !on;
+}
+$("until").onclick = () => {
+  const on = $("until").getAttribute("aria-pressed") !== "true";
+  setUntil(on);
+  if (on) $("plan-first").setAttribute("aria-pressed", "false");
+};
+// Enter in the checks goes back to the message, where the next Enter sends
+$("until-checks").onkeydown = (event) => {
+  if (event.key !== "Enter" && event.key !== "Escape") return;
+  event.preventDefault();
+  if (event.key === "Escape") setUntil(false);
+  $("message").focus();
 };
 if (localStorage.getItem("browser") === "on") setBrowser(true);
 // the tool servers of the settings file: one starting, or what went wrong. empty when all is well.
@@ -2284,6 +2323,166 @@ function closeSetup() {
   $("message").focus();
   showSkills(false);
 }
+
+// ---------------------------------------------------------------- settings
+// what the person would otherwise open the settings file for. a switch is kept the moment it is
+// flipped; the lists are kept with Done, and a list that cannot be kept says why and stays open.
+let prefs = null;
+const PREFS = [
+  ["topo", "Code map", "Knows where things are defined and used"],
+  ["diagnostics", "Check edits", "Your language server says what an edit broke"],
+  ["shorten", "Shorten long conversations", "Drops old tool output past 100,000 tokens"],
+  ["delegate", "Editing helpers", "A second agent makes a change in its own copy"],
+  ["scripting", "Script tool", "Many tool calls from one Python script"],
+];
+function prefsSaid(text, kind) {
+  $("prefs-said").textContent = text;
+  $("prefs-said").className = kind || "";
+}
+function serverRow(server) {
+  const row = el("div", "prefs-server");
+  const field = (cls, value, placeholder, label) => {
+    const input = el("input", `setup-field ${cls}`);
+    input.value = value;
+    input.placeholder = placeholder;
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", label);
+    return input;
+  };
+  const [header, value] = server.headers[0] || ["", ""];
+  // one header is shown. a server kept with more, by hand in the file, keeps the rest as they are
+  row.more = server.headers.slice(1);
+  const remove = el("button", "remove");
+  remove.append(icon("i-cross", "small"));
+  remove.title = "Remove this server";
+  remove.setAttribute("aria-label", "Remove this server");
+  remove.onclick = () => row.remove();
+  row.append(
+    field("name", server.name, "name", "Name"),
+    field("target", server.target, "command or https://address", "Command or address"),
+    field("header", header ? `${header}: ${value}` : "", "Authorization: Bearer ${TOKEN}", "Header, for a server at an address"),
+    remove,
+  );
+  return row;
+}
+function drawPrefs(now) {
+  prefs = now;
+  const rows = $("prefs-switches");
+  rows.replaceChildren();
+  for (const [name, what, how] of PREFS) {
+    const row = el("button", "setup-row");
+    row.setAttribute("aria-pressed", String(!!now[name]));
+    row.append(el("span", "what", what), el("span", "how", how), el("i"));
+    row.onclick = async () => {
+      try {
+        drawSwitches(await invoke("set_pref", { name, on: row.getAttribute("aria-pressed") !== "true" }));
+        prefsSaid("Counts from your next message.", "ok");
+      } catch (problem) {
+        prefsSaid(String(problem), "problem");
+      }
+    };
+    rows.append(row);
+  }
+  $("prefs-fallback").value = now.fallback.join(", ");
+  $("prefs-servers").replaceChildren(...now.servers.map(serverRow));
+}
+// only the switches: a list being typed in is left as the person has it
+function drawSwitches(now) {
+  prefs = now;
+  [...$("prefs-switches").children].forEach((row, at) => row.setAttribute("aria-pressed", String(!!now[PREFS[at][0]])));
+}
+async function openPrefs() {
+  if (setup || !$("prefs").hidden) return;
+  try {
+    drawPrefs(await invoke("prefs"));
+  } catch (problem) {
+    // a settings file that does not read: said, with the way to it, and nothing shown as if it did
+    drawPrefs({ topo: false, diagnostics: false, shorten: false, delegate: false, scripting: false, fallback: [], servers: [], file: "" });
+    prefsSaid(String(problem), "problem");
+    $("prefs").hidden = false;
+    return;
+  }
+  prefsSaid("");
+  $("prefs").hidden = false;
+  $("prefs-switches").querySelector("button")?.focus();
+}
+function closePrefs() {
+  $("prefs").hidden = true;
+  prefs = null;
+  if (!atHome()) $("message").focus();
+}
+// the lists as typed: one header at most for a server, written `Name: value`
+function typedServers() {
+  return [...$("prefs-servers").children]
+    .map((row) => {
+      const [name, target, header] = [...row.querySelectorAll("input")].map((input) => input.value.trim());
+      const at = header.indexOf(":");
+      const headers = header ? [[at < 0 ? header : header.slice(0, at).trim(), at < 0 ? "" : header.slice(at + 1).trim()]] : [];
+      return { name, target, headers: [...headers, ...(row.more || [])] };
+    })
+    .filter((server) => server.name || server.target || server.headers.length);
+}
+$("prefs-open").onclick = openPrefs;
+$("prefs-add").onclick = () => {
+  const row = serverRow({ name: "", target: "", headers: [] });
+  $("prefs-servers").append(row);
+  row.querySelector("input").focus();
+};
+$("prefs-file").onclick = () =>
+  prefs?.file && invoke("show_folder", { path: prefs.file.replace(/[\\/][^\\/]*$/, "") }).catch((problem) => prefsSaid(String(problem), "problem"));
+$("prefs-done").onclick = async () => {
+  try {
+    await invoke("set_fallback", { models: $("prefs-fallback").value.split(",") });
+    await invoke("set_servers", { servers: typedServers() });
+    closePrefs();
+  } catch (problem) {
+    prefsSaid(String(problem), "problem");
+  }
+};
+document.addEventListener(
+  "keydown",
+  (event) => {
+    const mod = SYSTEM === "mac" ? event.metaKey : event.ctrlKey;
+    if (mod && event.key === "," && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      openPrefs();
+      return;
+    }
+    if ($("prefs").hidden) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closePrefs();
+    }
+  },
+  true,
+);
+
+// ---------------------------------------------------------------- keys for the panel and the files
+// Alt and a number: that part of Basecamp, counted as its tabs stand. Ctrl+D: what changed in the
+// file changed last; again, the one before it.
+document.addEventListener("keydown", (event) => {
+  if (atHome() || setup || !$("prefs").hidden) return;
+  if (event.target instanceof Element && event.target.closest("textarea, input, select, [contenteditable]") && !(event.altKey || event.ctrlKey || event.metaKey)) return;
+  const mod = SYSTEM === "mac" ? event.metaKey : event.ctrlKey;
+  if (event.altKey && !mod && !event.shiftKey && /^[1-9]$/.test(event.key)) {
+    const parts = [...document.querySelectorAll("#parts .part[data-part]")].filter((part) => !part.hidden);
+    const part = parts[Number(event.key) - 1];
+    if (!part) return;
+    event.preventDefault();
+    if (document.body.classList.contains("no-panel")) $("panel-toggle").click();
+    showPart(part.dataset.part);
+    return;
+  }
+  if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "d") {
+    const files = [...all.files];
+    if (!files.length) return;
+    event.preventDefault();
+    const at = files.indexOf(diffOf);
+    showDiff(files[at < 0 ? files.length - 1 : (at + files.length - 1) % files.length]);
+  }
+});
 
 function said(text, kind) {
   $("setup-said").textContent = text;

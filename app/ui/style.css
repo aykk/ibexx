@@ -298,6 +298,12 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 .toggle[aria-pressed="true"] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--bright); }
 .toggle[aria-pressed="true"] .icon { color: var(--blue); }
 .toggle:disabled { opacity: 0.4; cursor: default; }
+.until-field { height: 34px; width: 170px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line-strong); outline: 0; font: 12px var(--mono); color: var(--bright); }
+.until-field:focus { box-shadow: inset 0 0 0 1px var(--label); }
+.until-field[hidden] { display: none; }
+.round { margin: 6px 0 0 2px; font-size: 12.5px; color: var(--label); }
+.round.failed { color: var(--yellow); }
+.round.passed { color: var(--blue); }
 /* why a switch did not go on, said beside it and left there until it does */
 .hint { font-size: 13px; color: var(--label); }
 
@@ -518,6 +524,22 @@ p.none { margin: 8px 0 0; min-height: 18px; }
 .setup-foot .keys { font-size: 12px; color: var(--label); }
 .setup-foot .send { height: 32px; padding: 0 14px; }
 .setup-foot .send:disabled { opacity: 0.4; cursor: default; }
+.setup-foot .link { color: var(--body); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; font-size: 12px; }
+.setup-foot .link:hover, .setup-foot .link:focus-visible { color: var(--bright); outline: none; }
+.prefs-card { width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 76px); overflow-y: auto; }
+.prefs-card .setup-row { width: 100%; }
+.prefs-card .setup-row .how { margin-left: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prefs-card .setup-row i { position: relative; flex: none; width: 22px; height: 12px; border-radius: 6px; background: var(--line-strong); }
+.prefs-card .setup-row i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--label); transition: transform 0.12s; }
+.prefs-card .setup-row[aria-pressed="true"] i::after { transform: translateX(10px); background: var(--peach); }
+.prefs-label { display: block; margin: 12px 2px 6px; font-size: 12px; color: var(--label); }
+.prefs-servers { display: grid; gap: 6px; margin-bottom: 8px; }
+.prefs-server { display: grid; grid-template-columns: 100px 1.3fr 1fr 24px; gap: 6px; align-items: center; }
+.prefs-server .setup-field { margin: 0; min-width: 0; }
+.prefs-server .remove { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--label); }
+.prefs-server .remove:hover, .prefs-server .remove:focus-visible { background: var(--hover); color: var(--bright); outline: none; }
+#prefs-add { color: var(--body); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; font-size: 12px; margin-left: 2px; }
+#prefs-add:hover, #prefs-add:focus-visible { color: var(--bright); outline: none; }
 .closing-card { width: min(440px, calc(100vw - 32px)); }
 .closing-card .setup-foot button { white-space: nowrap; }
 .closing-card h1 { margin-bottom: 0; }
