@@ -37,6 +37,16 @@ const HELPING: [&str; 5] = ["read_file", "list_dir", "search", "write_file", "ed
 
 static SENT: AtomicU64 = AtomicU64::new(0);
 
+/// Held while a helper takes the save point its copy is made from, and
+/// again while its changes are put back. Several helpers work at the same
+/// time, and two putting back at once could each find the folder half
+/// written by the other.
+static FOLDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_at_the_folder() -> std::sync::MutexGuard<'static, ()> {
+    FOLDER.lock().unwrap_or_else(|held| held.into_inner())
+}
+
 pub struct Delegate {
     pub model: Arc<dyn Model>,
     /// The model's name, when it is not the conversation's own, so that what
@@ -176,7 +186,7 @@ impl Tool for Delegate {
         "delegate"
     }
     fn description(&self) -> &str {
-        "Send a helper agent to make one change in the project. It works in a copy of the project, in a conversation of its own, with tools that read, write and edit files but run no commands, and returns what it changed. Its changes are then put into the project, except files changed here meanwhile, which are named and left as they are. Use it for a self-contained change that takes reading and editing several files, so that work does not fill up your conversation. Put the whole change in `task`, with what you already know: it has seen nothing of this conversation."
+        "Send a helper agent to make one change in the project. It works in a copy of the project, in a conversation of its own, with tools that read, write and edit files but run no commands, and returns what it changed. Its changes are then put into the project, except files changed here meanwhile, which are named and left as they are. Use it for a self-contained change that takes reading and editing several files, so that work does not fill up your conversation. Put the whole change in `task`, with what you already know: it has seen nothing of this conversation. Several sent in one reply work at the same time, each in a copy of its own: give them changes to different files, since of two changes to one file only the first is put into the project."
     }
     fn schema(&self) -> Value {
         json!({
@@ -189,6 +199,10 @@ impl Tool for Delegate {
     }
     fn effect(&self, _args: &Value) -> Effect {
         Effect::Write
+    }
+    /// each helper has a copy of the folder to itself
+    fn apart(&self) -> bool {
+        true
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
         self.run_full(ctx, args).map(|returned| returned.text)
@@ -208,7 +222,10 @@ impl Tool for Delegate {
             bail!("helpers that change files are not offered while paths are hidden or protected");
         }
         let store = Store::kept_in(&ctx.data, &ctx.workspace)?;
-        let start = store.snapshot(&ctx.workspace)?;
+        let start = {
+            let _one = one_at_the_folder();
+            store.snapshot(&ctx.workspace)?
+        };
         let n = SENT.fetch_add(1, Ordering::Relaxed);
         let copy = std::env::temp_dir().join(format!(
             "ibexx-helper-{}-{}-{n}",
@@ -222,7 +239,10 @@ impl Tool for Delegate {
         // stopped or ran out of turns left half a change, and half a change
         // in the project is worse than none
         let merged = match &helped {
-            Ok(helped) if helped.finished => Some(merge(&store, &start, &copy, &ctx.workspace)),
+            Ok(helped) if helped.finished => {
+                let _one = one_at_the_folder();
+                Some(merge(&store, &start, &copy, &ctx.workspace))
+            }
             _ => None,
         };
         // the copy goes whatever came of it, a copy half written out too

@@ -543,6 +543,21 @@ struct TurnSave<'a> {
     done: bool,
 }
 
+/// A call that passed the hooks and the gate, as it is to run.
+struct Admitted {
+    /// with its input as a hook of the person's changed it
+    call: ToolCall,
+    tool: Arc<dyn crate::tools::Tool>,
+    before: crate::hooks::Before,
+}
+
+/// What became of a call at the gate: its answer, where it is not to run or
+/// the allowance ran out before it, or the call to run.
+enum Admission {
+    Answered(std::result::Result<ToolOutput, Exceeded>),
+    Run(Box<Admitted>),
+}
+
 /// The first message of a conversation that is carried on, written anew:
 /// the harness's own brief, then the rules the conversation carried. A
 /// session's folder can arrive with a project, and what it holds as its
@@ -1514,9 +1529,43 @@ impl Agent {
                         .collect()
                 })
             } else {
-                let call = &calls[i];
-                i += 1;
-                vec![self.run_call(call, Some(&mut save))]
+                // calls that each work in a place of their own, as helpers
+                // do: let through one by one, so the person is asked one
+                // question at a time, and then run side by side
+                let mut k = i;
+                while k < calls.len() && self.works_apart(&calls[k]) {
+                    k += 1;
+                }
+                if k - i >= 2 {
+                    let batch = &calls[i..k];
+                    i = k;
+                    let mut let_through = Vec::with_capacity(batch.len());
+                    for call in batch {
+                        let_through.push(self.admit(call, Some(&mut save))?);
+                    }
+                    thread::scope(|scope| {
+                        let waiting: Vec<_> = let_through
+                            .into_iter()
+                            .map(|admission| match admission {
+                                Admission::Answered(answer) => Err(answer),
+                                Admission::Run(admitted) => {
+                                    Ok(scope.spawn(move || self.carry_out(*admitted)))
+                                }
+                            })
+                            .collect();
+                        waiting
+                            .into_iter()
+                            .map(|one| match one {
+                                Err(answer) => Ok(answer),
+                                Ok(handle) => handle.join().expect("tool thread panicked").map(Ok),
+                            })
+                            .collect()
+                    })
+                } else {
+                    let call = &calls[i];
+                    i += 1;
+                    vec![self.run_call(call, Some(&mut save))]
+                }
             };
 
             for result in results {
@@ -1534,6 +1583,11 @@ impl Agent {
         Ok((outputs, exceeded))
     }
 
+    /// A call whose runs in one reply can go on at the same time.
+    fn works_apart(&self, call: &ToolCall) -> bool {
+        self.tools.get(&call.name).is_some_and(|tool| tool.apart())
+    }
+
     /// Gate and run one call. The outer error is a harness failure; the inner
     /// one means the allowance ran out and the call was not run.
     fn run_call(
@@ -1541,17 +1595,29 @@ impl Agent {
         call: &ToolCall,
         save: Option<&mut TurnSave<'_>>,
     ) -> Result<Result<ToolOutput, Exceeded>> {
+        match self.admit(call, save)? {
+            Admission::Answered(answer) => Ok(answer),
+            Admission::Run(admitted) => Ok(Ok(self.carry_out(*admitted)?)),
+        }
+    }
+
+    /// The first half of a call: the allowance, the person's hooks, the
+    /// gate, and the save point before a turn's first change. What comes
+    /// back is the call's answer where it is not to run, or the call as it
+    /// is to run.
+    fn admit(&self, call: &ToolCall, save: Option<&mut TurnSave<'_>>) -> Result<Admission> {
+        let answered = |output: ToolOutput| Ok(Admission::Answered(Ok(output)));
         if let Err(exceeded) = self.budget.charge_tool_call() {
-            return Ok(Err(exceeded));
+            return Ok(Admission::Answered(Err(exceeded)));
         }
 
         let Some(tool) = self.tools.get(&call.name) else {
-            return Ok(Ok(self.finish(
+            return answered(self.finish(
                 call,
                 false,
                 format!("Unknown tool `{}`.", call.name),
                 0,
-            )?));
+            )?);
         };
 
         // the person's PreToolUse hooks: they may say no, ask, say yes, or change the input
@@ -1561,7 +1627,7 @@ impl Agent {
         };
         if let Some(crate::hooks::Verdict::Deny(reason)) = &before.decision {
             let text = format!("Declined by a hook of the person's: {reason}");
-            return Ok(Ok(self.finish(call, false, text, 0)?));
+            return answered(self.finish(call, false, text, 0)?);
         }
         let changed;
         let call = match before.input.clone() {
@@ -1587,7 +1653,7 @@ impl Agent {
                 effect,
                 decision: crate::effects::Decision::Denied,
             })?;
-            return Ok(Ok(self.finish(call, false, PLANNING.to_string(), 0)?));
+            return answered(self.finish(call, false, PLANNING.to_string(), 0)?);
         }
         let decision = match before.decision {
             Some(crate::hooks::Verdict::Allow) => crate::effects::Decision::Approved,
@@ -1605,7 +1671,7 @@ impl Agent {
                 "Declined: `{}` has effect `{effect}`, which was not approved.",
                 call.name
             );
-            return Ok(Ok(self.finish(call, false, text, 0)?));
+            return answered(self.finish(call, false, text, 0)?);
         }
 
         if effect != Effect::Read {
@@ -1618,7 +1684,18 @@ impl Agent {
                 }
             }
         }
+        Ok(Admission::Run(Box::new(Admitted {
+            call: call.clone(),
+            tool,
+            before,
+        })))
+    }
 
+    /// The second half of a call that was let through: run it, hear the
+    /// person's hooks on what came of it, and write the answer down.
+    fn carry_out(&self, admitted: Admitted) -> Result<ToolOutput> {
+        let Admitted { call, tool, before } = admitted;
+        let call = &call;
         let started = Instant::now();
         let ctx = ToolCtx {
             allowance: Some(self.budget.clone()),
@@ -1691,7 +1768,7 @@ impl Agent {
         }
         // the log keeps the tool's words, not the picture's bytes
         output.image = image;
-        Ok(Ok(output))
+        Ok(output)
     }
 
     fn finish(&self, call: &ToolCall, ok: bool, content: String, ms: u64) -> Result<ToolOutput> {
