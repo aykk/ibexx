@@ -245,7 +245,7 @@ fn on_tab(tab: u32, payload: impl Serialize) -> Value {
 #[derive(Default)]
 struct Servers {
     running: Vec<Arc<mcp::Server>>,
-    started_for: Option<(PathBuf, Vec<String>)>,
+    started_for: Option<(PathBuf, Vec<String>, HeadersKept)>,
 }
 
 /// The browser helper: Playwright's own tool server, started by the app when
@@ -664,7 +664,7 @@ fn turn(
     }
     // the person's own tool servers. a server can do anything its command
     // can, so each call is asked about, as on the command line.
-    for server in servers_for(app, shared, &workspace, &set.mcp) {
+    for server in servers_for(app, shared, &workspace, &set.mcp, &set.mcp_headers) {
         match mcp::tools_of(&server, Effect::Irreversible) {
             Ok(found) => found.into_iter().for_each(|tool| tools.register(tool)),
             Err(error) => {
@@ -871,33 +871,48 @@ fn browser_for(
 /// The tool servers of the settings file for this folder, started if they are
 /// not running yet. One that cannot start is said in the window and left
 /// out: the conversation goes on without it rather than not at all.
+/// The settings file's headers for tool servers at an address, by server.
+type HeadersKept = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+
 fn servers_for(
     app: &AppHandle,
     shared: &Arc<Tab>,
     workspace: &Path,
     specs: &[String],
+    headers: &HeadersKept,
 ) -> Vec<Arc<mcp::Server>> {
     let mut servers = shared.common.servers.lock().expect("servers lock");
-    let wanted = (workspace.to_path_buf(), specs.to_vec());
+    let wanted = (workspace.to_path_buf(), specs.to_vec(), headers.clone());
     if servers.started_for.as_ref() == Some(&wanted) {
         return servers.running.clone();
     }
     // another folder or another list: the old ones go
     servers.running.clear();
-    let read: Vec<Result<(&str, &str), String>> =
-        specs.iter().map(|spec| server_spec(spec)).collect();
-    let wanted_now: Vec<(&str, &str)> = read.iter().filter_map(|spec| spec.clone().ok()).collect();
-    for (name, _) in &wanted_now {
+    // a header that cannot be made, such as one whose variable is not set,
+    // is that server's problem: the others still start
+    let look = |name: &str| std::env::var(name).ok();
+    let read: Vec<Result<(&str, &str, mcp::Headers), String>> = specs
+        .iter()
+        .map(|spec| {
+            let (name, command) = server_spec(spec)?;
+            let headers = mcp::headers_for(name, headers, &[], &look)
+                .map_err(|error| format!("The tool server {name} did not start: {error:#}"))?;
+            Ok((name, command, headers))
+        })
+        .collect();
+    let wanted_now: Vec<(&str, &str, mcp::Headers)> =
+        read.iter().filter_map(|spec| spec.clone().ok()).collect();
+    for (name, _, _) in &wanted_now {
         let _ = app.emit("ibexx-servers", format!("Starting the tool server {name}"));
     }
     // started side by side, in the project folder, like ones typed there, and
     // said in the order the settings list them
-    let mut started = mcp::start_all(&wanted_now, workspace).into_iter();
+    let mut started = mcp::start_all_with(&wanted_now, workspace).into_iter();
     let mut problems = Vec::new();
     for spec in read {
         match spec {
             Err(problem) => problems.push(problem),
-            Ok((name, _)) => match started.next().expect("one start for each server") {
+            Ok((name, _, _)) => match started.next().expect("one start for each server") {
                 Ok(server) => servers.running.push(server),
                 Err(error) => {
                     problems.push(format!("The tool server {name} did not start: {error:#}"))

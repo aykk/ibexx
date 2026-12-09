@@ -165,6 +165,14 @@ struct AgentArgs {
     /// `http://` or `https://` address. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
+    /// A header for every request to a tool server at an address, as
+    /// `name=Header: value`, such as `relay=Authorization: Bearer
+    /// ${RELAY_TOKEN}`. `${NAME}` is filled in from the environment by Ibexx
+    /// (quote it so your shell leaves it alone), and that variable is kept
+    /// from the agent's own commands. `"mcp_headers"` in your settings holds
+    /// them for good. Sent over https only, or to this machine. Repeatable.
+    #[arg(long)]
+    mcp_header: Vec<String>,
     /// Leave the skills on disk out of this run. Without this the agent is
     /// told of every skill in your own skill folders and the project's,
     /// those of Claude Code, Codex and Antigravity among them, and reads one
@@ -856,8 +864,21 @@ fn setup(
         }
         servers.push((name, command));
     }
+    for spec in &args.mcp_header {
+        let named = spec.split_once('=').map(|(name, _)| name.trim());
+        if !servers.iter().any(|(name, _)| Some(*name) == named) {
+            bail!("--mcp-header takes name=Header: value for a server given with --mcp or in your settings, got `{spec}`");
+        }
+    }
+    let kept_headers = settings::load(home::dir().as_deref())?.mcp_headers;
+    let look = |name: &str| std::env::var(name).ok();
+    let mut with_headers = Vec::new();
+    for (name, command) in &servers {
+        let headers = mcp::headers_for(name, &kept_headers, &args.mcp_header, &look)?;
+        with_headers.push((*name, *command, headers));
+    }
     // started side by side, and taken in the order they were given
-    for started in mcp::start_all(&servers, workspace) {
+    for started in mcp::start_all_with(&with_headers, workspace) {
         for tool in mcp::tools_of(&started?, Effect::Irreversible)? {
             tools.register(tool);
         }

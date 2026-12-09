@@ -53,6 +53,7 @@
 - 沿用你的 Claude Code 技能和斜杠命令，钩子用 Claude Code 的格式，还能运行 MCP 服务器。
   - `ibexx skills` 列出找到的技能
   - `--mcp name=command` 启动一个 MCP 服务器；`--mcp name=https://...` 通过 HTTP 连接一个
+  - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` 发送令牌，令牌从该环境变量读取
 - Windows 上 **44 ms** 启动 · **18,800** 行 Rust · **25** 个依赖 · Windows · macOS · Linux
 
 文档：[ibexx.dev/docs](https://www.ibexx.dev/docs)
