@@ -627,3 +627,194 @@ fn a_single_helper_and_other_tools_still_run_in_the_order_they_were_called() {
     assert_eq!(fs::read_to_string(ws.join("first.txt")).unwrap(), "1");
     assert_eq!(fs::read_to_string(ws.join("last.txt")).unwrap(), "3");
 }
+
+/// An agent that sends one helper, whose model follows `helper_steps`. What
+/// the helper may not do unasked is put to `answer`, the sending agent's own
+/// gate, and every such question is kept.
+fn sending_one(
+    ws: &Path,
+    data: &Path,
+    helper_steps: Value,
+    answer: bool,
+) -> (ibexx::agent::Agent, Arc<Mutex<Vec<String>>>) {
+    sending_with(ws, data, script(helper_steps), answer)
+}
+
+fn sending_with(
+    ws: &Path,
+    data: &Path,
+    helper: Arc<dyn Model>,
+    answer: bool,
+) -> (ibexx::agent::Agent, Arc<Mutex<Vec<String>>>) {
+    let mut tools = Registry::builtin();
+    ibexx::delegate::register(&mut tools, &helper, None, false);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    let policy = ibexx::effects::Policy::allowing([
+        ibexx::effects::Effect::Read,
+        ibexx::effects::Effect::Write,
+    ])
+    .with_approver(Arc::new(move |tool: &str, args: &Value, _effect| {
+        kept.lock().unwrap().push(format!(
+            "{tool}: {}",
+            args["command"].as_str().unwrap_or("")
+        ));
+        answer
+    }));
+    let agent = ibexx::agent::Agent::new(
+        script(json!([
+            {"tool_calls": [{"name": "delegate", "args": {"task": "Change the line and check it."}}]},
+            {"text": "Done."}
+        ])),
+        tools,
+        policy,
+        Arc::new(EventLog::open(data.join("sender").join("events.jsonl")).unwrap()),
+        ctx(ws, data),
+    );
+    (agent, asked)
+}
+
+fn helper_said(messages: &[Message]) -> String {
+    messages
+        .iter()
+        .find(|m| m.role == ibexx::model::Role::Tool)
+        .map(|m| m.content.clone())
+        .unwrap()
+}
+
+#[test]
+fn a_helper_sent_alone_works_in_the_project_and_its_commands_pass_the_senders_gate() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old line\n").unwrap();
+    // something a save point does not hold, as installed packages are: there for the helper's command
+    fs::write(ws.join(".gitignore"), "deps/\n").unwrap();
+    fs::create_dir_all(ws.join("deps")).unwrap();
+    fs::write(ws.join("deps/installed.txt"), "a package\n").unwrap();
+    let (agent, asked) = sending_one(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [{"name": "edit_file", "args": {"path": "a.txt", "old": "old line", "new": "new line"}}]},
+            {"tool_calls": [{"name": "shell", "args": {"command": "cat deps/installed.txt a.txt"}}]},
+            {"text": "Changed a.txt and checked it."}
+        ]),
+        true,
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Change it.").unwrap();
+    let said = helper_said(&messages);
+    assert!(said.starts_with("Changed a.txt and checked it."), "{said}");
+    assert!(said.contains("Changed in the project: a.txt."), "{said}");
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "new line\n");
+    // the command was put to the sending agent's gate, once, as its own would be
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["shell: cat deps/installed.txt a.txt"]
+    );
+    // and ran in the project, where the ignored folder is: the helper's record holds what it printed
+    let record = fs::read_dir(data.join("helpers"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("events.jsonl");
+    let printed: Vec<String> = EventLog::read(&record)
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record.event {
+            Event::ToolResult { tool, output, .. } if tool == "shell" => Some(output),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(printed.len(), 1);
+    assert!(
+        printed[0].contains("a package") && printed[0].contains("new line"),
+        "{printed:?}"
+    );
+}
+
+#[test]
+fn a_command_the_senders_gate_declines_is_not_run_for_a_helper_either() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old line\n").unwrap();
+    let (agent, asked) = sending_one(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [{"name": "shell", "args": {"command": "echo made > made-by-command.txt"}}]},
+            {"tool_calls": [{"name": "edit_file", "args": {"path": "a.txt", "old": "old line", "new": "new line"}}]},
+            {"text": "Changed a.txt. The command was declined."}
+        ]),
+        false,
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Change it.").unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert!(!ws.join("made-by-command.txt").exists(), "the command ran");
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "new line\n");
+    let said = helper_said(&messages);
+    assert!(said.contains("Changed in the project: a.txt."), "{said}");
+}
+
+#[test]
+fn a_helper_sent_alone_that_does_not_finish_says_what_it_left_changed() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old line\n").unwrap();
+    // its model fails after the first change: half a change, in the project itself
+    let failing: Arc<dyn Model> = Arc::new(FailsAfterOne {
+        first: ScriptedModel::from_json(
+            &json!([{"tool_calls": [{"name": "edit_file", "args": {"path": "a.txt", "old": "old line", "new": "half done"}}]}])
+                .to_string(),
+        )
+        .unwrap(),
+        asked: Mutex::new(0),
+    });
+    let (agent, _asked) = sending_with(&ws, &data, failing, true);
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Change it.").unwrap();
+    let said = helper_said(&messages);
+    assert!(said.contains("The helper failed"), "{said}");
+    assert!(
+        said.contains("The helper did not finish. What it had changed is in the project as it left it: a.txt."),
+        "{said}"
+    );
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "half done\n");
+}
+
+#[test]
+fn helpers_sent_together_have_no_commands_and_work_in_copies() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old a\n").unwrap();
+    let (agent, helpers, _log) = sending(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [
+                {"name": "delegate", "args": {"task": "write a.txt new-a"}},
+                {"name": "delegate", "args": {"task": "write b.txt new-b"}}
+            ]},
+            {"text": "Done."}
+        ]),
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Change both.").unwrap();
+    assert!(helpers.most.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    // put back from their copies, in the words of a merge
+    let answers: Vec<String> = messages
+        .iter()
+        .filter(|m| m.role == ibexx::model::Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert!(
+        answers
+            .iter()
+            .all(|said| said.contains("Put into the project: ")),
+        "{answers:?}"
+    );
+    // none of them was offered the shell
+    for record in fs::read_dir(data.join("helpers")).unwrap() {
+        let log = record.unwrap().path().join("events.jsonl");
+        assert!(!fs::read_to_string(log).unwrap().contains("\"shell\""));
+    }
+}

@@ -637,6 +637,16 @@ impl Agent {
         // a language server that runs the project's code passes this
         // agent's gate before it starts. a helper sent by another agent
         // keeps the gate of the one that sent it.
+        // a helper this agent sends is held to this agent's gate for what
+        // it may not do unasked. a helper sent by a helper keeps the first
+        if ctx.gate.is_none() {
+            let asked = policy.clone();
+            ctx.gate = Some(crate::tools::SenderGate(Arc::new(
+                move |tool: &str, args: &serde_json::Value, effect: Effect| {
+                    asked.decide(tool, args, effect).allowed()
+                },
+            )));
+        }
         if ctx.permit.is_none() {
             ctx.permit = Some(permit_of(&policy, Some(log.clone())));
         }
@@ -1577,7 +1587,7 @@ impl Agent {
                             .map(|admission| match admission {
                                 Admission::Answered(answer) => Err(answer),
                                 Admission::Run(admitted) => {
-                                    Ok(scope.spawn(move || self.carry_out(*admitted)))
+                                    Ok(scope.spawn(move || self.carry_out(*admitted, true)))
                                 }
                             })
                             .collect();
@@ -1625,7 +1635,7 @@ impl Agent {
     ) -> Result<Result<ToolOutput, Exceeded>> {
         match self.admit(call, save)? {
             Admission::Answered(answer) => Ok(answer),
-            Admission::Run(admitted) => Ok(Ok(self.carry_out(*admitted)?)),
+            Admission::Run(admitted) => Ok(Ok(self.carry_out(*admitted, false)?)),
         }
     }
 
@@ -1721,11 +1731,13 @@ impl Agent {
 
     /// The second half of a call that was let through: run it, hear the
     /// person's hooks on what came of it, and write the answer down.
-    fn carry_out(&self, admitted: Admitted) -> Result<ToolOutput> {
+    /// `together` when it runs beside others of its kind from the same reply.
+    fn carry_out(&self, admitted: Admitted, together: bool) -> Result<ToolOutput> {
         let Admitted { call, tool, before } = admitted;
         let call = &call;
         let started = Instant::now();
         let ctx = ToolCtx {
+            together,
             allowance: Some(self.budget.clone()),
             // a time limit on this work holds for what a tool starts too
             deadline: self.deadline.or(self.ctx.deadline),

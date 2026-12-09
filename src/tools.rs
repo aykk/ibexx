@@ -209,6 +209,22 @@ pub struct ToolCtx {
     /// The gate, for a language server that runs the project's own code:
     /// it starts only if this says so. The agent sets it from its policy.
     pub permit: Option<crate::lsp::Permit>,
+    /// The gate of the agent that makes this call, for a helper it sends:
+    /// what the helper may not do unasked, a command above all, is decided
+    /// as the sender's own would be. The agent sets it from its policy.
+    pub gate: Option<SenderGate>,
+    /// This call runs beside others of its kind made in the same reply.
+    pub together: bool,
+}
+
+/// See [`ToolCtx::gate`].
+#[derive(Clone)]
+pub struct SenderGate(pub crate::effects::Approver);
+
+impl std::fmt::Debug for SenderGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SenderGate")
+    }
 }
 
 impl ToolCtx {
@@ -218,6 +234,8 @@ impl ToolCtx {
             data: workspace.join(STORE_DIR),
             diagnostics: None,
             permit: None,
+            gate: None,
+            together: false,
             workspace,
             rules: PathRules::default(),
             stop: None,

@@ -30,6 +30,13 @@ in this project. You work in a copy of the project: read, write and edit files t
 then reply once, briefly: what you changed, file by file, and anything you could not do. You \
 cannot run commands. Make only the change you were sent for.";
 
+/// What a helper is told when it works in the project itself.
+pub const HELPER_BRIEF_HERE: &str = "You are a helper agent. Another agent sent you to make one change \
+in this project. Read, write and edit files to make the change, and run commands to check it: build \
+it, run the tests that cover it. A command may be declined; go on without it then, and say so. Reply \
+once, briefly: what you changed, file by file, what you ran and how it ended, and anything you could \
+not do. Make only the change you were sent for.";
+
 /// How many turns a helper gets to make its change.
 const MAX_TURNS: usize = 40;
 /// The tools a helper has: read, list, search, write and edit.
@@ -72,10 +79,10 @@ pub fn register(
     }));
 }
 
-fn helping_tools(topo: bool) -> Registry {
+fn helping_tools(topo: bool, shell: bool) -> Registry {
     let all = Registry::builtin();
     let mut helping = Registry::new();
-    for name in HELPING {
+    for name in HELPING.into_iter().chain(shell.then_some("shell")) {
         if let Some(tool) = all.get(name) {
             helping.register(tool);
         }
@@ -186,7 +193,7 @@ impl Tool for Delegate {
         "delegate"
     }
     fn description(&self) -> &str {
-        "Send a helper agent to make one change in the project. It works in a copy of the project, in a conversation of its own, with tools that read, write and edit files but run no commands, and returns what it changed. Its changes are then put into the project, except files changed here meanwhile, which are named and left as they are. Use it for a self-contained change that takes reading and editing several files, so that work does not fill up your conversation. Put the whole change in `task`, with what you already know: it has seen nothing of this conversation. Several sent in one reply work at the same time, each in a copy of its own: give them changes to different files, since of two changes to one file only the first is put into the project."
+        "Send a helper agent to make one change in the project, in a conversation of its own, and get back what it changed. Use it for a self-contained change that takes reading and editing several files, so that work does not fill up your conversation. Put the whole change in `task`, with what you already know and how to check it: it has seen nothing of this conversation. Sent alone, it works in the project itself and can run commands to check its change, each allowed or asked about as yours are. Several sent in one reply work at the same time, each in a copy of the project and with no commands: their changes are then put into the project, except files changed here meanwhile, which are named and left as they are; give them changes to different files."
     }
     fn schema(&self) -> Value {
         json!({
@@ -200,7 +207,7 @@ impl Tool for Delegate {
     fn effect(&self, _args: &Value) -> Effect {
         Effect::Write
     }
-    /// each helper has a copy of the folder to itself
+    /// sent together, each helper has a copy of the folder to itself
     fn apart(&self) -> bool {
         true
     }
@@ -222,6 +229,14 @@ impl Tool for Delegate {
             bail!("helpers that change files are not offered while paths are hidden or protected");
         }
         let store = Store::kept_in(&ctx.data, &ctx.workspace)?;
+        // sent alone, it works in the project itself, where what the project
+        // needs to build and test is: a copy holds what save points hold,
+        // and the packages a project installs are not among that. the
+        // sender's turn took its save point before this call, so undo puts
+        // back what the helper did
+        if !ctx.together && ctx.gate.is_some() {
+            return self.help_here(ctx, task, &store);
+        }
         let start = {
             let _one = one_at_the_folder();
             store.snapshot(&ctx.workspace)?
@@ -234,7 +249,7 @@ impl Tool for Delegate {
         ));
         let helped = store
             .materialize(&start, &copy)
-            .and_then(|_| self.help(ctx, task, &copy, n));
+            .and_then(|_| self.help(ctx, task, Some(&copy), n));
         // only what a helper finished comes back: one that failed, was
         // stopped or ran out of turns left half a change, and half a change
         // in the project is worse than none
@@ -300,10 +315,60 @@ struct Helped {
 }
 
 impl Delegate {
-    /// Run the helper in `copy`: what it said, and what it used.
-    fn help(&self, ctx: &ToolCtx, task: &str, copy: &Path, n: u64) -> Result<Helped> {
+    /// A helper sent alone: it works in the project itself and may run
+    /// commands, each through the gate of the agent that sent it. What it
+    /// changed is said by name, also when it did not finish: nothing is
+    /// taken back here, and the sender has to know what is now different.
+    fn help_here(&self, ctx: &ToolCtx, task: &str, store: &Store) -> Result<Returned> {
+        let n = SENT.fetch_add(1, Ordering::Relaxed);
+        let before = store.snapshot(&ctx.workspace).ok();
+        let helped = self.help(ctx, task, None, n)?;
+        let mut text = helped.said;
+        let changed: Option<Vec<String>> = before
+            .as_deref()
+            .and_then(|id| store.changed_since(id, &ctx.workspace).ok())
+            .map(|diff| {
+                let mut files: Vec<String> = diff
+                    .changed
+                    .into_iter()
+                    .chain(diff.added)
+                    .chain(diff.removed)
+                    .collect();
+                files.sort();
+                files
+            });
+        match changed {
+            Some(files) if files.is_empty() => text.push_str("\n\nNo file of the project was changed."),
+            Some(files) if helped.finished => {
+                text.push_str(&format!("\n\nChanged in the project: {}.", files.join(", ")))
+            }
+            Some(files) => text.push_str(&format!(
+                "\n\nThe helper did not finish. What it had changed is in the project as it left it: {}. Check it, or put those files back.",
+                files.join(", ")
+            )),
+            // a folder too large for save points: the helper's own words are all there is
+            None => {}
+        }
+        Ok(Returned {
+            text,
+            image: None,
+            spent: helped.spent,
+            failed: helped.failed,
+        })
+    }
+
+    /// Run the helper, in `copy` or, with none, in the project itself: what
+    /// it said, and what it used.
+    fn help(&self, ctx: &ToolCtx, task: &str, copy: Option<&Path>, n: u64) -> Result<Helped> {
         let record = helper_dir(ctx, n);
         let log_path = record.join("events.jsonl");
+        // in the project itself a command may be run, where the sender's gate lets it
+        let policy = match (copy, &ctx.gate) {
+            (None, Some(gate)) => {
+                Policy::allowing([Effect::Read, Effect::Write]).with_approver(gate.0.clone())
+            }
+            _ => Policy::allowing([Effect::Read, Effect::Write]),
+        };
         let agent = Agent {
             budget: match ctx.allowance.as_ref().and_then(Budget::tokens_left) {
                 Some(left) => Budget::new(Some(left), None),
@@ -314,13 +379,14 @@ impl Delegate {
             stop: ctx.stop.clone(),
             ..Agent::new(
                 self.model.clone(),
-                helping_tools(self.topo),
-                Policy::allowing([Effect::Read, Effect::Write]),
+                helping_tools(self.topo, copy.is_none()),
+                policy,
                 Arc::new(EventLog::open(&log_path)?),
                 ToolCtx {
-                    workspace: copy.to_path_buf(),
+                    workspace: copy.unwrap_or(&ctx.workspace).to_path_buf(),
                     // no language server for a copy that is gone in a moment
-                    diagnostics: None,
+                    diagnostics: copy.is_none().then(|| ctx.diagnostics.clone()).flatten(),
+                    together: false,
                     // what is kept for the copy, its code map among it, is
                     // kept apart: written beside the project's own, the map
                     // of a copy with other file times would replace it, and
@@ -330,7 +396,11 @@ impl Delegate {
                 },
             )
         };
-        let mut messages = vec![Message::system(HELPER_BRIEF)];
+        let mut messages = vec![Message::system(if copy.is_some() {
+            HELPER_BRIEF
+        } else {
+            HELPER_BRIEF_HERE
+        })];
         let outcome = agent.follow_up(&mut messages, task);
         // the copy's map is of no use once the copy is gone
         let _ = fs::remove_dir_all(record.join("topo"));
