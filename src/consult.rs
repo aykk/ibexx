@@ -44,19 +44,28 @@ pub struct Consult {
     /// only read, and a consult agent without them read file after file to
     /// find what one look at the map gives.
     pub topo: bool,
+    /// The code map itself: at the top of its prompt, and beside its
+    /// question a note on what the question names. A consult agent is a
+    /// small model sent to find something, and in the test of exactly that
+    /// (test F2, 32 tasks in four projects) it named the same files with a
+    /// sixth fewer requests.
+    pub map: bool,
 }
 
-/// Offer consult agents, run by `model`, with the code map's tools when `topo`.
+/// Offer consult agents, run by `model`: with the code map's tools when
+/// `topo`, and with the map itself when `map`.
 pub fn register(
     tools: &mut Registry,
     model: &Arc<dyn Model>,
     model_name: Option<String>,
     topo: bool,
+    map: bool,
 ) {
     tools.register(Arc::new(Consult {
         model: model.clone(),
         model_name,
         topo,
+        map,
     }));
 }
 
@@ -124,6 +133,8 @@ impl Tool for Consult {
             deadline: ctx.deadline,
             // the person's stop reaches the consult agent too: it ends at its next step
             stop: ctx.stop.clone(),
+            // the map's note on what the question names goes beside it
+            code_map: self.map,
             ..Agent::new(
                 self.model.clone(),
                 reading_tools(self.topo),
@@ -133,7 +144,12 @@ impl Tool for Consult {
                 ctx.clone(),
             )
         };
-        let mut messages = vec![Message::system(CONSULT_BRIEF)];
+        let mut brief = CONSULT_BRIEF.to_string();
+        if self.map {
+            // made once for the session and kept: a second consult agent finds it there
+            brief.push_str(&crate::topo::prompt_map(ctx));
+        }
+        let mut messages = vec![Message::system(brief)];
         let outcome = agent.follow_up(&mut messages, task);
 
         // what it used, read from its own record. also when it failed part

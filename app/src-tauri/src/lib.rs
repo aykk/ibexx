@@ -695,12 +695,14 @@ fn turn(
             small,
             Some(name.clone()),
             ibexx::settings::topo_tools_on(set.topo_tools),
+            ibexx::settings::consult_map(set.topo),
         ),
         None => ibexx::consult::register(
             &mut tools,
             &model,
             None,
             ibexx::settings::topo_tools_on(set.topo_tools),
+            ibexx::settings::consult_map(set.topo),
         ),
     }
     // helpers that change things, in copies of the folder, when the settings ask for them

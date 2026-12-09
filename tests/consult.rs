@@ -97,6 +97,7 @@ fn agent(ws: &Path, model: Arc<Routed>, ctx: ToolCtx) -> (Agent, PathBuf) {
         &run_by,
         Some("a-small-model".to_string()),
         false,
+        false,
     );
     let agent = Agent {
         max_turns: 20,
