@@ -60,6 +60,10 @@ pub struct Settings {
     /// folder, their changes put back when they are done.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delegate: Option<bool>,
+    /// Models to ask in turn when the one before keeps failing in a way
+    /// waiting might mend, such as an overload.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback: Vec<String>,
     /// Outside tool servers, each as `name=command`, or `name=address` for
     /// one reached over HTTP at an `http://` or `https://` address.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

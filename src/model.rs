@@ -2222,6 +2222,143 @@ impl Model for ChatGpt {
     }
 }
 
+/// Whether a request failed in a way waiting might mend: a rate limit, an
+/// overload, a server's own fault, or a connection that broke. A key that is
+/// refused or a request that is wrong fails the same way on the next model.
+pub fn passing(error: &anyhow::Error) -> bool {
+    let said = format!("{error:#}");
+    let lasting = [
+        "HTTP 400",
+        "HTTP 401",
+        "HTTP 403",
+        "HTTP 404",
+        "HTTP 413",
+        "insufficient_quota",
+    ];
+    if lasting.iter().any(|word| said.contains(word)) {
+        return false;
+    }
+    [
+        "HTTP 429",
+        "HTTP 500",
+        "HTTP 502",
+        "HTTP 503",
+        "HTTP 504",
+        "HTTP 529",
+        "overloaded",
+        "rate_limit",
+        "timed out",
+        "timeout",
+        "connection",
+        "broke off",
+        "calling model endpoint",
+    ]
+    .iter()
+    .any(|word| said.to_lowercase().contains(&word.to_lowercase()))
+}
+
+/// What is told when one model fails and the next answers: the one that
+/// failed, the one that answers, and why.
+pub type OnSwitch = Box<dyn Fn(&str, &str, &str) + Send + Sync>;
+
+/// Models asked in turn. The next is asked only when the one before failed
+/// in a way waiting might mend, after its own retries: an overnight run is
+/// not ended by one provider's bad hour. A failure that would fail anywhere
+/// is said at once.
+pub struct Fallback {
+    models: Vec<(String, Arc<dyn Model>)>,
+    on_switch: Option<OnSwitch>,
+}
+
+impl Fallback {
+    /// The first model, then the others in order, each with its name.
+    pub fn new(models: Vec<(String, Arc<dyn Model>)>) -> Self {
+        Fallback {
+            models,
+            on_switch: None,
+        }
+    }
+
+    pub fn on_switch(mut self, tell: OnSwitch) -> Self {
+        self.on_switch = Some(tell);
+        self
+    }
+
+    fn each<T>(&self, mut ask: impl FnMut(&dyn Model, bool) -> Result<T>) -> Result<T> {
+        let mut failed: Option<anyhow::Error> = None;
+        for (at, (name, model)) in self.models.iter().enumerate() {
+            match ask(model.as_ref(), at > 0) {
+                Ok(answer) => return Ok(answer),
+                Err(error) if passing(&error) && at + 1 < self.models.len() => {
+                    if let Some(tell) = &self.on_switch {
+                        let why = format!("{error:#}");
+                        let why = why
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .chars()
+                            .take(200)
+                            .collect::<String>();
+                        tell(name, &self.models[at + 1].0, &why);
+                    }
+                    failed = Some(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(failed.unwrap_or_else(|| anyhow!("no model to ask")))
+    }
+}
+
+impl Model for Fallback {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
+        self.each(|model, _| model.complete(messages, tools))
+    }
+
+    fn complete_live(
+        &self,
+        messages: &[Message],
+        tools: &[ToolSpec],
+        on: &dyn Fn(Live<'_>),
+    ) -> Result<Completion> {
+        self.each(|model, again| {
+            // what the model that failed had written so far is taken back
+            if again {
+                on(Live::Restart);
+            }
+            model.complete_live(messages, tools, on)
+        })
+    }
+
+    fn look_up(&self, lookup: Lookup<'_>) -> Result<Option<Found>> {
+        match self.models.first() {
+            Some((_, model)) => model.look_up(lookup),
+            None => Ok(None),
+        }
+    }
+
+    fn can_look_up(&self) -> bool {
+        self.models
+            .first()
+            .is_some_and(|(_, model)| model.can_look_up())
+    }
+
+    fn compact(
+        &self,
+        older: &[Message],
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<Option<Compaction>> {
+        self.each(|model, _| model.compact(older, tools, instructions))
+    }
+
+    fn watch(&self, stop: Arc<AtomicBool>) {
+        for (_, model) in &self.models {
+            model.watch(stop.clone());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

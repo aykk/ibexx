@@ -116,6 +116,12 @@ struct AgentArgs {
     /// asked for, until a test shows that it helps.
     #[arg(long)]
     delegate: bool,
+    /// A model to ask when the one before it fails in a way waiting might
+    /// mend (a rate limit, an overload, a server fault, a broken connection)
+    /// after its own retries. Same provider and key as --model. Repeatable,
+    /// tried in order. `"fallback": [...]` in your settings sets the list.
+    #[arg(long)]
+    fallback: Vec<String>,
     /// A path the agent may not read or change. Repeatable. Switches the
     /// shell tool off, because a shell command could read it anyway.
     #[arg(long)]
@@ -242,6 +248,9 @@ impl AgentArgs {
         self.scripting |= set.scripting.unwrap_or(false);
         self.diagnostics |= set.diagnostics.unwrap_or(false);
         self.delegate |= set.delegate.unwrap_or(false);
+        if self.fallback.is_empty() {
+            self.fallback = set.fallback.clone();
+        }
         self.skills_from = set.skills_from.clone();
         self.skills_dirs = set.skills_dirs.clone();
         // a script, or another agent's command, brings its own model and tools
@@ -706,6 +715,31 @@ fn setup(
             }
             _ => None,
         }
+    };
+    // models to ask when this one keeps failing in a way waiting might mend
+    let model: Arc<dyn Model> = if args.fallback.is_empty()
+        || args.script.is_some()
+        || args.agent_cmd.is_some()
+    {
+        model
+    } else {
+        let mut chain = vec![(
+            args.model
+                .clone()
+                .unwrap_or_else(|| "the model".to_string()),
+            model,
+        )];
+        for name in &args.fallback {
+            let other = same_endpoint(name, args.effort.clone()).ok_or_else(|| {
+                anyhow!("--fallback {name}: a fallback model is asked on the same provider as --model, and none is set up")
+            })?;
+            chain.push((name.clone(), other));
+        }
+        Arc::new(
+            ibexx::model::Fallback::new(chain).on_switch(Box::new(|from, to, why| {
+                eprintln!("ibexx: {from} failed ({why}); {to} answers instead");
+            })),
+        )
     };
     // a script or another agent's command brings its own model
     let plan_model = args

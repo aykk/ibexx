@@ -3340,3 +3340,21 @@ fn a_climb_is_set_up_in_a_tab_runs_in_the_engine_and_its_tries_come_in_as_they_a
     assert_eq!(result["busy"], false);
     assert_eq!(result["tabs"], 2);
 }
+
+#[test]
+fn a_model_that_fails_and_hands_over_is_said_in_the_turn() {
+    let Some(result) = page(
+        r##"
+        await begin("hello");
+        emit("ibexx-fallback", { tab: 0, from: "claude-opus-5-5", to: "claude-sonnet-5-5", why: "HTTP 529: overloaded" });
+        await tick();
+        return document.querySelector("#transcript .saving.off")?.textContent || null;
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result,
+        "Opus 5.5 failed (HTTP 529: overloaded). Sonnet 5.5 answers instead."
+    );
+}

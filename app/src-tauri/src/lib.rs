@@ -527,6 +527,7 @@ fn turn(
         main: engine,
         helper,
     } = models_for(model, effort)?;
+    let engine = with_fallbacks(app, shared.id, engine, model, effort)?;
 
     // another folder is another conversation
     let aside;
@@ -1176,6 +1177,7 @@ fn climb_in(
         .canonicalize()
         .with_context(|| format!("the folder {workspace} was not found"))?;
     let Models { main: engine, .. } = models_for(model, effort)?;
+    let engine = with_fallbacks(app, shared.id, engine, model, effort)?;
     let home = ibexx::home::dir();
     let kept = Arc::new(Allowed::for_workspace(home.as_deref(), &workspace)?);
     let policy = policy_for(app, shared, kept);
@@ -1772,6 +1774,36 @@ fn rules(workspace: String) -> Vec<String> {
 struct Models {
     main: Arc<dyn Model>,
     helper: Option<(Arc<dyn Model>, String)>,
+}
+
+/// The model the window picked, with the settings file's fallback models
+/// after it: each is asked when the one before keeps failing in a way waiting
+/// might mend. The tab is told when one answers in another's place.
+fn with_fallbacks(
+    app: &AppHandle,
+    tab: u32,
+    main: Arc<dyn Model>,
+    name: &str,
+    effort: Option<&str>,
+) -> Result<Arc<dyn Model>> {
+    let set = ibexx::settings::load(ibexx::home::dir().as_deref())?;
+    if set.fallback.is_empty() {
+        return Ok(main);
+    }
+    let mut chain = vec![(name.to_string(), main)];
+    for other in &set.fallback {
+        let model = models_for(other, effort)
+            .with_context(|| format!("the fallback model {other} in your settings"))?
+            .main;
+        chain.push((other.clone(), model));
+    }
+    let app = app.clone();
+    Ok(Arc::new(ibexx::model::Fallback::new(chain).on_switch(
+        Box::new(move |from, to, why| {
+            let said = serde_json::json!({ "from": from, "to": to, "why": why });
+            let _ = app.emit("ibexx-fallback", on_tab(tab, said));
+        }),
+    )))
 }
 
 /// The model the window picked: an Anthropic model by name, or another

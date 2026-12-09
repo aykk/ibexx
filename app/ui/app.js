@@ -2667,6 +2667,14 @@ function onClimb(event) {
 const fmtNum = (value) => (typeof value === "number" ? String(Number(value.toPrecision(6))) : "");
 $("climb").onclick = () => showClimbForm();
 listen("ibexx-climb", (message) => route(message, onClimb));
+// a model failed in a way waiting might mend, and the next one in the settings answers
+listen("ibexx-fallback", (message) =>
+  route(message, (payload) => {
+    if (!turn) return;
+    turn.box.append(el("div", "saving off", `${modelName(payload.from)} failed (${payload.why}). ${modelName(payload.to)} answers instead.`));
+    follow();
+  }),
+);
 
 // ------------------------------------------------------------ tabs
 
