@@ -254,7 +254,12 @@ impl ToolCtx {
     fn problems(&self, path: &Path, before: Option<&str>, after: &str) -> String {
         self.diagnostics
             .as_ref()
-            .and_then(|lsp| lsp.problems_after(&self.workspace, path, before, after))
+            .and_then(|lsp| {
+                // the files that use this one, by the code map when there is
+                // one: what the change breaks in them is said here too
+                let users = crate::topo::last_users(&self.workspace, path, 6);
+                lsp.problems_after_with(&self.workspace, path, before, after, &users)
+            })
             .map(|said| {
                 format!(
                     "

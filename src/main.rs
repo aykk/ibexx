@@ -102,11 +102,14 @@ struct AgentArgs {
     /// and every message and reply stays word for word, with no model asked.
     #[arg(long)]
     shorten_by: Option<String>,
-    /// After each edit, ask a language server on the PATH (rust-analyzer,
-    /// pyright, the TypeScript server, gopls, clangd) what the edit broke,
-    /// and add that to the edit's answer. `"diagnostics": true` in your
-    /// settings turns it on everywhere. Off unless asked for, until a test
-    /// shows that it helps.
+    /// After each edit, ask a language server on the PATH (rust-analyzer;
+    /// basedpyright, pyright or ruff; the TypeScript server or vtsls; gopls;
+    /// clangd) what the edit broke, in the file and in the files that use
+    /// it, and add that to the edit's answer. `"diagnostics": true` in your
+    /// settings turns it on everywhere. A language server can run the
+    /// project's own code without asking: rust-analyzer runs build scripts
+    /// and proc macros, basedpyright the project's Python. So this is for
+    /// projects whose code you would run yourself. Off unless asked for.
     #[arg(long)]
     diagnostics: bool,
     /// Give the agent the `delegate` tool: a helper that makes one change in
@@ -945,6 +948,12 @@ fn setup(
     if args.delegate {
         ibexx::delegate::register(&mut tools, &model, None);
     }
+    // the servers this kind of project will want are started now, behind
+    // the work, so the first edit finds one up
+    let diagnostics = args.diagnostics.then(ibexx::lsp::shared);
+    if let Some(lsp) = &diagnostics {
+        lsp.warm(workspace);
+    }
     Ok(Setup {
         model,
         policy,
@@ -953,7 +962,7 @@ fn setup(
         sandbox: shell_sandbox,
         max_turns: args.max_turns,
         shorten_at: args.shorten_at.filter(|at| *at > 0),
-        diagnostics: args.diagnostics.then(ibexx::lsp::shared),
+        diagnostics,
         shorten_by: match &args.shorten_by {
             Some(word) => word.parse().map_err(|said: String| anyhow!(said))?,
             None => ShortenBy::Summary,

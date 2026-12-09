@@ -675,6 +675,12 @@ fn turn(
             }
         }
     }
+    // the language servers this kind of project will want, started behind the
+    // work when the person's settings ask for them
+    let diagnostics = set.diagnostics.unwrap_or(false).then(ibexx::lsp::shared);
+    if let Some(lsp) = &diagnostics {
+        lsp.warm(&workspace);
+    }
     let agent = Agent {
         store: Some(Arc::new(store_of(&workspace)?)),
         inbox: Some(inbox),
@@ -735,7 +741,7 @@ fn turn(
             log,
             ToolCtx::new(&workspace)
                 .with_data(ibexx::home::project_data(&workspace))
-                .with_diagnostics(set.diagnostics.unwrap_or(false).then(ibexx::lsp::shared))
+                .with_diagnostics(diagnostics)
                 .with_stop(shared.stop.clone()),
         )
     };

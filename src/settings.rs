@@ -53,7 +53,9 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shorten_by: Option<String>,
     /// After each edit, ask a language server on the PATH what the edit
-    /// broke, and add that to the edit's answer.
+    /// broke, and add that to the edit's answer. A language server can run
+    /// the project's own code without asking, as rust-analyzer does with
+    /// build scripts: for projects whose code you would run yourself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<bool>,
     /// Give the agent helpers that change things, each in a copy of the
