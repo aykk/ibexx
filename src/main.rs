@@ -148,7 +148,8 @@ struct AgentArgs {
     /// `irreversible`: a server can do anything its command can, so allowing
     /// `network` does not cover them. The command is started in the project
     /// folder, like one typed there, and reads what settings that folder
-    /// holds for it. Repeatable. Not with --hide.
+    /// holds for it. Or `name=address` for a server reached over HTTP at an
+    /// `http://` or `https://` address. Repeatable. Not with --hide.
     #[arg(long)]
     mcp: Vec<String>,
     /// Leave the skills on disk out of this run. Without this the agent is
