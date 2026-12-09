@@ -898,3 +898,27 @@ fn a_consult_agent_has_the_code_map_and_its_note_unless_the_map_is_turned_off() 
     assert!(!ibexx::settings::consult_map(Some(false)));
     assert!(ibexx::settings::consult_map(Some(true)));
 }
+
+#[test]
+fn a_lone_helper_names_its_own_edits_apart_from_what_its_commands_left() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old line\n").unwrap();
+    // a command that leaves files behind, as a test run leaves its caches
+    let (agent, _asked) = sending_one(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [{"name": "edit_file", "args": {"path": "./a.txt", "old": "old line", "new": "new line"}}]},
+            {"tool_calls": [{"name": "shell", "args": {"command": "mkdir cache && echo 1 > cache/one.tmp && echo 2 > cache/two.tmp && echo 3 > cache/three.tmp && echo 4 > cache/four.tmp"}}]},
+            {"text": "Changed a.txt and ran the check."}
+        ]),
+        true,
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Change it.").unwrap();
+    let said = helper_said(&messages);
+    assert!(
+        said.contains("Changed in the project: a.txt. Its commands left 4 more files changed or made: cache/four.tmp, cache/one.tmp, cache/three.tmp, and 1 more."),
+        "{said}"
+    );
+}
