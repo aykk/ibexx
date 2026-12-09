@@ -3631,6 +3631,169 @@ fn with_no_output_left_to_drop_the_older_turns_are_summarised() {
     );
 }
 
+/// A model that takes only so much: a longer conversation is refused in the
+/// words Anthropic's API refuses one in.
+struct Narrow {
+    inner: Arc<Summarising>,
+    most_chars: usize,
+    most_messages: usize,
+    refused: Mutex<usize>,
+}
+
+impl Model for Narrow {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
+        let chars: usize = messages.iter().map(|m| m.content.len()).sum();
+        if chars > self.most_chars || messages.len() > self.most_messages {
+            *self.refused.lock().unwrap() += 1;
+            anyhow::bail!(
+                r#"Anthropic returned HTTP 400: {{"type":"error","error":{{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}}}"#
+            );
+        }
+        self.inner.complete(messages, tools)
+    }
+
+    fn compact(
+        &self,
+        older: &[Message],
+        tools: &[ToolSpec],
+        instructions: &str,
+    ) -> anyhow::Result<Option<Compaction>> {
+        self.inner.compact(older, tools, instructions)
+    }
+}
+
+fn narrow(reads: usize, most_chars: usize, most_messages: usize) -> Arc<Narrow> {
+    Arc::new(Narrow {
+        inner: long_script(reads, Some("SUMMARY")),
+        most_chars,
+        most_messages,
+        refused: Mutex::new(0),
+    })
+}
+
+#[test]
+fn a_conversation_the_model_refuses_as_too_long_is_shortened_and_asked_again() {
+    let (_guard, ws) = workspace();
+    let long = "alpha line\n".repeat(60);
+    write(&ws, "a.txt", &long);
+    // ten reads of 660 characters each: past 5,500 characters the model takes no more
+    let model = narrow(10, 5_500, usize::MAX);
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    // on, and so far off that nothing is shortened before the model refuses:
+    // as after a shortening whose wait ends past the model's limit
+    rig.agent.shorten_at = Some(10_000_000);
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    assert_eq!(outcome.text.as_deref(), Some("Done."));
+    assert!(*model.refused.lock().unwrap() >= 1, "it was never refused");
+    // by dropping old outputs, with no summary asked for
+    assert!(model.inner.asked.lock().unwrap().is_empty());
+    let tools: Vec<&Message> = messages
+        .iter()
+        .filter(|m| m.role == ibexx::model::Role::Tool)
+        .collect();
+    assert_eq!(tools.len(), 10);
+    assert!(tools[0]
+        .content
+        .starts_with("[dropped to keep the conversation short"));
+    assert!(tools.last().unwrap().content.contains("alpha line"));
+    assert!(events(&rig.log_path)
+        .iter()
+        .any(|event| matches!(event, Event::Pruned { .. })));
+}
+
+#[test]
+fn with_nothing_to_drop_a_conversation_refused_as_too_long_is_summarised_and_asked_again() {
+    let (_guard, ws) = workspace();
+    // outputs too short to be worth dropping
+    write(&ws, "a.txt", "alpha");
+    // the system prompt, the message, and two messages a read: the eighth read is one too many
+    let model = narrow(10, usize::MAX, 16);
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(10_000_000);
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    assert!(*model.refused.lock().unwrap() >= 1, "it was never refused");
+    assert!(!model.inner.asked.lock().unwrap().is_empty());
+    assert!(messages.iter().any(|m| m.content == "SUMMARY"));
+}
+
+#[test]
+fn a_refusal_as_too_long_stands_where_shortening_is_off_or_cannot_help() {
+    let (_guard, ws) = workspace();
+    let long = "alpha line\n".repeat(60);
+    write(&ws, "a.txt", &long);
+    // the person said never to shorten: the refusal is theirs to read
+    let model = narrow(10, 5_500, usize::MAX);
+    let mut off = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    off.agent.shorten_at = None;
+    let mut messages = Vec::new();
+    let error = off
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("prompt is too long"),
+        "{error:#}"
+    );
+    assert_eq!(
+        *model.refused.lock().unwrap(),
+        1,
+        "asked again all the same"
+    );
+    assert!(!messages.iter().any(|m| m
+        .content
+        .starts_with("[dropped to keep the conversation short")));
+
+    // a model that takes nothing at all: shortened as far as it goes, and then the refusal
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", &long);
+    let model = narrow(10, 0, usize::MAX);
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(10_000_000);
+    let mut messages = Vec::new();
+    let error = rig
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("prompt is too long"),
+        "{error:#}"
+    );
+}
+
 #[test]
 fn outputs_are_not_dropped_again_until_the_conversation_is_half_as_long_again() {
     let (_guard, ws) = workspace();

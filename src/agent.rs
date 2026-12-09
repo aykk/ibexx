@@ -457,6 +457,18 @@ fn holds_picture(message: &Message) -> bool {
             if blocks.iter().any(|block| block["type"] == "image"))
 }
 
+/// Whether the model's API refused a request because the conversation is
+/// longer than the model takes. Anthropic answers 400 with "prompt is too
+/// long" on every model (its page on context windows). The other two are the
+/// code and the sentence OpenAI-style endpoints are known for; a refusal in
+/// other words is an error as before.
+fn too_long(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}").to_ascii_lowercase();
+    text.contains("prompt is too long")
+        || text.contains("context_length_exceeded")
+        || text.contains("maximum context length")
+}
+
 /// What the model's API said, when it refused a request over a picture.
 /// A refusal has no code that names the cause for every case (too large, not
 /// readable, too many), so this goes by the status and the word.
@@ -1056,6 +1068,22 @@ impl Agent {
                     messages.push(Message::user(HALTED));
                     break Stop::Stopped;
                 }
+                // the conversation has outgrown what the model takes. it is
+                // refused again with every later request, so the session
+                // could not go on at all: the wait after the last shortening
+                // can end past the model's limit, and a limit is not known
+                // here for every model. so it is shortened now, whatever the
+                // wait says, and the request is sent once more. where the
+                // person said never to shorten, the refusal stands as it is.
+                Err(error) if self.shorten_at.is_some() && too_long(&error) => {
+                    match self.ask_shorter(messages, &specs, error)? {
+                        Ok(completion) => {
+                            just_shortened = true;
+                            completion
+                        }
+                        Err(exceeded) => break self.over_budget(exceeded)?,
+                    }
+                }
                 Err(error) => {
                     // a picture the model's API cannot take is refused again
                     // with every later request, and the conversation is lost
@@ -1326,6 +1354,44 @@ impl Agent {
             Ok(()) => Ok(Shortened::Done),
             Err(exceeded) => Ok(Shortened::Over(exceeded)),
         }
+    }
+
+    /// Make a conversation the model's API refused as too long shorter, and
+    /// ask again: first by dropping the output of older tool calls, where
+    /// that is how this agent shortens, then by a summary of the older turns.
+    /// The refusal itself comes back when nothing made it short enough. The
+    /// inner error is an allowance that the summary used up.
+    fn ask_shorter(
+        &self,
+        messages: &mut Vec<Message>,
+        specs: &[ToolSpec],
+        refused: anyhow::Error,
+    ) -> Result<std::result::Result<Completion, Exceeded>> {
+        let mut refused = refused;
+        for by in [ShortenBy::Tools, ShortenBy::Summary] {
+            if by == ShortenBy::Tools && self.shorten_by == ShortenBy::Summary {
+                continue;
+            }
+            let shortened = match by {
+                ShortenBy::Tools => self.drop_old_outputs(messages)?,
+                ShortenBy::Summary => self.shorten(messages, specs)?,
+            };
+            match shortened {
+                Shortened::Done => {}
+                Shortened::Over(exceeded) => return Ok(Err(exceeded)),
+                // nothing to drop, or too few turns for a summary
+                Shortened::Wait | Shortened::Not => continue,
+            }
+            if let Some(keep) = &self.keep {
+                keep(messages);
+            }
+            match self.ask(messages, specs) {
+                Ok(completion) => return Ok(Ok(completion)),
+                Err(error) if too_long(&error) => refused = error,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(refused)
     }
 
     fn ask(&self, messages: &[Message], specs: &[ToolSpec]) -> Result<Completion> {
