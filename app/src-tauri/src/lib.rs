@@ -2144,7 +2144,7 @@ struct ServerPref {
 
 fn prefs_of(set: &ibexx::settings::Settings, home: &Path) -> Prefs {
     Prefs {
-        topo: set.topo != Some(false),
+        topo: ibexx::settings::topo_on(set.topo),
         diagnostics: ibexx::settings::diagnostics_on(None, set.diagnostics, false),
         shorten: ibexx::settings::shorten_at(None, set.shorten_at).is_some(),
         delegate: set.delegate == Some(true),
@@ -3139,17 +3139,16 @@ mod tests {
     fn the_settings_screen_shows_what_holds_with_nothing_set_and_keeps_each_switch() {
         let dir = Scratch::new("switches");
         let home = dir.path();
-        // nothing set: the code map, checked edits and shortening are on, the two helpers off
+        // nothing set: checked edits and shortening are on; the code map and the two helpers off
         let now = prefs_of(&ibexx::settings::load(Some(home)).unwrap(), home);
-        assert!(now.topo && now.diagnostics && now.shorten);
-        assert!(!now.delegate && !now.scripting);
+        assert!(now.diagnostics && now.shorten);
+        assert!(!now.topo && !now.delegate && !now.scripting);
         assert!(now.fallback.is_empty() && now.servers.is_empty());
         assert!(now.file.ends_with("settings.json"), "{}", now.file);
 
-        for name in ["topo", "diagnostics", "shorten"] {
+        for name in ["diagnostics", "shorten"] {
             let now = keep_pref(home, name, false).unwrap();
             let off = match name {
-                "topo" => !now.topo,
                 "diagnostics" => !now.diagnostics,
                 _ => !now.shorten,
             };
@@ -3157,6 +3156,10 @@ mod tests {
         }
         let now = keep_pref(home, "delegate", true).unwrap();
         assert!(now.delegate && !now.scripting);
+        // the code map: on when switched on, and off again
+        assert!(keep_pref(home, "topo", true).unwrap().topo);
+        assert_eq!(ibexx::settings::load(Some(home)).unwrap().topo, Some(true));
+        assert!(!keep_pref(home, "topo", false).unwrap().topo);
         // as the engine reads it: each switch by its own key, and shortening off is the mark 0
         let set = ibexx::settings::load(Some(home)).unwrap();
         assert_eq!(set.topo, Some(false));
