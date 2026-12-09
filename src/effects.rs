@@ -145,6 +145,16 @@ impl Policy {
         }
     }
 
+    /// Whether this call would run with nobody asked: its effect runs
+    /// without asking, or the person allowed it for good in this project.
+    pub fn unasked(&self, tool: &str, args: &Value, effect: Effect) -> bool {
+        self.auto_allows(effect)
+            || self
+                .allowed
+                .as_ref()
+                .is_some_and(|allowed| allowed.covers(tool, args))
+    }
+
     /// Ask the approver, whatever runs without asking: a hook of the
     /// person's wanted this call asked about.
     pub fn ask(&self, tool: &str, args: &Value, effect: Effect) -> Decision {

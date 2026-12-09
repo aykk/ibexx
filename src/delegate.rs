@@ -212,6 +212,8 @@ impl Delegate {
                 Arc::new(EventLog::open(&log_path)?),
                 ToolCtx {
                     workspace: copy.to_path_buf(),
+                    // no language server for a copy that is gone in a moment
+                    diagnostics: None,
                     ..ctx.clone()
                 },
             )

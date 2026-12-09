@@ -102,16 +102,22 @@ struct AgentArgs {
     /// and every message and reply stays word for word, with no model asked.
     #[arg(long)]
     shorten_by: Option<String>,
-    /// After each edit, ask a language server on the PATH (rust-analyzer;
-    /// basedpyright, pyright or ruff; the TypeScript server or vtsls; gopls;
-    /// clangd) what the edit broke, in the file and in the files that use
-    /// it, and add that to the edit's answer. `"diagnostics": true` in your
-    /// settings turns it on everywhere. A language server can run the
-    /// project's own code without asking: rust-analyzer runs build scripts
-    /// and proc macros, basedpyright the project's Python. So this is for
-    /// projects whose code you would run yourself. Off unless asked for.
-    #[arg(long)]
+    /// Check edits with a language server, whatever the settings say. It is
+    /// on unless turned off, so this only undoes `"diagnostics": false` for
+    /// one run, or asks for it in a climb, where it is off.
+    #[arg(long, conflicts_with = "no_diagnostics")]
     diagnostics: bool,
+    /// Do not ask a language server what an edit broke. After each edit one
+    /// on the PATH (rust-analyzer; basedpyright, pyright or ruff; the
+    /// TypeScript server or vtsls; gopls; clangd) says what the edit
+    /// brought, in the file and in the files that use it, and that is added
+    /// to the edit's answer. A server that runs the project's own code, as
+    /// rust-analyzer does with build scripts, starts only through the gate,
+    /// as a command does: you are asked once, and can allow it for good in
+    /// the project. `"diagnostics": false` in your settings turns all of it
+    /// off everywhere. Off with --hide or --protect.
+    #[arg(long)]
+    no_diagnostics: bool,
     /// Give the agent the `delegate` tool: a helper that makes one change in
     /// a copy of the folder, whose changes come back when it is done, except
     /// files changed meanwhile, which are named and left as they are.
@@ -263,7 +269,15 @@ impl AgentArgs {
         // file, which --topo undoes for one run
         self.topo = !self.no_topo && (self.topo || set.topo.unwrap_or(true));
         self.scripting |= set.scripting.unwrap_or(false);
-        self.diagnostics |= set.diagnostics.unwrap_or(false);
+        let asked = match (self.diagnostics, self.no_diagnostics) {
+            (true, _) => Some(true),
+            (_, true) => Some(false),
+            _ => None,
+        };
+        // a script's replies were written before any server spoke, and a
+        // climb's attempts are scored: neither is checked unless asked
+        let quiet = climb || self.script.is_some() || self.agent_cmd.is_some();
+        self.diagnostics = settings::diagnostics_on(asked, set.diagnostics, quiet);
         self.delegate |= set.delegate.unwrap_or(false);
         if self.fallback.is_empty() {
             self.fallback = set.fallback.clone();
@@ -950,9 +964,13 @@ fn setup(
     }
     // the servers this kind of project will want are started now, behind
     // the work, so the first edit finds one up
-    let diagnostics = args.diagnostics.then(ibexx::lsp::shared);
+    // not with a path kept out of reach: a server reads the whole folder,
+    // and one that runs the project's code could write anywhere in it
+    let diagnostics = (args.diagnostics && rules.is_empty()).then(ibexx::lsp::shared);
     if let Some(lsp) = &diagnostics {
-        lsp.warm(workspace);
+        // nobody is asked anything yet: a server that runs the project's
+        // code starts now only where the gate already lets it
+        lsp.warm(workspace, Some(&ibexx::agent::permit_of(&policy, None)));
     }
     Ok(Setup {
         model,
@@ -2825,6 +2843,14 @@ fn ask_line(tool: &str, args: &Value, effect: Effect, allowed: &Allowed) -> Stri
         // nowhere to keep it, or nothing that could be kept: not offered
         None => String::new(),
     };
+    // a language server: said as what it is, not as a tool with arguments
+    if let Some(program) = tool.strip_prefix(ibexx::lsp::GATE_NAME) {
+        return format!(
+            "ibexx: start the language server `{}` to check edits? {} [y]es{always} / [N]o ",
+            printable(program.trim()),
+            ibexx::lsp::GATE_NOTE
+        );
+    }
     format!(
         "ibexx: allow `{}` ({effect}) with {}? [y]es{always} / [N]o ",
         printable(tool),

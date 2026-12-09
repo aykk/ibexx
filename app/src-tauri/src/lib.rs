@@ -443,6 +443,10 @@ fn detail_of(tool: &str, args: &Value) -> String {
         "remember" => "note",
         _ => "",
     };
+    // a language server: what a yes starts, in words
+    if tool.starts_with(ibexx::lsp::GATE_NAME) {
+        return format!("Start it to check edits. {}", ibexx::lsp::GATE_NOTE);
+    }
     let text = match args.get(key).and_then(Value::as_str) {
         Some(text) => text.to_string(),
         // a tool from outside: all it was handed, as it was handed
@@ -676,10 +680,13 @@ fn turn(
         }
     }
     // the language servers this kind of project will want, started behind the
-    // work when the person's settings ask for them
-    let diagnostics = set.diagnostics.unwrap_or(false).then(ibexx::lsp::shared);
+    // work unless the settings turn them off. nobody is asked anything here:
+    // one that runs the project's code starts now only where the gate
+    // already lets it, and is asked about at the first edit otherwise
+    let diagnostics =
+        ibexx::settings::diagnostics_on(None, set.diagnostics, false).then(ibexx::lsp::shared);
     if let Some(lsp) = &diagnostics {
-        lsp.warm(&workspace);
+        lsp.warm(&workspace, Some(&ibexx::agent::permit_of(&policy, None)));
     }
     let agent = Agent {
         store: Some(Arc::new(store_of(&workspace)?)),
