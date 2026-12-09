@@ -3663,3 +3663,131 @@ fn alt_and_a_number_shows_that_part_of_basecamp_and_ctrl_d_the_file_changed_last
     assert_eq!(result["shown"], true);
     assert_eq!(result["asked"], serde_json::json!(["src/b.rs", "src/a.rs"]));
 }
+
+#[test]
+fn until_done_sends_the_checks_and_a_reviewer_with_one_message_and_draws_each_round() {
+    let Some(result) = page(
+        r##"
+        const until = document.getElementById("until");
+        const checks = document.getElementById("until-checks");
+        const hiddenAtFirst = checks.hidden;
+        until.click();
+        const shown = !checks.hidden;
+        const typedAuto = checks.value;
+        checks.value = "cargo test, npm run lint";
+        // a plan changes nothing, so the two do not go together
+        document.getElementById("plan-first").click();
+        const offByPlan = until.getAttribute("aria-pressed");
+        until.click();
+        const planOff = document.getElementById("plan-first").getAttribute("aria-pressed");
+        await begin("add the flag");
+        const sent = made("send")[0];
+        const after = { pressed: until.getAttribute("aria-pressed"), hidden: checks.hidden };
+        emit("ibexx-event", { tab: 0, type: "check", round: 1, command: "cargo test", code: 101, passed: false, tail: "..." });
+        emit("ibexx-event", { tab: 0, type: "check", round: 2, command: "cargo test", code: 0, passed: true });
+        emit("ibexx-event", { tab: 0, type: "review", round: 2, passed: false, said: "No test for the flag." });
+        emit("ibexx-event", { tab: 0, type: "round_undone", round: 3, command: "cargo test", to: "a", kept: "b" });
+        emit("ibexx-event", { tab: 0, type: "review", round: 4, passed: true, said: "" });
+        await tick();
+        const lines = [...document.querySelectorAll("#transcript .round")].map((line) => [line.className, line.textContent]);
+        // the next message goes without them
+        await begin("and another thing");
+        return { hiddenAtFirst, shown, typedAuto, offByPlan, planOff, until: sent.until, review: sent.review, planFirst: sent.planFirst, after, lines, calls: made("send").length };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["hiddenAtFirst"], true);
+    assert_eq!(result["shown"], true);
+    assert_eq!(result["typedAuto"], "auto");
+    assert_eq!(result["offByPlan"], "false");
+    assert_eq!(result["planOff"], "false");
+    assert_eq!(
+        result["until"],
+        serde_json::json!(["cargo test", "npm run lint"])
+    );
+    assert_eq!(result["review"], true);
+    assert_eq!(result["planFirst"], false);
+    assert_eq!(
+        result["after"],
+        serde_json::json!({"pressed": "false", "hidden": true})
+    );
+    assert_eq!(
+        result["lines"],
+        serde_json::json!([
+            ["round failed", "Round 1: cargo test failed (exit 101)"],
+            ["round passed", "Round 2: cargo test passed"],
+            [
+                "round failed",
+                "Round 2: the reviewer says FAIL: No test for the flag."
+            ],
+            [
+                "round failed",
+                "Round 3: its changes broke a check that passed before, and were undone"
+            ],
+            ["round passed", "Round 4: the reviewer says PASS"]
+        ])
+    );
+}
+
+#[test]
+fn a_message_without_until_done_is_sent_as_before() {
+    let Some(result) = page(
+        r##"
+        await begin("hello");
+        const sent = made("send")[0];
+        return { until: sent.until, review: sent.review };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["until"], serde_json::Value::Null);
+    assert_eq!(result["review"], false);
+}
+
+#[test]
+fn the_settings_card_keeps_headers_it_does_not_show_shows_the_files_folder_and_holds_a_question_back(
+) {
+    let Some(result) = page(
+        r##"
+        replies.prefs = {
+          topo: true, diagnostics: true, shorten: true, delegate: false, scripting: false, fallback: [],
+          servers: [{ name: "relay", target: "https://relay.example/mcp", headers: [["Authorization", "Bearer ${T}"], ["X-Team", "blue"], ["X-Env", "dev"]] }],
+          file: "C:\\Users\\you\\.ibexx\\settings.json",
+        };
+        replies.set_fallback = () => replies.prefs;
+        replies.set_servers = () => replies.prefs;
+        replies.show_folder = () => null;
+        // a question is open, and then the settings card over it
+        await begin("run it");
+        emit("ibexx-ask", { tab: 0, id: 7, tool: "shell", effect: "irreversible", detail: "rm -rf build", forever: null });
+        await settle();
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        press(document, "1");
+        press(document, "Enter");
+        await tick();
+        const answeredBehind = made("answer").length;
+        document.getElementById("prefs-file").click();
+        await tick();
+        document.getElementById("prefs-done").click();
+        for (let n = 0; n < 6; n++) await tick();
+        return { answeredBehind, folder: made("show_folder"), servers: made("set_servers")[0].servers, closed: document.getElementById("prefs").hidden };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["answeredBehind"], 0,
+        "a key answered a question behind the card"
+    );
+    assert_eq!(
+        result["folder"],
+        serde_json::json!([{"path": "C:\\Users\\you\\.ibexx"}])
+    );
+    assert_eq!(
+        result["servers"],
+        serde_json::json!([{"name": "relay", "target": "https://relay.example/mcp", "headers": [["Authorization", "Bearer ${T}"], ["X-Team", "blue"], ["X-Env", "dev"]]}])
+    );
+    assert_eq!(result["closed"], true);
+}

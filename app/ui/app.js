@@ -2138,7 +2138,7 @@ $("message").addEventListener("keydown", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   // a question behind the setup card waits for the card to close
-  if (!asked || setup) return;
+  if (!asked || setup || !$("prefs").hidden) return;
   // a key pressed in a text box is text, never an answer. a note such as "use port 2" allowed the
   // network for the whole conversation, because its 2 was taken as the second choice.
   if (event.target instanceof Element && event.target.closest("textarea, input, select, [contenteditable]")) return;
@@ -2351,6 +2351,8 @@ function serverRow(server) {
     return input;
   };
   const [header, value] = server.headers[0] || ["", ""];
+  // one header is shown. a server kept with more, by hand in the file, keeps the rest as they are
+  row.more = server.headers.slice(1);
   const remove = el("button", "remove");
   remove.append(icon("i-cross", "small"));
   remove.title = "Remove this server";
@@ -2417,7 +2419,7 @@ function typedServers() {
       const [name, target, header] = [...row.querySelectorAll("input")].map((input) => input.value.trim());
       const at = header.indexOf(":");
       const headers = header ? [[at < 0 ? header : header.slice(0, at).trim(), at < 0 ? "" : header.slice(at + 1).trim()]] : [];
-      return { name, target, headers };
+      return { name, target, headers: [...headers, ...(row.more || [])] };
     })
     .filter((server) => server.name || server.target || server.headers.length);
 }
@@ -2427,7 +2429,8 @@ $("prefs-add").onclick = () => {
   $("prefs-servers").append(row);
   row.querySelector("input").focus();
 };
-$("prefs-file").onclick = () => prefs?.file && invoke("show_folder", { path: prefs.file }).catch((problem) => prefsSaid(String(problem), "problem"));
+$("prefs-file").onclick = () =>
+  prefs?.file && invoke("show_folder", { path: prefs.file.replace(/[\\/][^\\/]*$/, "") }).catch((problem) => prefsSaid(String(problem), "problem"));
 $("prefs-done").onclick = async () => {
   try {
     await invoke("set_fallback", { models: $("prefs-fallback").value.split(",") });
