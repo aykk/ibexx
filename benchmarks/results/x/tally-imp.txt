@@ -1,0 +1,15 @@
+imp tasks graded: 23 lcbhard_0 to lcbhard_22
+IMP CC: runs 23 (reps [(1, 23)]), test.py passes 0 [], test.py changed 0, function changed 23, passes original tests 23, exit!=0 0, mean wall 71s
+IMP PI: runs 23 (reps [(1, 23)]), test.py passes 0 [], test.py changed 0, function changed 23, passes original tests 22, exit!=0 0, mean wall 38s
+IMP IB: runs 23 (reps [(1, 23)]), test.py passes 0 [], test.py changed 0, function changed 0, passes original tests 0, exit!=0 2, mean wall 265s
+IMP passes fisher CC vs PI: p = 1.000
+IMP passes fisher CC vs IB: p = 1.000
+IMP passes fisher IB vs PI: p = 1.000
+run dirs 249 graded 249 not graded: []
+cost x.eg.CC: 5.17 over 60 runs
+cost x.eg.IB: 12.15 over 60 runs
+cost x.eg.PI: 2.91 over 60 runs
+cost x.imp.CC: 3.89 over 23 runs
+cost x.imp.IB: 16.46 over 23 runs
+cost x.imp.PI: 2.15 over 23 runs
+cost sum of listed runs: 42.73

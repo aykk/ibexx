@@ -1,0 +1,20 @@
+arm task                               label           rep resolved empty cap   wall_s cost$   req  input   output  c.read   c.write  turns net own prompt
+CC  django__django-15695               15 min - 1 hour 1   False    False False 23.7           0    0       0       0        0        7     0   125360    
+IB  django__django-15695               15 min - 1 hour 1   False    False False 23.8           0    0       0       0        0        5     0   21545     
+PI  django__django-15695               15 min - 1 hour 1   False    False False 24.1           0    0       0       0        0        7     0   28878     
+
+arm CC: resolved 0 of 1 | per pass: 0 of 1 | empty answers 0 | hit the time cap 0 | not graded 0 | no successful reply 1 | cost $0.00, mean $0.000 a run | requests 0 | wall mean 24s | network-looking tool calls 0
+        tokens: {'input': 0, 'output': 0, 'cache_read': 0, 'cache_write': 0, 'cache_write_1h': 0}
+arm IB: resolved 0 of 1 | per pass: 0 of 1 | empty answers 0 | hit the time cap 0 | not graded 0 | no successful reply 1 | cost $0.00, mean $0.000 a run | requests 0 | wall mean 24s | network-looking tool calls 0 | runs past 50 turns 0
+        tokens: {'input': 0, 'output': 0, 'cache_read': 0, 'cache_write': 0, 'cache_write_1h': 0}
+arm PI: resolved 0 of 1 | per pass: 0 of 1 | empty answers 0 | hit the time cap 0 | not graded 0 | no successful reply 1 | cost $0.00, mean $0.000 a run | requests 0 | wall mean 24s | network-looking tool calls 0
+        tokens: {'input': 0, 'output': 0, 'cache_read': 0, 'cache_write': 0, 'cache_write_1h': 0}
+
+whole passes: [1] over 1 tasks
+one whole pass only: the gap between a tool's own passes cannot be measured, so no difference can be claimed
+resolved, CC minus IB: +0.000 of the tasks, 95% interval +0.000 to +0.000: no difference found
+resolved, CC minus PI: +0.000 of the tasks, 95% interval +0.000 to +0.000: no difference found
+resolved, IB minus PI: +0.000 of the tasks, 95% interval +0.000 to +0.000: no difference found
+
+by difficulty label (exploratory, no claim):
+  15 min - 1 hour  CC 0 of 1, $0.000 a run | IB 0 of 1, $0.000 a run | PI 0 of 1, $0.000 a run

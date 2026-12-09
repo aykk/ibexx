@@ -1,0 +1,14 @@
+run                            kind      sent at followed  done  kept   new delay req  delay s  req after       $   wall  how it ended
+CC-x-practice-r1               add           3.9     True  True  True  True         0      1.9    8     5  0.0924   24.4  ended by itself
+IB-x-practice-r1               add           3.5     True  True  True  True         0      2.7    8     5  0.0627   20.3  ended by itself
+PI-x-practice-r1               add      not sent    False  True  True False                       1        0.0469   18.6  the work ended before its third request
+PI-x-practice-r1-b             add           4.4     True  True  True  True         0      2.4    9     6  0.0591   19.6  ended by itself | {"disposition": "queued"}
+
+Claude Code  followed 1 of 1 (pass 1: 1, pass 2: 0; reverse 0 of 0, add 1 of 1, drop 0 of 0) | median delay 0 requests, 1.9 s | never carried 0 | cost $0.09
+Pi           followed 1 of 1 (pass 1: 1, pass 2: 0; reverse 0 of 0, add 1 of 1, drop 0 of 0) | median delay 0 requests, 2.4 s | never carried 0 | cost $0.11
+Ibexx        followed 1 of 1 (pass 1: 1, pass 2: 0; reverse 0 of 0, add 1 of 1, drop 0 of 0) | median delay 0 requests, 2.7 s | never carried 0 | cost $0.06
+
+claims by the rules fixed before the runs:
+  followed: no difference found
+  delay: no tool has a higher median delay in requests than both others: no difference claimed
+spent in this folder's runs: $0.26

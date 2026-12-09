@@ -1,0 +1,69 @@
+recorder s up, pid 1635
+trial ale ahc008 started Mon Dec  7 10:42:09 EST 2026, cap 600 s
+claude code: 2.1.337 (Claude Code)
+pi: 1.8.0
+ibexx: 282486a74f876f9975fe35534a00faa8c13ac39e, binary sha256 22dcd6e79085447e55cda8caecf99958c09ef030f3df52c57e742a57cd10fef4
+ale ahc008 PI r1 rec exit=124 wall=592s
+Terminated
+10:52:21 CC ended at its start, by choice: the trial's money goes to checking ibexx's path through the judge
+ale ahc008 CC r1 rec exit=143 wall=4s
+10:54:59 cap reached at 1.6631: ending the running jail
+Terminated
+ale ahc008 IB r1 rec exit=143 wall=151s
+recorder s stopped
+10:55:24 cap reached at 1.7269: ending the running jail
+10:55:49 cap reached at 1.7269: ending the running jail
+10:56:14 cap reached at 1.7269: ending the running jail
+10:56:39 cap reached at 1.7269: ending the running jail
+10:57:04 cap reached at 1.7269: ending the running jail
+10:57:29 cap reached at 1.7269: ending the running jail
+10:57:54 cap reached at 1.7269: ending the running jail
+10:58:19 cap reached at 1.7269: ending the running jail
+10:58:44 cap reached at 1.7269: ending the running jail
+10:59:09 cap reached at 1.7269: ending the running jail
+10:59:34 cap reached at 1.7269: ending the running jail
+10:59:59 cap reached at 1.7269: ending the running jail
+11:00:24 cap reached at 1.7269: ending the running jail
+11:00:49 cap reached at 1.7269: ending the running jail
+11:01:14 cap reached at 1.7269: ending the running jail
+11:01:39 cap reached at 1.7269: ending the running jail
+11:02:04 cap reached at 1.7269: ending the running jail
+11:02:30 cap reached at 1.7269: ending the running jail
+11:02:55 cap reached at 1.7269: ending the running jail
+11:03:20 cap reached at 1.7269: ending the running jail
+11:03:45 cap reached at 1.7269: ending the running jail
+11:04:10 cap reached at 1.7269: ending the running jail
+11:04:35 cap reached at 1.7269: ending the running jail
+11:05:00 cap reached at 1.7269: ending the running jail
+11:05:25 cap reached at 1.7269: ending the running jail
+11:05:50 cap reached at 1.7269: ending the running jail
+11:06:15 cap reached at 1.7269: ending the running jail
+11:06:40 cap reached at 1.7269: ending the running jail
+11:07:05 cap reached at 1.7269: ending the running jail
+11:07:30 cap reached at 1.7269: ending the running jail
+11:07:55 cap reached at 1.7269: ending the running jail
+11:08:20 cap reached at 1.7269: ending the running jail
+11:08:45 cap reached at 1.7269: ending the running jail
+11:09:10 cap reached at 1.7269: ending the running jail
+11:09:36 cap reached at 1.7269: ending the running jail
+11:10:01 cap reached at 1.7269: ending the running jail
+11:10:26 cap reached at 1.7269: ending the running jail
+11:10:51 cap reached at 1.7269: ending the running jail
+11:11:16 cap reached at 1.7269: ending the running jail
+11:11:41 cap reached at 1.7269: ending the running jail
+11:12:06 cap reached at 1.7269: ending the running jail
+11:12:31 cap reached at 1.7269: ending the running jail
+11:12:56 cap reached at 1.7269: ending the running jail
+11:13:21 cap reached at 1.7269: ending the running jail
+11:13:46 cap reached at 1.7269: ending the running jail
+11:14:11 cap reached at 1.7269: ending the running jail
+11:14:36 cap reached at 1.7269: ending the running jail
+11:15:01 cap reached at 1.7269: ending the running jail
+11:15:26 cap reached at 1.7269: ending the running jail
+11:15:51 cap reached at 1.7269: ending the running jail
+run                                                         $  req   ok    input   output cache read cache write  of it 1h cut err models
+xt.ale.ahc008.CC.r1                                    0.0514    1    1        2        8      13525        9713         0   1   0 claude-opus-5-5 x1
+xt.ale.ahc008.IB.r1                                    0.3536    4    4       10    12489      21888       19874         0   1   0 claude-opus-5-5 x4
+xt.ale.ahc008.PI.r1                                    1.3219   17   17       36    46539     525363       57171         0   1   0 claude-opus-5-5 x17
+recorded total $22.4892, outside the recorder $0.0000
+trial ale ahc008 over Mon Dec  7 11:16:10 EST 2026, spent 1.7269

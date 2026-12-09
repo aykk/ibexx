@@ -1,0 +1,7 @@
+run                                          turns    input   output cache read cache write prompt sum    own $  helper models
+CC-rec                                           1        2        4      13525        5443      18970   0.0300  {"claude-opus-5-5": {"input": 2, "output": 4, "cache_read": 13525, "cache_write": 5443, "cost": 0.030008}}
+CC-straight                                      1        2        4      13525        5443      18970   0.0300  {"claude-opus-5-5": {"input": 2, "output": 4, "cache_read": 13525, "cache_write": 5443, "cost": 0.030008}}
+IB-rec                                           1        4        4       2569           0       2573           
+IB-straight                                      1        4        4       2485          84       2573           
+PI-rec                                           1        4        4       1310        1050       2364   0.0056  
+PI-straight                                      1        4        4          0        2360       2364   0.0119  

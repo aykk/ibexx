@@ -1,0 +1,10 @@
+recorder up, pid 118955
+Wed Dec  9 05:41:28 EST 2026
+Wed Dec  9 05:41:34 EST 2026
+runs over. the first runs cost nothing: no model was reached. spent: 0.0000
+recorder stopped
+Wed Dec  9 05:41:35 EST 2026
+recorder up, pid 1109
+Wed Dec  9 05:49:07 EST 2026
+Wed Dec  9 07:07:46 EST 2026
+runs over. all 180 runs were started. spent: 1.2807

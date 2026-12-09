@@ -1,0 +1,76 @@
+oot:FATAL SYSTEM ERROR: BASELINE GENERATION FAILED after 3 attempts. Only 0/10 baseline times generated (missing 10 items). This indicates oracle solver is too slow or task is misconfigured. This is a system/infrastructure failure - job cannot continue.
+ERROR:root:[isolated_benchmark] Task 'svm' failed with non-retryable error: 
+ERROR:root:BaselineManager: Oracle isolated benchmark failed for 51: Non-retryable error: 
+INFO:root:BaselineManager: Generated baseline times for 0 out of 10 problems
+INFO:root:Generated 0 baseline times
+ERROR:root:Generated empty baseline times!
+INFO:root:load_dataset called for task 'svm' with train_size=100, test_size=100
+INFO:root:load_dataset: Determined target_time_ms via _get_target_time_ms() = 1000
+INFO:root:_find_dataset_files: Using task name 'svm' for file search (original was 'svm')
+INFO:root:_find_dataset_files: Absolute task-specific path being searched: /home/USER/ibexx-eval/bench/runs/xdry/at-svm-time/ws/.data/svm
+INFO:root:_find_dataset_files: Ignoring target_time_ms. Searching with glob pattern: 'svm_T*ms_n*_size100_train.jsonl' in '/home/USER/ibexx-eval/bench/runs/xdry/at-svm-time/ws/.data/svm'
+INFO:root:_find_dataset_files: Glob found 1 potential files: ['svm_T100ms_n571_size100_train.jsonl']
+INFO:root:_find_dataset_files: Sorted potential files (descending k): ['svm_T100ms_n571_size100_train.jsonl']
+INFO:root:Found 1 potential existing train files (target_time ANY), size=100.
+INFO:root:_find_dataset_files: Attempting to use best candidate train file: 'svm_T100ms_n571_size100_train.jsonl'
+INFO:root:_find_dataset_files: Parsed k=571 from filename 'svm_T100ms_n571_size100_train.jsonl'
+INFO:root:_find_dataset_files: Checking for corresponding test file: '/home/USER/ibexx-eval/bench/runs/xdry/at-svm-time/ws/.data/svm/svm_T100ms_n571_size100_test.jsonl'
+INFO:root:_find_dataset_files: Selected best available dataset (k=571): svm_T100ms_n571_size100_train.jsonl
+INFO:root:_find_dataset_files: Set k=571 from found files. Updated self.k.
+INFO:root:_find_dataset_files: Successfully found and cached file paths (k=571, T=100ms). Returning paths.
+INFO:root:load_dataset: Using dataset files identified and cached by _find_dataset_files (k=571): /home/USER/ibexx-eval/bench/runs/xdry/at-svm-time/ws/.data/svm/svm_T100ms_n571_size100_train.jsonl, /home/USER/ibexx-eval/bench/runs/xdry/at-svm-time/ws/.data/svm/svm_T100ms_n571_size100_test.jsonl
+INFO:root:Streaming /home/USER/ibexx-eval/bench/runs/xdry/at-svm-time/ws/.data/svm/svm_T100ms_n571_size100_test.jsonl using orjson.loads (with dataset_decoder for external refs, base_dir: /home/USER/ibexx-eval/bench/runs/xdry/at-svm-time/ws/.data/svm)
+INFO:root:Baseline generation attempt 3: 0/10 items
+CRITICAL:root:FATAL SYSTEM ERROR: BASELINE GENERATION FAILED after 3 attempts. Only 0/10 baseline times generated (missing 10 items). This indicates oracle solver is too slow or task is misconfigured. This is a system/infrastructure failure - job cannot continue.
+
+er PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:10:09 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:10:09 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:10:21 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:10:21 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:10:39 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:10:39 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:10:52 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:10:52 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:05 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:05 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:17 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:17 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:30 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:30 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:43 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:43 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:55 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:11:55 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:12:08 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:12:08 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:12:21 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:12:21 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:12:33 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 11:12:33 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+

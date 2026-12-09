@@ -1,0 +1,32 @@
+--- pass 1 task n65, spent so far 0.0000
+PI n65 r1 rec exit=0 wall=54s
+CC n65 r1 rec exit=0 wall=72s
+IB n65 r1 rec exit=0 wall=234s
+--- pass 1 task n72, spent so far 1.0759
+PI n72 r1 rec exit=0 wall=46s
+CC n72 r1 rec exit=0 wall=49s
+IB n72 r1 rec exit=0 wall=233s
+--- pass 1 task n80, spent so far 2.0085
+PI n80 r1 rec exit=0 wall=43s
+CC n80 r1 rec exit=0 wall=49s
+IB n80 r1 rec exit=0 wall=221s
+--- pass 1 task n88, spent so far 2.6930
+PI n88 r1 rec exit=0 wall=41s
+CC n88 r1 rec exit=0 wall=46s
+IB n88 r1 rec exit=0 wall=296s
+--- pass 2 task n65, spent so far 3.4532
+PI n65 r2 rec exit=0 wall=70s
+CC n65 r2 rec exit=0 wall=126s
+IB n65 r2 rec exit=0 wall=331s
+--- pass 2 task n72, spent so far 4.5570
+PI n72 r2 rec exit=0 wall=45s
+CC n72 r2 rec exit=0 wall=43s
+IB n72 r2 rec exit=0 wall=312s
+--- pass 2 task n80, spent so far 5.3471
+PI n80 r2 rec exit=0 wall=48s
+CC n80 r2 rec exit=0 wall=71s
+IB n80 r2 rec exit=0 wall=171s
+--- pass 2 task n88, spent so far 6.2968
+PI n88 r2 rec exit=0 wall=338s
+CC n88 r2 rec exit=0 wall=63s
+IB n88 r2 rec exit=0 wall=354s

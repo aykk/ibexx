@@ -1,0 +1,8 @@
+﻿A repo save point: runs [50, 3, 3, 3, 3] ms | min 3 median 3 max 50 | id 1dd1b00fe4b2
+made 20000 files in 5.6 s
+first save point (stores every file): 22497 ms, id 605795eb810b
+B 20k files, nothing changed: runs [307, 59, 59, 60, 57] ms | min 57 median 59 max 307 | id 605795eb810b
+C 20k files, 1 changed: runs [88, 67, 70, 80, 80] ms | min 67 median 80 max 88 | id 9dc7d957ba96
+E first save point of 5000 new files, run 0: 5462 ms | id 9b084c840114
+E first save point of 5000 new files, run 1: 8584 ms | id 9b084c840114
+D conversation with 10 pictures: runs [14, 15, 15, 15, 15] ms | min 14 median 15 max 15 | id 14215363

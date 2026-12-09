@@ -1,0 +1,9 @@
+ibexx: ibexx 0.2.0 c4e38c4b1401c63c
+claude: 2.1.337 (Claude Code)
+pi: 1.8.0
+started: 2026-12-05T12:24:38-05:00
+4c20b3ed31b1a3fcb9c70a2e288fe2f1e064de24e3e6d75d0dded88212821ae4  /home/USER/ibexx-eval/bench/secret/sessions/proj-301.json
+ba5801ea4a966115e62a7e19497dba3bfd14ec0a3f636b35de0eae9e46a1ba33  /home/USER/ibexx-eval/bench/rig/gen_project.py
+8108300fe2067a9fbadc5fc33302b330917e54b048145fea6c94e8c5fffccd40  /home/USER/ibexx-eval/bench/rig/drive_session.py
+56043f3b3675c8d8a55b97f987922122e28e28e35ed4175ae183d46c6654337c  /home/USER/ibexx-eval/bench/rig/check_project.py
+ended: 2026-12-05T12:50:00-05:00

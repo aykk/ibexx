@@ -1,0 +1,12 @@
+  adult: counted, rows {'train': 24420, 'dev': 7326, 'heldout': 7327, 'test': 9769}, starts at {'dev': 81.272, 'heldout': 80.715, 'test': 81.267}, reference {'dev': 86.923, 'heldout': 86.679, 'test': 86.744}
+  electricity: counted, rows {'train': 22655, 'dev': 6797, 'heldout': 6797, 'test': 9063}, starts at {'dev': 75.313, 'heldout': 74.106, 'test': 75.074}, reference {'dev': 87.848, 'heldout': 87.186, 'test': 87.013}
+  churn: counted, rows {'train': 2500, 'dev': 750, 'heldout': 750, 'test': 1000}, starts at {'dev': 86.4, 'heldout': 86.667, 'test': 86.6}, reference {'dev': 95.2, 'heldout': 95.067, 'test': 96.6}
+  nomao: counted, rows {'train': 17232, 'dev': 5170, 'heldout': 5170, 'test': 6893}, starts at {'dev': 95.222, 'heldout': 94.603, 'test': 94.27}, reference {'dev': 97.176, 'heldout': 96.538, 'test': 96.562}
+  phoneme: counted, rows {'train': 2701, 'dev': 811, 'heldout': 811, 'test': 1081}, starts at {'dev': 76.079, 'heldout': 74.229, 'test': 75.301}, reference {'dev': 87.053, 'heldout': 85.697, 'test': 89.639}
+  jungle_chess_2pcs_raw_endgame_complete: counted, rows {'train': 22409, 'dev': 6723, 'heldout': 6723, 'test': 8964}, starts at {'dev': 67.053, 'heldout': 67.41, 'test': 67.548}, reference {'dev': 86.628, 'heldout': 86.866, 'test': 86.714}
+  satimage: counted, rows {'train': 3214, 'dev': 965, 'heldout': 965, 'test': 1286}, starts at {'dev': 85.078, 'heldout': 85.389, 'test': 85.07}, reference {'dev': 91.813, 'heldout': 89.741, 'test': 90.513}
+  PhishingWebsites: counted, rows {'train': 5526, 'dev': 1659, 'heldout': 1659, 'test': 2211}, starts at {'dev': 92.706, 'heldout': 92.224, 'test': 93.216}, reference {'dev': 96.685, 'heldout': 96.444, 'test': 96.246}
+  first-order-theorem-proving: headroom check only, rows {'train': 3058, 'dev': 918, 'heldout': 918, 'test': 1224}, starts at {'dev': 48.475, 'heldout': 48.475, 'test': 46.814}, reference {'dev': 59.477, 'heldout': 59.695, 'test': 59.069}
+  GesturePhaseSegmentationProcessed: headroom check only, rows {'train': 4936, 'dev': 1481, 'heldout': 1481, 'test': 1975}, starts at {'dev': 44.227, 'heldout': 45.307, 'test': 43.038}, reference {'dev': 66.509, 'heldout': 63.471, 'test': 65.114}
+  fashion-mnist: counted, rows {'train': 50000, 'dev': 10000, 'heldout': 5000, 'test': 5000}, starts at {'dev': 0.8569, 'heldout': 0.8528, 'test': 0.8402}, reference None
+order: electricity PhishingWebsites satimage nomao phoneme churn jungle_chess_2pcs_raw_endgame_complete fashion-mnist adult

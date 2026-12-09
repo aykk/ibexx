@@ -1,0 +1,202 @@
+arm task                               label           rep resolved empty cap   wall_s cost$   req  input   output  c.read   c.write  turns net own prompt
+CC  astropy__astropy-13398             1-4 hours       1   True     False False 241.3  0.552   14   28      14379   507818   32636    14    0   540482    
+CC  astropy__astropy-13398             1-4 hours       2   True     False False 170.4  0.556   11   22      14717   390497   36765    11    0   427284    
+CC  astropy__astropy-13579             1-4 hours       1   True     False False 36.2   0.167   7    14      3489    156445   13198    7     0   169657    
+CC  astropy__astropy-13579             1-4 hours       2   True     False False 38.2   0.166   6    12      3621    132610   13467    7     0   146089    
+CC  django__django-10554               1-4 hours       1   True     False False 60.1   0.231   11   22      4878    270821   15831    11    0   286674    
+CC  django__django-10554               1-4 hours       2   True     False False 52.3   0.229   12   24      4633    290826   15661    15    0   306511    
+CC  django__django-11149               15 min - 1 hour 1   True     False False 39.7   0.097   4    8       1786    75886    9187     4     0   85081     
+CC  django__django-11149               15 min - 1 hour 2   True     False False 36.6   0.109   4    8       2188    77916    9909     4     0   87833     
+CC  django__django-11964               <15 min fix     1   True     False False 15.1   0.078   5    10      973     96772    7892     6     0   104674    
+CC  django__django-11964               <15 min fix     2   True     False False 17.2   0.080   5    10      866     98837    8589     6     0   107436    
+CC  django__django-13033               15 min - 1 hour 1   True     False False 31.7   0.149   9    18      2674    192757   11367    10    0   204142    
+CC  django__django-13033               15 min - 1 hour 2   True     False False 34.6   0.153   10   20      2718    215710   11046    10    0   226776    
+CC  django__django-13212               1-4 hours       1   False    False False 46.5   0.181   12   24      3025    277106   13077    12    0   290207    
+CC  django__django-13212               1-4 hours       2   False    False False 39.7   0.202   10   20      2801    265741   18495    10    0   284256    
+CC  django__django-13449               1-4 hours       1   True     False False 38.6   0.175   8    16      3414    186585   13946    10    0   200547    
+CC  django__django-13449               1-4 hours       2   True     False False 41.3   0.190   10   20      3629    234397   14170    11    0   248587    
+CC  django__django-13551               <15 min fix     1   True     False False 28.7   0.088   6    12      1287    116030   7805     7     0   123847    
+CC  django__django-13551               <15 min fix     2   True     False False 27.9   0.087   6    12      1249    115633   7707     7     0   123352    
+CC  django__django-13925               15 min - 1 hour 1   True     False False 21.5   0.111   7    14      1649    146994   9710     8     0   156718    
+CC  django__django-13925               15 min - 1 hour 2   True     False False 22.4   0.099   5    10      1555    101420   9519     7     0   110949    
+CC  django__django-14631               1-4 hours       1   True     False False 84.9   0.140   7    14      2490    151047   11946    7     0   163007    
+CC  django__django-14631               1-4 hours       2   True     False False 90.5   0.170   8    16      2705    190173   15548    9     0   205737    
+CC  django__django-14787               <15 min fix     1   True     False False 10.9   0.063   4    8       760     72826    6601     4     0   79435     
+CC  django__django-14787               <15 min fix     2   True     False False 11.2   0.060   4    8       608     72826    6601     4     0   79435     
+CC  django__django-14855               <15 min fix     1   True     False False 35.2   0.091   7    14      1110    137896   8249     7     0   146159    
+CC  django__django-14855               <15 min fix     2   True     False False 43.7   0.093   7    14      1230    136859   8146     8     0   145019    
+CC  django__django-15098               15 min - 1 hour 1   False    False False 46.2   0.188   10   20      4097    215105   12584    12    0   227709    
+CC  django__django-15098               15 min - 1 hour 2   False    False False 45.6   0.191   12   24      3691    266151   12697    12    0   278872    
+CC  django__django-15629               1-4 hours       1   True     False False 55.0   0.239   13   26      4214    341392   17347    13    0   358765    
+CC  django__django-15629               1-4 hours       2   True     False False 74.1   0.334   12   24      6491    375040   25786    19    0   400850    
+CC  django__django-15863               <15 min fix     1   True     False False 21.2   0.094   7    14      1350    136151   7869     7     0   144034    
+CC  django__django-15863               <15 min fix     2   True     False False 17.4   0.092   6    12      1413    116374   8032     7     0   124418    
+CC  django__django-16263               1-4 hours       1   False    False False 317.4  0.341   15   30      7916    414635   19858    15    0   434523    
+CC  django__django-16263               1-4 hours       2   False    False False 548.9  0.339   16   32      7924    427728   18883    16    0   446643    
+CC  django__django-16950               15 min - 1 hour 1   True     False False 22.0   0.090   5    10      1521    96603    7958     6     0   104571    
+CC  django__django-16950               15 min - 1 hour 2   True     False False 26.5   0.107   6    12      1968    120105   8660     6     0   128777    
+CC  matplotlib__matplotlib-26208       <15 min fix     1   True     False False 70.1   0.212   11   22      4369    253205   14770    11    0   267997    
+CC  matplotlib__matplotlib-26208       <15 min fix     2   True     False False 110.6  0.353   18   36      7549    489673   20856    20    0   510565    
+CC  psf__requests-1921                 <15 min fix     1   False    False False 21.5   0.106   7    14      1813    138375   8448     8     0   146837    
+CC  psf__requests-1921                 <15 min fix     2   False    False False 36.9   0.104   7    14      1656    137634   8609     7     0   146257    
+CC  psf__requests-6028                 15 min - 1 hour 1   True     False False 27.6   0.117   7    14      2189    140617   8984     8     0   149615    
+CC  psf__requests-6028                 15 min - 1 hour 2   True     False False 27.8   0.111   7    14      1980    139483   8715     8     0   148212    
+CC  pydata__xarray-4356                <15 min fix     1   True     False False 21.6   0.091   4    8       1695    74879    8344     5     0   83231     
+CC  pydata__xarray-4356                <15 min fix     2   True     False False 33.5   0.113   6    12      2198    119012   8975     7     0   127999    
+CC  pylint-dev__pylint-8898            1-4 hours       1   True     False False 64.1   0.203   11   22      3920    257869   14566    11    0   272457    
+CC  pylint-dev__pylint-8898            1-4 hours       2   True     False False 52.5   0.206   12   24      3824    287678   14349    15    0   302051    
+CC  pytest-dev__pytest-6197            1-4 hours       1   True     False False 123.0  0.238   11   22      4424    288014   18431    11    0   306467    
+CC  pytest-dev__pytest-6197            1-4 hours       2   True     False False 57.4   0.202   8    16      3386    196884   18935    9     0   215835    
+CC  sphinx-doc__sphinx-9658            15 min - 1 hour 1   True     False False 80.1   0.361   16   32      7485    448460   24362    21    0   472854    
+CC  sphinx-doc__sphinx-9658            15 min - 1 hour 2   True     False False 62.3   0.264   14   28      5230    357979   17469    16    0   375476    
+CC  sympy__sympy-15875                 <15 min fix     1   True     False False 94.4   0.165   9    18      3631    185769   10953    10    0   196740    
+CC  sympy__sympy-15875                 <15 min fix     2   True     False False 31.7   0.125   7    14      2584    138125   9097     8     0   147236    
+CC  sympy__sympy-16792                 15 min - 1 hour 1   True     False False 39.6   0.170   9    18      3376    195408   12692    11    0   208118    
+CC  sympy__sympy-16792                 15 min - 1 hour 2   True     False False 38.6   0.170   8    16      3702    174288   12268    9     0   186572    
+CC  sympy__sympy-18189                 <15 min fix     1   True     False False 27.7   0.109   9    18      1603    178121   8211     9     0   186350    
+CC  sympy__sympy-18189                 <15 min fix     2   True     False False 28.1   0.101   7    14      1615    136237   8257     8     0   144508    
+CC  sympy__sympy-19040                 15 min - 1 hour 1   True     False False 55.0   0.218   13   26      4311    296841   14444    15    0   311311    
+CC  sympy__sympy-19040                 15 min - 1 hour 2   True     False False 72.8   0.282   17   34      5975    415074   15785    19    0   430893    
+CC  sympy__sympy-21379                 15 min - 1 hour 1   True     False False 34.5   0.121   9    18      1864    184343   9463     9     0   193824    
+CC  sympy__sympy-21379                 15 min - 1 hour 2   True     False False 37.9   0.138   8    16      2472    170206   10958    10    0   181180    
+IB  astropy__astropy-13398             1-4 hours       1   False    False False 123.4  0.295   17   36      9146    197854   14501    17    0   212391    
+IB  astropy__astropy-13398             1-4 hours       2   True     False False 214.5  0.511   10   22      16429   192074   28836    10    0   220932    
+IB  astropy__astropy-13579             1-4 hours       1   True     False False 41.5   0.135   8    18      3937    54395    8988     8     0   63401     
+IB  astropy__astropy-13579             1-4 hours       2   True     False False 38.4   0.114   7    16      3421    43266    7371     7     0   50653     
+IB  django__django-10554               1-4 hours       1   True     False False 81.5   0.221   17   36      6347    154855   12499    17    0   167390    
+IB  django__django-10554               1-4 hours       2   True     False False 59.3   0.154   15   32      4434    102053   8869     15    0   110954    
+IB  django__django-11149               15 min - 1 hour 1   True     False False 48.0   0.088   7    16      2900    32869    4637     7     0   37522     
+IB  django__django-11149               15 min - 1 hour 2   True     False False 30.9   0.051   4    10      1631    13807    3155     4     0   16972     
+IB  django__django-11964               <15 min fix     1   True     False False 16.5   0.040   6    14      996     26048    2940     6     0   29002     
+IB  django__django-11964               <15 min fix     2   True     False False 13.2   0.034   5    12      800     20778    2807     5     0   23597     
+IB  django__django-13033               15 min - 1 hour 1   True     False False 25.2   0.054   8    18      1362    39876    3665     8     0   43559     
+IB  django__django-13033               15 min - 1 hour 2   True     False False 26.1   0.050   6    14      1332    28026    3488     6     0   31528     
+IB  django__django-13212               1-4 hours       1   False    False False 47.8   0.156   11   24      3447    119001   12588    11    0   131613    
+IB  django__django-13212               1-4 hours       2   False    False False 43.8   0.140   13   28      2682    131258   11921    13    0   143207    
+IB  django__django-13449               1-4 hours       1   True     False False 49.1   0.150   11   24      4079    96047    9885     11    0   105956    
+IB  django__django-13449               1-4 hours       2   True     False False 45.8   0.135   11   24      3592    90133    8957     11    0   99114     
+IB  django__django-13551               <15 min fix     1   True     False False 28.6   0.040   6    14      1184    22281    2279     6     0   24574     
+IB  django__django-13551               <15 min fix     2   True     False False 27.4   0.040   6    14      1216    22303    2266     6     0   24583     
+IB  django__django-13925               15 min - 1 hour 1   True     False False 21.5   0.060   7    16      1616    34734    4048     7     0   38798     
+IB  django__django-13925               15 min - 1 hour 2   True     False False 23.7   0.057   8    18      1442    41558    3987     8     0   45563     
+IB  django__django-14631               1-4 hours       1   True     False False 54.3   0.130   7    16      2876    59620    12023    7     0   71659     
+IB  django__django-14631               1-4 hours       2   True     False False 82.7   0.093   7    16      2689    39038    6300     7     0   45354     
+IB  django__django-14787               <15 min fix     1   True     False False 16.7   0.031   6    14      899     20515    1787     6     0   22316     
+IB  django__django-14787               <15 min fix     2   True     False False 11.4   0.023   4    10      696     12144    1245     4     0   13399     
+IB  django__django-14855               <15 min fix     1   True     False False 31.9   0.034   6    14      895     22221    2333     6     0   24568     
+IB  django__django-14855               <15 min fix     2   True     False False 26.9   0.030   5    12      775     17423    2139     5     0   19574     
+IB  django__django-15098               15 min - 1 hour 1   False    False False 46.4   0.128   10   22      3906    60431    7470     10    0   67923     
+IB  django__django-15098               15 min - 1 hour 2   False    False False 48.1   0.132   11   24      3950    64895    8020     11    0   72939     
+IB  django__django-15629               1-4 hours       1   True     False False 70.6   0.205   14   30      4969    165357   14504    14    0   179891    
+IB  django__django-15629               1-4 hours       2   False    False False 62.0   0.193   8    18      4699    93651    15965    8     0   109634    
+IB  django__django-15863               <15 min fix     1   True     False False 22.8   0.055   7    16      1590    27609    3477     7     0   31102     
+IB  django__django-15863               <15 min fix     2   True     False False 28.2   0.070   9    20      2103    37555    4083     9     0   41658     
+IB  django__django-16263               1-4 hours       1   False    False False 107.6  0.314   18   38      9109    222384   17392    18    0   239814    
+IB  django__django-16263               1-4 hours       2   False    False False 516.7  0.281   16   34      8517    180184   14981    16    0   195199    
+IB  django__django-16950               15 min - 1 hour 1   True     False False 24.6   0.051   5    12      1639    19141    2870     5     0   22023     
+IB  django__django-16950               15 min - 1 hour 2   True     False False 32.6   0.060   7    16      1921    30226    3163     7     0   33405     
+IB  matplotlib__matplotlib-26208       <15 min fix     1   True     False False 80.2   0.197   13   28      5334    113630   13502    13    0   127160    
+IB  matplotlib__matplotlib-26208       <15 min fix     2   True     False False 73.9   0.151   11   24      4463    79413    9231     11    0   88668     
+IB  psf__requests-1921                 <15 min fix     1   False    False False 21.5   0.048   7    16      1385    26070    2936     7     0   29022     
+IB  psf__requests-1921                 <15 min fix     2   False    False False 35.0   0.045   7    16      1369    24932    2590     7     0   27538     
+IB  psf__requests-6028                 15 min - 1 hour 1   True     False False 28.8   0.060   7    16      1908    28394    3291     7     0   31701     
+IB  psf__requests-6028                 15 min - 1 hour 2   True     False False 26.5   0.049   8    18      1464    31895    2650     8     0   34563     
+IB  pydata__xarray-4356                <15 min fix     1   True     False False 25.1   0.059   5    12      1986    19234    3187     5     0   22433     
+IB  pydata__xarray-4356                <15 min fix     2   True     False False 24.7   0.060   6    14      1915    24660    3299     6     0   27973     
+IB  pylint-dev__pylint-8898            1-4 hours       1   True     False False 121.1  0.177   15   32      3955    166953   12911    15    0   179896    
+IB  pylint-dev__pylint-8898            1-4 hours       2   True     False False 69.1   0.232   14   30      6021    164505   15717    14    0   180252    
+IB  pytest-dev__pytest-6197            1-4 hours       1   True     False False 149.5  0.187   12   26      4627    117023   14208    12    0   131257    
+IB  pytest-dev__pytest-6197            1-4 hours       2   True     False False 137.4  0.224   17   36      5425    166417   16361    17    0   182814    
+IB  sphinx-doc__sphinx-9658            15 min - 1 hour 1   False    False False 45.0   0.144   10   22      3711    82402    10657    10    0   93081     
+IB  sphinx-doc__sphinx-9658            15 min - 1 hour 2   True     False False 51.3   0.143   12   26      4088    86761    8768     12    0   95555     
+IB  sympy__sympy-15875                 <15 min fix     1   True     False False 37.9   0.065   9    20      2051    37196    3307     9     0   40523     
+IB  sympy__sympy-15875                 <15 min fix     2   True     False False 28.5   0.058   7    16      1892    26776    2898     7     0   29690     
+IB  sympy__sympy-16792                 15 min - 1 hour 1   True     False False 53.4   0.174   12   26      5251    92304    10157    12    0   102487    
+IB  sympy__sympy-16792                 15 min - 1 hour 2   True     False False 32.9   0.103   7    16      3001    39521    7007     7     0   46544     
+IB  sympy__sympy-18189                 <15 min fix     1   True     False False 17.1   0.038   6    14      1161    21238    2153     6     0   23405     
+IB  sympy__sympy-18189                 <15 min fix     2   True     False False 14.1   0.035   5    12      1051    16817    2088     5     0   18917     
+IB  sympy__sympy-19040                 15 min - 1 hour 1   True     False False 75.1   0.166   13   28      5126    84012    9248     13    0   93288     
+IB  sympy__sympy-19040                 15 min - 1 hour 2   True     False False 75.0   0.213   16   34      6012    140444   12938    16    0   153416    
+IB  sympy__sympy-21379                 15 min - 1 hour 1   True     False False 26.7   0.063   7    16      1953    29511    3520     7     0   33047     
+IB  sympy__sympy-21379                 15 min - 1 hour 2   True     False False 26.7   0.062   7    16      1931    29330    3436     7     0   32782     
+PI  astropy__astropy-13398             1-4 hours       1   True     False False 261.3  0.591   16   34      16686   388372   35973    16    0   424379    
+PI  astropy__astropy-13398             1-4 hours       2   True     False False 232.7  0.570   15   32      17675   312628   30743    15    0   343403    
+PI  astropy__astropy-13579             1-4 hours       1   True     False False 33.8   0.103   5    12      3159    28570    6811     5     0   35393     
+PI  astropy__astropy-13579             1-4 hours       2   True     False False 56.9   0.122   6    14      3816    38394    7546     6     0   45954     
+PI  django__django-10554               1-4 hours       1   False    False False 17.3   0.047   6    14      1164    27626    3672     6     0   31312     
+PI  django__django-10554               1-4 hours       2   True     False False 155.6  0.476   29   60      13310   422198   24995    29    0   447253    
+PI  django__django-11149               15 min - 1 hour 1   True     False False 39.4   0.060   5    12      1965    17733    3458     5     0   21203     
+PI  django__django-11149               15 min - 1 hour 2   True     False False 47.7   0.059   6    14      1906    22884    3321     6     0   26219     
+PI  django__django-11964               <15 min fix     1   True     False False 19.0   0.037   6    14      1018    22284    2357     6     0   24655     
+PI  django__django-11964               <15 min fix     2   True     False False 14.6   0.032   5    12      833     18159    2315     5     0   20486     
+PI  django__django-13033               15 min - 1 hour 1   True     False False 16.2   0.040   5    12      1022    20883    3045     5     0   23940     
+PI  django__django-13033               15 min - 1 hour 2   True     False False 18.2   0.039   5    12      991     20660    3003     5     0   23675     
+PI  django__django-13212               1-4 hours       1   False    False False 33.0   0.086   8    18      2137    47999    6825     8     0   54842     
+PI  django__django-13212               1-4 hours       2   False    False False 32.3   0.081   8    18      2073    43711    6036     8     0   49765     
+PI  django__django-13449               1-4 hours       1   True     False False 45.7   0.153   13   28      4050    113747   9909     13    0   123684    
+PI  django__django-13449               1-4 hours       2   True     False False 33.8   0.101   8    18      2658    53974    7436     8     0   61428     
+PI  django__django-13551               <15 min fix     1   True     False False 27.1   0.034   5    12      1037    16219    1991     5     0   18222     
+PI  django__django-13551               <15 min fix     2   True     False False 32.1   0.046   7    16      1451    25344    2476     7     0   27836     
+PI  django__django-13925               15 min - 1 hour 1   True     False False 16.2   0.045   5    12      1182    21625    3485     5     0   25122     
+PI  django__django-13925               15 min - 1 hour 2   True     False False 18.5   0.053   5    12      1473    22008    3743     5     0   25763     
+PI  django__django-14631               1-4 hours       1   True     False False 66.8   0.084   6    14      2563    29896    5378     6     0   35288     
+PI  django__django-14631               1-4 hours       2   True     False False 88.6   0.083   6    14      2362    31188    5880     6     0   37082     
+PI  django__django-14787               <15 min fix     1   True     False False 8.2    0.018   3    8       555     8011     1144     3     0   9163      
+PI  django__django-14787               <15 min fix     2   True     False False 7.6    0.019   3    8       521     8237     1334     3     0   9579      
+PI  django__django-14855               <15 min fix     1   True     False False 39.8   0.035   6    14      979     21597    2304     6     0   23915     
+PI  django__django-14855               <15 min fix     2   True     False False 52.9   0.051   6    14      1546    22253    3035     6     0   25302     
+PI  django__django-15098               15 min - 1 hour 1   False    False False 46.5   0.106   12   26      3191    60263    5919     12    0   66208     
+PI  django__django-15098               15 min - 1 hour 2   False    False False 42.1   0.113   9    20      3498    48744    6578     9     0   55342     
+PI  django__django-15629               1-4 hours       1   True     False False 69.7   0.193   13   28      5537    118817   11666    13    0   130511    
+PI  django__django-15629               1-4 hours       2   False    False False 60.5   0.152   12   26      4033    102822   10210    12    0   113058    
+PI  django__django-15863               <15 min fix     1   True     False False 20.2   0.047   6    14      1432    20064    2822     6     0   22900     
+PI  django__django-15863               <15 min fix     2   True     False False 25.7   0.059   9    20      1809    33033    3330     9     0   36383     
+PI  django__django-16263               1-4 hours       1   False    False False 76.1   0.229   14   30      7038    131243   12373    14    0   143646    
+PI  django__django-16263               1-4 hours       2   False    False False 504.3  0.227   10   22      7220    95436    12724    10    0   108182    
+PI  django__django-16950               15 min - 1 hour 1   True     False False 29.3   0.060   7    16      1939    29368    3094     7     0   32478     
+PI  django__django-16950               15 min - 1 hour 2   True     False False 28.1   0.052   6    14      1667    23545    2764     6     0   26323     
+PI  matplotlib__matplotlib-26208       <15 min fix     1   True     False False 69.0   0.126   8    18      3685    48869    8495     8     0   57382     
+PI  matplotlib__matplotlib-26208       <15 min fix     2   True     False False 80.0   0.157   11   24      4385    85218    10353    11    0   95595     
+PI  psf__requests-1921                 <15 min fix     1   False    False False 17.9   0.041   6    14      1294    20106    2283     6     0   22403     
+PI  psf__requests-1921                 <15 min fix     2   False    False False 45.1   0.056   6    14      1837    21890    3001     6     0   24905     
+PI  psf__requests-6028                 15 min - 1 hour 1   True     False False 17.4   0.057   5    12      1487    15268    4898     5     0   20178     
+PI  psf__requests-6028                 15 min - 1 hour 2   True     False False 30.7   0.073   8    18      2337    35880    3903     8     0   39801     
+PI  pydata__xarray-4356                <15 min fix     1   True     False False 23.6   0.050   5    12      1701    16154    2432     5     0   18598     
+PI  pydata__xarray-4356                <15 min fix     2   True     False False 24.8   0.045   4    10      1556    12480    2356     4     0   14846     
+PI  pylint-dev__pylint-8898            1-4 hours       1   True     False False 46.3   0.124   9    20      3353    68108    8659     9     0   76787     
+PI  pylint-dev__pylint-8898            1-4 hours       2   True     False False 35.1   0.113   6    14      3271    39914    7871     6     0   47799     
+PI  pytest-dev__pytest-6197            1-4 hours       1   True     False False 60.9   0.109   12   26      2810    78943    7311     12    0   86280     
+PI  pytest-dev__pytest-6197            1-4 hours       2   True     False False 104.2  0.114   9    20      3343    55908    7230     9     0   63158     
+PI  sphinx-doc__sphinx-9658            15 min - 1 hour 1   False    False False 52.4   0.153   10   22      4342    72400    10397    10    0   82819     
+PI  sphinx-doc__sphinx-9658            15 min - 1 hour 2   False    False False 42.2   0.143   12   26      4009    90274    8986     12    0   99286     
+PI  sympy__sympy-15875                 <15 min fix     1   True     False False 51.1   0.109   9    20      3692    41569    5307     9     0   46896     
+PI  sympy__sympy-15875                 <15 min fix     2   True     False False 95.7   0.083   7    16      2747    29994    4429     7     0   34439     
+PI  sympy__sympy-16792                 15 min - 1 hour 1   True     False False 63.2   0.139   9    20      4611    52623    7266     9     0   59909     
+PI  sympy__sympy-16792                 15 min - 1 hour 2   True     False False 33.6   0.109   8    18      3029    49453    7693     8     0   57164     
+PI  sympy__sympy-18189                 <15 min fix     1   True     False False 25.5   0.052   6    14      1675    20874    2844     6     0   23732     
+PI  sympy__sympy-18189                 <15 min fix     2   True     False False 32.9   0.057   7    16      1876    24883    2942     7     0   27841     
+PI  sympy__sympy-19040                 15 min - 1 hour 1   True     False False 75.3   0.188   17   36      5338    140112   10702    17    0   150850    
+PI  sympy__sympy-19040                 15 min - 1 hour 2   True     False False 79.9   0.208   17   36      6515    130008   10319    17    0   140363    
+PI  sympy__sympy-21379                 15 min - 1 hour 1   True     False False 30.3   0.069   8    18      2197    33152    3632     8     0   36802     
+PI  sympy__sympy-21379                 15 min - 1 hour 2   True     False False 23.4   0.053   7    16      1543    28538    3369     7     0   31923     
+
+arm CC: resolved 52 of 60 | per pass: 26 of 30, 26 of 30 | empty answers 0 | hit the time cap 0 | not graded 0 | no successful reply 0 | cost $10.61, mean $0.177 a run | requests 536 | wall mean 62s | network-looking tool calls 0
+        tokens: {'input': 1072, 'output': 207870, 'cache_read': 12625886, 'cache_write': 784683, 'cache_write_1h': 0}
+arm IB: resolved 49 of 60 | per pass: 24 of 30, 25 of 30 | empty answers 0 | hit the time cap 0 | not graded 0 | no successful reply 0 | cost $7.11, mean $0.118 a run | requests 556 | wall mean 58s | network-looking tool calls 0 | runs past 50 turns 0
+        tokens: {'input': 1232, 'output': 200306, 'cache_read': 4185048, 'cache_write': 451499, 'cache_write_1h': 0}
+arm PI: resolved 48 of 60 | per pass: 24 of 30, 24 of 30 | empty answers 0 | hit the time cap 0 | not graded 0 | no successful reply 0 | cost $6.74, mean $0.112 a run | requests 502 | wall mean 58s | network-looking tool calls 0
+        tokens: {'input': 1124, 'output': 198129, 'cache_read': 3682153, 'cache_write': 406373, 'cache_write_1h': 0}
+
+whole passes: [1, 2] over 30 tasks
+gap between a tool's own passes, in resolved share: {'CC': 0.0, 'IB': 0.033, 'PI': 0.0}; the largest is 0.033
+resolved, CC minus IB: +0.050 of the tasks, 95% interval +0.000 to +0.117: no difference found
+cost a task, CC over IB: 1.68 times, 95% interval 1.51 to 1.87: A DIFFERENCE by the rule (30 tasks priced in both)
+resolved, CC minus PI: +0.067 of the tasks, 95% interval +0.000 to +0.150: no difference found
+cost a task, CC over PI: 1.82 times, 95% interval 1.63 to 2.02: A DIFFERENCE by the rule (30 tasks priced in both)
+resolved, IB minus PI: +0.017 of the tasks, 95% interval -0.033 to +0.083: no difference found
+cost a task, IB over PI: 1.08 times, 95% interval 0.98 to 1.19: no difference found (30 tasks priced in both)
+
+by difficulty label (exploratory, no claim):
+  1-4 hours        CC 16 of 20, $0.253 a run | IB 14 of 20, $0.202 a run | PI 14 of 20, $0.188 a run
+  15 min - 1 hour  CC 18 of 20, $0.162 a run | IB 17 of 20, $0.095 a run | PI 16 of 20, $0.091 a run
+  <15 min fix      CC 18 of 20, $0.115 a run | IB 18 of 20, $0.058 a run | PI 18 of 20, $0.058 a run

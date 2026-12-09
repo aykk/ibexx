@@ -1,0 +1,31 @@
+#!/bin/sh
+# test H6: seed 401, shortened at 100,000 tokens with a summary that quotes the rule messages, three runs.
+S=/mnt/c/Users/USER/AppData/Local/Temp/claude/s/540322264519/scratchpad
+B=$HOME/ibexx-eval/bench; L=$HOME/ibexx-eval/logs
+exec > $L/project-h6-queue.log 2>&1
+echo "queued $(date -Is)"
+cp $S/bench-rig/drive_session.py $S/bench-rig/check_project.py $S/bench-rig/cost_session.py $S/bench-rig/PREREG.md $B/rig/
+sed -i 's/\r$//' $B/rig/drive_session.py $B/rig/check_project.py $B/rig/cost_session.py
+. $HOME/.cargo/env
+G=$HOME/ibexx-eval/ibexx-git
+cd $G || exit 1
+git fetch -q origin feat/shorten-long-conversations || exit 1
+git checkout -q d29b3bf || exit 1
+cargo build --release 2>&1 | tail -1
+cp target/release/ibexx $HOME/ibexx-eval/ibexx-bin-shorten2
+R=$B/runs/project-h6
+rm -rf $R $R.done; mkdir -p $R
+export IBEXX_BIN=$HOME/ibexx-eval/ibexx-bin-shorten2
+{ echo "ibexx: commit $(git rev-parse HEAD), binary $(sha256sum $IBEXX_BIN | cut -c1-16)"; echo "started: $(date -Is)"; } | tee $R/versions.txt
+for run in S2-401-r1 S2-401-r2 S2-401-r3; do
+  arm=IBS
+  python3 -I $B/rig/drive_session.py $arm $B/secret/sessions/proj-401.json $B/secret/tasks $R/$run > $L/project-h6-$run.log 2>&1 &
+done
+wait
+echo "ended: $(date -Is)" | tee -a $R/versions.txt
+ALL="$R/S2-401-r1 $R/S2-401-r2 $R/S2-401-r3"
+LENIENT=1 python3 -I $B/rig/check_project.py $ALL > $L/project-h6-lenient.log 2>&1
+python3 -I $B/rig/check_project.py $ALL > $L/project-h6-strict.log 2>&1
+python3 -I $B/rig/cost_session.py $ALL > $L/project-h6-cost.log 2>&1
+touch $R.done
+echo "test finished $(date -Is)"

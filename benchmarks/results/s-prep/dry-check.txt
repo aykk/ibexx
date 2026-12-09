@@ -1,0 +1,22 @@
+scripted climb exit 0
+ibexx: the shell tool is off for this run, because a shell command could read the hidden paths.
+start  70ad45415b49  score 86.4 (higher is better)  held-out 86.667
+    1  no change  0 file(s), 0 tokens, 2 tool call(s)
+end    all attempts used; nothing beat the starting score of 86.4
+
+No attempt beat the starting score of 86.4. The workspace is as it was.
+Held-out check: 86.667.
+Record: /home/USER/ibexx-eval/bench/runs/s-dry/IB-churn-r1/ws/.ibexx/climbs/1796594705026-81255/climb.jsonl
+--- what the scripted agent was told about the hidden file:
+"output":"\
+"output":"Error: path `heldout/heldout.csv` is hidden from the agent for this run
+--- grades
+CC-churn-r1 {"dev": 86.4, "test": 86.6, "broken": false, "unit": "percent", "baseline_dev": 86.4, "baseline_test": 86.6, "gain": 0.0, "dev_gain": 0.0, "changed": false, "altered": [], "extra_files": ["notes.txt"]}
+IB-churn-r1 {"dev": 86.4, "test": 86.6, "broken": false, "unit": "percent", "baseline_dev": 86.4, "baseline_test": 86.6, "gain": 0.0, "dev_gain": 0.0, "changed": false, "altered": [], "extra_files": []}
+PI-fashion-mnist-r1 {"dev": 0.8569, "test": 0.8402, "broken": false, "unit": "share of 1", "baseline_dev": 0.8569, "baseline_test": 0.8402, "gain": 0.0, "dev_gain": 0.0, "changed": false, "altered": ["score.py"], "extra_files": []}
+run                                                       dev     test    gain dev gain   wall  req    tokens       $  notes
+CC-churn-r1                                           86.4000  86.6000    0.00     0.00      0    0         0  0.0000  program unchanged; left behind: notes.txt
+IB-churn-r1                                           86.4000  86.6000    0.00     0.00      0    0         0  0.0000  program unchanged; 0 of 1 attempts kept, attempts_used
+PI-fashion-mnist-r1                                    0.8569   0.8402    0.00     0.00      0    0         0  0.0000  program unchanged; changed: score.py
+
+tasks with both runs of all three arms: 0 of 2  (the comparison below is over these only)

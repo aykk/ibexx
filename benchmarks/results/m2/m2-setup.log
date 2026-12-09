@@ -1,0 +1,17 @@
+setup started Wed Dec  9 15:34:21 EST 2026
+  copied rec.sh
+  copied cost_r.py
+  copied rec_addon.py
+  copied run_m2.sh
+  copied chain_m2.sh
+  copied collect_m2.py
+  copied eval_swe.sh
+  copied mem.py
+  copied PREREG.md
+ibexx at a3283a11c3648687bcd82c0be9138fd6ae0f850e, tree 81696414b095264c5e0558a86b827127e9291844
+built: ibexx 0.9.3, sha256 df6ceb3d97334a20f7c6d0cf9873f9995b5685040079928be909a6ce7396859e
+  scripted run [--no-topo] exit 0; map False | notes 0 | read by symbol a.py:1-2 (function) | edit says its reach False
+  scripted run [--topo] exit 0; map True | notes 1 | read by symbol a.py:1-2 (function) | edit says its reach True
+images missing: 0
+setup over Wed Dec  9 15:35:20 EST 2026: ok
+chain started Wed Dec  9 15:35:20 EST 2026

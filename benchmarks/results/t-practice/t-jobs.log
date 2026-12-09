@@ -1,0 +1,14 @@
+12 jobs in /home/USER/ibexx-eval/bench/secret/t/jobs; order: a-reviewed r-folder d-docstrings r-owner d-progress a-all r-hints d-tests a-changes a-docstring r-notes d-licence
+  r-owner       reverse  stages: is_palindrome fizz to_snake merge_sorted median percent
+  r-notes       reverse  stages: roman initials caesar flatten dedupe transpose
+  r-folder      reverse  stages: median chunks running_total percent flatten merge_sorted
+  r-hints       reverse  stages: digit_sum percent clamp word_count to_snake common
+  a-docstring   add      stages: word_count median running_total fizz to_snake transpose
+  a-changes     add      stages: percent flatten caesar digit_sum fizz merge_sorted
+  a-reviewed    add      stages: percent chunks flatten word_count is_palindrome running_total
+  a-all         add      stages: chunks dedupe transpose is_palindrome roman word_count
+  d-tests       drop     stages: initials fizz common digit_sum chunks clamp
+  d-licence     drop     stages: clamp roman common to_snake initials transpose
+  d-progress    drop     stages: running_total flatten dedupe word_count median fizz
+  d-docstrings  drop     stages: dedupe digit_sum common percent clamp chunks
+  x-practice    add      stages: is_palindrome dedupe roman clamp word_count transpose

@@ -1,0 +1,16 @@
+session                                    replies plans  output plan whole  share as change  saved
+bench/results\plan-cost\P-101-r1               198    88  101599       9662    10%      5713     4%
+bench/results\plan-cost\P-101-r2               229    88  105541      10917    10%      6601     4%
+bench/results\plan-many-step\haiku-remind5      23     8   13700       1899    14%       685     9%
+bench/results\plan-many-step\haiku-remind5      17     5   10607       1389    13%       802     6%
+bench/results\plan-many-step\haiku-remind5      21     5    9547       1143    12%       790     4%
+bench/results\plan-many-step\haiku-remind6      16     3    8835        821     9%       607     2%
+bench/results\plan-many-step\haiku-remind6      18     4    9568       1076    11%       688     4%
+bench/results\plan-many-step\haiku-remind6      16     5    7640        986    13%       650     4%
+bench/results\plan-many-step\opus-remind6-      13     3    4814        249     5%       175     2%
+bench/results\project-h5\S-401-r1              522    24  227342       3402     1%      2018     1%
+bench/results\project-h5\W-401-r2              362    71  222887       7536     3%      5193     1%
+bench/results\project-h6\S2-401-r1             375    12  210125       1945     1%      1157     0%
+bench/results\project-h6\S2-401-r2             463   180  247164      17749     7%     10415     3%
+bench/results\project-h6\S2-401-r3             403     2  221959        198     0%       132     0%
+all 14 sessions                                          1401328      58972     4%     35624     2%
