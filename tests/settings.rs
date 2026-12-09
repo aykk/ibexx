@@ -392,3 +392,15 @@ fn the_settings_file_can_say_how_a_long_conversation_is_shortened() {
         Ok(ibexx::agent::ShortenBy::Tools)
     );
 }
+
+#[test]
+fn a_conversation_is_shortened_past_a_hundred_thousand_tokens_unless_told_otherwise() {
+    use ibexx::settings::shorten_at;
+    assert_eq!(shorten_at(None, None), Some(100_000));
+    // the settings file, then what is said for one run
+    assert_eq!(shorten_at(None, Some(250_000)), Some(250_000));
+    assert_eq!(shorten_at(Some(50_000), Some(250_000)), Some(50_000));
+    // 0 is never, from either place
+    assert_eq!(shorten_at(None, Some(0)), None);
+    assert_eq!(shorten_at(Some(0), Some(250_000)), None);
+}

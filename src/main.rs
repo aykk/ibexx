@@ -91,10 +91,10 @@ struct AgentArgs {
     #[arg(long, default_value_t = 50)]
     max_turns: usize,
     /// Shorten a long conversation once a request's prompt has passed this
-    /// many tokens, such as 100000: the output of older tool calls is
-    /// dropped, a line in its place says what it was for, and the latest
-    /// turns stay word for word. See --shorten-by. Off unless set: 0 never
-    /// shortens.
+    /// many tokens: the output of older tool calls is dropped, a line in its
+    /// place says what it was for, and the latest turns stay word for word.
+    /// See --shorten-by. 100000 unless set here or as `"shorten_at"` in your
+    /// settings; 0 never shortens.
     #[arg(long)]
     shorten_at: Option<u64>,
     /// How to shorten: tools, where the output of older tool calls is
@@ -986,7 +986,8 @@ fn setup(
         rules,
         sandbox: shell_sandbox,
         max_turns: args.max_turns,
-        shorten_at: args.shorten_at.filter(|at| *at > 0),
+        // settled with the settings file already; on unless turned off
+        shorten_at: settings::shorten_at(args.shorten_at, None),
         diagnostics,
         shorten_by: match &args.shorten_by {
             Some(word) => word.parse().map_err(|said: String| anyhow!(said))?,
