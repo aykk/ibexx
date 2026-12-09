@@ -289,6 +289,76 @@ fn a_sandboxed_agent_cannot_see_a_path_outside_the_workspace_that_was_hidden() {
 // ------------------------------------------------------- `run --agent`
 
 #[test]
+fn flags_for_ibexxs_own_agent_are_said_to_do_nothing_with_an_outside_one() {
+    let (_guard, ws) = project();
+    let out = ibexx(
+        &ws,
+        &[
+            "run",
+            "say hi",
+            "--agent",
+            // the outside agent's own flag of the same name is part of its command, not ours
+            "echo done --model theirs",
+            "--model",
+            "claude-opus-5-5",
+            "--topo",
+            "--max-turns=3",
+            "--allow",
+            "read",
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stderr);
+    assert!(
+        said.contains(
+            "--model, --allow, --max-turns, --topo are for Ibexx's own agent and do nothing with --agent"
+        ),
+        "{said}"
+    );
+    // the task and the outside command are not read for flags, and one flag reads as one
+    let out = ibexx(
+        &ws,
+        &[
+            "run",
+            "explain --topo and --model",
+            "--agent",
+            "echo done --allow all",
+            "--effort",
+            "high",
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stderr);
+    assert!(
+        said.contains("--effort is for Ibexx's own agent and does nothing with --agent"),
+        "{said}"
+    );
+    // flags an outside agent does go by are not named, and with none there is no word
+    let out = ibexx(
+        &ws,
+        &[
+            "run",
+            "say hi",
+            "--agent",
+            "echo done",
+            "--agent-timeout",
+            "30",
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stderr).contains("does nothing"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(
+        !text(&out.stderr).contains("do nothing"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
 fn run_hands_the_task_to_an_external_agent_and_undo_puts_its_work_back() {
     let (_guard, ws) = project();
     let out = ibexx(
