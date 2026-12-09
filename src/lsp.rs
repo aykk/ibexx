@@ -11,6 +11,17 @@
 //! start longer than it waits for a report, and a server that would not
 //! start is tried again later. With no server there, edits say nothing more
 //! than before.
+//!
+//! Some servers run the project's own code. rust-analyzer says of itself
+//! that it "assumes that all code is trusted": it runs build scripts and
+//! proc macros, and a file in the project can name the compiler it starts.
+//! basedpyright runs the Python of a project's `.venv`. An agent that may
+//! only write files could have such a server run what it wrote. So one of
+//! those is started only through the gate, as a command is: when commands
+//! run without asking, when the person allowed it for good in the project,
+//! or when they say yes. ruff and clangd run nothing of the project's as
+//! they are started here, and need no yes. Of pyright, the TypeScript
+//! servers and gopls their own pages say neither, so they are asked about.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -46,13 +57,41 @@ const OTHERS: usize = 6;
 /// A larger file is not shown to the server on another file's account.
 const OPEN_BYTES: u64 = 512 * 1024;
 
+/// The name the gate knows the start of a server by. No tool of a tool
+/// server can have it: theirs have no space.
+pub fn gate_name(program: &str) -> String {
+    format!("{GATE_NAME} {program}")
+}
+pub const GATE_NAME: &str = "language server";
+
+/// What the gate is shown of a server's start.
+pub fn gate_args(program: &str) -> Value {
+    json!({"start": program, "note": GATE_NOTE})
+}
+pub const GATE_NOTE: &str = "It builds and runs this project's own code to check edits.";
+
+/// Whether a server that runs the project's own code may start: `program`
+/// is its name, and the second argument says whether the person may be
+/// asked. Without it only what needs no asking counts.
+#[derive(Clone)]
+pub struct Permit(pub Arc<MayStart>);
+
+/// See [`Permit`].
+pub type MayStart = dyn Fn(&str, bool) -> bool + Send + Sync;
+
+impl std::fmt::Debug for Permit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Permit")
+    }
+}
+
 /// The servers of one kind of project.
 struct Known {
     /// the file extensions they are for
     exts: &'static [&'static str],
-    /// the program on the PATH and the command that starts it, the one
-    /// taken first when several are there
-    servers: &'static [(&'static str, &'static str)],
+    /// the program on the PATH, the command that starts it, and whether it
+    /// runs the project's own code; the one taken first when several are there
+    servers: &'static [(&'static str, &'static str, bool)],
     /// files at the top of a folder that say one will be wanted
     markers: &'static [&'static str],
 }
@@ -60,7 +99,7 @@ struct Known {
 const KNOWN: &[Known] = &[
     Known {
         exts: &["rs"],
-        servers: &[("rust-analyzer", "rust-analyzer")],
+        servers: &[("rust-analyzer", "rust-analyzer", true)],
         markers: &["Cargo.toml"],
     },
     Known {
@@ -68,9 +107,13 @@ const KNOWN: &[Known] = &[
         // ruff is no type checker: it finds what will not parse and what its
         // rules catch, which is still more than nothing
         servers: &[
-            ("basedpyright-langserver", "basedpyright-langserver --stdio"),
-            ("pyright-langserver", "pyright-langserver --stdio"),
-            ("ruff", "ruff server"),
+            (
+                "basedpyright-langserver",
+                "basedpyright-langserver --stdio",
+                true,
+            ),
+            ("pyright-langserver", "pyright-langserver --stdio", true),
+            ("ruff", "ruff server", false),
         ],
         markers: &["pyproject.toml", "setup.py", "requirements.txt"],
     },
@@ -80,19 +123,20 @@ const KNOWN: &[Known] = &[
             (
                 "typescript-language-server",
                 "typescript-language-server --stdio",
+                true,
             ),
-            ("vtsls", "vtsls --stdio"),
+            ("vtsls", "vtsls --stdio", true),
         ],
         markers: &["tsconfig.json", "jsconfig.json", "package.json"],
     },
     Known {
         exts: &["go"],
-        servers: &[("gopls", "gopls")],
+        servers: &[("gopls", "gopls", true)],
         markers: &["go.mod"],
     },
     Known {
         exts: &["c", "h", "cc", "cpp", "hpp", "cxx"],
-        servers: &[("clangd", "clangd")],
+        servers: &[("clangd", "clangd", false)],
         markers: &["compile_commands.json", "CMakeLists.txt"],
     },
 ];
@@ -120,6 +164,8 @@ pub struct Lsp {
     commands: HashMap<String, String>,
     /// for each command, the files at a folder's top that say it will be wanted
     markers: Vec<(String, &'static [&'static str])>,
+    /// the commands that run the project's own code, with the program's name
+    asked_about: HashMap<String, String>,
     retry: Duration,
     servers: Mutex<HashMap<(PathBuf, String), Arc<Slot>>>,
 }
@@ -140,6 +186,10 @@ enum State {
     Ready(Arc<Server>),
     /// it would not start, or it died, at this moment
     Failed(Instant),
+    /// the person is being asked whether it may start
+    Asking,
+    /// it runs the project's code, and it was not allowed to start
+    Refused,
     /// the program is done with it: one still starting is ended when it is up
     Ended,
 }
@@ -193,11 +243,12 @@ impl Lsp {
     pub fn found_in(dirs: &[PathBuf]) -> Lsp {
         let mut commands = HashMap::new();
         let mut markers = Vec::new();
+        let mut asked_about = HashMap::new();
         for known in KNOWN {
-            let Some((_, command)) = known
+            let Some((program, command, runs_code)) = known
                 .servers
                 .iter()
-                .find(|(program, _)| in_dirs(dirs, program))
+                .find(|(program, _, _)| in_dirs(dirs, program))
             else {
                 continue;
             };
@@ -205,10 +256,14 @@ impl Lsp {
                 commands.insert(ext.to_string(), command.to_string());
             }
             markers.push((command.to_string(), known.markers));
+            if *runs_code {
+                asked_about.insert(command.to_string(), program.to_string());
+            }
         }
         Lsp {
             commands,
             markers,
+            asked_about,
             retry: RETRY,
             servers: Mutex::default(),
         }
@@ -222,6 +277,7 @@ impl Lsp {
                 .map(|(ext, command)| (ext.to_string(), command.to_string()))
                 .collect(),
             markers: Vec::new(),
+            asked_about: HashMap::new(),
             retry: RETRY,
             servers: Mutex::default(),
         }
@@ -233,6 +289,29 @@ impl Lsp {
         self
     }
 
+    /// Take the server started by `command` for one that runs the project's
+    /// own code, by the name `program`: it starts only through the gate.
+    pub fn asked_about(mut self, command: &str, program: &str) -> Lsp {
+        self.asked_about
+            .insert(command.to_string(), program.to_string());
+        self
+    }
+
+    /// Take a folder with one of these files at its top for one that will
+    /// want the server started by `command`.
+    pub fn marked_by(mut self, command: &str, markers: &'static [&'static str]) -> Lsp {
+        self.markers.push((command.to_string(), markers));
+        self
+    }
+
+    /// Whether the server for files of this extension is one that is asked
+    /// about before it starts.
+    pub fn is_asked_about(&self, ext: &str) -> bool {
+        self.commands
+            .get(ext)
+            .is_some_and(|command| self.asked_about.contains_key(command))
+    }
+
     /// The command of the server for files of this extension, if one is there.
     pub fn command_for(&self, ext: &str) -> Option<&str> {
         self.commands.get(ext).map(String::as_str)
@@ -240,30 +319,42 @@ impl Lsp {
 
     /// Start, behind the work, the servers this folder's kind of project
     /// will want, so the first edit finds one up and its first look done.
-    /// Called when a session opens a folder.
-    pub fn warm(&self, workspace: &Path) {
+    /// Called when a session opens a folder. Nobody is asked anything here:
+    /// a server that runs the project's code starts only if `permit` says
+    /// it may without asking.
+    pub fn warm(&self, workspace: &Path, permit: Option<&Permit>) {
         for (command, markers) in &self.markers {
             if markers
                 .iter()
                 .any(|marker| workspace.join(marker).is_file())
             {
-                self.server(workspace, command, Duration::ZERO);
+                self.server(workspace, command, Duration::ZERO, permit, false);
             }
         }
     }
 
-    /// Start, behind the work, the server for files of this extension.
+    /// Start, behind the work, the server for files of this extension, if
+    /// it is one that needs no asking.
     pub fn start_for(&self, workspace: &Path, ext: &str) {
         if let Some(command) = self.commands.get(ext) {
-            self.server(workspace, command, Duration::ZERO);
+            self.server(workspace, command, Duration::ZERO, None, false);
         }
     }
 
     /// The server of this folder and command, waited for no longer than
     /// `wait`. One not asked for yet is started, and so is one whose start
     /// failed long enough ago, on a thread of their own: None for now, and
-    /// there for a later edit.
-    fn server(&self, workspace: &Path, command: &str, wait: Duration) -> Option<Arc<Server>> {
+    /// there for a later edit. One that runs the project's own code goes
+    /// through `permit` first, and the person is asked only when `ask`: a
+    /// no is kept, and they are not asked again.
+    fn server(
+        &self,
+        workspace: &Path,
+        command: &str,
+        wait: Duration,
+        permit: Option<&Permit>,
+        ask: bool,
+    ) -> Option<Arc<Server>> {
         let slot = self
             .servers
             .lock()
@@ -276,11 +367,38 @@ impl Lsp {
         if matches!(&*state, State::Ready(server) if server.gone()) {
             *state = State::Failed(Instant::now());
         }
-        let begin = match &*state {
+        let program = self.asked_about.get(command);
+        let free = || match (program, permit) {
+            (None, _) => true,
+            (Some(program), Some(permit)) => (permit.0)(program, false),
+            (Some(_), None) => false,
+        };
+        let mut begin = match &*state {
             State::Idle => true,
             State::Failed(at) => at.elapsed() >= self.retry,
+            // refused before, and allowed since: by a switch of the gate, or for good
+            State::Refused => free(),
             _ => false,
         };
+        if begin && !free() {
+            // not without a yes. with nobody to ask there is none
+            let (true, Some(program), Some(permit)) = (ask, program, permit) else {
+                return None;
+            };
+            // the lock is not held while the person thinks: another edit
+            // meanwhile goes without a report, and does not ask a second time
+            *state = State::Asking;
+            drop(state);
+            let yes = (permit.0)(program, true);
+            state = slot.state.lock().expect("slot lock");
+            if !matches!(*state, State::Asking) {
+                return None;
+            }
+            if !yes {
+                *state = State::Refused;
+                begin = false;
+            }
+        }
         if begin {
             *state = State::Starting;
             let (slot, command, workspace) =
@@ -348,9 +466,23 @@ impl Lsp {
         after: &str,
         users: &[PathBuf],
     ) -> Option<String> {
+        self.problems_through(workspace, path, before, after, users, None)
+    }
+
+    /// As [`Lsp::problems_after_with`], with the gate a server that runs the
+    /// project's own code has to pass before it is started.
+    pub fn problems_through(
+        &self,
+        workspace: &Path,
+        path: &Path,
+        before: Option<&str>,
+        after: &str,
+        users: &[PathBuf],
+        permit: Option<&Permit>,
+    ) -> Option<String> {
         let ext = path.extension()?.to_string_lossy().to_lowercase();
         let command = self.commands.get(&ext)?;
-        let server = self.server(workspace, command, WAIT)?;
+        let server = self.server(workspace, command, WAIT, permit, true)?;
         // only the files this same server is for
         let users: Vec<&PathBuf> = users
             .iter()

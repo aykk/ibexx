@@ -203,9 +203,12 @@ pub struct ToolCtx {
     /// helpers' records. The folder's own `.ibexx` unless told otherwise;
     /// the app and the command line put it in the person's Ibexx folder.
     pub data: PathBuf,
-    /// The language servers that say what an edit broke, when the person
-    /// asked for that.
+    /// The language servers that say what an edit broke, unless the person
+    /// turned that off.
     pub diagnostics: Option<Arc<crate::lsp::Lsp>>,
+    /// The gate, for a language server that runs the project's own code:
+    /// it starts only if this says so. The agent sets it from its policy.
+    pub permit: Option<crate::lsp::Permit>,
 }
 
 impl ToolCtx {
@@ -214,6 +217,7 @@ impl ToolCtx {
         ToolCtx {
             data: workspace.join(STORE_DIR),
             diagnostics: None,
+            permit: None,
             workspace,
             rules: PathRules::default(),
             stop: None,
@@ -258,7 +262,14 @@ impl ToolCtx {
                 // the files that use this one, by the code map when there is
                 // one: what the change breaks in them is said here too
                 let users = crate::topo::last_users(&self.workspace, path, 6);
-                lsp.problems_after_with(&self.workspace, path, before, after, &users)
+                lsp.problems_through(
+                    &self.workspace,
+                    path,
+                    before,
+                    after,
+                    &users,
+                    self.permit.as_ref(),
+                )
             })
             .map(|said| {
                 format!(

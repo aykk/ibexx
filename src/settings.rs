@@ -53,9 +53,9 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shorten_by: Option<String>,
     /// After each edit, ask a language server on the PATH what the edit
-    /// broke, and add that to the edit's answer. A language server can run
-    /// the project's own code without asking, as rust-analyzer does with
-    /// build scripts: for projects whose code you would run yourself.
+    /// broke, and add that to the edit's answer. On unless this is false.
+    /// A server that runs the project's own code, as rust-analyzer does
+    /// with build scripts, starts only through the gate, as a command does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<bool>,
     /// Give the agent helpers that change things, each in a copy of the
@@ -99,6 +99,14 @@ pub struct Settings {
     /// [`crate::hooks`].
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub hooks: std::collections::BTreeMap<String, Vec<crate::hooks::Group>>,
+}
+
+/// Whether edits are checked by a language server. `asked` is what was
+/// said for this run, `set` what the settings file says. On unless turned
+/// off, except where `quiet`: a climb, whose attempts are scored and need
+/// no second opinion, or a run whose replies are written out beforehand.
+pub fn diagnostics_on(asked: Option<bool>, set: Option<bool>, quiet: bool) -> bool {
+    asked.or(set).unwrap_or(!quiet)
 }
 
 /// Where the settings file is, whether or not it exists yet.

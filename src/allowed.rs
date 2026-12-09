@@ -352,7 +352,10 @@ impl Rule {
         match self {
             Rule::Starts(start) => format!("commands that start with `{}`", printable(start)),
             Rule::Exactly(line) => format!("exactly `{}`", printable(line)),
-            Rule::Tool(name) => format!("the tool `{}`", printable(name)),
+            Rule::Tool(name) => match name.strip_prefix(crate::lsp::GATE_NAME) {
+                Some(program) => format!("the language server `{}`", printable(program.trim())),
+                None => format!("the tool `{}`", printable(name)),
+            },
         }
     }
 }

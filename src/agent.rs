@@ -77,6 +77,33 @@ pub const SAVE_POINT: &str = "savepoint";
 /// Label of the snapshot taken when a session starts.
 pub const START_POINT: &str = "start";
 
+/// The gate, as a language server that runs the project's own code meets
+/// it: its start is decided the way a command is, as irreversible, and
+/// written to `log` when the person was asked or would have been.
+pub fn permit_of(policy: &Policy, log: Option<Arc<EventLog>>) -> crate::lsp::Permit {
+    let policy = policy.clone();
+    crate::lsp::Permit(Arc::new(move |program: &str, ask: bool| {
+        let (tool, args) = (
+            crate::lsp::gate_name(program),
+            crate::lsp::gate_args(program),
+        );
+        let effect = crate::effects::Effect::Irreversible;
+        if !ask {
+            return policy.unasked(&tool, &args, effect);
+        }
+        let decision = policy.decide(&tool, &args, effect);
+        if let Some(log) = &log {
+            let _ = log.append(Event::GateDecision {
+                call_id: String::new(),
+                tool,
+                effect,
+                decision,
+            });
+        }
+        decision.allowed()
+    }))
+}
+
 pub struct Agent {
     pub model: Arc<dyn Model>,
     pub tools: Registry,
@@ -529,8 +556,14 @@ impl Agent {
         tools: Registry,
         policy: Policy,
         log: Arc<EventLog>,
-        ctx: ToolCtx,
+        mut ctx: ToolCtx,
     ) -> Agent {
+        // a language server that runs the project's code passes this
+        // agent's gate before it starts. a helper sent by another agent
+        // keeps the gate of the one that sent it.
+        if ctx.permit.is_none() {
+            ctx.permit = Some(permit_of(&policy, Some(log.clone())));
+        }
         Agent {
             model,
             tools,

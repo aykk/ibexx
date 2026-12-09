@@ -4,12 +4,18 @@
 //! BREAKS. Files beside its script make it slow to start, fail once, or
 //! spell file addresses its own way.
 
-use ibexx::lsp::Lsp;
+use ibexx::agent::{permit_of, Agent};
+use ibexx::allowed::{Allowed, Rule};
+use ibexx::effects::{Decision, Effect, Policy};
+use ibexx::eventlog::{Event, EventLog};
+use ibexx::lsp::{gate_args, gate_name, Lsp, Permit};
+use ibexx::model::ScriptedModel;
 use ibexx::tools::{Registry, ToolCtx};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
@@ -503,4 +509,384 @@ fn ruffs_own_server_says_what_will_not_parse() {
         json!({"path": "a.py", "old": "x = 1", "new": "x = (1"}),
     );
     assert!(found(&said).contains("error"), "{said}");
+}
+
+/// A gate that says `free` when nobody may be asked and `yes` when the
+/// person is asked, and counts how often it was each.
+struct Gate {
+    free: AtomicBool,
+    yes: AtomicBool,
+    looked: AtomicUsize,
+    asked: AtomicUsize,
+}
+
+fn gate(free: bool, yes: bool) -> (Arc<Gate>, Permit) {
+    let gate = Arc::new(Gate {
+        free: AtomicBool::new(free),
+        yes: AtomicBool::new(yes),
+        looked: AtomicUsize::new(0),
+        asked: AtomicUsize::new(0),
+    });
+    let theirs = gate.clone();
+    let permit = Permit(Arc::new(move |program: &str, ask: bool| {
+        assert_eq!(program, "stand-in");
+        if ask {
+            theirs.asked.fetch_add(1, Ordering::SeqCst);
+            theirs.yes.load(Ordering::SeqCst)
+        } else {
+            theirs.looked.fetch_add(1, Ordering::SeqCst);
+            theirs.free.load(Ordering::SeqCst)
+        }
+    }));
+    (gate, permit)
+}
+
+fn bad_edit(ctx: &ToolCtx, n: usize) -> String {
+    run(
+        ctx,
+        "write_file",
+        json!({"path": "a.py", "content": format!("BAD {n}\n")}),
+    )
+}
+
+#[test]
+fn a_server_that_runs_the_projects_code_is_not_started_with_nobody_to_say_yes() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    let ctx = ctx_with(
+        &ws,
+        Lsp::with(&[("py", &command)]).asked_about(&command, "stand-in"),
+    );
+    assert!(ctx.permit.is_none());
+    for n in 0..2 {
+        assert!(!bad_edit(&ctx, n).contains("language server"));
+    }
+    assert_eq!(starts(&root), 0, "it was started without a yes");
+}
+
+#[test]
+fn the_person_is_asked_once_and_a_yes_starts_it() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    let (gate, permit) = gate(false, true);
+    let mut ctx = ctx_with(
+        &ws,
+        Lsp::with(&[("py", &command)]).asked_about(&command, "stand-in"),
+    );
+    ctx.permit = Some(permit);
+    assert!(bad_edit(&ctx, 0).contains("bad line: BAD 0"));
+    assert!(bad_edit(&ctx, 1).contains("language server") || starts(&root) == 1);
+    assert_eq!(gate.asked.load(Ordering::SeqCst), 1, "asked more than once");
+    assert_eq!(starts(&root), 1);
+}
+
+#[test]
+fn a_no_is_kept_until_the_gate_itself_lets_it_through() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    let (gate, permit) = gate(false, false);
+    let mut ctx = ctx_with(
+        &ws,
+        Lsp::with(&[("py", &command)]).asked_about(&command, "stand-in"),
+    );
+    ctx.permit = Some(permit);
+    for n in 0..3 {
+        assert!(!bad_edit(&ctx, n).contains("language server"));
+    }
+    assert_eq!(
+        gate.asked.load(Ordering::SeqCst),
+        1,
+        "a no was asked about again"
+    );
+    assert_eq!(starts(&root), 0);
+    // commands now run without asking, or it was allowed for good: it starts, unasked
+    gate.free.store(true, Ordering::SeqCst);
+    assert!(bad_edit(&ctx, 9).contains("bad line: BAD 9"));
+    assert_eq!(gate.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(starts(&root), 1);
+}
+
+#[test]
+fn starting_ahead_asks_nobody() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    fs::write(ws.join("pyproject.toml"), "").unwrap();
+    let lsp = || {
+        Lsp::with(&[("py", &command)])
+            .asked_about(&command, "stand-in")
+            .marked_by(&command, &["pyproject.toml"])
+    };
+    // the gate would say yes if asked: it is not asked, and nothing starts
+    let (gate, permit) = gate(false, true);
+    lsp().warm(&ws, Some(&permit));
+    lsp().warm(&ws, None);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(gate.asked.load(Ordering::SeqCst), 0);
+    assert!(gate.looked.load(Ordering::SeqCst) >= 1);
+    assert_eq!(starts(&root), 0);
+    // where it may start without asking, it does
+    let (gate, permit) = self::gate(true, false);
+    let ahead = lsp();
+    ahead.warm(&ws, Some(&permit));
+    let waited = Instant::now();
+    while starts(&root) == 0 && waited.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(starts(&root), 1);
+    assert_eq!(gate.asked.load(Ordering::SeqCst), 0);
+    // a folder without the file that marks its kind of project starts nothing
+    let other = ws.parent().unwrap().join("other");
+    fs::create_dir_all(&other).unwrap();
+    ahead.warm(&other, Some(&permit));
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(starts(&root), 1);
+}
+
+#[test]
+fn the_agents_own_gate_is_the_one_a_server_passes() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    let script = || {
+        Arc::new(
+            ScriptedModel::from_json(
+                &json!([
+                    {"tool_calls": [{"name": "write_file", "args": {"path": "a.py", "content": "BAD\n"}}]},
+                    {"text": "done"}
+                ])
+                .to_string(),
+            )
+            .unwrap(),
+        )
+    };
+    let go = |policy: Policy, log: &Path| {
+        let ctx = ctx_with(
+            &ws,
+            Lsp::with(&[("py", &command)]).asked_about(&command, "stand-in"),
+        );
+        let agent = Agent::new(
+            script(),
+            Registry::builtin(),
+            policy,
+            Arc::new(EventLog::open(log).unwrap()),
+            ctx,
+        );
+        agent.start(&mut Vec::new(), "write it").unwrap();
+        EventLog::read(log)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.event)
+            .collect::<Vec<_>>()
+    };
+    let decided = |events: &[Event]| {
+        events.iter().find_map(|event| match event {
+            Event::GateDecision {
+                tool,
+                effect,
+                decision,
+                ..
+            } if tool == "language server stand-in" => Some((*effect, *decision)),
+            _ => None,
+        })
+    };
+    let told = |events: &[Event]| {
+        events.iter().any(|event| {
+            matches!(event, Event::ToolResult { tool, output, .. } if tool == "write_file" && output.contains("bad line: BAD"))
+        })
+    };
+    // writes run without asking, commands do not, and nobody is there to ask
+    let events = go(
+        Policy::allowing([Effect::Read, Effect::Write]),
+        &root.join("one.jsonl"),
+    );
+    assert_eq!(
+        decided(&events),
+        Some((Effect::Irreversible, Decision::Denied))
+    );
+    assert!(!told(&events));
+    assert_eq!(starts(&root), 0);
+    // the person is asked, as for a command, and says yes. the file is new
+    // again, so that what the write brings is its bad line
+    fs::remove_file(ws.join("a.py")).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let asked = seen.clone();
+    let events = go(
+        Policy::allowing([Effect::Read, Effect::Write]).with_approver(Arc::new(
+            move |tool: &str, args: &Value, effect: Effect| {
+                asked
+                    .lock()
+                    .unwrap()
+                    .push((tool.to_string(), args.clone(), effect));
+                true
+            },
+        )),
+        &root.join("two.jsonl"),
+    );
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        vec![(
+            "language server stand-in".to_string(),
+            gate_args("stand-in"),
+            Effect::Irreversible
+        )]
+    );
+    assert_eq!(
+        decided(&events),
+        Some((Effect::Irreversible, Decision::Approved))
+    );
+    assert!(told(&events), "{events:?}");
+    assert_eq!(starts(&root), 1);
+}
+
+#[test]
+fn a_yes_for_good_and_commands_that_run_freely_need_no_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, ws) = (dir.path().join("home"), dir.path().join("ws"));
+    fs::create_dir_all(&ws).unwrap();
+    let may = |policy: &Policy| (permit_of(policy, None).0)("rust-analyzer", false);
+    assert!(!may(&Policy::allowing([Effect::Read, Effect::Write])));
+    assert!(may(&Policy::allowing([Effect::Irreversible])));
+    // "always", as the gate would remember it for a command
+    let allowed = Arc::new(Allowed::for_workspace(Some(&home), &ws).unwrap());
+    let policy = Policy::allowing([Effect::Read, Effect::Write]).with_allowed(allowed.clone());
+    assert!(!may(&policy));
+    let rule = Rule::for_call(&gate_name("rust-analyzer"), &gate_args("rust-analyzer")).unwrap();
+    assert_eq!(rule.label(), "the language server `rust-analyzer`");
+    allowed.add(rule).unwrap();
+    assert!(may(&policy));
+    // one server's yes is not another's
+    assert!(!(permit_of(&policy, None).0)("gopls", false));
+}
+
+#[test]
+fn which_servers_are_asked_about_and_when_edits_are_checked_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let put = |folder: &str, program: &str| {
+        let folder = dir.path().join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        let name = if cfg!(windows) {
+            format!("{program}.cmd")
+        } else {
+            program.to_string()
+        };
+        fs::write(folder.join(name), "").unwrap();
+        folder
+    };
+    let lsp = Lsp::found_in(&[
+        put("a", "rust-analyzer"),
+        put("a", "ruff"),
+        put("a", "clangd"),
+        put("a", "gopls"),
+        put("a", "vtsls"),
+    ]);
+    assert!(lsp.is_asked_about("rs"));
+    assert!(lsp.is_asked_about("go"));
+    assert!(lsp.is_asked_about("ts"));
+    assert!(
+        !lsp.is_asked_about("py"),
+        "ruff runs nothing of the project's"
+    );
+    assert!(!lsp.is_asked_about("c"));
+    let lsp = Lsp::found_in(&[put("b", "ruff"), put("b", "pyright-langserver")]);
+    assert!(lsp.is_asked_about("py"));
+
+    use ibexx::settings::diagnostics_on;
+    // on unless turned off
+    assert!(diagnostics_on(None, None, false));
+    assert!(!diagnostics_on(None, Some(false), false));
+    assert!(!diagnostics_on(Some(false), Some(true), false));
+    assert!(diagnostics_on(Some(true), Some(false), false));
+    // a climb or a scripted run: only when asked for
+    assert!(!diagnostics_on(None, None, true));
+    assert!(diagnostics_on(None, Some(true), true));
+    assert!(diagnostics_on(Some(true), None, true));
+}
+
+#[test]
+fn the_command_line_puts_a_server_that_runs_code_through_its_gate() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    // a stand-in for gopls, first on the PATH of the runs below
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("gopls"), format!("#!/bin/sh\nexec {command}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(bin.join("gopls"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // how a program is found on Windows; the shell runs the one above
+    fs::write(bin.join("gopls.cmd"), "").unwrap();
+    let mut path = vec![bin.clone()];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(path).unwrap();
+    let script = root.join("script.json");
+    fs::write(
+        &script,
+        r#"[{"tool_calls": [{"name": "write_file", "args": {"path": "main.go", "content": "BAD\n"}}]}, {"text": "done"}]"#,
+    )
+    .unwrap();
+    let ibexx = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env("IBEXX_HOME", root.join("home"))
+            .env("PATH", &path)
+            .stdin(std::process::Stdio::null())
+            .arg("--workspace")
+            .arg(&ws)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let run = |more: &[&str]| {
+        let _ = fs::remove_file(ws.join("main.go"));
+        let mut args = vec![
+            "run",
+            "write it",
+            "--no-topo",
+            "--script",
+            script.to_str().unwrap(),
+        ];
+        args.extend(more);
+        ibexx(&args);
+        ibexx(&["log"])
+    };
+    // a scripted run is not checked unless asked
+    let log = run(&["--allow", "read,write"]);
+    assert!(!log.contains("language server"), "{log}");
+    // asked for, with writes allowed and nobody to ask about a command: not started
+    let log = run(&["--allow", "read,write", "--diagnostics"]);
+    assert!(
+        log.contains("gate      language server gopls [irreversible] -> Denied"),
+        "{log}"
+    );
+    assert!(!log.contains("bad line"), "{log}");
+    assert_eq!(starts(&root), 0);
+    // a yes to everything is a yes to this
+    let log = run(&["--yes", "--diagnostics"]);
+    assert!(
+        log.contains("gate      language server gopls [irreversible] -> Approved"),
+        "{log}"
+    );
+    assert_eq!(starts(&root), 1);
+    // turned off, nothing is asked or started
+    let log = run(&["--yes", "--no-diagnostics"]);
+    assert!(!log.contains("language server"), "{log}");
+    assert_eq!(starts(&root), 1);
 }
