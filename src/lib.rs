@@ -25,6 +25,7 @@ pub mod home;
 pub mod hooks;
 pub mod interrupt;
 pub mod jobs;
+pub mod lsp;
 pub mod mcp;
 pub mod memory;
 pub mod model;

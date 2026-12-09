@@ -52,6 +52,10 @@ pub struct Settings {
     /// "tools", which drops the output of older tool calls and asks no model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shorten_by: Option<String>,
+    /// After each edit, ask a language server on the PATH what the edit
+    /// broke, and add that to the edit's answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<bool>,
     /// Outside tool servers to start, each as `name=command`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<String>,

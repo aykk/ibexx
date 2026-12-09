@@ -203,6 +203,9 @@ pub struct ToolCtx {
     /// helpers' records. The folder's own `.ibexx` unless told otherwise;
     /// the app and the command line put it in the person's Ibexx folder.
     pub data: PathBuf,
+    /// The language servers that say what an edit broke, when the person
+    /// asked for that.
+    pub diagnostics: Option<Arc<crate::lsp::Lsp>>,
 }
 
 impl ToolCtx {
@@ -210,6 +213,7 @@ impl ToolCtx {
         let workspace = workspace.into();
         ToolCtx {
             data: workspace.join(STORE_DIR),
+            diagnostics: None,
             workspace,
             rules: PathRules::default(),
             stop: None,
@@ -238,6 +242,26 @@ impl ToolCtx {
     pub fn with_data(mut self, data: PathBuf) -> Self {
         self.data = data;
         self
+    }
+
+    pub fn with_diagnostics(mut self, lsp: Option<Arc<crate::lsp::Lsp>>) -> Self {
+        self.diagnostics = lsp;
+        self
+    }
+
+    /// What a language server finds the change of `path` brought, as lines
+    /// to add to the tool's answer; empty when none was asked for or found.
+    fn problems(&self, path: &Path, before: Option<&str>, after: &str) -> String {
+        self.diagnostics
+            .as_ref()
+            .and_then(|lsp| lsp.problems_after(&self.workspace, path, before, after))
+            .map(|said| {
+                format!(
+                    "
+{said}"
+                )
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -1443,8 +1467,13 @@ impl Tool for WriteFile {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
+        let before = ctx
+            .diagnostics
+            .as_ref()
+            .and_then(|_| fs::read_to_string(&path).ok());
         fs::write(&path, content).with_context(|| format!("writing {rel}"))?;
-        Ok(format!("Wrote {} bytes to {rel}.", content.len()))
+        let problems = ctx.problems(&path, before.as_deref(), content);
+        Ok(format!("Wrote {} bytes to {rel}.{problems}", content.len()))
     }
 }
 
@@ -1510,8 +1539,9 @@ impl Tool for EditFile {
                         let updated = format!("{}{}{}", &text[..start], new, &text[end..]);
                         fs::write(&path, &updated).with_context(|| format!("writing {rel}"))?;
                         let shown = landing(&updated, start, &text[start..end], &new);
+                        let problems = ctx.problems(&path, Some(&text), &updated);
                         return Ok(format!(
-                            "Edited {rel}, where `old` matched once with other spaces at the start or end of its lines. {shown}"
+                            "Edited {rel}, where `old` matched once with other spaces at the start or end of its lines. {shown}{problems}"
                         ));
                     }
                     Loose::Many(n) => bail!(
@@ -1528,7 +1558,11 @@ impl Tool for EditFile {
         let at = text.find(old).expect("counted once above");
         let updated = text.replacen(old, new, 1);
         fs::write(&path, &updated).with_context(|| format!("writing {rel}"))?;
-        Ok(format!("Edited {rel}. {}", landing(&updated, at, old, new)))
+        let problems = ctx.problems(&path, Some(&text), &updated);
+        Ok(format!(
+            "Edited {rel}. {}{problems}",
+            landing(&updated, at, old, new)
+        ))
     }
 }
 
