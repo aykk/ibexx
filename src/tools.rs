@@ -256,6 +256,18 @@ impl ToolCtx {
     /// What a language server finds the change of `path` brought, as lines
     /// to add to the tool's answer; empty when none was asked for or found.
     fn problems(&self, path: &Path, before: Option<&str>, after: &str) -> String {
+        // where this session has the code map: the other files that use a
+        // definition whose own line the change touched
+        let reach = before
+            .filter(|_| !self.rules.has_hidden())
+            .and_then(|before| crate::topo::reach_of_change(&self.workspace, path, before, after))
+            .map(|said| format!("\n{said}"))
+            .unwrap_or_default();
+        let found = self.found_by_server(path, before, after);
+        format!("{reach}{found}")
+    }
+
+    fn found_by_server(&self, path: &Path, before: Option<&str>, after: &str) -> String {
         self.diagnostics
             .as_ref()
             .and_then(|lsp| {
@@ -1202,7 +1214,7 @@ impl Tool for ReadFile {
         "read_file"
     }
     fn description(&self) -> &str {
-        "Read a file from the workspace. For a text file, optionally start at a 1-based line `offset` and return at most `limit` lines. A picture (PNG, JPEG, GIF or WebP) is shown to you as a picture, so you can read a screenshot, a chart or a scan."
+        "Read a file from the workspace. For a text file, optionally start at a 1-based line `offset` and return at most `limit` lines, or give `symbol` to read one definition alone. A picture (PNG, JPEG, GIF or WebP) is shown to you as a picture, so you can read a screenshot, a chart or a scan."
     }
     fn schema(&self) -> Value {
         json!({
@@ -1210,7 +1222,8 @@ impl Tool for ReadFile {
             "properties": {
                 "path": {"type": "string", "description": "Path relative to the workspace root."},
                 "offset": {"type": "integer", "minimum": 1},
-                "limit": {"type": "integer", "minimum": 1}
+                "limit": {"type": "integer", "minimum": 1},
+                "symbol": {"type": "string", "description": "A function, method, type or class the file defines: only its definition comes back, with the lines it is on. `Type.method` picks one of several methods of that name."}
             },
             "required": ["path"]
         })
@@ -1256,6 +1269,13 @@ impl Tool for ReadFile {
                 spent: None,
                 failed: false,
             });
+        }
+        if let Some(symbol) = args.get("symbol").and_then(Value::as_str) {
+            if args.get("offset").is_some() || args.get("limit").is_some() {
+                bail!("give `symbol` or `offset` and `limit`, not both");
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            return crate::topo::definition_in(&path, rel, &text, symbol).map(Returned::from);
         }
         self.text(&bytes, args).map(Returned::from)
     }

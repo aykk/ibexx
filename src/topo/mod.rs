@@ -804,7 +804,7 @@ pub struct Map {
 }
 
 /// What goes before the map's words on what a message names.
-pub const NOTE_HEAD: &str = "[From the harness, not typed by the person: what the code map holds on the names and files this message mentions. A line is `name: file:line`, then the files that use it.]";
+pub const NOTE_HEAD: &str = "[From the harness, not typed by the person: what the code map holds on the names and files this message mentions. A line is `name: file:line`, then the files that use it. `read_file` with `symbol` reads one definition alone.]";
 /// How many names, and how many files, one such note takes up.
 const NOTE_NAMES: usize = 6;
 const NOTE_FILES: usize = 4;
@@ -904,6 +904,210 @@ pub fn note_for(ctx: &ToolCtx, text: &str, wait: Duration) -> Option<String> {
 /// one line, for a search of that name. No map is made for the asking.
 pub fn said_of(workspace: &Path, name: &str) -> Option<String> {
     kept(workspace)?.line_on_name(name)
+}
+
+/// How many definitions of one name in a file are shown before the rest are only listed.
+const SYMBOLS_SHOWN: usize = 3;
+/// How many lines of comment or attribute above a definition come with it.
+const LEAD_LINES: usize = 30;
+
+/// One definition out of a file's text, by its name: the lines it is on,
+/// with the comment or attributes right above it. `Type.method` or
+/// `Type::method` picks the method inside that type. Reading one function
+/// of a long file took the whole file, or a guess at its lines.
+pub fn definition_in(path: &Path, rel: &str, text: &str, symbol: &str) -> Result<String> {
+    let Some(lang) = Lang::of(path) else {
+        bail!("`symbol` reads definitions in {LANGUAGES} files, and {rel} is not one: use `offset` and `limit`");
+    };
+    if let Err(problem) = grammars_ready() {
+        bail!("{problem}");
+    }
+    let symbol = symbol.trim();
+    let parts: Vec<&str> = symbol
+        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '?' | '!')))
+        .filter(|part| !part.is_empty())
+        .collect();
+    let Some(&name) = parts.last() else {
+        bail!("`symbol` is empty");
+    };
+    let defs = tags(lang, text.as_bytes()).defs;
+    let mut found: Vec<&Def> = defs.iter().filter(|def| def.name == name).collect();
+    // `Type.method`: the one that belongs to that type
+    if parts.len() > 1 {
+        let owner = parts[parts.len() - 2];
+        let word = |line: &str| {
+            line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|part| part == owner)
+        };
+        let all: Vec<&str> = text.lines().collect();
+        let inside: Vec<&Def> = found
+            .iter()
+            .copied()
+            .filter(|def| {
+                // inside a definition of that name, as a method of a class is
+                let within = defs.iter().any(|outer| {
+                    outer.name == owner
+                        && outer.line <= def.line
+                        && def.end.max(def.line) <= outer.end
+                });
+                // named on its own line, as a Go receiver or `Type::method` is
+                let on_line = word(&def.text);
+                // or under the nearest `impl` above it, as a Rust method is
+                let under = all[..(def.line as usize).saturating_sub(1).min(all.len())]
+                    .iter()
+                    .rev()
+                    .find(|line| line.trim_start().starts_with("impl"))
+                    .is_some_and(|line| word(line));
+                within || on_line || under
+            })
+            .collect();
+        if !inside.is_empty() {
+            found = inside;
+        }
+    }
+    if found.is_empty() {
+        let mut names: Vec<&str> = defs.iter().map(|def| def.name.as_str()).collect();
+        names.dedup();
+        let more = names.len().saturating_sub(40);
+        names.truncate(40);
+        if names.is_empty() {
+            bail!("{rel} defines nothing the code map reads; use `offset` and `limit`");
+        }
+        bail!(
+            "{rel} does not define `{name}`. It defines: {}{}",
+            names.join(", "),
+            if more > 0 {
+                format!(", and {more} more")
+            } else {
+                String::new()
+            }
+        );
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = String::new();
+    for def in found.iter().take(SYMBOLS_SHOWN) {
+        let last = (def.end.max(def.line) as usize).min(lines.len());
+        let mut first = def.line as usize;
+        // the comment, attributes or decorators that stand right above it
+        while first > 1 && def.line as usize - first < LEAD_LINES {
+            let above = lines[first - 2].trim_start();
+            let leads = [
+                "///", "//!", "//", "#[", "#!", "#", "/**", "/*", "*", "@", "\"\"\"",
+            ];
+            if above.is_empty() || !leads.iter().any(|lead| above.starts_with(lead)) {
+                break;
+            }
+            first -= 1;
+        }
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&format!("{rel}:{first}-{last} ({})\n", def.kind));
+        out.push_str(&lines[first - 1..last].join("\n"));
+    }
+    if found.len() > SYMBOLS_SHOWN {
+        let rest: Vec<String> = found[SYMBOLS_SHOWN..]
+            .iter()
+            .map(|def| def.line.to_string())
+            .collect();
+        out.push_str(&format!(
+            "\n\n{} more definitions of `{name}` in {rel}, on lines {}: name the type too, or read by `offset`.",
+            rest.len(),
+            rest.join(", ")
+        ));
+    }
+    Ok(out)
+}
+
+/// What a change to a file reaches, by the map this program made last of
+/// `workspace`: each definition whose own line the change touched or took
+/// away, and the other files that use it. Nothing when the change stays
+/// inside bodies, when nothing else uses what changed, or when no map was
+/// made here. Said with the edit, where the agent is looking: it never
+/// asked the map's tools what a change reaches.
+pub fn reach_of_change(workspace: &Path, path: &Path, before: &str, after: &str) -> Option<String> {
+    let map = kept(workspace)?;
+    let lang = Lang::of(path)?;
+    let rel = path
+        .strip_prefix(workspace)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let at = map.files.iter().position(|file| file.path == rel)?;
+    // the lines of the text before that the change touched: all but what
+    // the two texts share at their start and at their end
+    let (was, now): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
+    let head = was.iter().zip(&now).take_while(|(a, b)| a == b).count();
+    let tail = was[head..]
+        .iter()
+        .rev()
+        .zip(now[head..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (from, to) = (head + 1, was.len() - tail);
+    if from > to {
+        return None;
+    }
+    let family = lang.family();
+    let mut said = Vec::new();
+    for def in tags(lang, before.as_bytes()).defs {
+        let line = def.line as usize;
+        if line < from || line > to {
+            continue;
+        }
+        // the line it stands on is still there, word for word: the change was around it
+        let own = was[line - 1].trim();
+        if now[head..now.len() - tail]
+            .iter()
+            .any(|kept| kept.trim() == own)
+        {
+            continue;
+        }
+        let Some(definers) = map.definers.get(&def.name) else {
+            continue;
+        };
+        if definers.len() > GENERIC_DEFINERS {
+            continue;
+        }
+        let users: Vec<usize> = map
+            .by_rank(map.users.get(&def.name).map(Vec::as_slice).unwrap_or(&[]))
+            .into_iter()
+            .filter(|&i| {
+                i != at
+                    && map.files[i].lang.family() == family
+                    && definers.binary_search(&i).is_err()
+            })
+            .collect();
+        if users.is_empty() {
+            continue;
+        }
+        let shown: Vec<&str> = users
+            .iter()
+            .take(NOTE_USERS)
+            .map(|&i| map.files[i].path.as_str())
+            .collect();
+        let mut one = format!(
+            "`{}` is used in {} other file{}: {}",
+            def.name,
+            users.len(),
+            if users.len() == 1 { "" } else { "s" },
+            shown.join(", ")
+        );
+        if users.len() > shown.len() {
+            one.push_str(&format!(" and {} more", users.len() - shown.len()));
+        }
+        said.push(one);
+        if said.len() == 3 {
+            break;
+        }
+    }
+    if said.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Code map: this changed the line a definition stands on. {}.",
+        said.join("; ")
+    ))
 }
 
 /// The files that define `name`, by the map made last of `workspace`.
