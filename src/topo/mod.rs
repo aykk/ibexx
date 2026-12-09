@@ -37,9 +37,11 @@ pub fn register(tools: &mut crate::tools::Registry) {
     tools.register(std::sync::Arc::new(Query));
 }
 
-/// How long the map at the top of a prompt may be, in characters: about
-/// 1,500 tokens.
-const PROMPT_MAP_CHARS: usize = 6_000;
+/// How long the map at the top of a prompt may be, in characters. It is
+/// sent with every request, used or not: in the test of it (test M) the
+/// first map, half as long again and with four tools beside it, made every
+/// request about 4,800 tokens larger.
+const PROMPT_MAP_CHARS: usize = 4_000;
 /// Names listed for each file in that map.
 const PROMPT_DEFS: usize = 6;
 
@@ -69,7 +71,7 @@ pub fn prompt_map_within(ctx: &ToolCtx, wait: Duration) -> String {
         return String::new();
     }
     format!(
-        "\n\n## Code map\n\nThe files of this project the rest of the code uses most, with their main definitions, as when this session started. `topo` and the `topo_*` tools give more, and as the code is now.\n\n{}",
+        "\n\n## Code map\n\nThe files of this project the rest of the code uses most, each with its main definitions and the line each is on, as when this session started. A search for a name also says where it is defined and which files use it.\n\n{}",
         map.compact(PROMPT_MAP_CHARS)
     )
 }
@@ -801,6 +803,120 @@ pub struct Map {
     history: git::History,
 }
 
+/// What goes before the map's words on what a message names.
+pub const NOTE_HEAD: &str = "[From the harness, not typed by the person: what the code map holds on the names and files this message mentions. A line is `name: file:line`, then the files that use it.]";
+/// How many names, and how many files, one such note takes up.
+const NOTE_NAMES: usize = 6;
+const NOTE_FILES: usize = 4;
+/// How many files that use a name are listed by path.
+const NOTE_USERS: usize = 4;
+/// How many files that change with a file are listed.
+const NOTE_PARTNERS: usize = 3;
+/// The most such a note may hold, in characters.
+const NOTE_CHARS: usize = 1_800;
+/// Words that are a file's name in many projects and mean no file in a
+/// sentence: "run the tests", "the main thing".
+const PLAIN_WORDS: [&str; 8] = [
+    "test", "tests", "main", "index", "init", "util", "utils", "setup",
+];
+
+/// A word of a message that may name code.
+struct Word {
+    text: String,
+    /// written as code: between backticks, or with `(` after it
+    as_code: bool,
+}
+
+/// The words of a message that may name a file or a definition, in the
+/// order they come.
+fn mentioned(text: &str) -> Vec<Word> {
+    let mut words = Vec::new();
+    let mut in_ticks = false;
+    let mut word = String::new();
+    let mut word_in_ticks = false;
+    let mut chars = text.chars().peekable();
+    let of_word =
+        |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '/' | '\\' | ':' | '-' | '$');
+    while let Some(c) = chars.next() {
+        if of_word(c) {
+            if word.is_empty() {
+                word_in_ticks = in_ticks;
+            }
+            word.push(c);
+        }
+        let ends = !of_word(c) || chars.peek().is_none();
+        if ends && !word.is_empty() {
+            let called = c == '(';
+            // a sentence's own stops and colons are not part of the word
+            let text = word
+                .trim_matches(|c: char| matches!(c, '.' | ':' | '-' | '/' | '\\'))
+                .to_string();
+            if !text.is_empty() {
+                words.push(Word {
+                    text,
+                    as_code: word_in_ticks || called,
+                });
+            }
+            word.clear();
+        }
+        if c == '`' {
+            in_ticks = !in_ticks;
+        }
+    }
+    words
+}
+
+/// A file's name without its folders and its ending.
+fn stem_of(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.split('.').next().unwrap_or(name)
+}
+
+/// The map this program made last of `workspace`, if it made one.
+fn kept(workspace: &Path) -> Option<Arc<Map>> {
+    let last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    last.iter()
+        .find(|((made_for, _), _, _)| made_for == workspace)
+        .map(|(_, _, map)| map.clone())
+}
+
+/// What the code map holds on the names and files a message of the person's
+/// mentions, for the agent to read beside it. The map is read again first,
+/// for no longer than `wait`: lines move as files are edited. Nothing when
+/// the message names nothing the map holds, or while a path is hidden.
+pub fn note_for(ctx: &ToolCtx, text: &str, wait: Duration) -> Option<String> {
+    if ctx.rules.has_hidden() {
+        return None;
+    }
+    let (made, waiting) = std::sync::mpsc::channel();
+    let theirs = ctx.clone();
+    std::thread::spawn(move || {
+        let _ = made.send(Map::build(&theirs));
+    });
+    let map = match waiting.recv_timeout(wait) {
+        Ok(Ok(map)) => map,
+        _ => kept(&ctx.workspace)?,
+    };
+    map.note_on(text)
+}
+
+/// What the map this program made last of `workspace` says of `name`, in
+/// one line, for a search of that name. No map is made for the asking.
+pub fn said_of(workspace: &Path, name: &str) -> Option<String> {
+    kept(workspace)?.line_on_name(name)
+}
+
+/// The files that define `name`, by the map made last of `workspace`.
+pub fn defined_in(workspace: &Path, name: &str) -> Vec<String> {
+    let Some(map) = kept(workspace) else {
+        return Vec::new();
+    };
+    map.definers
+        .get(name)
+        .map(|files| files.iter().map(|&i| map.files[i].path.clone()).collect())
+        .unwrap_or_default()
+}
+
 /// The maps made last, the newest first: what each was made from, and the
 /// size and time of the cache on disk it left. A few are kept, one for each
 /// folder: the project the program works in, and a helper's copy of it,
@@ -1334,10 +1450,11 @@ impl Map {
             .filter(|&i| !self.files[i].defs.is_empty())
             .collect();
         for &i in &with_defs {
-            let names: Vec<&str> = self
+            // each name with its line: the place to read, with no look-up
+            let names: Vec<String> = self
                 .main_defs(i, PROMPT_DEFS)
                 .iter()
-                .map(|def| def.name.as_str())
+                .map(|def| format!("{}:{}", def.name, def.line))
                 .collect();
             let line = format!(
                 "{} ({}): {}\n",
@@ -1388,6 +1505,199 @@ impl Map {
                 .then_with(|| self.files[a].path.cmp(&self.files[b].path))
         });
         files
+    }
+
+    /// One line on a name: where it is defined, and which files use it.
+    /// Nothing for a name no file defines, or one so many define that the
+    /// line would say nothing: `new`, `get`.
+    pub fn line_on_name(&self, name: &str) -> Option<String> {
+        let definers = self.definers.get(name)?;
+        if definers.is_empty() || definers.len() > GENERIC_DEFINERS {
+            return None;
+        }
+        let ranked = self.by_rank(definers);
+        let at = ranked[0];
+        let file = &self.files[at];
+        let def = file.defs.iter().find(|def| def.name == name)?;
+        let mut out = format!("`{name}`: {}:{} ({})", file.path, def.line, def.kind);
+        if ranked.len() > 1 {
+            let others: Vec<String> = ranked[1..]
+                .iter()
+                .take(2)
+                .filter_map(|&i| {
+                    let def = self.files[i].defs.iter().find(|def| def.name == name)?;
+                    Some(format!("{}:{}", self.files[i].path, def.line))
+                })
+                .collect();
+            out.push_str(&format!(", also {}", others.join(", ")));
+            if ranked.len() > 3 {
+                out.push_str(&format!(" and {} more", ranked.len() - 3));
+            }
+        }
+        // a use in another family of languages is of another thing of that name
+        let family = file.lang.family();
+        let users: Vec<usize> = self
+            .by_rank(self.users.get(name).map(Vec::as_slice).unwrap_or(&[]))
+            .into_iter()
+            .filter(|&i| {
+                self.files[i].lang.family() == family && definers.binary_search(&i).is_err()
+            })
+            .collect();
+        match users.len() {
+            0 => {
+                // kept to its own file: what calls it there, by name
+                let mut callers: Vec<&str> = Vec::new();
+                for line in file.lines_of(name) {
+                    if let Some(by) = file.enclosing(line).filter(|by| by.name != name) {
+                        if !callers.contains(&by.name.as_str()) {
+                            callers.push(&by.name);
+                        }
+                    }
+                }
+                if callers.is_empty() {
+                    out.push_str("; no other file uses it");
+                } else {
+                    let more = callers.len().saturating_sub(NOTE_USERS);
+                    callers.truncate(NOTE_USERS);
+                    out.push_str(&format!(
+                        "; used only in its own file, by {}",
+                        callers.join(", ")
+                    ));
+                    if more > 0 {
+                        out.push_str(&format!(" and {more} more"));
+                    }
+                }
+            }
+            n => {
+                let shown: Vec<&str> = users
+                    .iter()
+                    .take(NOTE_USERS)
+                    .map(|&i| self.files[i].path.as_str())
+                    .collect();
+                out.push_str(&format!(
+                    "; used in {n} file{}: {}",
+                    if n == 1 { "" } else { "s" },
+                    shown.join(", ")
+                ));
+                if n > shown.len() {
+                    out.push_str(&format!(" and {} more", n - shown.len()));
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// One line on a file: who uses it, what it defines, and what git's
+    /// history says changes with it.
+    fn line_on_file(&self, i: usize) -> String {
+        let file = &self.files[i];
+        let mut out = format!("{}: {}", file.path, self.used_by_words(i));
+        let defs: Vec<String> = self
+            .main_defs(i, PROMPT_DEFS)
+            .iter()
+            .map(|def| format!("{}:{}", def.name, def.line))
+            .collect();
+        if !defs.is_empty() {
+            out.push_str(&format!("; defines {}", defs.join(", ")));
+        }
+        if let Some(partners) = self.history.partners.get(&file.path) {
+            let with: Vec<&str> = partners
+                .iter()
+                .take(NOTE_PARTNERS)
+                .map(|partner| partner.path.as_str())
+                .collect();
+            if !with.is_empty() {
+                out.push_str(&format!("; usually changes with {}", with.join(", ")));
+            }
+        }
+        out
+    }
+
+    /// The files a word of a message means: a path, or the end of one, as
+    /// written; best ranked first.
+    fn files_named(&self, word: &str) -> Vec<usize> {
+        let want = word.replace('\\', "/");
+        // `src/app.py:12` and `src/app.py:12:5` are that file
+        let mut want = want.trim_start_matches("./");
+        while let Some((path, line)) = want.rsplit_once(':') {
+            if line.is_empty() || !line.chars().all(|c| c.is_ascii_digit()) {
+                break;
+            }
+            want = path;
+        }
+        if want.len() < 3 || !want.contains(['/', '.']) {
+            return Vec::new();
+        }
+        let ending = format!("/{want}");
+        let found: Vec<usize> = (0..self.files.len())
+            .filter(|&i| self.files[i].path == want || self.files[i].path.ends_with(&ending))
+            .collect();
+        self.by_rank(&found)
+    }
+
+    /// What the map knows of the names and files a message mentions: where
+    /// each is defined, which files use it, what changes with it. Nothing
+    /// when the message names nothing the map holds. The whole map costs
+    /// its length with every request; this is only what the message at hand
+    /// points at, said once.
+    pub fn note_on(&self, text: &str) -> Option<String> {
+        let mut names: Vec<String> = Vec::new();
+        let mut files: Vec<usize> = Vec::new();
+        for word in mentioned(text) {
+            for i in self.files_named(&word.text).into_iter().take(2) {
+                if !files.contains(&i) {
+                    files.push(i);
+                }
+            }
+            // `Store::open`, `store.open()`, `a/b.py:12`: each part is looked at
+            for part in word
+                .text
+                .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                .filter(|part| part.len() >= 3)
+            {
+                let like_code = word.as_code
+                    || part.contains('_')
+                    || part.chars().any(|c| c.is_ascii_digit())
+                    || part.chars().skip(1).any(char::is_uppercase);
+                if like_code && self.definers.contains_key(part) && !names.iter().any(|n| n == part)
+                {
+                    names.push(part.to_string());
+                }
+            }
+            // a plain word that is one file's name: "the session store" and session.rs
+            if !word.as_code
+                && word.text.len() >= 4
+                && word.text.chars().all(|c| c.is_ascii_lowercase())
+            {
+                let stem: Vec<usize> = (0..self.files.len())
+                    .filter(|&i| stem_of(&self.files[i].path) == word.text)
+                    .collect();
+                if stem.len() == 1
+                    && !PLAIN_WORDS.contains(&word.text.as_str())
+                    && !files.contains(&stem[0])
+                {
+                    files.push(stem[0]);
+                }
+            }
+        }
+        let mut lines: Vec<String> = names
+            .iter()
+            .filter_map(|name| self.line_on_name(name))
+            .take(NOTE_NAMES)
+            .collect();
+        lines.extend(files.iter().take(NOTE_FILES).map(|&i| self.line_on_file(i)));
+        if lines.is_empty() {
+            return None;
+        }
+        let mut out = String::from(NOTE_HEAD);
+        for line in lines {
+            if out.len() + line.len() > NOTE_CHARS {
+                break;
+            }
+            out.push('\n');
+            out.push_str(&line);
+        }
+        Some(out)
     }
 
     /// Where a name is defined and where it is used.

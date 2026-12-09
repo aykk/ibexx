@@ -724,7 +724,7 @@ fn the_prompt_map_is_short_ranked_and_keeps_out_of_hidden_paths() {
     let map = prompt_map(&ctx(&ws).with_rules(rules));
     assert!(map.starts_with("\n\n## Code map\n"), "{map}");
     assert!(
-        map.ends_with("src/a.rs (used by 1 file, 2 in all): base\nsrc/b.rs (used by 1 file): middle\nsrc/c.rs (used by no other file): top\n"),
+        map.ends_with("src/a.rs (used by 1 file, 2 in all): base:1\nsrc/b.rs (used by 1 file): middle:1\nsrc/c.rs (used by no other file): top:1\n"),
         "{map}"
     );
     assert!(!map.contains("holdout"), "{map}");
@@ -737,8 +737,112 @@ fn the_prompt_map_is_short_ranked_and_keeps_out_of_hidden_paths() {
         );
     }
     let long = prompt_map(&ctx(&ws));
-    assert!(long.len() < 6_500, "{}", long.len());
+    assert!(long.len() < 4_500, "{}", long.len());
     assert!(long.contains(" more files\n"), "{long}");
+}
+
+#[test]
+fn a_note_says_where_what_a_message_names_is_defined_used_and_what_changes_with_it() {
+    use ibexx::topo::{note_for, NOTE_HEAD, PROMPT_WAIT};
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "src/auth/session.rs",
+        "pub struct SessionManager {}\npub fn refresh_token() {}\n",
+    );
+    write(
+        &ws,
+        "src/api/login.rs",
+        "pub fn login() { let m: SessionManager; refresh_token(); }\n",
+    );
+    write(
+        &ws,
+        "src/api/logout.rs",
+        "pub fn logout() { let m: SessionManager; }\n",
+    );
+    write(&ws, "src/render.rs", "pub fn new() {}\npub fn draw() {}\n");
+    let ctx = ctx(&ws);
+    let note = |text: &str| note_for(&ctx, text, PROMPT_WAIT);
+
+    // a name written as code, a name that looks like one, and a path
+    let said = note("`refresh_token` breaks; SessionManager too. See src/api/login.rs:1.").unwrap();
+    assert!(said.starts_with(NOTE_HEAD), "{said}");
+    assert!(
+        said.contains(
+            "`refresh_token`: src/auth/session.rs:2 (function); used in 1 file: src/api/login.rs"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("`SessionManager`: src/auth/session.rs:1 (")
+            && said.contains("; used in 2 files: src/api/login.rs, src/api/logout.rs"),
+        "{said}"
+    );
+    assert!(
+        said.contains("\nsrc/api/login.rs: used by no other file; defines login:1"),
+        "{said}"
+    );
+    // a qualified name, a call, and the end of a path
+    let said = note("auth::session::refresh_token() and api/logout.rs").unwrap();
+    assert!(
+        said.contains("`refresh_token`: src/auth/session.rs:2"),
+        "{said}"
+    );
+    assert!(said.contains("\nsrc/api/logout.rs: "), "{said}");
+    // a plain word that is one file's name
+    let said = note("the render step is slow").unwrap();
+    assert!(
+        said.contains("src/render.rs: used by no other file; defines new:1, draw:2"),
+        "{said}"
+    );
+    // plain words that happen to be names are not taken for code, and nothing named is no note
+    assert_eq!(note("please draw something new"), None);
+    assert_eq!(note("Thanks, that is all."), None);
+    // a name kept to its own file: what calls it there
+    write(
+        &ws,
+        "src/pool.rs",
+        "fn take_slot() {}\npub fn acquire() { take_slot(); }\npub fn warm() { take_slot(); }\n",
+    );
+    let said = note("`take_slot` deadlocks").unwrap();
+    assert!(
+        said.contains(
+            "`take_slot`: src/pool.rs:1 (function); used only in its own file, by acquire, warm"
+        ),
+        "{said}"
+    );
+    // a path kept out of reach: no note at all
+    let rules = PathRules::new(&ws, &["src/auth".to_string()], &[]).unwrap();
+    assert_eq!(
+        note_for(
+            &ctx.clone().with_rules(rules),
+            "`refresh_token`",
+            PROMPT_WAIT
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_note_keeps_to_its_length_and_leaves_out_a_name_too_many_files_define() {
+    use ibexx::topo::{note_for, PROMPT_WAIT};
+    let (_guard, ws) = places();
+    let mut asked = String::new();
+    for i in 0..30 {
+        write(
+            &ws,
+            &format!("src/part{i}.rs"),
+            &format!("pub fn handler_number_{i}() {{}}\npub fn shared_name() {{}}\n"),
+        );
+        asked.push_str(&format!("handler_number_{i} "));
+    }
+    let said = note_for(&ctx(&ws), &format!("{asked} and shared_name"), PROMPT_WAIT).unwrap();
+    assert!(said.len() < 2_200, "{}", said.len());
+    // six names at the most, the first ones mentioned
+    assert_eq!(said.matches("`handler_number_").count(), 6, "{said}");
+    assert!(said.contains("`handler_number_0`"), "{said}");
+    // thirty files define it: a line on it would say nothing
+    assert!(!said.contains("`shared_name`"), "{said}");
 }
 
 fn run(tool: &dyn Tool, ctx: &ToolCtx, args: Value) -> Result<String, String> {
@@ -1036,7 +1140,10 @@ fn the_command_prints_the_map_and_the_agent_has_the_tool_only_when_asked_for() {
     // with the map, and every request was larger
     let without = run(None);
     assert!(!without.contains("gate      topo [read]"), "{without}");
-    let with = run(Some("--topo"));
+    // the map alone brings none of its tools: in 240 test runs no agent called one
+    let map_only = run(Some("--topo"));
+    assert!(!map_only.contains("gate      topo [read]"), "{map_only}");
+    let with = run(Some("--topo-tools"));
     assert!(
         with.contains("gate      topo [read] -> AutoAllowed"),
         "{with}"
@@ -1048,7 +1155,7 @@ fn the_settings_file_can_turn_the_code_map_on_and_the_flags_hold_for_one_run() {
     let (guard, ws) = places();
     write(&ws, "src/store.rs", "pub struct Store {}\n");
     let home = guard.path().join("home");
-    write(&home, "settings.json", r#"{"topo": true}"#);
+    write(&home, "settings.json", r#"{"topo_tools": true}"#);
     let script = ws.parent().unwrap().join("script.json");
     fs::write(
         &script,
@@ -1086,7 +1193,7 @@ fn the_settings_file_can_turn_the_code_map_on_and_the_flags_hold_for_one_run() {
     ]);
     let log = with_home(&["log"]);
     assert!(!log.contains("gate      topo_analyze [read]"), "{log}");
-    // a file that says no: off, and --topo brings it back for one run
+    // a file that says no: off, and the flag brings the tools back for one run
     write(&home, "settings.json", r#"{"topo": false}"#);
     with_home(&["run", "look", "--script", script.to_str().unwrap()]);
     let log = with_home(&["log"]);
@@ -1094,7 +1201,7 @@ fn the_settings_file_can_turn_the_code_map_on_and_the_flags_hold_for_one_run() {
     with_home(&[
         "run",
         "look",
-        "--topo",
+        "--topo-tools",
         "--script",
         script.to_str().unwrap(),
     ]);
