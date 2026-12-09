@@ -428,6 +428,90 @@ fn show(measured: &Measured) -> String {
 }
 
 /// One line for a person reading the climb as it happens or afterwards.
+/// What is said when a climb is over, a line each: how far it got, what the
+/// held-out check said of it, what the folder holds, and where the record is.
+/// The command line prints these; the app shows them.
+pub fn closing_lines(report: &Report, goal: Goal, record: &Path) -> Vec<String> {
+    let short = |id: &str| -> String {
+        // by letters, not bytes: an id from a log that came with a folder need not be plain
+        id.char_indices()
+            .nth(12)
+            .map_or(id, |(at, _)| &id[..at])
+            .to_string()
+    };
+    let mut lines = Vec::new();
+    match report.best_attempt {
+        Some(n) => lines.push(format!(
+            "Best: attempt {n}, score {} (started at {}).",
+            fmt_num(report.best_score),
+            fmt_num(report.start_score.value)
+        )),
+        None => {
+            lines.push(format!(
+                "No attempt beat the starting score of {}. The workspace is as it was.",
+                fmt_num(report.start_score.value)
+            ));
+            // what the agent made and said still reaches the person: when the
+            // scoring itself is wrong, that is the useful part
+            if let Some(closest) = report.closest_try(goal) {
+                let scored = closest
+                    .score
+                    .as_ref()
+                    .map(|s| format!("score {}", fmt_num(s.value)))
+                    .unwrap_or_else(|| "no score".to_string());
+                lines.push(format!(
+                    "The attempt that came closest, {} ({scored}), is kept as a save point: ibexx restore {}",
+                    closest.attempt,
+                    short(closest.snapshot.as_deref().unwrap_or_default())
+                ));
+            }
+            if let Some(said) = report.attempts.iter().rev().find_map(|a| a.note.as_deref()) {
+                lines.push(format!("The agent's last words: {said}"));
+            }
+        }
+    }
+    if let Some(start) = &report.start_holdout {
+        lines.push(match (report.best_attempt, report.best_holdout) {
+            (Some(_), Some(best)) => format!(
+                "Held-out check: {} at the start, {} for the best version.",
+                fmt_num(start.value),
+                fmt_num(best)
+            ),
+            (Some(_), None) => format!(
+                "Held-out check: {} at the start; it gave no score for the best version.",
+                fmt_num(start.value)
+            ),
+            (None, _) => format!("Held-out check: {}.", fmt_num(start.value)),
+        });
+    }
+    if report.handed_back_earlier() {
+        // only a version the held-out check confirms is handed over
+        let which = match report.sound_attempt {
+            Some(n) => format!("attempt {n} (score {})", fmt_num(report.sound_score)),
+            None => "the starting version".to_string(),
+        };
+        lines.push(format!(
+            "The score improved but the held-out check did not improve with it, so the gain may be fitted to the scoring command. The workspace holds {which}, the best version the held-out check confirms. The best-scoring version is kept as a save point: ibexx restore {}",
+            short(&report.best_snapshot)
+        ));
+    } else if report.holdout_got_worse(goal) {
+        lines.push("Warning: the score improved but the held-out check got worse. The gain may be fitted to the scoring command and may not carry over.".to_string());
+    }
+    if report.sound_attempt.is_some() {
+        let what = if report.handed_back_earlier() {
+            "that version"
+        } else {
+            "the best version"
+        };
+        lines.push(format!(
+            "The workspace holds {what}. To go back to the start: ibexx restore {}",
+            short(&report.start_snapshot)
+        ));
+    }
+    lines.push(format!("Record: {}", record.display()));
+    lines
+}
+
 pub fn describe(event: &ClimbEvent) -> String {
     match event {
         ClimbEvent::Start {
@@ -659,6 +743,9 @@ pub struct Climb<'a> {
     /// agent then learns one thing per attempt about the held-out check:
     /// that it did not improve.
     pub holdout_gate: bool,
+    /// Set from outside to stop the climb, as Ctrl-C does on the command
+    /// line: no attempt starts after it, and the best version is put back.
+    pub stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// the best version so far that the held-out check confirms: the last kept
@@ -748,6 +835,15 @@ struct Earlier {
 }
 
 impl Climb<'_> {
+    /// Whether the climb was asked to stop: by Ctrl-C, or by its own switch.
+    fn asked_to_stop(&self) -> bool {
+        interrupt::asked()
+            || self
+                .stop
+                .as_ref()
+                .is_some_and(|stop| stop.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
     /// Run the climb. `runner` runs the agent for one attempt, given the
     /// attempt number and its prompt. `on_event` sees each record as it is
     /// written. On return the workspace holds the best version.
@@ -784,7 +880,7 @@ impl Climb<'_> {
                     ended = Ended::OutOfTime;
                     break;
                 }
-                if interrupt::asked() {
+                if self.asked_to_stop() {
                     ended = Ended::Stopped;
                     break;
                 }
@@ -807,7 +903,7 @@ impl Climb<'_> {
                         )));
                     }
                 };
-                if interrupt::asked() {
+                if self.asked_to_stop() {
                     // cut off part way: left unscored, and the folder goes
                     // back to the best version. before, a stopped climb left
                     // the half-made attempt in the folder.
@@ -1017,7 +1113,7 @@ impl Climb<'_> {
                     break;
                 }
                 // a round works in copies, so a stop during one leaves the folder alone
-                if interrupt::asked() {
+                if self.asked_to_stop() {
                     ended = Ended::Stopped;
                     break;
                 }

@@ -60,6 +60,7 @@ fn climb<'a>(ws: &'a Path, store: &'a Store, rules: &'a PathRules, score: &str) 
         log: None,
         resume: Vec::new(),
         holdout_gate: false,
+        stop: None,
     }
 }
 
@@ -1649,4 +1650,40 @@ fn a_resumed_climb_in_rounds_counts_its_misses_by_rounds_as_the_first_run_did() 
         ran.starts_with(&[4, 5, 6]),
         "the resumed climb did not go on with round two: it ran {ran:?}"
     );
+}
+
+#[test]
+fn a_climb_asked_to_stop_starts_no_more_attempts_and_says_so_at_the_end() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    c.attempts = 4;
+    c.stop = Some(stop.clone());
+    let mut ran = 0;
+    // the first attempt raises the number and is kept. the second raises it
+    // again, and the person presses Stop while it runs: as with Ctrl-C, an
+    // attempt cut off is thrown away
+    let report = c
+        .run(
+            &mut |_, _| {
+                ran += 1;
+                fs::write(ws.join("value.txt"), if ran == 1 { "7" } else { "9" }).unwrap();
+                if ran == 2 {
+                    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(ran, 2, "an attempt started after Stop");
+    assert_eq!(report.ended, Ended::Stopped);
+    // what was kept before the stop stays, and the cut-off attempt is gone
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "7");
+    let lines = ibexx::climb::closing_lines(&report, Goal::Max, Path::new("record.jsonl"));
+    assert_eq!(lines[0], "Best: attempt 1, score 7 (started at 5).");
+    assert_eq!(lines.last().unwrap(), "Record: record.jsonl");
 }

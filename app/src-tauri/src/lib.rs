@@ -601,71 +601,7 @@ fn turn(
         ibexx::home::dir().as_deref(),
         &workspace,
     )?);
-    // the person can switch "ask before a file change" on and off while the agent works, so
-    // what runs on its own is asked of the switch at every call
-    let policy = Policy::allowing([Effect::Read, Effect::Write])
-        .with_live(Arc::new({
-            let shared = shared.clone();
-            move |effect| match effect {
-                Effect::Read => true,
-                Effect::Write => !shared.write_asks.load(Ordering::SeqCst),
-                _ => false,
-            }
-        }))
-        .with_allowed(kept.clone())
-        .with_approver(Arc::new({
-            let (app, shared) = (app.clone(), shared.clone());
-            move |tool: &str, args: &Value, effect: Effect| {
-                let kind = session_kind(tool);
-                if kind.is_some_and(|kind| {
-                    shared.allowed.lock().expect("allowed lock").contains(&kind)
-                }) {
-                    return true;
-                }
-                let (answer, waiting) = mpsc::channel();
-                let id = shared.common.asked.fetch_add(1, Ordering::SeqCst) + 1;
-                *shared.asking.lock().expect("asking lock") = Some((id, answer, kind));
-                // the work stands still until the person answers
-                nudge(&app, true);
-                let _ = app.emit(
-                    "ibexx-ask",
-                    on_tab(
-                        shared.id,
-                        Ask {
-                            id,
-                            tool: tool.to_string(),
-                            effect: effect.to_string(),
-                            detail: detail_of(tool, args),
-                            forever: kept
-                                .file()
-                                .and(Rule::for_call(tool, args))
-                                .map(|rule| rule.label()),
-                            session: kind.map(str::to_string),
-                        },
-                    ),
-                );
-                // wait for the person, but not past a press of Stop
-                let said = loop {
-                    match waiting.recv_timeout(Duration::from_millis(200)) {
-                        Ok(said) => break said,
-                        Err(RecvTimeoutError::Timeout) if shared.stop.load(Ordering::Relaxed) => {
-                            break Said::No;
-                        }
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => break Said::No,
-                    }
-                };
-                *shared.asking.lock().expect("asking lock") = None;
-                if said == Said::Always {
-                    // written down before it counts. if that fails, this one call still runs.
-                    if let Some(rule) = Rule::for_call(tool, args) {
-                        let _ = kept.add(rule);
-                    }
-                }
-                said != Said::No
-            }
-        }));
-
+    let policy = policy_for(app, shared, kept);
     let model = engine;
     let mut tools = Registry::builtin();
     // the skills on disk: the person's own and the project's
@@ -811,6 +747,77 @@ fn turn(
         next: None,
         unread: None,
     })
+}
+
+/// How a tab's agent is let to act: reads and file changes run on their own,
+/// "ask before a file change" is looked at on every call, and anything else
+/// asks the person in the tab, unless they allowed that kind for the session
+/// or for good in this project.
+fn policy_for(app: &AppHandle, shared: &Arc<Tab>, kept: Arc<Allowed>) -> Policy {
+    // the person can switch "ask before a file change" on and off while the agent works, so
+    // what runs on its own is asked of the switch at every call
+    Policy::allowing([Effect::Read, Effect::Write])
+        .with_live(Arc::new({
+            let shared = shared.clone();
+            move |effect| match effect {
+                Effect::Read => true,
+                Effect::Write => !shared.write_asks.load(Ordering::SeqCst),
+                _ => false,
+            }
+        }))
+        .with_allowed(kept.clone())
+        .with_approver(Arc::new({
+            let (app, shared) = (app.clone(), shared.clone());
+            move |tool: &str, args: &Value, effect: Effect| {
+                let kind = session_kind(tool);
+                if kind.is_some_and(|kind| {
+                    shared.allowed.lock().expect("allowed lock").contains(&kind)
+                }) {
+                    return true;
+                }
+                let (answer, waiting) = mpsc::channel();
+                let id = shared.common.asked.fetch_add(1, Ordering::SeqCst) + 1;
+                *shared.asking.lock().expect("asking lock") = Some((id, answer, kind));
+                // the work stands still until the person answers
+                nudge(&app, true);
+                let _ = app.emit(
+                    "ibexx-ask",
+                    on_tab(
+                        shared.id,
+                        Ask {
+                            id,
+                            tool: tool.to_string(),
+                            effect: effect.to_string(),
+                            detail: detail_of(tool, args),
+                            forever: kept
+                                .file()
+                                .and(Rule::for_call(tool, args))
+                                .map(|rule| rule.label()),
+                            session: kind.map(str::to_string),
+                        },
+                    ),
+                );
+                // wait for the person, but not past a press of Stop
+                let said = loop {
+                    match waiting.recv_timeout(Duration::from_millis(200)) {
+                        Ok(said) => break said,
+                        Err(RecvTimeoutError::Timeout) if shared.stop.load(Ordering::Relaxed) => {
+                            break Said::No;
+                        }
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break Said::No,
+                    }
+                };
+                *shared.asking.lock().expect("asking lock") = None;
+                if said == Said::Always {
+                    // written down before it counts. if that fails, this one call still runs.
+                    if let Some(rule) = Rule::for_call(tool, args) {
+                        let _ = kept.add(rule);
+                    }
+                }
+                said != Said::No
+            }
+        }))
 }
 
 /// The browser helper for this folder, started if the switch is on and it is
@@ -1050,6 +1057,202 @@ fn wait_for_folder(app: &AppHandle, shared: &Arc<Tab>, workspace: &str) -> Optio
             }
         }
     }
+}
+
+/// Start a climb in a tab: the agent tries a change at a time, a change is
+/// kept only when the score goes up, and the folder ends at the best version.
+/// Answers at once; each try arrives as `ibexx-climb`, the end as
+/// `ibexx-finished` with what the command line says at the end.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)] // the climb form names each one
+fn start_climb(
+    app: AppHandle,
+    state: State<'_, Arc<Shared>>,
+    tab: Option<u32>,
+    workspace: String,
+    task: String,
+    score: String,
+    holdout: Option<String>,
+    attempts: Option<usize>,
+    minutes: Option<u64>,
+    model: String,
+    effort: Option<String>,
+) -> Result<(), String> {
+    let (task, score) = (task.trim().to_string(), score.trim().to_string());
+    if task.is_empty() {
+        return Err("Say what the climb is for.".to_string());
+    }
+    if score.is_empty() {
+        return Err("A climb needs a command that prints the score.".to_string());
+    }
+    let holdout = holdout
+        .map(|command| command.trim().to_string())
+        .filter(|command| !command.is_empty());
+    let attempts = attempts.unwrap_or(8).clamp(1, 200);
+    let shared = state.tab(tab);
+    if shared.busy.swap(true, Ordering::SeqCst) {
+        return Err("Still working on the last message.".to_string());
+    }
+    shared.stop.store(false, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let held = wait_for_folder(&app, &shared, &workspace);
+        let finished = match held {
+            None => Finished {
+                text: None,
+                stop: "stopped".to_string(),
+                turns: 0,
+                error: None,
+                next: None,
+                unread: None,
+            },
+            Some(_) => guarded(|| {
+                climb_in(
+                    &app,
+                    &shared,
+                    &workspace,
+                    Climbing {
+                        task,
+                        score,
+                        holdout,
+                        attempts,
+                        minutes,
+                    },
+                    &model,
+                    effort.as_deref(),
+                )
+            }),
+        };
+        drop(held);
+        {
+            let _order = shared.ending.lock().expect("ending lock");
+            shared.busy.store(false, Ordering::SeqCst);
+        }
+        nudge(&app, false);
+        let _ = app.emit("ibexx-finished", on_tab(shared.id, finished));
+    });
+    Ok(())
+}
+
+/// What the climb form asked for.
+struct Climbing {
+    task: String,
+    score: String,
+    holdout: Option<String>,
+    attempts: usize,
+    minutes: Option<u64>,
+}
+
+/// Run a climb in a tab's folder to its end, as `ibexx climb` does: the same
+/// loop, the same scoring and the same words at the end. Each try is the
+/// tab's agent, which asks the person in the tab as a message does, and
+/// Stop ends the climb as Ctrl-C ends it on the command line.
+fn climb_in(
+    app: &AppHandle,
+    shared: &Arc<Tab>,
+    workspace: &str,
+    asked: Climbing,
+    model: &str,
+    effort: Option<&str>,
+) -> Result<Finished> {
+    let workspace = PathBuf::from(workspace)
+        .canonicalize()
+        .with_context(|| format!("the folder {workspace} was not found"))?;
+    let Models { main: engine, .. } = models_for(model, effort)?;
+    let home = ibexx::home::dir();
+    let kept = Arc::new(Allowed::for_workspace(home.as_deref(), &workspace)?);
+    let policy = policy_for(app, shared, kept);
+    // a climb keeps every file, so a try cannot leave a poisoned grader where a restore would not look
+    let store = store_of(&workspace)?.tracking_ignored(true);
+    let data = ibexx::home::project_data(&workspace);
+    let record = stamped(&data.join("climbs"))?.join("climb.jsonl");
+    // only the score that decides is measured for its noise, as on the command line
+    let visible = ibexx::climb::Scorer {
+        noise_runs: 3,
+        ..ibexx::climb::Scorer::new(asked.score)
+    };
+    let mut tools = Registry::builtin();
+    // the agent can run the scoring command itself: a try that cannot check its change works blind
+    tools.register(Arc::new(ibexx::climb::ScoreTool {
+        scorer: visible.clone(),
+        goal: ibexx::climb::Goal::Max,
+    }));
+    let rules = ibexx::tools::PathRules::default();
+    let deadline = asked
+        .minutes
+        .map(|minutes| std::time::Instant::now() + Duration::from_secs(minutes * 60));
+    let climb = ibexx::climb::Climb {
+        workspace: &workspace,
+        store: &store,
+        rules: &rules,
+        task: asked.task,
+        score: visible,
+        holdout: asked.holdout.map(ibexx::climb::Scorer::new),
+        goal: ibexx::climb::Goal::Max,
+        attempts: asked.attempts,
+        min_delta: 0.0,
+        patience: None,
+        target: None,
+        deadline,
+        log: Some(record.clone()),
+        resume: Vec::new(),
+        holdout_gate: false,
+        stop: Some(shared.stop.clone()),
+    };
+    let mut runner = |_attempt: usize, prompt: &str| -> Result<ibexx::climb::AttemptRun> {
+        let session_dir = stamped(&data.join("sessions"))?;
+        ibexx::sessions::claim(home.as_deref(), &workspace, &session_dir)?;
+        let log = Arc::new(EventLog::open(session_dir.join("events.jsonl"))?);
+        log.append(Event::Model {
+            name: model.to_string(),
+        })?;
+        let budget = ibexx::budget::Budget::unlimited();
+        let agent = Agent {
+            budget: budget.clone(),
+            max_turns: 200,
+            deadline,
+            stop: Some(shared.stop.clone()),
+            ..Agent::new(
+                engine.clone(),
+                tools.clone(),
+                policy.clone(),
+                log,
+                ToolCtx::new(&workspace)
+                    .with_data(data.clone())
+                    .with_stop(shared.stop.clone()),
+            )
+        };
+        let outcome = agent.run(prompt);
+        // a job the try left running is its work, and ends with it
+        ibexx::jobs::end_in(&workspace);
+        let outcome = outcome?;
+        Ok(ibexx::climb::AttemptRun {
+            text: outcome.text,
+            stop: outcome.stop,
+            tokens: budget.tokens_used(),
+            tool_calls: budget.tool_calls_used(),
+            session: session_dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned()),
+            climb_allowance_used_up: false,
+        })
+    };
+    let report = climb.run(&mut runner, &mut |event| {
+        let _ = app.emit("ibexx-climb", on_tab(shared.id, event));
+    })?;
+    Ok(Finished {
+        text: Some(
+            ibexx::climb::closing_lines(&report, ibexx::climb::Goal::Max, &record).join("\n"),
+        ),
+        stop: if report.ended == ibexx::climb::Ended::Stopped {
+            "stopped".to_string()
+        } else {
+            "done".to_string()
+        },
+        turns: report.attempts.len(),
+        error: None,
+        next: None,
+        unread: None,
+    })
 }
 
 /// Call for the person when the window is not the one they are looking at:
@@ -2267,6 +2470,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            start_climb,
             close_anyway,
             close_tab,
             send,
