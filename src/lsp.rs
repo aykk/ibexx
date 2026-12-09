@@ -1,17 +1,23 @@
 //! Problems a language server finds after an edit: the edit tool's answer
-//! says which ones the edit brought, so the agent mends them at once instead
-//! of finding them several steps later when a build fails.
+//! says which ones the edit brought, in the file and in the files that use
+//! it, so the agent mends them at once instead of finding them several
+//! steps later when a build fails.
 //!
-//! One server runs for each folder and language, started the first time a
-//! file of that language is changed: rust-analyzer, pyright, the TypeScript
-//! server, gopls or clangd, whichever is on the PATH. With none there, edits
-//! say nothing more than before. It is asked for with `"diagnostics": true`
-//! in the settings file: what the extra lines do to the agent's work is not
-//! measured yet.
+//! One server runs for each folder and server command, whichever of these
+//! is on the PATH: rust-analyzer; basedpyright, pyright or ruff; the
+//! TypeScript server or vtsls; gopls; clangd. It is started behind the work
+//! when a session opens a folder that has its kind of project in it, or
+//! when a file of its language is first changed. An edit never waits for a
+//! start longer than it waits for a report, and a server that would not
+//! start is tried again later. With no server there, edits say nothing more
+//! than before.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -20,25 +26,75 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long the first look at a file, and the look after a change, may take
-/// before the edit is answered without one.
+/// How long an edit waits: for a server still starting, for the first look
+/// at a file, and for the look after the change. Past it the edit is
+/// answered without a report.
 const WAIT: Duration = Duration::from_secs(4);
-/// How long a server may take to start before it is given up on.
-const START: Duration = Duration::from_secs(15);
+/// How long a server may take to answer its start before it is given up
+/// on. It starts behind the work, so no edit waits this long.
+const START: Duration = Duration::from_secs(60);
+/// How long after a start failed, or a server died, before it is tried again.
+const RETRY: Duration = Duration::from_secs(60);
+/// After the changed file's report, how long with nothing more said before
+/// what the server says of other files is read.
+const QUIET: Duration = Duration::from_millis(250);
 /// Problems listed under an edit; the rest are counted.
 const SHOWN: usize = 8;
+/// Files that use the changed one which are shown to the server, and
+/// problems in other files listed under an edit.
+const OTHERS: usize = 6;
+/// A larger file is not shown to the server on another file's account.
+const OPEN_BYTES: u64 = 512 * 1024;
 
-/// The servers this machine has, by the file extensions they are for.
-const KNOWN: &[(&[&str], &str, &str)] = &[
-    (&["rs"], "rust-analyzer", "rust-analyzer"),
-    (&["py"], "pyright-langserver", "pyright-langserver --stdio"),
-    (
-        &["ts", "tsx", "js", "jsx", "mjs", "cjs"],
-        "typescript-language-server",
-        "typescript-language-server --stdio",
-    ),
-    (&["go"], "gopls", "gopls"),
-    (&["c", "h", "cc", "cpp", "hpp", "cxx"], "clangd", "clangd"),
+/// The servers of one kind of project.
+struct Known {
+    /// the file extensions they are for
+    exts: &'static [&'static str],
+    /// the program on the PATH and the command that starts it, the one
+    /// taken first when several are there
+    servers: &'static [(&'static str, &'static str)],
+    /// files at the top of a folder that say one will be wanted
+    markers: &'static [&'static str],
+}
+
+const KNOWN: &[Known] = &[
+    Known {
+        exts: &["rs"],
+        servers: &[("rust-analyzer", "rust-analyzer")],
+        markers: &["Cargo.toml"],
+    },
+    Known {
+        exts: &["py", "pyi"],
+        // ruff is no type checker: it finds what will not parse and what its
+        // rules catch, which is still more than nothing
+        servers: &[
+            ("basedpyright-langserver", "basedpyright-langserver --stdio"),
+            ("pyright-langserver", "pyright-langserver --stdio"),
+            ("ruff", "ruff server"),
+        ],
+        markers: &["pyproject.toml", "setup.py", "requirements.txt"],
+    },
+    Known {
+        exts: &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
+        servers: &[
+            (
+                "typescript-language-server",
+                "typescript-language-server --stdio",
+            ),
+            ("vtsls", "vtsls --stdio"),
+        ],
+        markers: &["tsconfig.json", "jsconfig.json", "package.json"],
+    },
+    Known {
+        exts: &["go"],
+        servers: &[("gopls", "gopls")],
+        markers: &["go.mod"],
+    },
+    Known {
+        exts: &["c", "h", "cc", "cpp", "hpp", "cxx"],
+        servers: &[("clangd", "clangd")],
+        markers: &["compile_commands.json", "CMakeLists.txt"],
+    },
 ];
 
 /// What a language server reported of one line.
@@ -51,16 +107,42 @@ pub struct Problem {
     pub message: String,
 }
 
-/// The language servers of a run, started as files of each language are
-/// changed, and kept between edits.
+/// What a change brought: in the changed file, and errors in other files.
+#[derive(Debug, Default, PartialEq)]
+struct Brought {
+    here: Vec<Problem>,
+    elsewhere: Vec<(PathBuf, Problem)>,
+}
+
+/// The language servers of a run, kept between edits.
 pub struct Lsp {
     /// the command for each file extension
     commands: HashMap<String, String>,
-    servers: Mutex<Running>,
+    /// for each command, the files at a folder's top that say it will be wanted
+    markers: Vec<(String, &'static [&'static str])>,
+    retry: Duration,
+    servers: Mutex<HashMap<(PathBuf, String), Arc<Slot>>>,
 }
 
-/// The server of each folder and file extension; None for one that would not start.
-type Running = HashMap<(PathBuf, String), Option<Arc<Server>>>;
+/// The server of one folder and command, and where its start stands.
+#[derive(Default)]
+struct Slot {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+enum State {
+    /// not asked for yet
+    #[default]
+    Idle,
+    Starting,
+    Ready(Arc<Server>),
+    /// it would not start, or it died, at this moment
+    Failed(Instant),
+    /// the program is done with it: one still starting is ended when it is up
+    Ended,
+}
 
 impl std::fmt::Debug for Lsp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -84,7 +166,7 @@ pub fn end_all() {
     }
 }
 
-fn on_path(program: &str) -> bool {
+fn in_dirs(dirs: &[PathBuf], program: &str) -> bool {
     let names: Vec<String> = if cfg!(windows) {
         ["exe", "cmd", "bat"]
             .iter()
@@ -93,24 +175,41 @@ fn on_path(program: &str) -> bool {
     } else {
         vec![program.to_string()]
     };
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
-    })
+    dirs.iter()
+        .any(|dir| names.iter().any(|name| dir.join(name).is_file()))
 }
 
 impl Lsp {
     /// The servers on this machine's PATH.
     pub fn found() -> Lsp {
+        let dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|paths| std::env::split_paths(&paths).collect())
+            .unwrap_or_default();
+        Lsp::found_in(&dirs)
+    }
+
+    /// The servers in these folders: for each kind of project, the first of
+    /// its servers that is there.
+    pub fn found_in(dirs: &[PathBuf]) -> Lsp {
         let mut commands = HashMap::new();
-        for (exts, program, command) in KNOWN {
-            if on_path(program) {
-                for ext in *exts {
-                    commands.insert(ext.to_string(), command.to_string());
-                }
+        let mut markers = Vec::new();
+        for known in KNOWN {
+            let Some((_, command)) = known
+                .servers
+                .iter()
+                .find(|(program, _)| in_dirs(dirs, program))
+            else {
+                continue;
+            };
+            for ext in known.exts {
+                commands.insert(ext.to_string(), command.to_string());
             }
+            markers.push((command.to_string(), known.markers));
         }
         Lsp {
             commands,
+            markers,
+            retry: RETRY,
             servers: Mutex::default(),
         }
     }
@@ -122,19 +221,105 @@ impl Lsp {
                 .iter()
                 .map(|(ext, command)| (ext.to_string(), command.to_string()))
                 .collect(),
+            markers: Vec::new(),
+            retry: RETRY,
             servers: Mutex::default(),
         }
     }
 
-    fn end(&self) {
-        for server in self
+    /// Try a server that would not start again after this long.
+    pub fn retry_after(mut self, retry: Duration) -> Lsp {
+        self.retry = retry;
+        self
+    }
+
+    /// The command of the server for files of this extension, if one is there.
+    pub fn command_for(&self, ext: &str) -> Option<&str> {
+        self.commands.get(ext).map(String::as_str)
+    }
+
+    /// Start, behind the work, the servers this folder's kind of project
+    /// will want, so the first edit finds one up and its first look done.
+    /// Called when a session opens a folder.
+    pub fn warm(&self, workspace: &Path) {
+        for (command, markers) in &self.markers {
+            if markers
+                .iter()
+                .any(|marker| workspace.join(marker).is_file())
+            {
+                self.server(workspace, command, Duration::ZERO);
+            }
+        }
+    }
+
+    /// Start, behind the work, the server for files of this extension.
+    pub fn start_for(&self, workspace: &Path, ext: &str) {
+        if let Some(command) = self.commands.get(ext) {
+            self.server(workspace, command, Duration::ZERO);
+        }
+    }
+
+    /// The server of this folder and command, waited for no longer than
+    /// `wait`. One not asked for yet is started, and so is one whose start
+    /// failed long enough ago, on a thread of their own: None for now, and
+    /// there for a later edit.
+    fn server(&self, workspace: &Path, command: &str, wait: Duration) -> Option<Arc<Server>> {
+        let slot = self
             .servers
             .lock()
             .expect("servers lock")
-            .drain()
-            .filter_map(|(_, s)| s)
-        {
-            server.end();
+            .entry((workspace.to_path_buf(), command.to_string()))
+            .or_default()
+            .clone();
+        let mut state = slot.state.lock().expect("slot lock");
+        // one that died since is as one that would not start
+        if matches!(&*state, State::Ready(server) if server.gone()) {
+            *state = State::Failed(Instant::now());
+        }
+        let begin = match &*state {
+            State::Idle => true,
+            State::Failed(at) => at.elapsed() >= self.retry,
+            _ => false,
+        };
+        if begin {
+            *state = State::Starting;
+            let (slot, command, workspace) =
+                (slot.clone(), command.to_string(), workspace.to_path_buf());
+            thread::spawn(move || {
+                let started = Server::start(&command, &workspace);
+                let mut state = slot.state.lock().expect("slot lock");
+                let ended = matches!(*state, State::Ended);
+                match started {
+                    Ok(server) if ended => server.end(),
+                    Ok(server) => *state = State::Ready(server),
+                    Err(_) if ended => {}
+                    Err(_) => *state = State::Failed(Instant::now()),
+                }
+                slot.changed.notify_all();
+            });
+        }
+        let until = Instant::now() + wait;
+        loop {
+            match &*state {
+                State::Ready(server) => return Some(server.clone()),
+                State::Starting => {}
+                _ => return None,
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            state = slot.changed.wait_timeout(state, left).expect("slot lock").0;
+        }
+    }
+
+    fn end(&self) {
+        for (_, slot) in self.servers.lock().expect("servers lock").drain() {
+            let mut state = slot.state.lock().expect("slot lock");
+            if let State::Ready(server) = std::mem::replace(&mut *state, State::Ended) {
+                server.end();
+            }
+            slot.changed.notify_all();
         }
     }
 
@@ -148,54 +333,118 @@ impl Lsp {
         before: Option<&str>,
         after: &str,
     ) -> Option<String> {
+        self.problems_after_with(workspace, path, before, after, &[])
+    }
+
+    /// As [`Lsp::problems_after`], with `users`: files that use the changed
+    /// one. They are shown to the server too, so that an error the change
+    /// brings in one of them is said with the edit that brought it. Most
+    /// servers report only on the files they were shown.
+    pub fn problems_after_with(
+        &self,
+        workspace: &Path,
+        path: &Path,
+        before: Option<&str>,
+        after: &str,
+        users: &[PathBuf],
+    ) -> Option<String> {
         let ext = path.extension()?.to_string_lossy().to_lowercase();
-        let command = self.commands.get(&ext)?.clone();
-        let server = {
-            let mut servers = self.servers.lock().expect("servers lock");
-            servers
-                .entry((workspace.to_path_buf(), ext.clone()))
-                // one that would not start is not tried again at every edit
-                .or_insert_with(|| Server::start(&command, workspace).ok())
-                .clone()?
-        };
-        let brought = server.brought(path, &ext, before, after).ok()?;
-        say(&brought)
+        let command = self.commands.get(&ext)?;
+        let server = self.server(workspace, command, WAIT)?;
+        // only the files this same server is for
+        let users: Vec<&PathBuf> = users
+            .iter()
+            .filter(|user| {
+                user.extension()
+                    .map(|ext| ext.to_string_lossy().to_lowercase())
+                    .and_then(|ext| self.commands.get(&ext))
+                    == Some(command)
+            })
+            .take(OTHERS)
+            .collect();
+        let brought = server.brought(path, &ext, before, after, &users).ok()?;
+        say(workspace, &brought)
     }
 }
 
-/// The lines for an edit's answer: errors and warnings the edit brought.
-fn say(brought: &[Problem]) -> Option<String> {
-    let mut listed: Vec<&Problem> = brought.iter().filter(|p| p.severity <= 2).collect();
-    if listed.is_empty() {
-        return None;
-    }
+/// The lines for an edit's answer: errors and warnings the edit brought in
+/// the file, and errors it brought in other files.
+fn say(workspace: &Path, brought: &Brought) -> Option<String> {
+    let mut listed: Vec<&Problem> = brought.here.iter().filter(|p| p.severity <= 2).collect();
     listed.sort_by_key(|p| (p.severity, p.line));
-    let mut text = String::from("The language server finds this edit brought:");
-    for problem in listed.iter().take(SHOWN) {
-        let kind = if problem.severity == 1 {
-            "error"
+    let mut text = String::new();
+    if !listed.is_empty() {
+        text.push_str("The language server finds this edit brought:");
+        for problem in listed.iter().take(SHOWN) {
+            let kind = if problem.severity == 1 {
+                "error"
+            } else {
+                "warning"
+            };
+            text.push_str(&format!(
+                "\n  line {}: {kind}: {}",
+                problem.line, problem.message
+            ));
+        }
+        if listed.len() > SHOWN {
+            text.push_str(&format!("\n  and {} more", listed.len() - SHOWN));
+        }
+    }
+    if !brought.elsewhere.is_empty() {
+        text.push_str(if text.is_empty() {
+            "The language server finds this edit broke other files:"
         } else {
-            "warning"
-        };
-        text.push_str(&format!(
-            "\n  line {}: {kind}: {}",
-            problem.line, problem.message
-        ));
+            "\nand in other files:"
+        });
+        for (path, problem) in brought.elsewhere.iter().take(OTHERS) {
+            let shown = path
+                .strip_prefix(workspace)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            text.push_str(&format!(
+                "\n  {shown}:{}: error: {}",
+                problem.line, problem.message
+            ));
+        }
+        if brought.elsewhere.len() > OTHERS {
+            text.push_str(&format!(
+                "\n  and {} more",
+                brought.elsewhere.len() - OTHERS
+            ));
+        }
     }
-    if listed.len() > SHOWN {
-        text.push_str(&format!("\n  and {} more", listed.len() - SHOWN));
-    }
-    Some(text)
+    (!text.is_empty()).then_some(text)
+}
+
+/// What a server said of one file.
+#[derive(Default, Clone)]
+struct Said {
+    /// how many times it reported on the file
+    count: u64,
+    /// what it reported last
+    problems: Vec<Problem>,
+    /// the file, as the server named it
+    path: Option<PathBuf>,
+}
+
+/// A file the server was shown: its version there, and a hash of the text
+/// it was last given.
+#[derive(Clone, Copy)]
+struct Doc {
+    version: i64,
+    text: u64,
 }
 
 /// What a server has said of each file, and its answers to requests.
 #[derive(Default)]
 struct Heard {
-    /// for each file: how many times problems were reported, and the last ones
-    problems: HashMap<String, (u64, Vec<Problem>)>,
+    /// by the file's address in one spelling, see [`key_of`]
+    said: HashMap<String, Said>,
     answers: HashMap<u64, Value>,
-    /// the version each open file is at
-    open: HashMap<String, i64>,
+    open: HashMap<String, Doc>,
+    /// when it last reported on any file
+    last: Option<Instant>,
     gone: bool,
 }
 
@@ -219,10 +468,38 @@ fn uri_of(path: &Path) -> Result<String> {
         .map_err(|_| anyhow!("{} is not a path a server can be told", path.display()))
 }
 
+/// The file an address names, if it names one.
+fn path_of(uri: &str) -> Option<PathBuf> {
+    url::Url::parse(uri).ok()?.to_file_path().ok()
+}
+
+/// One spelling for a file's address. Servers hand the same file back as
+/// `file:///C:/a.rs`, `file:///c%3A/a.rs` and the like, and a report filed
+/// under another spelling than the one asked about was never found.
+fn key_of(uri: &str) -> String {
+    match path_of(uri) {
+        Some(path) => {
+            let text = path.to_string_lossy().replace('\\', "/");
+            if cfg!(windows) {
+                text.to_lowercase()
+            } else {
+                text
+            }
+        }
+        None => uri.to_string(),
+    }
+}
+
+fn hash_of(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn language_of(ext: &str) -> &'static str {
     match ext {
         "rs" => "rust",
-        "py" => "python",
+        "py" | "pyi" => "python",
         "ts" | "mts" | "cts" => "typescript",
         "tsx" => "typescriptreact",
         "jsx" => "javascriptreact",
@@ -231,6 +508,29 @@ fn language_of(ext: &str) -> &'static str {
         "c" | "h" => "c",
         _ => "cpp",
     }
+}
+
+/// What is in `now` and was not in `earlier`. A problem that only moved to
+/// another line is not new.
+fn fresh(earlier: &[Problem], now: &[Problem]) -> Vec<Problem> {
+    let mut left: HashMap<(u64, &str), usize> = HashMap::new();
+    for problem in earlier {
+        *left
+            .entry((problem.severity, problem.message.as_str()))
+            .or_default() += 1;
+    }
+    now.iter()
+        .filter(
+            |problem| match left.get_mut(&(problem.severity, problem.message.as_str())) {
+                Some(n) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                _ => true,
+            },
+        )
+        .cloned()
+        .collect()
 }
 
 impl Server {
@@ -278,14 +578,16 @@ impl Server {
                     == Some("textDocument/publishDiagnostics")
                 {
                     let params = &message["params"];
-                    let uri = params["uri"].as_str().unwrap_or_default().to_string();
+                    let uri = params["uri"].as_str().unwrap_or_default();
                     let problems = params["diagnostics"]
                         .as_array()
                         .map(|list| list.iter().filter_map(problem_of).collect())
                         .unwrap_or_default();
-                    let entry = state.problems.entry(uri).or_default();
-                    entry.0 += 1;
-                    entry.1 = problems;
+                    let entry = state.said.entry(key_of(uri)).or_default();
+                    entry.count += 1;
+                    entry.problems = problems;
+                    entry.path = path_of(uri);
+                    state.last = Some(Instant::now());
                 }
                 ready.notify_all();
             }
@@ -293,19 +595,31 @@ impl Server {
             lock.lock().expect("heard lock").gone = true;
             ready.notify_all();
         });
-        let root = uri_of(workspace)?;
-        let id = server.request(
-            "initialize",
-            json!({
-                "processId": std::process::id(),
-                "rootUri": root,
-                "workspaceFolders": [{"uri": root, "name": "workspace"}],
-                "capabilities": {"textDocument": {"publishDiagnostics": {}}},
-            }),
-        )?;
-        server.answer(id, START)?;
-        server.notify("initialized", json!({}))?;
+        let greeted = (|| {
+            let root = uri_of(workspace)?;
+            let id = server.request(
+                "initialize",
+                json!({
+                    "processId": std::process::id(),
+                    "rootUri": root,
+                    "workspaceFolders": [{"uri": root, "name": "workspace"}],
+                    "capabilities": {"textDocument": {"publishDiagnostics": {}}},
+                }),
+            )?;
+            server.answer(id, START)?;
+            server.notify("initialized", json!({}))
+        })();
+        if let Err(error) = greeted {
+            // not left running with nobody to talk to it
+            let _ = server.child.lock().expect("child lock").kill();
+            return Err(error);
+        }
         Ok(server)
+    }
+
+    /// Whether the server's output has closed: it ended or was killed.
+    fn gone(&self) -> bool {
+        self.heard.0.lock().expect("heard lock").gone
     }
 
     fn request(&self, method: &str, params: Value) -> Result<u64> {
@@ -336,95 +650,168 @@ impl Server {
         }
     }
 
-    /// The problems of a file once the server has reported them more than
-    /// `seen` times; None when it did not within the wait.
-    fn reported_after(&self, uri: &str, seen: u64) -> Option<Vec<Problem>> {
+    /// Wait until the server has reported on a file more than `seen` times,
+    /// or until `until`. Whether it did.
+    fn reported_by(&self, key: &str, seen: u64, until: Instant) -> bool {
         let (lock, ready) = &*self.heard;
-        let until = Instant::now() + WAIT;
         let mut state = lock.lock().expect("heard lock");
         loop {
-            if let Some((count, problems)) = state.problems.get(uri) {
-                if *count > seen {
-                    return Some(problems.clone());
-                }
+            if state.said.get(key).is_some_and(|said| said.count > seen) {
+                return true;
             }
             let left = until.saturating_duration_since(Instant::now());
             if state.gone || left.is_zero() {
-                return None;
+                return false;
             }
             state = ready.wait_timeout(state, left).expect("heard lock").0;
         }
     }
 
-    fn seen(&self, uri: &str) -> (u64, Vec<Problem>, Option<i64>) {
-        let state = self.heard.0.lock().expect("heard lock");
-        let (count, problems) = state.problems.get(uri).cloned().unwrap_or_default();
-        (count, problems, state.open.get(uri).copied())
+    /// Wait until the server has said nothing of any file for [`QUIET`], or
+    /// until `until`: what a change does to other files comes after the
+    /// changed file's own report.
+    fn settled(&self, until: Instant) {
+        let (lock, ready) = &*self.heard;
+        let mut state = lock.lock().expect("heard lock");
+        loop {
+            let quiet_for = state.last.map_or(QUIET, |last| last.elapsed());
+            let left = until.saturating_duration_since(Instant::now());
+            if state.gone || quiet_for >= QUIET || left.is_zero() {
+                return;
+            }
+            let wait = (QUIET - quiet_for).min(left);
+            state = ready.wait_timeout(state, wait).expect("heard lock").0;
+        }
     }
 
-    /// What changing `path` to `after` brought that was not there before.
+    /// Show the server a file as `text`, or tell it the file now reads
+    /// `text`. Hands back how often it had reported on the file, when it
+    /// was told anything: the report to wait for is the one after.
+    fn show(&self, uri: &str, key: &str, ext: &str, text: &str) -> Result<Option<u64>> {
+        let (seen, doc) = {
+            let state = self.heard.0.lock().expect("heard lock");
+            (
+                state.said.get(key).map_or(0, |said| said.count),
+                state.open.get(key).copied(),
+            )
+        };
+        let hash = hash_of(text);
+        let version = match doc {
+            // the server has it as it is
+            Some(doc) if doc.text == hash => return Ok(None),
+            Some(doc) => {
+                self.notify(
+                    "textDocument/didChange",
+                    json!({"textDocument": {"uri": uri, "version": doc.version + 1}, "contentChanges": [{"text": text}]}),
+                )?;
+                doc.version + 1
+            }
+            None => {
+                self.notify(
+                    "textDocument/didOpen",
+                    json!({"textDocument": {"uri": uri, "languageId": language_of(ext), "version": 1, "text": text}}),
+                )?;
+                1
+            }
+        };
+        self.heard.0.lock().expect("heard lock").open.insert(
+            key.to_string(),
+            Doc {
+                version,
+                text: hash,
+            },
+        );
+        Ok(Some(seen))
+    }
+
+    /// What changing `path` to `after` brought that was not there before:
+    /// in the file, and errors in other files. `users` are files that use
+    /// it, shown to the server as they are on disk.
     fn brought(
         &self,
         path: &Path,
         ext: &str,
         before: Option<&str>,
         after: &str,
-    ) -> Result<Vec<Problem>> {
+        users: &[&PathBuf],
+    ) -> Result<Brought> {
         let uri = uri_of(path)?;
-        let (mut count, mut earlier, open) = self.seen(&uri);
-        let version = match open {
-            Some(version) => version,
-            None => {
-                // first seen as it was, so what it already had is not laid on this edit
-                let text = before.unwrap_or("");
-                self.notify(
-                    "textDocument/didOpen",
-                    json!({"textDocument": {"uri": uri, "languageId": language_of(ext), "version": 1, "text": text}}),
-                )?;
-                self.heard
-                    .0
-                    .lock()
-                    .expect("heard lock")
-                    .open
-                    .insert(uri.clone(), 1);
-                if let Some(problems) = self.reported_after(&uri, count) {
-                    earlier = problems;
-                }
-                count = self.seen(&uri).0;
-                1
-            }
-        };
-        let next = version + 1;
-        self.notify(
-            "textDocument/didChange",
-            json!({"textDocument": {"uri": uri, "version": next}, "contentChanges": [{"text": after}]}),
-        )?;
-        self.heard
-            .0
-            .lock()
-            .expect("heard lock")
-            .open
-            .insert(uri.clone(), next);
-        let now = self
-            .reported_after(&uri, count)
-            .ok_or_else(|| anyhow!("the language server said nothing in time"))?;
-        // what is there now and was not before; a problem that only moved is not new
-        let mut left: HashMap<(u64, String), usize> = HashMap::new();
-        for problem in earlier {
-            *left.entry((problem.severity, problem.message)).or_default() += 1;
+        let key = key_of(&uri);
+        // first as things were, so that what was already wrong is not laid
+        // on this edit. a file the server has in another state, because a
+        // command changed it, is brought up to date the same way
+        let until = Instant::now() + WAIT;
+        let mut awaited = Vec::new();
+        if let Some(seen) = self.show(&uri, &key, ext, before.unwrap_or(""))? {
+            awaited.push((key.clone(), seen));
         }
-        Ok(now
-            .into_iter()
-            .filter(
-                |problem| match left.get_mut(&(problem.severity, problem.message.clone())) {
-                    Some(n) if *n > 0 => {
-                        *n -= 1;
-                        false
-                    }
-                    _ => true,
-                },
-            )
-            .collect())
+        let mut watched = Vec::new();
+        for user in users {
+            let Ok(user_uri) = uri_of(user) else {
+                continue;
+            };
+            let user_key = key_of(&user_uri);
+            if user_key == key {
+                continue;
+            }
+            let small = fs::metadata(user).is_ok_and(|meta| meta.len() <= OPEN_BYTES);
+            let (true, Ok(text)) = (small, fs::read_to_string(user)) else {
+                continue;
+            };
+            let user_ext = user
+                .extension()
+                .map(|ext| ext.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if let Some(seen) = self.show(&user_uri, &user_key, &user_ext, &text)? {
+                awaited.push((user_key.clone(), seen));
+            }
+            watched.push(user_key);
+        }
+        for (key, seen) in &awaited {
+            self.reported_by(key, *seen, until);
+        }
+        let earlier = self.heard.0.lock().expect("heard lock").said.clone();
+        let seen = earlier.get(&key).map_or(0, |said| said.count);
+
+        if self.show(&uri, &key, ext, after)?.is_none() {
+            // the text did not change: nothing new can have come of it
+            return Ok(Brought::default());
+        }
+        let until = Instant::now() + WAIT;
+        if !self.reported_by(&key, seen, until) {
+            bail!("the language server said nothing in time");
+        }
+        self.settled(until);
+        let state = self.heard.0.lock().expect("heard lock");
+        let none = Vec::new();
+        let was = |key: &str| earlier.get(key).map_or(&none, |said| &said.problems);
+        let here = state
+            .said
+            .get(&key)
+            .map(|said| fresh(was(&key), &said.problems))
+            .unwrap_or_default();
+        let mut elsewhere = Vec::new();
+        for (other, said) in &state.said {
+            // never without a look from before the change: what a file had
+            // all along is not this edit's doing. and of the files shown to
+            // the server, only those just read from disk: one shown earlier
+            // may have changed since
+            let known_before = earlier.get(other).is_some_and(|said| said.count > 0);
+            let stale = state.open.contains_key(other) && !watched.contains(other);
+            if *other == key || !known_before || stale {
+                continue;
+            }
+            let Some(path) = &said.path else {
+                continue;
+            };
+            for problem in fresh(was(other), &said.problems) {
+                if problem.severity == 1 {
+                    elsewhere.push((path.clone(), problem));
+                }
+            }
+        }
+        elsewhere.sort_by(|a, b| (&a.0, a.1.line).cmp(&(&b.0, b.1.line)));
+        Ok(Brought { here, elsewhere })
     }
 
     fn end(&self) {

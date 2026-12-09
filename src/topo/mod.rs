@@ -808,6 +808,36 @@ static LAST: Mutex<Option<(MadeFrom, OnDisk, Arc<Map>)>> = Mutex::new(None);
 /// What a map was made from: its workspace, and a hash of its files as found.
 type MadeFrom = (PathBuf, u64);
 
+/// The files that use `path`, by the map this program made last of
+/// `workspace`: the best ranked first, `most` at the most. Nothing when no
+/// map of it has been made here. No map is made for the asking: this is
+/// called at every edit, and a map takes seconds on a large project. The
+/// one kept may be a few edits old, and who uses a file seldom changes
+/// that fast.
+pub fn last_users(workspace: &Path, path: &Path, most: usize) -> Vec<PathBuf> {
+    let last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(((made_for, _), _, map)) = last.as_ref() else {
+        return Vec::new();
+    };
+    if made_for != workspace {
+        return Vec::new();
+    }
+    let Ok(rel) = path.strip_prefix(workspace) else {
+        return Vec::new();
+    };
+    let rel = rel.to_string_lossy().replace('\\', "/");
+    let Some(at) = map.files.iter().position(|file| file.path == rel) else {
+        return Vec::new();
+    };
+    let mut users: Vec<usize> = map.used_by[at].iter().copied().collect();
+    users.sort_by(|a, b| map.rank[*b].total_cmp(&map.rank[*a]).then(a.cmp(b)));
+    users
+        .into_iter()
+        .take(most)
+        .map(|user| workspace.join(&map.files[user].path))
+        .collect()
+}
+
 /// A file's size and time, when it is there.
 type OnDisk = Option<(u64, u64)>;
 
