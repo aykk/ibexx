@@ -2855,8 +2855,8 @@ function newTab() {
   return tab;
 }
 
-// a tab at work closes on a second press, which stops the work. the last tab is not closed: it
-// starts over, as a new tab would.
+// a tab at work closes on a second press, which stops the work. the last tab is not left empty:
+// a new one takes its place.
 async function closeTab(id) {
   const tab = tabs.get(id);
   if (!tab) return;
@@ -2872,13 +2872,12 @@ async function closeTab(id) {
   }
   tab.closing = false;
   invoke("close_tab", { tab: id }).catch(() => {});
+  // the new tab has a number of its own. started over under the old one, the closed tab's work,
+  // which goes on to the end of its step, was let into the folder beside the next message and
+  // wrote what it still had to say into the new conversation
   if (tabs.size === 1) {
-    if (working) await invoke("stop", { tab: id }).catch(() => {});
-    tab.busy = busy = false;
-    await invoke("new_conversation", { tab: id }).catch(() => {});
-    resetConversation();
+    newTab();
     showSessions();
-    return;
   }
   const ids = [...tabs.keys()];
   const at = ids.indexOf(id);
