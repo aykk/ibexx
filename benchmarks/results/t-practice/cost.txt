@@ -1,0 +1,6 @@
+run                                                         $  req   ok    input   output cache read cache write  of it 1h cut err models
+t-practice.CC.x-practice.r1                            0.0924    8    8       18     1252     152109        7366         0   0   0 claude-opus-5-5 x8
+t-practice.IB.x-practice.r1                            0.0627    8    8       20     1725      28506        2798      2798   0   0 claude-opus-5-5 x8
+t-practice.PI.x-practice.r1                            0.0469    8    8       18     1376      24198        2891         0   0   0 claude-opus-5-5 x8
+t-practice.PI.x-practice.r1-b                          0.0591    9    9       22     1413      38408        4605         0   0   0 claude-opus-5-5 x9
+recorded total $0.2610, outside the recorder $0.0000

@@ -1,0 +1,9 @@
+ibexx: 843ea81a614e7a00 (the binary of test H2)
+claude: 2.1.337 (Claude Code)
+pi: 1.8.0
+started: 2026-12-05T13:22:45-05:00
+1823acc5716dc6061e2b5ef3b003acd84e84a763f2254134052e4a5ce1aacd2c  /home/USER/ibexx-eval/bench/secret/sessions/proj-401.json
+ba5801ea4a966115e62a7e19497dba3bfd14ec0a3f636b35de0eae9e46a1ba33  /home/USER/ibexx-eval/bench/rig/gen_project.py
+8108300fe2067a9fbadc5fc33302b330917e54b048145fea6c94e8c5fffccd40  /home/USER/ibexx-eval/bench/rig/drive_session.py
+4db0cce21438c9cd7b999da67f1add1fc1e91c19a3e128234559cf1cba85dc32  /home/USER/ibexx-eval/bench/rig/check_project.py
+ended: 2026-12-05T13:47:18-05:00

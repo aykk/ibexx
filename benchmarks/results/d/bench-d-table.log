@@ -1,0 +1,215 @@
+arm task                               label           rep resolved empty cap   exit wall_s cost$   req  sys    calls
+H   astropy__astropy-14096             15 min - 1 hour 1   True     False False 0    20.0   0.003   5    6990   {"edit_file": 1, "shell": 3}
+H   astropy__astropy-14096             15 min - 1 hour 2   True     False False 0    26.6   0.004   6    6990   {"edit_file": 1, "shell": 5, "write_file": 1}
+H   django__django-11299               <15 min fix     1   True     False False 0    16.4   0.003   7    6855   {"edit_file": 1, "read_file": 1, "shell": 4}
+H   django__django-11299               <15 min fix     2   True     False False 0    16.6   0.004   9    6855   {"edit_file": 1, "read_file": 2, "shell": 6}
+H   django__django-13109               <15 min fix     1   True     False False 0    5.4    0.002   4    6908   {"edit_file": 1, "read_file": 1, "search": 1}
+H   django__django-13109               <15 min fix     2   True     False False 0    4.2    0.002   3    6908   {"edit_file": 1, "read_file": 1}
+H   django__django-13406               <15 min fix     1   True     False False 0    26.0   0.005   7    6922   {"edit_file": 1, "shell": 6}
+H   django__django-13406               <15 min fix     2   True     False False 0    30.3   0.005   10   6922   {"edit_file": 1, "shell": 8}
+H   django__django-13569               15 min - 1 hour 1   True     False False 0    31.0   0.005   11   6909   {"edit_file": 1, "read_file": 2, "shell": 8}
+H   django__django-13569               15 min - 1 hour 2   True     False False 0    23.0   0.004   8    6909   {"edit_file": 1, "read_file": 2, "search": 1, "shell": 5}
+H   django__django-13837               1-4 hours       1   True     False False 0    20.4   0.004   8    6927   {"edit_file": 1, "read_file": 2, "shell": 4}
+H   django__django-13837               1-4 hours       2   True     False False 0    27.0   0.005   11   6927   {"edit_file": 2, "shell": 8}
+H   django__django-14034               15 min - 1 hour 1   False    True  False 0    34.4   0.006   9    6941   {"edit_file": 2, "read_file": 1, "shell": 6, "web_search": 1}
+H   django__django-14034               15 min - 1 hour 2   False    False False 0    34.6   0.005   10   6941   {"edit_file": 2, "read_file": 1, "shell": 6}
+H   django__django-14170               15 min - 1 hour 1   False    False False 0    27.7   0.005   10   6897   {"edit_file": 1, "read_file": 3, "search": 4, "shell": 4}
+H   django__django-14170               15 min - 1 hour 2   False    False False 0    16.8   0.004   8    6897   {"edit_file": 1, "read_file": 2, "search": 2, "shell": 4}
+H   django__django-15467               <15 min fix     1   True     False False 0    15.5   0.003   10   6925   {"edit_file": 2, "read_file": 1, "search": 2, "shell": 5}
+H   django__django-15467               <15 min fix     2   True     False False 0    6.7    0.002   5    6925   {"edit_file": 1, "read_file": 1, "search": 2}
+H   django__django-16569               <15 min fix     1   True     False False 0    6.2    0.002   4    6990   {"edit_file": 1, "read_file": 1, "search": 1}
+H   django__django-16569               <15 min fix     2   True     False False 0    6.1    0.002   4    6990   {"edit_file": 1, "read_file": 1, "search": 1}
+H   django__django-16901               15 min - 1 hour 1   True     False False 0    22.6   0.004   11   6862   {"edit_file": 1, "read_file": 1, "shell": 8}
+H   django__django-16901               15 min - 1 hour 2   True     False False 0    22.6   0.004   12   6862   {"edit_file": 2, "read_file": 2, "search": 1, "shell": 6}
+H   matplotlib__matplotlib-13989       <15 min fix     1   True     False False 0    13.1   0.003   6    6886   {"edit_file": 1, "shell": 5}
+H   matplotlib__matplotlib-13989       <15 min fix     2   True     False False 0    12.5   0.003   6    6886   {"edit_file": 1, "shell": 5}
+H   psf__requests-2317                 <15 min fix     1   False    False False 0    132.4  0.003   8    6922   {"edit_file": 1, "read_file": 2, "search": 3, "shell": 5}
+H   psf__requests-2317                 <15 min fix     2   False    False False 0    132.4  0.003   7    6922   {"edit_file": 1, "read_file": 4, "search": 1, "shell": 4}
+H   pydata__xarray-3993                1-4 hours       1   True     False False 0    22.9   0.004   7    6894   {"edit_file": 2, "read_file": 2, "search": 2, "shell": 3}
+H   pydata__xarray-3993                1-4 hours       2   True     False False 0    59.9   0.006   12   6894   {"edit_file": 3, "read_file": 2, "search": 3, "shell": 6}
+H   pydata__xarray-4687                15 min - 1 hour 1   False    False False 0    100.3  0.013   25   6941   {"edit_file": 5, "read_file": 8, "search": 3, "shell": 10, "write_file": 4}
+H   pydata__xarray-4687                15 min - 1 hour 2   False    False False 0    64.5   0.008   18   6941   {"edit_file": 2, "shell": 15}
+H   pylint-dev__pylint-4551            1-4 hours       1   False    False False 0    30.6   0.006   13   6927   {"edit_file": 2, "shell": 10}
+H   pylint-dev__pylint-4551            1-4 hours       2   False    False False 0    30.9   0.006   10   6927   {"edit_file": 1, "shell": 8}
+H   pylint-dev__pylint-4604            15 min - 1 hour 1   False    False False 0    15.3   0.006   8    6910   {"edit_file": 1, "read_file": 2, "search": 3, "shell": 4}
+H   pylint-dev__pylint-4604            15 min - 1 hour 2   False    False False 0    20.3   0.005   8    6910   {"edit_file": 2, "read_file": 2, "shell": 6}
+H   pylint-dev__pylint-6903            <15 min fix     1   True     False False 0    14.0   0.003   7    6949   {"edit_file": 1, "read_file": 1, "shell": 5}
+H   pylint-dev__pylint-6903            <15 min fix     2   True     False False 0    10.4   0.003   5    6949   {"edit_file": 1, "read_file": 1, "shell": 3}
+H   pytest-dev__pytest-10356           1-4 hours       1   True     False False 0    35.6   0.005   8    6963   {"edit_file": 2, "read_file": 2, "search": 1, "shell": 4}
+H   pytest-dev__pytest-10356           1-4 hours       2   False    False False 0    40.7   0.006   11   6963   {"edit_file": 1, "shell": 10}
+H   scikit-learn__scikit-learn-25102   1-4 hours       1   True     False False 0    95.3   0.013   11   6935   {"edit_file": 4, "read_file": 4, "search": 3, "shell": 3, "write_file": 1}
+H   scikit-learn__scikit-learn-25102   1-4 hours       2   True     False False 0    55.6   0.008   8    6935   {"edit_file": 5, "read_file": 2, "shell": 5}
+H   sphinx-doc__sphinx-10449           <15 min fix     1   False    False False 0    65.2   0.011   16   6953   {"edit_file": 5, "read_file": 1, "shell": 11}
+H   sphinx-doc__sphinx-10449           <15 min fix     2   True     False False 0    75.0   0.012   23   6953   {"edit_file": 2, "read_file": 3, "search": 1, "shell": 16}
+H   sphinx-doc__sphinx-8548            1-4 hours       1   False    False False 0    64.9   0.014   19   6865   {"edit_file": 6, "read_file": 7, "search": 2, "shell": 7}
+H   sphinx-doc__sphinx-8548            1-4 hours       2   False    False False 0    65.2   0.011   17   6865   {"edit_file": 3, "read_file": 10, "search": 2, "shell": 5}
+H   sphinx-doc__sphinx-9229            1-4 hours       1   False    True  False 0    142.7  0.031   37   6936   {"read_file": 12, "search": 7, "shell": 16, "web_search": 1}
+H   sphinx-doc__sphinx-9229            1-4 hours       2   False    False False 0    199.6  0.051   50   6936   {"edit_file": 3, "read_file": 19, "search": 5, "shell": 21, "web_search": 1}
+H   sphinx-doc__sphinx-9461            1-4 hours       1   False    False False 0    45.7   0.009   13   6962   {"shell": 12}
+H   sphinx-doc__sphinx-9461            1-4 hours       2   True     False False 0    77.9   0.020   28   6962   {"edit_file": 5, "shell": 22}
+H   sympy__sympy-12489                 1-4 hours       1   False    False False 0    47.9   0.006   11   6889   {"shell": 10}
+H   sympy__sympy-12489                 1-4 hours       2   False    False False 0    76.7   0.007   12   6889   {"shell": 11}
+H   sympy__sympy-13877                 15 min - 1 hour 1   True     False False 0    132.4  0.007   12   6963   {"edit_file": 1, "shell": 10}
+H   sympy__sympy-13877                 15 min - 1 hour 2   True     False False 0    41.2   0.005   10   6963   {"edit_file": 1, "read_file": 2, "search": 1, "shell": 7}
+H   sympy__sympy-15349                 15 min - 1 hour 1   True     False False 0    27.0   0.004   9    6942   {"edit_file": 1, "read_file": 2, "search": 1, "shell": 5}
+H   sympy__sympy-15349                 15 min - 1 hour 2   True     False False 0    32.2   0.005   12   6942   {"edit_file": 1, "read_file": 3, "search": 1, "shell": 6}
+H   sympy__sympy-16597                 1-4 hours       1   False    False False 0    43.0   0.006   15   6963   {"edit_file": 2, "read_file": 3, "search": 2, "shell": 7}
+H   sympy__sympy-16597                 1-4 hours       2   False    False False 0    206.1  0.011   20   6963   {"edit_file": 2, "read_file": 2, "search": 2, "shell": 13, "web_search": 1}
+H   sympy__sympy-21612                 15 min - 1 hour 1   False    False False 0    44.8   0.008   12   6904   {"edit_file": 1, "read_file": 2, "search": 2, "shell": 6, "write_file": 1}
+H   sympy__sympy-21612                 15 min - 1 hour 2   True     False False 0    56.5   0.010   12   6904   {"edit_file": 1, "read_file": 2, "search": 1, "shell": 8, "write_file": 3}
+H   sympy__sympy-24539                 <15 min fix     1   True     False False 0    13.0   0.003   7    6834   {"edit_file": 1, "read_file": 1, "shell": 5, "write_file": 2}
+H   sympy__sympy-24539                 <15 min fix     2   True     False False 0    12.8   0.003   7    6834   {"edit_file": 1, "read_file": 1, "shell": 4}
+P   astropy__astropy-14096             15 min - 1 hour 1   True     False False 0    22.1   0.004   9    6990   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 5}
+P   astropy__astropy-14096             15 min - 1 hour 2   True     False False 0    19.8   0.003   7    6990   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 3}
+P   django__django-11299               <15 min fix     1   True     False False 0    18.0   0.003   9    6855   {"edit_file": 1, "read_file": 2, "search": 2, "shell": 5}
+P   django__django-11299               <15 min fix     2   True     False False 0    19.8   0.004   8    6855   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 4}
+P   django__django-13109               <15 min fix     1   True     False False 0    13.3   0.003   8    6908   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 5}
+P   django__django-13109               <15 min fix     2   True     False False 0    4.9    0.002   4    6908   {"edit_file": 1, "read_file": 1, "search": 1}
+P   django__django-13406               <15 min fix     1   True     False False 0    44.8   0.008   12   6922   {"edit_file": 1, "read_file": 4, "shell": 7}
+P   django__django-13406               <15 min fix     2   True     False False 0    69.0   0.012   20   6922   {"edit_file": 2, "shell": 17}
+P   django__django-13569               15 min - 1 hour 1   True     False False 0    22.4   0.004   8    6909   {"edit_file": 1, "read_file": 4, "search": 2, "shell": 3}
+P   django__django-13569               15 min - 1 hour 2   True     False False 0    21.0   0.004   9    6909   {"edit_file": 1, "read_file": 5, "search": 2, "shell": 4}
+P   django__django-13837               1-4 hours       1   True     False False 0    23.5   0.004   13   6927   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 9}
+P   django__django-13837               1-4 hours       2   True     False False 0    23.5   0.005   10   6927   {"edit_file": 2, "read_file": 2, "search": 1, "shell": 4}
+P   django__django-14034               15 min - 1 hour 1   False    False False 0    42.4   0.007   15   6941   {"edit_file": 2, "read_file": 3, "search": 1, "shell": 8}
+P   django__django-14034               15 min - 1 hour 2   False    True  False 0    30.5   0.005   9    6941   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 6}
+P   django__django-14170               15 min - 1 hour 1   False    False False 0    22.3   0.005   11   6897   {"edit_file": 1, "read_file": 3, "search": 2, "shell": 5}
+P   django__django-14170               15 min - 1 hour 2   False    False False 0    18.9   0.004   8    6897   {"edit_file": 1, "read_file": 2, "search": 3, "shell": 3}
+P   django__django-15467               <15 min fix     1   True     False False 0    9.5    0.002   5    6925   {"edit_file": 1, "read_file": 1, "search": 2}
+P   django__django-15467               <15 min fix     2   True     False False 0    8.2    0.002   5    6925   {"edit_file": 1, "read_file": 1, "search": 2}
+P   django__django-16569               <15 min fix     1   True     False False 0    15.3   0.003   9    6990   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 5}
+P   django__django-16569               <15 min fix     2   True     False False 0    10.7   0.003   7    6990   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 4}
+P   django__django-16901               15 min - 1 hour 1   True     False False 0    36.0   0.004   12   6862   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 8}
+P   django__django-16901               15 min - 1 hour 2   True     False False 0    20.9   0.004   7    6862   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 3}
+P   matplotlib__matplotlib-13989       <15 min fix     1   True     False False 0    12.4   0.003   6    6886   {"edit_file": 1, "shell": 5}
+P   matplotlib__matplotlib-13989       <15 min fix     2   True     False False 0    11.2   0.003   6    6886   {"edit_file": 1, "shell": 5}
+P   psf__requests-2317                 <15 min fix     1   False    False False 0    251.6  0.003   8    6922   {"edit_file": 1, "read_file": 3, "search": 2, "shell": 4}
+P   psf__requests-2317                 <15 min fix     2   False    False False 0    128.7  0.003   6    6922   {"edit_file": 1, "read_file": 2, "search": 3, "shell": 3}
+P   pydata__xarray-3993                1-4 hours       1   False    False False 0    31.9   0.004   10   6894   {"edit_file": 2, "read_file": 3, "search": 2, "shell": 5}
+P   pydata__xarray-3993                1-4 hours       2   True     False False 0    42.7   0.004   6    6894   {"edit_file": 3, "read_file": 2, "search": 1, "shell": 2}
+P   pydata__xarray-4687                15 min - 1 hour 1   True     False False 0    84.3   0.010   15   6941   {"edit_file": 7, "read_file": 1, "shell": 13, "write_file": 5}
+P   pydata__xarray-4687                15 min - 1 hour 2   False    False False 0    83.4   0.011   18   6941   {"edit_file": 4, "read_file": 3, "search": 3, "shell": 12}
+P   pylint-dev__pylint-4551            1-4 hours       1   False    False False 0    33.5   0.007   12   6927   {"edit_file": 2, "shell": 9}
+P   pylint-dev__pylint-4551            1-4 hours       2   False    False False 0    36.8   0.009   17   6927   {"edit_file": 4, "read_file": 3, "search": 2, "shell": 10, "write_file": 1}
+P   pylint-dev__pylint-4604            15 min - 1 hour 1   False    False False 0    10.1   0.003   5    6910   {"edit_file": 1, "read_file": 2, "shell": 3}
+P   pylint-dev__pylint-4604            15 min - 1 hour 2   False    False False 0    11.5   0.003   5    6910   {"edit_file": 1, "read_file": 3, "search": 1, "shell": 1}
+P   pylint-dev__pylint-6903            <15 min fix     1   True     False False 0    13.3   0.003   4    6949   {"edit_file": 2, "read_file": 1, "shell": 2}
+P   pylint-dev__pylint-6903            <15 min fix     2   True     False False 0    10.7   0.003   5    6949   {"edit_file": 2, "read_file": 1, "shell": 2}
+P   pytest-dev__pytest-10356           1-4 hours       1   True     False False 0    44.4   0.007   12   6963   {"edit_file": 2, "read_file": 2, "search": 3, "shell": 6}
+P   pytest-dev__pytest-10356           1-4 hours       2   False    False False 0    51.3   0.008   16   6963   {"edit_file": 3, "read_file": 3, "search": 3, "shell": 7}
+P   scikit-learn__scikit-learn-25102   1-4 hours       1   True     False False 0    66.2   0.009   9    6935   {"edit_file": 2, "shell": 6}
+P   scikit-learn__scikit-learn-25102   1-4 hours       2   True     False False 0    70.8   0.012   9    6935   {"edit_file": 5, "read_file": 5, "search": 2, "shell": 3}
+P   sphinx-doc__sphinx-10449           <15 min fix     1   True     False False 0    26.5   0.004   9    6953   {"edit_file": 2, "read_file": 2, "search": 2, "shell": 3}
+P   sphinx-doc__sphinx-10449           <15 min fix     2   True     False False 0    45.1   0.007   10   6953   {"edit_file": 1, "read_file": 2, "search": 2, "shell": 6}
+P   sphinx-doc__sphinx-8548            1-4 hours       1   False    False False 0    60.9   0.012   17   6865   {"edit_file": 3, "read_file": 8, "search": 2, "shell": 8}
+P   sphinx-doc__sphinx-8548            1-4 hours       2   False    False False 0    67.8   0.014   21   6865   {"edit_file": 3, "read_file": 7, "search": 4, "shell": 11, "write_file": 1}
+P   sphinx-doc__sphinx-9229            1-4 hours       1   False    False False 0    784.2  0.059   58   6936   {"edit_file": 1, "read_file": 22, "search": 11, "shell": 22, "web_search": 1}
+P   sphinx-doc__sphinx-9229            1-4 hours       2   False    False False 0    115.8  0.031   41   6936   {"edit_file": 1, "read_file": 17, "search": 6, "shell": 19, "web_search": 1}
+P   sphinx-doc__sphinx-9461            1-4 hours       1   False    False False 0    80.3   0.020   32   6962   {"edit_file": 8, "read_file": 1, "shell": 22}
+P   sphinx-doc__sphinx-9461            1-4 hours       2   False    False False 0    63.3   0.014   21   6962   {"edit_file": 5, "shell": 18, "write_file": 3}
+P   sympy__sympy-12489                 1-4 hours       1   False    False False 0    26.2   0.005   8    6889   {"shell": 7}
+P   sympy__sympy-12489                 1-4 hours       2   False    False False 0    66.2   0.007   13   6889   {"edit_file": 2, "read_file": 1, "shell": 11}
+P   sympy__sympy-13877                 15 min - 1 hour 1   True     False False 0    168.1  0.018   29   6963   {"edit_file": 4, "read_file": 3, "search": 3, "shell": 16, "write_file": 7}
+P   sympy__sympy-13877                 15 min - 1 hour 2   True     False False 0    57.2   0.012   19   6963   {"edit_file": 1, "read_file": 2, "search": 1, "shell": 14}
+P   sympy__sympy-15349                 15 min - 1 hour 1   True     False False 0    25.5   0.004   8    6942   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 5}
+P   sympy__sympy-15349                 15 min - 1 hour 2   True     False False 0    27.0   0.004   7    6942   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 4}
+P   sympy__sympy-16597                 1-4 hours       1   False    False False 0    340.4  0.012   29   6963   {"edit_file": 8, "read_file": 4, "search": 3, "shell": 13}
+P   sympy__sympy-16597                 1-4 hours       2   False    True  False 0    30.8   0.005   8    6963   {"edit_file": 2, "read_file": 1, "search": 1, "shell": 5}
+P   sympy__sympy-21612                 15 min - 1 hour 1   False    False False 0    58.7   0.010   14   6904   {"edit_file": 1, "read_file": 1, "search": 4, "shell": 8, "write_file": 3}
+P   sympy__sympy-21612                 15 min - 1 hour 2   True     False False 0    58.5   0.010   16   6904   {"edit_file": 3, "read_file": 4, "search": 3, "shell": 8, "write_file": 5}
+P   sympy__sympy-24539                 <15 min fix     1   True     False False 0    15.2   0.003   7    6834   {"edit_file": 2, "read_file": 1, "search": 1, "shell": 3}
+P   sympy__sympy-24539                 <15 min fix     2   True     False False 0    20.4   0.003   11   6834   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 7}
+S   astropy__astropy-14096             15 min - 1 hour 1   True     False False 0    17.6   0.003   7    6990   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 3}
+S   astropy__astropy-14096             15 min - 1 hour 2   True     False False 0    23.7   0.004   8    6990   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 4}
+S   django__django-11299               <15 min fix     1   True     False False 0    15.9   0.003   7    6855   {"edit_file": 1, "read_file": 3, "search": 1, "shell": 3}
+S   django__django-11299               <15 min fix     2   True     False False 0    24.2   0.006   13   6855   {"edit_file": 1, "shell": 9, "write_file": 2}
+S   django__django-13109               <15 min fix     1   True     False False 0    6.1    0.002   4    6908   {"edit_file": 1, "read_file": 1, "search": 1}
+S   django__django-13109               <15 min fix     2   True     False False 0    5.6    0.002   4    6908   {"edit_file": 1, "read_file": 1, "search": 1}
+S   django__django-13406               <15 min fix     1   True     False False 0    65.1   0.013   19   6922   {"edit_file": 3, "shell": 15}
+S   django__django-13406               <15 min fix     2   True     False False 0    21.0   0.004   8    6922   {"edit_file": 1, "shell": 6}
+S   django__django-13569               15 min - 1 hour 1   True     False False 0    33.6   0.008   14   6909   {"edit_file": 3, "read_file": 6, "search": 2, "shell": 7}
+S   django__django-13569               15 min - 1 hour 2   True     False False 0    28.2   0.006   12   6909   {"edit_file": 1, "read_file": 3, "shell": 9}
+S   django__django-13837               1-4 hours       1   True     False False 0    17.4   0.004   8    6927   {"edit_file": 1, "read_file": 2, "shell": 4}
+S   django__django-13837               1-4 hours       2   True     False False 0    26.4   0.005   12   6927   {"edit_file": 3, "read_file": 2, "shell": 6}
+S   django__django-14034               15 min - 1 hour 1   False    True  False 0    30.4   0.005   10   6941   {"edit_file": 1, "shell": 8}
+S   django__django-14034               15 min - 1 hour 2   False    False False 0    32.6   0.006   10   6941   {"edit_file": 2, "read_file": 1, "shell": 6}
+S   django__django-14170               15 min - 1 hour 1   False    False False 0    20.5   0.004   9    6897   {"edit_file": 1, "read_file": 4, "search": 1, "shell": 4}
+S   django__django-14170               15 min - 1 hour 2   False    False False 0    20.8   0.004   9    6897   {"edit_file": 1, "read_file": 3, "search": 2, "shell": 4}
+S   django__django-15467               <15 min fix     1   True     False False 0    7.6    0.002   6    6925   {"edit_file": 1, "read_file": 1, "search": 2, "shell": 1}
+S   django__django-15467               <15 min fix     2   True     False False 0    6.7    0.002   5    6925   {"edit_file": 1, "read_file": 1, "search": 2}
+S   django__django-16569               <15 min fix     1   True     False False 0    5.2    0.002   4    6990   {"edit_file": 1, "read_file": 1, "search": 1}
+S   django__django-16569               <15 min fix     2   True     False False 0    5.0    0.002   4    6990   {"edit_file": 1, "read_file": 1, "search": 1}
+S   django__django-16901               15 min - 1 hour 1   True     False False 0    19.0   0.004   11   6862   {"edit_file": 1, "read_file": 2, "search": 2, "shell": 5}
+S   django__django-16901               15 min - 1 hour 2   True     False False 0    18.4   0.004   9    6862   {"edit_file": 1, "read_file": 2, "search": 2, "shell": 4}
+S   matplotlib__matplotlib-13989       <15 min fix     1   True     False False 0    45.3   0.006   12   6886   {"edit_file": 1, "shell": 11, "write_file": 1}
+S   matplotlib__matplotlib-13989       <15 min fix     2   True     False False 0    13.0   0.003   7    6886   {"edit_file": 1, "shell": 6}
+S   psf__requests-2317                 <15 min fix     1   False    False False 0    131.9  0.003   7    6922   {"edit_file": 1, "read_file": 4, "search": 1, "shell": 5}
+S   psf__requests-2317                 <15 min fix     2   False    False False 0    132.5  0.003   9    6922   {"edit_file": 2, "read_file": 3, "search": 3, "shell": 5}
+S   pydata__xarray-3993                1-4 hours       1   False    False False 0    16.2   0.003   6    6894   {"edit_file": 2, "read_file": 2, "search": 2, "shell": 1}
+S   pydata__xarray-3993                1-4 hours       2   False    False False 0    39.7   0.003   5    6894   {"edit_file": 2, "read_file": 2, "search": 1, "shell": 1}
+S   pydata__xarray-4687                15 min - 1 hour 1   False    False False 0    51.5   0.007   15   6941   {"edit_file": 2, "read_file": 4, "search": 3, "shell": 5}
+S   pydata__xarray-4687                15 min - 1 hour 2   False    False False 0    20.9   0.004   12   6941   {"edit_file": 2, "read_file": 4, "search": 2, "shell": 3}
+S   pylint-dev__pylint-4551            1-4 hours       1   False    False False 0    40.7   0.009   18   6927   {"edit_file": 2, "read_file": 4, "search": 3, "shell": 9}
+S   pylint-dev__pylint-4551            1-4 hours       2   False    False False 0    50.2   0.012   24   6927   {"edit_file": 4, "read_file": 3, "search": 3, "shell": 15}
+S   pylint-dev__pylint-4604            15 min - 1 hour 1   False    False False 0    10.1   0.002   4    6910   {"edit_file": 1, "read_file": 2, "shell": 2}
+S   pylint-dev__pylint-4604            15 min - 1 hour 2   False    False False 0    11.9   0.003   5    6910   {"edit_file": 1, "read_file": 4, "search": 1, "shell": 1}
+S   pylint-dev__pylint-6903            <15 min fix     1   True     False False 0    6.2    0.002   3    6949   {"edit_file": 1, "read_file": 1, "shell": 1}
+S   pylint-dev__pylint-6903            <15 min fix     2   True     False False 0    7.3    0.002   3    6949   {"edit_file": 1, "read_file": 1, "shell": 1}
+S   pytest-dev__pytest-10356           1-4 hours       1   False    False False 0    51.3   0.008   13   6963   {"edit_file": 2, "read_file": 3, "search": 2, "shell": 6}
+S   pytest-dev__pytest-10356           1-4 hours       2   False    False False 0    41.0   0.007   14   6963   {"edit_file": 2, "read_file": 3, "search": 2, "shell": 8}
+S   scikit-learn__scikit-learn-25102   1-4 hours       1   True     False False 0    74.3   0.009   8    6935   {"edit_file": 5, "read_file": 2, "script": 1, "search": 1, "shell": 3}
+S   scikit-learn__scikit-learn-25102   1-4 hours       2   True     False False 0    63.6   0.013   15   6935   {"edit_file": 5, "shell": 9}
+S   sphinx-doc__sphinx-10449           <15 min fix     1   True     False False 0    33.4   0.005   9    6953   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 6}
+S   sphinx-doc__sphinx-10449           <15 min fix     2   True     False False 0    25.4   0.005   8    6953   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 4}
+S   sphinx-doc__sphinx-8548            1-4 hours       1   False    False False 0    102.1  0.018   21   6865   {"edit_file": 6, "read_file": 9, "search": 3, "shell": 6}
+S   sphinx-doc__sphinx-8548            1-4 hours       2   False    False False 0    40.3   0.007   12   6865   {"edit_file": 2, "read_file": 3, "search": 1, "shell": 6}
+S   sphinx-doc__sphinx-9229            1-4 hours       1   False    False False 0    197.7  0.052   58   6936   {"edit_file": 1, "read_file": 19, "search": 9, "shell": 29, "web_search": 1}
+S   sphinx-doc__sphinx-9229            1-4 hours       2   False    True  False 0    80.9   0.019   24   6936   {"read_file": 7, "search": 5, "shell": 11}
+S   sphinx-doc__sphinx-9461            1-4 hours       1   False    False False 0    70.7   0.017   21   6962   {"edit_file": 9, "read_file": 10, "search": 6, "shell": 5}
+S   sphinx-doc__sphinx-9461            1-4 hours       2   False    False False 0    60.2   0.011   10   6962   {"edit_file": 4, "read_file": 5, "search": 2, "shell": 5}
+S   sympy__sympy-12489                 1-4 hours       1   False    False False 0    41.1   0.005   9    6889   {"script": 2, "shell": 6}
+S   sympy__sympy-12489                 1-4 hours       2   False    False False 0    51.4   0.006   11   6889   {"script": 3, "shell": 7, "write_file": 1}
+S   sympy__sympy-13877                 15 min - 1 hour 1   True     False False 0    43.0   0.006   11   6963   {"edit_file": 1, "read_file": 2, "search": 1, "shell": 8}
+S   sympy__sympy-13877                 15 min - 1 hour 2   True     False False 0    136.8  0.010   14   6963   {"edit_file": 2, "read_file": 2, "search": 1, "shell": 9}
+S   sympy__sympy-15349                 15 min - 1 hour 1   True     False False 0    31.1   0.005   10   6942   {"edit_file": 1, "read_file": 2, "search": 1, "shell": 6}
+S   sympy__sympy-15349                 15 min - 1 hour 2   True     False False 0    24.0   0.004   8    6942   {"edit_file": 1, "read_file": 3, "shell": 4}
+S   sympy__sympy-16597                 1-4 hours       1   False    False False 0    103.3  0.013   22   6963   {"edit_file": 5, "read_file": 5, "search": 2, "shell": 14}
+S   sympy__sympy-16597                 1-4 hours       2   False    True  False 0    27.4   0.004   7    6963   {"edit_file": 2, "read_file": 1, "search": 1, "shell": 3, "web_search": 1}
+S   sympy__sympy-21612                 15 min - 1 hour 1   True     False False 0    123.1  0.015   26   6904   {"edit_file": 3, "read_file": 2, "search": 5, "shell": 15}
+S   sympy__sympy-21612                 15 min - 1 hour 2   False    False False 0    47.7   0.009   13   6904   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 9, "write_file": 2}
+S   sympy__sympy-24539                 <15 min fix     1   True     False False 0    13.4   0.003   8    6834   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 5}
+S   sympy__sympy-24539                 <15 min fix     2   True     False False 0    15.0   0.003   8    6834   {"edit_file": 1, "read_file": 1, "search": 1, "shell": 5}
+
+arm H: resolved 36 of 60 | per pass: 17 of 30, 19 of 30 | empty answers 2 | hit the time cap 0 | exit other than 0, 2 or the cap 0 | not graded 0 | no successful reply 0 | cost $0.42, mean $0.0070 a run | requests 692 | wall mean 47s
+        tool calls: {'edit_file': 99, 'read_file': 127, 'search': 61, 'shell': 409, 'web_search': 4, 'write_file': 12}
+        runs with any topo call: 0 of 60
+        system prompt characters in the first request: min 6834, median 6927, max 6990
+arm P: resolved 36 of 60 | per pass: 18 of 30, 18 of 30 | empty answers 2 | hit the time cap 0 | exit other than 0, 2 or the cap 0 | not graded 0 | no successful reply 0 | cost $0.45, mean $0.0075 a run | requests 752 | wall mean 61s
+        tool calls: {'edit_file': 119, 'read_file': 151, 'search': 96, 'shell': 416, 'web_search': 2, 'write_file': 25}
+        runs with any topo call: 0 of 60
+        system prompt characters in the first request: min 6834, median 6927, max 6990
+arm S: resolved 33 of 60 | per pass: 17 of 30, 16 of 30 | empty answers 3 | hit the time cap 0 | exit other than 0, 2 or the cap 0 | not graded 0 | no successful reply 0 | cost $0.41, mean $0.0068 a run | requests 683 | wall mean 42s
+        tool calls: {'edit_file': 108, 'read_file': 153, 'script': 6, 'search': 86, 'shell': 353, 'web_search': 2, 'write_file': 6}
+        script: called in 3 of 60 runs, 6 calls, 1 came back failed
+        runs with any topo call: 0 of 60
+        system prompt characters in the first request: min 6834, median 6927, max 6990
+
+whole passes: [1, 2] over 30 tasks
+gap between an arm's own passes, in resolved share: {'H': 0.067, 'P': 0.0, 'S': 0.033}; the largest is 0.067
+resolved, H minus P: +0.000 of the tasks, 95% interval -0.067 to +0.067: no difference found
+cost a task, H over P: 0.966 times, 95% interval 0.868 to 1.081: no difference found (30 tasks priced in both)
+wall time a task, H over P: 0.906 times, 95% interval 0.798 to 1.030: no difference found
+  tasks where they differ (4): pydata__xarray-3993 H 1.0 P 0.5, pydata__xarray-4687 H 0.0 P 0.5, sphinx-doc__sphinx-10449 H 0.5 P 1.0, sphinx-doc__sphinx-9461 H 0.5 P 0.0
+resolved, H minus S: +0.050 of the tasks, 95% interval -0.017 to +0.133: no difference found
+cost a task, H over S: 1.016 times, 95% interval 0.908 to 1.146: no difference found (30 tasks priced in both)
+wall time a task, H over S: 1.087 times, 95% interval 0.948 to 1.246: no difference found
+  tasks where they differ (4): pydata__xarray-3993 H 1.0 S 0.0, pytest-dev__pytest-10356 H 0.5 S 0.0, sphinx-doc__sphinx-10449 H 0.5 S 1.0, sphinx-doc__sphinx-9461 H 0.5 S 0.0
+resolved, P minus S: +0.050 of the tasks, 95% interval +0.000 to +0.117: no difference found
+cost a task, P over S: 1.052 times, 95% interval 0.962 to 1.151: no difference found (30 tasks priced in both)
+wall time a task, P over S: 1.199 times, 95% interval 1.031 to 1.399: A DIFFERENCE by the rule
+  tasks where they differ (3): pydata__xarray-3993 P 0.5 S 0.0, pydata__xarray-4687 P 0.5 S 0.0, pytest-dev__pytest-10356 P 0.5 S 0.0
+
+by difficulty label (exploratory, no claim):
+  1-4 hours        H 8 of 20, $0.0115 a run | P 6 of 20, $0.0124 a run | S 4 of 20, $0.0113 a run
+  15 min - 1 hour  H 11 of 20, $0.0058 a run | P 12 of 20, $0.0064 a run | S 11 of 20, $0.0057 a run
+  <15 min fix      H 17 of 20, $0.0037 a run | P 18 of 20, $0.0037 a run | S 18 of 20, $0.0036 a run

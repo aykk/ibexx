@@ -1,0 +1,17 @@
+IB: runs 60, requests 570, tokens {'input': 1260, 'output': 181303, 'cache_read': 4553108, 'cache_write': 407944}, cost $6.58
+    a run: requests 9.5, cache_write 6799, cache_read 75885, output 3022
+    tools offered in the first request: ['13']
+IT: runs 60, requests 539, tokens {'input': 1198, 'output': 179453, 'cache_read': 6232485, 'cache_write': 847007}, cost $9.08
+    a run: requests 9.0, cache_write 14117, cache_read 103875, output 2991
+    tools offered in the first request: ['17']
+ON minus OFF over 60 pairs, mean: cost $+0.0416, cache_write +7318, cache_read +27990, output -31, requests -0.52
+pairs where ON cost more: 58 of 60
+{'IB': {True: 50, False: 10}, 'IT': {True: 51, False: 9}}
+IB: tasks resolved in both passes 25, in one 0, in none 5
+IT: tasks resolved in both passes 25, in one 1, in none 4
+keys of a record: ['agent', 'beta', 'ended', 'method', 'ms', 'path', 'port', 'reply_model', 'req', 'request_bytes', 'request_id', 'run', 'status', 'stop_reason', 'streamed', 'ts', 'usage', 'version']
+a usage: {'input_tokens': 4, 'cache_creation_input_tokens': 3422, 'cache_read_input_tokens': 0, 'cache_creation': {'ephemeral_5m_input_tokens': 3422, 'ephemeral_1h_input_tokens': 0}, 'output_tokens': 97, 'service_tier': 'standard', 'inference_geo': 'global', 'speed': 'standard', 'output_tokens_details': {'thinking_tokens': 0}}
+IB: first requests 60: read from cache mean 2794 (zero in 1), written mean 1015, min 332, max 3422
+    later requests 510: read mean 8599, written mean 680
+IT: first requests 60: read from cache mean 0 (zero in 60), written mean 8212, min 7568, max 9503
+    later requests 479: read mean 13011, written mean 740

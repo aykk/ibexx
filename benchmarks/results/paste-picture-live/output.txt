@@ -1,0 +1,2 @@
+﻿call 1: ok | text: "An orange, stylized goat head logo on white." | input 49 output 17
+call 2: ok | text: "A stylized orange goat head with curved horns." | input 49 output 65

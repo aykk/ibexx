@@ -1,0 +1,16 @@
+{
+ "ibexx": "ibexx 0.9.2",
+ "seed": 20261206,
+ "save points": 100,
+ "restores that match exactly": 100,
+ "mismatches": [],
+ "files at the last save point": 84,
+ "distinct states": 98,
+ "save points that held an empty folder": 98,
+ "of those, restores that brought every empty folder back": 80,
+ "restore time, seconds": {
+  "median": 0.093,
+  "fastest": 0.053,
+  "slowest": 0.143
+ }
+}

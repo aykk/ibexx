@@ -1,0 +1,33 @@
+instances in the benchmark: 500 | left out: 21
+repos of the chosen: {'psf/requests': 2, 'sympy/sympy': 5, 'django/django': 16, 'astropy/astropy': 2, 'sphinx-doc/sphinx': 1, 'pydata/xarray': 1, 'matplotlib/matplotlib': 1, 'pylint-dev/pylint': 1, 'pytest-dev/pytest': 1}
+ 1 psf__requests-6028                       15 min - 1 hour  swebench/sweb.eval.x86_64.psf_1776_requests-6028:latest
+ 2 sympy__sympy-21379                       15 min - 1 hour  swebench/sweb.eval.x86_64.sympy_1776_sympy-21379:latest
+ 3 django__django-13925                     15 min - 1 hour  swebench/sweb.eval.x86_64.django_1776_django-13925:latest
+ 4 django__django-11149                     15 min - 1 hour  swebench/sweb.eval.x86_64.django_1776_django-11149:latest
+ 5 sympy__sympy-19040                       15 min - 1 hour  swebench/sweb.eval.x86_64.sympy_1776_sympy-19040:latest
+ 6 astropy__astropy-13398                   1-4 hours        swebench/sweb.eval.x86_64.astropy_1776_astropy-13398:latest
+ 7 django__django-11964                     <15 min fix      swebench/sweb.eval.x86_64.django_1776_django-11964:latest
+ 8 django__django-16950                     15 min - 1 hour  swebench/sweb.eval.x86_64.django_1776_django-16950:latest
+ 9 sympy__sympy-16792                       15 min - 1 hour  swebench/sweb.eval.x86_64.sympy_1776_sympy-16792:latest
+10 django__django-15098                     15 min - 1 hour  swebench/sweb.eval.x86_64.django_1776_django-15098:latest
+11 django__django-13033                     15 min - 1 hour  swebench/sweb.eval.x86_64.django_1776_django-13033:latest
+12 psf__requests-1921                       <15 min fix      swebench/sweb.eval.x86_64.psf_1776_requests-1921:latest
+13 sphinx-doc__sphinx-9658                  15 min - 1 hour  swebench/sweb.eval.x86_64.sphinx-doc_1776_sphinx-9658:latest
+14 django__django-14787                     <15 min fix      swebench/sweb.eval.x86_64.django_1776_django-14787:latest
+15 sympy__sympy-15875                       <15 min fix      swebench/sweb.eval.x86_64.sympy_1776_sympy-15875:latest
+16 astropy__astropy-13579                   1-4 hours        swebench/sweb.eval.x86_64.astropy_1776_astropy-13579:latest
+17 sympy__sympy-18189                       <15 min fix      swebench/sweb.eval.x86_64.sympy_1776_sympy-18189:latest
+18 pydata__xarray-4356                      <15 min fix      swebench/sweb.eval.x86_64.pydata_1776_xarray-4356:latest
+19 django__django-14855                     <15 min fix      swebench/sweb.eval.x86_64.django_1776_django-14855:latest
+20 django__django-13551                     <15 min fix      swebench/sweb.eval.x86_64.django_1776_django-13551:latest
+21 matplotlib__matplotlib-26208             <15 min fix      swebench/sweb.eval.x86_64.matplotlib_1776_matplotlib-26208:latest
+22 django__django-15863                     <15 min fix      swebench/sweb.eval.x86_64.django_1776_django-15863:latest
+23 pylint-dev__pylint-8898                  1-4 hours        swebench/sweb.eval.x86_64.pylint-dev_1776_pylint-8898:latest
+24 django__django-13449                     1-4 hours        swebench/sweb.eval.x86_64.django_1776_django-13449:latest
+25 django__django-10554                     1-4 hours        swebench/sweb.eval.x86_64.django_1776_django-10554:latest
+26 django__django-15629                     1-4 hours        swebench/sweb.eval.x86_64.django_1776_django-15629:latest
+27 django__django-13212                     1-4 hours        swebench/sweb.eval.x86_64.django_1776_django-13212:latest
+28 django__django-14631                     1-4 hours        swebench/sweb.eval.x86_64.django_1776_django-14631:latest
+29 pytest-dev__pytest-6197                  1-4 hours        swebench/sweb.eval.x86_64.pytest-dev_1776_pytest-6197:latest
+30 django__django-16263                     1-4 hours        swebench/sweb.eval.x86_64.django_1776_django-16263:latest
+31 django__django-15695                     practice

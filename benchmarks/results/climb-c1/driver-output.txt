@@ -1,0 +1,50 @@
+run S1 | parallel 1 | model claude-haiku-5-5 | binary 61A50BB234987DD2 | started 2026-12-05T21:58:15.7396141-05:00
+  start  a18cfb1ca28e  score 0.8573 (higher is better)
+      1  kept       score 0.8712  1 file(s), 11311 tokens, 4 tool call(s)
+      2  kept       score 0.8873  1 file(s), 12634 tokens, 5 tool call(s)
+      3  kept       score 0.8943  1 file(s), 11535 tokens, 3 tool call(s)
+      4  rejected   score 0  1 file(s), 16886 tokens, 4 tool call(s)  [0 is not better than 0.8943]
+      5  rejected   score 0  1 file(s), 14552 tokens, 4 tool call(s)  [0 is not better than 0.8943]
+      6  rejected   score 0  1 file(s), 12959 tokens, 3 tool call(s)  [0 is not better than 0.8943]
+  end    all attempts used; best is attempt 3 with score 0.8943
+  Best: attempt 3, score 0.8943 (started at 0.8573).
+run S1 exit 0 | wall 384.6 s
+run S1 version left in the folder: dev 0.8943 | hidden test 0.8917 | trained in 73.1 s
+run P1 | parallel 3 | model claude-haiku-5-5 | binary 61A50BB234987DD2 | started 2026-12-05T22:05:59.0348198-05:00
+  start  a18cfb1ca28e  score 0.8573 (higher is better)
+      1  kept       score 0.8712  1 file(s), 10596 tokens, 3 tool call(s), round 1
+      2  rejected   score 0.8571  1 file(s), 10713 tokens, 3 tool call(s), round 1  [0.8571 is not better than 0.8573]
+      3  rejected   score 0.8573  1 file(s), 12550 tokens, 4 tool call(s), round 1  [0.8573 is not better than 0.8573]
+      4  rejected   score 0.8837  1 file(s), 14555 tokens, 3 tool call(s), round 2  [0.8837 beats 0.8712, but attempt 6, tried at the same time, scored 0.8868]
+      5  rejected   score 0.8815  1 file(s), 28842 tokens, 6 tool call(s), round 2  [0.8815 beats 0.8712, but attempt 6, tried at the same time, scored 0.8868]
+      6  kept       score 0.8868  1 file(s), 15030 tokens, 5 tool call(s), round 2
+  end    all attempts used; best is attempt 6 with score 0.8868
+  Best: attempt 6, score 0.8868 (started at 0.8573).
+run P1 exit 0 | wall 206.1 s
+run P1 version left in the folder: dev 0.8868 | hidden test 0.8835 | trained in 44.5 s
+run S2 | parallel 1 | model claude-haiku-5-5 | binary 61A50BB234987DD2 | started 2026-12-05T22:10:14.9644465-05:00
+  start  a18cfb1ca28e  score 0.8573 (higher is better)
+      1  kept       score 0.876  1 file(s), 11455 tokens, 4 tool call(s)
+      2  kept       score 0.879  1 file(s), 11687 tokens, 4 tool call(s)
+      3  kept       score 0.8845  1 file(s), 11560 tokens, 3 tool call(s)
+      4  rejected   score 0  1 file(s), 11773 tokens, 3 tool call(s)  [0 is not better than 0.8845]
+      5  kept       score 0.8847  1 file(s), 17590 tokens, 3 tool call(s)
+      6  kept       score 0.8885  1 file(s), 12140 tokens, 2 tool call(s)
+  end    all attempts used; best is attempt 6 with score 0.8885
+  Best: attempt 6, score 0.8885 (started at 0.8573).
+run S2 exit 0 | wall 258.9 s
+run S2 version left in the folder: dev 0.8885 | hidden test 0.8802 | trained in 33.2 s
+run P2 | parallel 3 | model claude-haiku-5-5 | binary 61A50BB234987DD2 | started 2026-12-05T22:15:12.9817321-05:00
+  start  a18cfb1ca28e  score 0.8573 (higher is better)
+      1  kept       score 0.8712  1 file(s), 10760 tokens, 3 tool call(s), round 1
+      2  rejected   score 0.8571  1 file(s), 10941 tokens, 4 tool call(s), round 1  [0.8571 is not better than 0.8573]
+      3  rejected   score 0.8573  1 file(s), 13639 tokens, 5 tool call(s), round 1  [0.8573 is not better than 0.8573]
+      4  rejected   score 0  1 file(s), 14936 tokens, 3 tool call(s), round 2  [0 is not better than 0.8712]
+      5  kept       score 0.8742  1 file(s), 12426 tokens, 3 tool call(s), round 2
+      6  rejected   score 0.8742  1 file(s), 12547 tokens, 3 tool call(s), round 2  [0.8742 beats 0.8712, but attempt 5, tried at the same time, scored 0.8742]
+  end    all attempts used; best is attempt 5 with score 0.8742
+  Best: attempt 5, score 0.8742 (started at 0.8573).
+run P2 exit 0 | wall 214.1 s
+run P2 version left in the folder: dev 0.8742 | hidden test 0.8728 | trained in 36.9 s
+
+[exited with code 0]

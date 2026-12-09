@@ -2,3 +2,5 @@
 * text=auto eol=lf
 *.png binary
 *.pdf binary
+# the benchmark scripts are records, not the product: keep them out of the language bar
+benchmarks/** linguist-documentation

@@ -1,0 +1,23 @@
+arm task                               label           rep resolved empty cap   wall_s cost$   req  input   output  c.read   c.write  turns net own prompt
+CC  django__django-15695               15 min - 1 hour 1   True     False False 25.1   0.092   5    10      1328    98325    9114     6     0   107449    
+IB  django__django-15695               15 min - 1 hour 1   True     False False 27.8   0.039   6    14      1430    25723    1018     6     0   26755     
+PI  django__django-15695               15 min - 1 hour 1   False    False False 26.3   0.038   5    12      1265    18139    1910     5     0   20061     
+
+arm CC: resolved 1 of 1 | per pass: 1 of 1 | empty answers 0 | hit the time cap 0 | not graded 0 | no successful reply 0 | cost $0.09, mean $0.092 a run | requests 5 | wall mean 25s | network-looking tool calls 0
+        tokens: {'input': 10, 'output': 1328, 'cache_read': 98325, 'cache_write': 9114, 'cache_write_1h': 0}
+arm IB: resolved 1 of 1 | per pass: 1 of 1 | empty answers 0 | hit the time cap 0 | not graded 0 | no successful reply 0 | cost $0.04, mean $0.039 a run | requests 6 | wall mean 28s | network-looking tool calls 0 | runs past 50 turns 0
+        tokens: {'input': 14, 'output': 1430, 'cache_read': 25723, 'cache_write': 1018, 'cache_write_1h': 0}
+arm PI: resolved 0 of 1 | per pass: 0 of 1 | empty answers 0 | hit the time cap 0 | not graded 0 | no successful reply 0 | cost $0.04, mean $0.038 a run | requests 5 | wall mean 26s | network-looking tool calls 0
+        tokens: {'input': 12, 'output': 1265, 'cache_read': 18139, 'cache_write': 1910, 'cache_write_1h': 0}
+
+whole passes: [1] over 1 tasks
+one whole pass only: the gap between a tool's own passes cannot be measured, so no difference can be claimed
+resolved, CC minus IB: +0.000 of the tasks, 95% interval +0.000 to +0.000: no difference found
+cost a task, CC over IB: 2.36 times, 95% interval 2.36 to 2.36: A DIFFERENCE by the rule (1 tasks priced in both)
+resolved, CC minus PI: +1.000 of the tasks, 95% interval +1.000 to +1.000: no difference found
+cost a task, CC over PI: 2.38 times, 95% interval 2.38 to 2.38: A DIFFERENCE by the rule (1 tasks priced in both)
+resolved, IB minus PI: +1.000 of the tasks, 95% interval +1.000 to +1.000: no difference found
+cost a task, IB over PI: 1.01 times, 95% interval 1.01 to 1.01: A DIFFERENCE by the rule (1 tasks priced in both)
+
+by difficulty label (exploratory, no claim):
+  15 min - 1 hour  CC 1 of 1, $0.092 a run | IB 1 of 1, $0.039 a run | PI 0 of 1, $0.038 a run

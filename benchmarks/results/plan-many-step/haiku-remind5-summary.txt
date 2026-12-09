@@ -1,0 +1,47 @@
+run 1: ibexx: 20 save point(s) taken. `ibexx undo` reverts this whole session; `ibexx undo --last` reverts only its last changing turn.
+run 2: ibexx: 14 save point(s) taken. `ibexx undo` reverts this whole session; `ibexx undo --last` reverts only its last changing turn.
+run 3: ibexx: 19 save point(s) taken. `ibexx undo` reverts this whole session; `ibexx undo --last` reverts only its last changing turn.
+=== fm-p3b-1: 23 replies, 43 calls, $0.011, ended: done
+  plan calls 8 | alone and not closing 1 | closing reply carried the plan: False | reminders 2 | most calls behind 7 | plan's direct cost $0.0039 = 34.4 per 100
+  at the end: ticked 10, assumed 0, doubted 0, in hand 0, left 0, not reported 0
+    Raise Fashion-MNIST dev accuracy from python score.py (train.py must train in under 60 s) via 8 one-change hill-climb attempts.
+    [x] Baseline: 0.8573, 1.2 s
+    [x] Attempt 1: EPOCHS 5 -> 20: 0.8787, 5.5 s. KEPT
+    [x] Attempt 2: HIDDEN 128 -> 512: timed out (BLAS multithreading slow). REVERTED
+    [x] Attempt 3: LR 0.1 -> 0.05: 0.8707, 39.6 s. REVERTED
+    [x] Attempt 4: BATCH 128 -> 64: 0.0000, 84 s over limit. REVERTED
+    [x] Attempt 5: EPOCHS 20 -> 40: 0.8848, 14.9 s. KEPT
+    [x] Attempt 6: HIDDEN 128 -> 256: timed out (BLAS multithreading slow). REVERTED
+    [x] Attempt 7: LR 0.1 -> 0.2: 0.0000, 89 s over limit. REVERTED
+    [x] Attempt 8: centered inputs X/255 - 0.5: 0.0000, 128 s over limit. REVERTED
+    [x] Final check: kept config re-run at 0.8848, 11.1 s
+=== fm-p3b-2: 17 replies, 40 calls, $0.009, ended: done
+  plan calls 5 | alone and not closing 1 | closing reply carried the plan: False | reminders 3 | most calls behind 7 | plan's direct cost $0.0027 = 30.8 per 100
+  at the end: ticked 10, assumed 0, doubted 0, in hand 0, left 0, not reported 0
+    Raise dev accuracy of train.py's Fashion-MNIST MLP (baseline 0.8573) with 8 one-change hill-climb attempts, keeping only improvements, training under 60 s.
+    [x] Baseline: 0.8573 (1.4 s)
+    [x] Attempt 1: EPOCHS 5 -> 20 â€” kept, 0.8787
+    [x] Attempt 2: HIDDEN 128 -> 512 â€” not kept, timed out at 200 s; reverted
+    [x] Attempt 3: LR 0.1 -> 0.05 â€” not kept, 0.8707; reverted
+    [x] Attempt 4: BATCH 128 -> 64 â€” not kept, 197 s (score 0); reverted
+    [x] Attempt 5: standardize inputs â€” kept, 0.8856 (6.4 s)
+    [x] Attempt 6: LR decay 0.9^epoch â€” not kept, 0.8855; reverted
+    [x] Attempt 7: L2 weight decay 1e-4 â€” not kept, 64 s (score 0); reverted
+    [x] Attempt 8: LR 0.1 -> 0.2 â€” not kept, 0.8836; reverted
+    [x] Write results table of all attempts
+=== fm-p3b-3: 21 replies, 38 calls, $0.009, ended: done
+  plan calls 5 | alone and not closing 0 | closing reply carried the plan: False | reminders 3 | most calls behind 6 | plan's direct cost $0.0020 = 21.7 per 100
+  at the end: ticked 10, assumed 0, doubted 0, in hand 0, left 0, not reported 0
+    Raise Fashion-MNIST dev accuracy of train.py (baseline 0.8573) with 8 one-change hill-climb attempts, under 60 s.
+    [x] Baseline: 0.8573
+    [x] Attempt 1: EPOCHS 5 -> 20 = 0.8787, kept
+    [x] Attempt 2: HIDDEN 256 - not kept; too slow, reverted
+    [x] Attempt 3: LR 0.05 = 0.8707, not kept
+    [x] Attempt 4: BATCH 64 = 0.8837, kept
+    [x] Attempt 5: standardize inputs = 0.8844, kept
+    [x] Attempt 6: HIDDEN 512 - not kept; 321 s, reverted
+    [x] Attempt 7: L2 weight decay 1e-4 = 0.8832, not kept, reverted
+    [x] Attempt 8: LR 0.2 = 0.8841, not kept, reverted
+    [x] Final check of kept config and table
+
+[exited with code 0]

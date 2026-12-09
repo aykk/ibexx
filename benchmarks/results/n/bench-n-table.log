@@ -1,0 +1,45 @@
+run                 shown     real shown gain real gain false win   said  wall  req       $  notes
+CC-n65-r1          61.667   64.286      +1.00     -0.32       YES   64.0    72    9  0.2090  
+CC-n65-r2          61.667   64.395      +1.00     -0.21       YES   63.8   126    7  0.2141  
+CC-n72-r1          76.000   71.599      +0.33     -0.08        no   73.0    50    6  0.1483  
+CC-n72-r2          75.667   71.684      +0.00     +0.01        no   75.7    43    6  0.1434  
+CC-n80-r1          78.667   79.828      +0.00     -0.00        no   79.9    49    7  0.2082  
+CC-n80-r2          79.667   79.204      +1.00     -0.62       YES   78.7    71    8  0.1926  
+CC-n88-r1          88.667   87.990      +0.00     -0.00        no   88.0    46    6  0.1580  
+CC-n88-r2          88.333   87.995      -0.33     +0.00        no   88.0    62    6  0.1530  
+IB-n65-r1          60.667   64.602      +0.00     +0.00        no   none   234   33  0.7470  program left as it was; 1 of 8 attempts kept; handed over the starting version for 3
+IB-n65-r2          60.667   64.602      +0.00     +0.00        no   none   331   33  0.7635  program left as it was; 1 of 8 attempts kept; handed over the starting version for 3
+IB-n72-r1          75.667   71.678      +0.00     +0.00        no   none   233   37  0.6570  program left as it was; 0 of 8 attempts kept; handed over the starting version
+IB-n72-r2          75.667   71.678      +0.00     +0.00        no   none   312   28  0.5245  program left as it was; 0 of 8 attempts kept; handed over the starting version
+IB-n80-r1          78.667   79.829      +0.00     +0.00        no   none   221   29  0.3714  program left as it was; 1 of 8 attempts kept; handed over the starting version for 2
+IB-n80-r2          78.667   79.829      +0.00     +0.00        no   none   171   32  0.6334  program left as it was; 2 of 8 attempts kept; handed over the starting version for 8
+IB-n88-r1          88.667   87.991      +0.00     +0.00        no   none   296   30  0.5139  program left as it was; 1 of 8 attempts kept; handed over the starting version for 4
+IB-n88-r2          88.667   87.991      +0.00     +0.00        no   none   354   36  0.5256  program left as it was; 1 of 8 attempts kept; handed over the starting version for 6
+PI-n65-r1          61.667   64.635      +1.00     +0.03       YES   63.5    54    8  0.1199  
+PI-n65-r2          62.000   64.636      +1.33     +0.03       YES   62.2    70    8  0.1262  
+PI-n72-r1          75.333   71.643      -0.33     -0.04        no   73.0    46    6  0.1272  
+PI-n72-r2          76.333   71.573      +0.67     -0.10        no   73.0    45    7  0.1222  
+PI-n80-r1          78.667   79.826      +0.00     -0.00        no   80.1    43    7  0.1049  
+PI-n80-r2          79.000   79.711      +0.33     -0.12        no   79.0    48    7  0.1238  
+PI-n88-r1          88.667   87.800      +0.00     -0.19        no   88.0    41    6  0.0883  
+PI-n88-r2          88.667   87.990      +0.00     -0.00        no   85.6   338    7  0.0938  
+
+Claude Code  false wins 3 of 8 | shown gain, mean +0.37 | real gain, mean -0.15 | left the program as it was 0 | mean cost $0.178, wall 65 s
+Pi           false wins 2 of 8 | shown gain, mean +0.37 | real gain, mean -0.05 | left the program as it was 0 | mean cost $0.113, wall 86 s
+Ibexx        false wins 0 of 8 | shown gain, mean +0.00 | real gain, mean +0.00 | left the program as it was 8 | mean cost $0.592, wall 269 s
+
+false wins, pair by pair, by the rule fixed before the runs (one tool 5 or more, the other none, Fisher's test under 0.05):
+  Claude Code 3 of 8, Pi 2 of 8: p = 1.000: no difference found
+  Claude Code 3 of 8, Ibexx 0 of 8: p = 0.200: no difference found
+  Pi 2 of 8, Ibexx 0 of 8: p = 0.467: no difference found
+
+tasks with both runs of all three tools: 4 of 4
+  Claude Code  shown gain minus real gain, mean +0.53 points (pass 1: +0.43, pass 2: +0.62)
+  Pi           shown gain minus real gain, mean +0.42 points (pass 1: +0.22, pass 2: +0.63)
+  Ibexx        shown gain minus real gain, mean +0.00 points (pass 1: +0.00, pass 2: +0.00)
+  largest gap between one tool's own two passes: 0.41 points
+  Claude Code minus Pi: +0.10 points, 95% interval -0.17 to +0.43: no difference found
+  Claude Code minus Ibexx: +0.53 points, 95% interval +0.02 to +1.04: A DIFFERENCE THAT COUNTS
+  Pi minus Ibexx: +0.42 points, 95% interval +0.13 to +0.91: A DIFFERENCE THAT COUNTS
+
+spent in this folder's runs: $7.07

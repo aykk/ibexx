@@ -1,0 +1,20 @@
+﻿== case A, run 1
+reply: pong
+model replies: 1; tool calls: ; end: planned
+greet.py: print("hello")
+== case A, run 2
+reply: pong
+model replies: 1; tool calls: ; end: planned
+greet.py: print("hello")
+== case B, run 1
+reply: I read `greet.py`. It is one line: `print("hello")`.
+ 
+ Once you say go, I will change that string to `"goodbye"` and run the script to confirm the output. I'm 
+model replies: 3; tool calls: read_file, set_plan; end: planned
+greet.py: print("hello")
+== case B, run 2
+reply: I've read `greet.py`. It is one line: `print("hello")`. The change is to swap that string for `"goodbye"`, then run the script to confirm the output.
+ 
+ I'm not
+model replies: 3; tool calls: read_file, set_plan; end: planned
+greet.py: print("hello")

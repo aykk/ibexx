@@ -1,0 +1,31 @@
+﻿versions: claude 2.1.337 (Claude Code) | pi 1.8.0
+== claude code, run 1
+reply: 'pong' | turns: 1 | cost: 0.000889695
+new: 2 cache write: 6143 cache read: 11962 out: 4
+== claude code, run 2
+reply: 'pong' | turns: 1 | cost: 0.0005868749999999999
+new: 2 cache write: 3495 cache read: 14780 out: 4
+== claude code, run 3
+reply: 'pong' | turns: 1 | cost: 0.00018495
+new: 2 cache write: 0 cache read: 18275 out: 4
+== pi, run 1
+reply: 'pong' | requests: 1
+usage: {"input": 4, "output": 4, "cacheRead": 0, "cacheWrite": 2342, "totalTokens": 2350, "cost": {"input": 4.0000000000000003e-07, "output": 2e-06, "cacheRead": 0, "cacheWrite": 0.00029275, "total": 0.00029515, "totalFromProvider": false}, "cacheWrite1h": 0, "reasoning": 0}
+== pi, run 2
+reply: 'pong' | requests: 1
+usage: {"input": 4, "output": 4, "cacheRead": 2342, "cacheWrite": 0, "totalTokens": 2350, "cost": {"input": 4.0000000000000003e-07, "output": 2e-06, "cacheRead": 2.342e-05, "cacheWrite": 0, "total": 2.582e-05, "totalFromProvider": false}, "cacheWrite1h": 0, "reasoning": 0}
+== pi, run 3
+reply: 'pong' | requests: 1
+usage: {"input": 4, "output": 4, "cacheRead": 2342, "cacheWrite": 0, "totalTokens": 2350, "cost": {"input": 4.0000000000000003e-07, "output": 2e-06, "cacheRead": 2.342e-05, "cacheWrite": 0, "total": 2.582e-05, "totalFromProvider": false}, "cacheWrite1h": 0, "reasoning": 0}
+== ibexx, run 1
+pong
+usage: {"input_tokens": 2573, "output_tokens": 4, "cache_read_tokens": 2569}
+requests: 1
+== ibexx, run 2
+pong
+usage: {"input_tokens": 2573, "output_tokens": 4, "cache_read_tokens": 2569}
+requests: 1
+== ibexx, run 3
+pong
+usage: {"input_tokens": 2573, "output_tokens": 4, "cache_read_tokens": 2569}
+requests: 1

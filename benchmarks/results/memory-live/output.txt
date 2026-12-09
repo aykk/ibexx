@@ -1,0 +1,26 @@
+﻿== repeat 1, run A
+I've saved the note: in this project, tests are run with `make check-fast`. It will be available in later sessions.
+ibexx: done after 2 turn(s), 5466 tokens (2590 from cache), 1 tool call(s). Session: \\?\C:\Users\USER\AppData\Local\Temp\claude\s\540322264519\scratchpad\shots\memory-try1\ws\.ibexx\sessions\1796551664861-30684
+ibexx: 1 save point(s) taken. `ibexx undo` reverts this whole session; `ibexx undo --last` reverts only its last changing turn.
+-- notes after run A
+Notes every session in this project starts with:
+  1  In this project, tests are run with the command `make check-fast`.
+Take one away with `ibexx memory --forget <number>`.
+Kept in C:\Users\USER\AppData\Local\Temp\claude\s\540322264519\scratchpad\shots\memory-try1\home\projects\9746238c5a891747\memory.md
+== repeat 1, run B (a new session)
+ibexx: done after 1 turn(s), 2692 tokens, 0 tool call(s). Session: \\?\C:\Users\USER\AppData\Local\Temp\claude\s\540322264519\scratchpad\shots\memory-try1\ws\.ibexx\sessions\1796551667083-41152
+make check-fast
+-- what run B did
+== repeat 2, run A
+I've saved the note: in this project, tests are run with `make check-fast`. It will be available in later sessions.
+ibexx: done after 2 turn(s), 5456 tokens (5180 from cache), 1 tool call(s). Session: \\?\C:\Users\USER\AppData\Local\Temp\claude\s\540322264519\scratchpad\shots\memory-try2\ws\.ibexx\sessions\1796551668057-23188
+ibexx: 1 save point(s) taken. `ibexx undo` reverts this whole session; `ibexx undo --last` reverts only its last changing turn.
+-- notes after run A
+Notes every session in this project starts with:
+  1  In this project, tests are run with the command `make check-fast`.
+Take one away with `ibexx memory --forget <number>`.
+Kept in C:\Users\USER\AppData\Local\Temp\claude\s\540322264519\scratchpad\shots\memory-try2\home\projects\82bc82492018c75b\memory.md
+== repeat 2, run B (a new session)
+make check-fast
+ibexx: done after 1 turn(s), 2692 tokens (2681 from cache), 0 tool call(s). Session: \\?\C:\Users\USER\AppData\Local\Temp\claude\s\540322264519\scratchpad\shots\memory-try2\ws\.ibexx\sessions\1796551669830-27992
+-- what run B did

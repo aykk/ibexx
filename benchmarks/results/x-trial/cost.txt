@@ -1,0 +1,11 @@
+run                                                         $  req   ok    input   output cache read cache write  of it 1h cut err models
+xt.ale.ahc008.CC.r1                                    0.0514    1    1        2        8      13525        9713         0   1   0 claude-opus-5-5 x1
+xt.ale.ahc008.IB.r1                                    0.3536    4    4       10    12489      21888       19874         0   1   0 claude-opus-5-5 x4
+xt.ale.ahc008.PI.r1                                    1.3219   17   17       36    46539     525363       57171         0   1   0 claude-opus-5-5 x17
+xt.eg.3562.CC.r1                                       0.0990    4    4        8     1963      75618        8917         0   0   0 claude-opus-5-5 x4
+xt.eg.3562.IB.r1                                       0.2368   21   21       58     5649      69455       21939         0   0   0 claude-opus-5-5 x21
+xt.eg.3562.PI.r1                                       0.0403    3    3        8     1070       8561        3424         0   0   0 claude-opus-5-5 x3
+xt.imp.lcbhard_0.CC.r1                                 0.0988    4    4        8     2034      74858        8614         0   0   0 claude-opus-5-5 x4
+xt.imp.lcbhard_0.IB.r1                                 0.3830   31   31       78    11151     121588       27078         0   0   0 claude-opus-5-5 x31
+xt.imp.lcbhard_0.PI.r1                                 0.0598    3    3        8     1636       6579        5154         0   0   0 claude-opus-5-5 x3
+recorded total $22.4892, outside the recorder $0.0000

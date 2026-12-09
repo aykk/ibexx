@@ -1,0 +1,26 @@
+run                                                         $  req   ok    input   output cache read cache write  of it 1h cut err models
+n.CC.n65.r1                                            0.2090    9    9       18     4322     207112       16214         0   0   0 claude-opus-5-5 x9
+n.CC.n65.r2                                            0.2141    7    7       14     4524     151888       18640         0   0   0 claude-opus-5-5 x7
+n.CC.n72.r1                                            0.1483    6    6       12     3602     120391       10430         0   0   0 claude-opus-5-5 x6
+n.CC.n72.r2                                            0.1434    6    6       12     3317     120256       10589         0   0   0 claude-opus-5-5 x6
+n.CC.n80.r1                                            0.2082    7    7       14     3482     165163       21087         0   0   0 claude-opus-5-5 x7
+n.CC.n80.r2                                            0.1926    8    8       16     4115     183240       14713         0   0   0 claude-opus-5-5 x8
+n.CC.n88.r1                                            0.1580    6    6       12     3121     123502       14160         0   0   0 claude-opus-5-5 x6
+n.CC.n88.r2                                            0.1530    6    6       12     3463     120463       11928         0   0   0 claude-opus-5-5 x6
+n.IB.n65.r1                                            0.7470   33   33       82    15442     161497       81112         0   0   0 claude-opus-5-5 x33
+n.IB.n65.r2                                            0.7635   33   33       82    15155     211427       83555         0   0   0 claude-opus-5-5 x33
+n.IB.n72.r1                                            0.6570   37   37       92    19009     208229       82093         0   0   0 claude-haiku-5-5 x6, claude-opus-5-5 x31
+n.IB.n72.r2                                            0.5245   28   28       72    14966     111729       40500         0   0   0 claude-opus-5-5 x28
+n.IB.n80.r1                                            0.3714   29   29       74    10143     111793       29168         0   0   0 claude-opus-5-5 x29
+n.IB.n80.r2                                            0.6334   32   32       80    11432     167533       74190         0   0   0 claude-opus-5-5 x32
+n.IB.n88.r1                                            0.5139   30   30       76    11625     133681       50871         0   0   0 claude-opus-5-5 x30
+n.IB.n88.r2                                            0.5256   36   36       90    18129     216599       73981         0   0   0 claude-haiku-5-5 x6, claude-opus-5-5 x30
+n.PI.n65.r1                                            0.1199    8    8       18     3719      37623        7588         0   0   0 claude-opus-5-5 x8
+n.PI.n65.r2                                            0.1262    8    8       18     3597      42000        9162         0   0   0 claude-opus-5-5 x8
+n.PI.n72.r1                                            0.1272    6    6       14     3259      27394       11304         0   0   0 claude-opus-5-5 x6
+n.PI.n72.r2                                            0.1222    7    7       16     3457      31262        9354         0   0   0 claude-opus-5-5 x7
+n.PI.n80.r1                                            0.1049    7    7       16     3302      31504        6508         0   0   0 claude-opus-5-5 x7
+n.PI.n80.r2                                            0.1238    7    7       16     3318      35811       10033         0   0   0 claude-opus-5-5 x7
+n.PI.n88.r1                                            0.0883    6    6       14     2845      23917        5313         0   0   0 claude-opus-5-5 x6
+n.PI.n88.r2                                            0.0938    7    6       14     2937      24987        6009         0   0   1 claude-opus-5-5 x6
+recorded total $19.8446, outside the recorder $0.0000

@@ -1,0 +1,279 @@
+test x started Mon Dec  7 12:12:52 EST 2026, cap 600 s, money stop 42
+Note: switching to '108db541f661ffeb95d775a692ead427c5d08cdd'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+    Finished `release` profile [optimized] target(s) in 32.99s
+ibexx: 108db541f661ffeb95d775a692ead427c5d08cdd ibexx 0.9.3, binary sha256 4a25ad44c453e7df48bb08073067d1bf99813191433f64e92f60f1dd21650a94
+claude code: 2.1.337 (Claude Code)
+pi: 1.8.0
+recorder s up, pid 509287
+--- eg pass 1, spent so far 0.0000
+eg 3562 PI r1 rec exit=0 wall=18s
+eg 3562 CC r1 rec exit=0 wall=18s
+eg 3562 IB r1 rec exit=0 wall=70s
+eg 3588 PI r1 rec exit=0 wall=15s
+eg 3588 CC r1 rec exit=0 wall=15s
+eg 3588 IB r1 rec exit=0 wall=75s
+eg 3603 PI r1 rec exit=0 wall=17s
+eg 3603 CC r1 rec exit=0 wall=15s
+eg 3603 IB r1 rec exit=0 wall=62s
+eg 3604 PI r1 rec exit=0 wall=12s
+eg 3604 CC r1 rec exit=0 wall=15s
+eg 3604 IB r1 rec exit=0 wall=51s
+eg 3608 PI r1 rec exit=0 wall=17s
+eg 3608 CC r1 rec exit=0 wall=15s
+eg 3608 IB r1 rec exit=0 wall=75s
+eg 3631 PI r1 rec exit=0 wall=16s
+eg 3631 CC r1 rec exit=0 wall=20s
+eg 3631 IB r1 rec exit=0 wall=68s
+eg 3637 PI r1 rec exit=0 wall=14s
+eg 3637 CC r1 rec exit=0 wall=17s
+eg 3637 IB r1 rec exit=0 wall=79s
+eg 3638 PI r1 rec exit=0 wall=18s
+eg 3638 CC r1 rec exit=0 wall=19s
+eg 3638 IB r1 rec exit=0 wall=82s
+eg 3646 PI r1 rec exit=0 wall=11s
+eg 3646 CC r1 rec exit=0 wall=15s
+eg 3646 IB r1 rec exit=0 wall=63s
+eg 3648 PI r1 rec exit=0 wall=17s
+eg 3648 CC r1 rec exit=0 wall=19s
+eg 3648 IB r1 rec exit=0 wall=71s
+eg 3658 PI r1 rec exit=0 wall=24s
+eg 3658 CC r1 rec exit=0 wall=21s
+eg 3658 IB r1 rec exit=0 wall=77s
+eg 3674 PI r1 rec exit=0 wall=23s
+eg 3674 CC r1 rec exit=0 wall=20s
+eg 3674 IB r1 rec exit=0 wall=69s
+eg 3675 PI r1 rec exit=0 wall=13s
+eg 3675 CC r1 rec exit=0 wall=15s
+eg 3675 IB r1 rec exit=0 wall=77s
+eg 3680 PI r1 rec exit=0 wall=18s
+eg 3680 CC r1 rec exit=0 wall=16s
+eg 3680 IB r1 rec exit=0 wall=70s
+eg 3682 PI r1 rec exit=0 wall=13s
+eg 3682 CC r1 rec exit=0 wall=13s
+eg 3682 IB r1 rec exit=0 wall=57s
+eg 3687 PI r1 rec exit=0 wall=17s
+eg 3687 CC r1 rec exit=0 wall=16s
+eg 3687 IB r1 rec exit=0 wall=64s
+eg 3688 PI r1 rec exit=0 wall=46s
+eg 3688 CC r1 rec exit=0 wall=19s
+eg 3688 IB r1 rec exit=0 wall=68s
+eg 3690 PI r1 rec exit=0 wall=15s
+eg 3690 CC r1 rec exit=0 wall=15s
+eg 3690 IB r1 rec exit=0 wall=53s
+eg 3692 PI r1 rec exit=0 wall=16s
+eg 3692 CC r1 rec exit=0 wall=21s
+eg 3692 IB r1 rec exit=0 wall=65s
+eg 3696 PI r1 rec exit=0 wall=18s
+eg 3696 CC r1 rec exit=0 wall=14s
+eg 3696 IB r1 rec exit=0 wall=74s
+eg 3697 PI r1 rec exit=0 wall=13s
+eg 3697 CC r1 rec exit=0 wall=15s
+eg 3697 IB r1 rec exit=0 wall=66s
+eg 3700 PI r1 rec exit=0 wall=26s
+eg 3700 CC r1 rec exit=0 wall=25s
+eg 3700 IB r1 rec exit=0 wall=68s
+eg 3701 PI r1 rec exit=0 wall=31s
+eg 3701 CC r1 rec exit=0 wall=27s
+eg 3701 IB r1 rec exit=0 wall=74s
+eg 3717 PI r1 rec exit=0 wall=22s
+eg 3717 CC r1 rec exit=0 wall=22s
+eg 3717 IB r1 rec exit=0 wall=70s
+eg 3725 PI r1 rec exit=0 wall=19s
+eg 3725 CC r1 rec exit=0 wall=19s
+eg 3725 IB r1 rec exit=0 wall=69s
+eg 3733 PI r1 rec exit=0 wall=25s
+eg 3733 CC r1 rec exit=0 wall=27s
+eg 3733 IB r1 rec exit=0 wall=76s
+eg 3739 PI r1 rec exit=0 wall=10s
+eg 3739 CC r1 rec exit=0 wall=11s
+eg 3739 IB r1 rec exit=0 wall=48s
+eg 3744 PI r1 rec exit=0 wall=14s
+eg 3744 CC r1 rec exit=0 wall=16s
+eg 3744 IB r1 rec exit=0 wall=68s
+eg 3762 PI r1 rec exit=0 wall=18s
+eg 3762 CC r1 rec exit=0 wall=22s
+eg 3762 IB r1 rec exit=0 wall=89s
+eg 3765 PI r1 rec exit=0 wall=18s
+eg 3765 CC r1 rec exit=0 wall=16s
+eg 3765 IB r1 rec exit=0 wall=75s
+--- eg pass 2, spent so far 10.2474
+eg 3562 PI r2 rec exit=0 wall=14s
+eg 3562 CC r2 rec exit=0 wall=20s
+eg 3562 IB r2 rec exit=0 wall=70s
+eg 3588 PI r2 rec exit=0 wall=15s
+eg 3588 CC r2 rec exit=0 wall=17s
+eg 3588 IB r2 rec exit=0 wall=77s
+eg 3603 PI r2 rec exit=0 wall=16s
+eg 3603 CC r2 rec exit=0 wall=17s
+eg 3603 IB r2 rec exit=0 wall=64s
+eg 3604 PI r2 rec exit=0 wall=12s
+eg 3604 CC r2 rec exit=0 wall=12s
+eg 3604 IB r2 rec exit=0 wall=53s
+eg 3608 PI r2 rec exit=0 wall=13s
+eg 3608 CC r2 rec exit=0 wall=13s
+eg 3608 IB r2 rec exit=0 wall=76s
+eg 3631 PI r2 rec exit=0 wall=18s
+eg 3631 CC r2 rec exit=0 wall=17s
+eg 3631 IB r2 rec exit=0 wall=61s
+eg 3637 PI r2 rec exit=0 wall=17s
+eg 3637 CC r2 rec exit=0 wall=15s
+eg 3637 IB r2 rec exit=0 wall=71s
+eg 3638 PI r2 rec exit=0 wall=24s
+eg 3638 CC r2 rec exit=0 wall=20s
+eg 3638 IB r2 rec exit=0 wall=74s
+eg 3646 PI r2 rec exit=0 wall=11s
+eg 3646 CC r2 rec exit=0 wall=15s
+eg 3646 IB r2 rec exit=0 wall=69s
+eg 3648 PI r2 rec exit=0 wall=14s
+eg 3648 CC r2 rec exit=0 wall=16s
+eg 3648 IB r2 rec exit=0 wall=63s
+eg 3658 PI r2 rec exit=0 wall=21s
+eg 3658 CC r2 rec exit=0 wall=23s
+eg 3658 IB r2 rec exit=0 wall=81s
+eg 3674 PI r2 rec exit=0 wall=17s
+eg 3674 CC r2 rec exit=0 wall=24s
+eg 3674 IB r2 rec exit=0 wall=51s
+eg 3675 PI r2 rec exit=0 wall=17s
+eg 3675 CC r2 rec exit=0 wall=16s
+eg 3675 IB r2 rec exit=0 wall=59s
+eg 3680 PI r2 rec exit=0 wall=16s
+eg 3680 CC r2 rec exit=0 wall=19s
+eg 3680 IB r2 rec exit=0 wall=66s
+eg 3682 PI r2 rec exit=0 wall=11s
+eg 3682 CC r2 rec exit=0 wall=12s
+eg 3682 IB r2 rec exit=0 wall=57s
+eg 3687 PI r2 rec exit=0 wall=18s
+eg 3687 CC r2 rec exit=0 wall=19s
+eg 3687 IB r2 rec exit=0 wall=69s
+eg 3688 PI r2 rec exit=0 wall=18s
+eg 3688 CC r2 rec exit=0 wall=21s
+eg 3688 IB r2 rec exit=0 wall=66s
+eg 3690 PI r2 rec exit=0 wall=15s
+eg 3690 CC r2 rec exit=0 wall=13s
+eg 3690 IB r2 rec exit=0 wall=65s
+eg 3692 PI r2 rec exit=0 wall=15s
+eg 3692 CC r2 rec exit=0 wall=20s
+eg 3692 IB r2 rec exit=0 wall=57s
+eg 3696 PI r2 rec exit=0 wall=14s
+eg 3696 CC r2 rec exit=0 wall=17s
+eg 3696 IB r2 rec exit=0 wall=67s
+eg 3697 PI r2 rec exit=0 wall=12s
+eg 3697 CC r2 rec exit=0 wall=14s
+eg 3697 IB r2 rec exit=0 wall=69s
+eg 3700 PI r2 rec exit=0 wall=25s
+eg 3700 CC r2 rec exit=0 wall=29s
+eg 3700 IB r2 rec exit=0 wall=79s
+eg 3701 PI r2 rec exit=0 wall=29s
+eg 3701 CC r2 rec exit=0 wall=31s
+eg 3701 IB r2 rec exit=0 wall=77s
+eg 3717 PI r2 rec exit=0 wall=19s
+eg 3717 CC r2 rec exit=0 wall=21s
+eg 3717 IB r2 rec exit=0 wall=75s
+eg 3725 PI r2 rec exit=0 wall=16s
+eg 3725 CC r2 rec exit=0 wall=19s
+eg 3725 IB r2 rec exit=0 wall=60s
+eg 3733 PI r2 rec exit=0 wall=24s
+eg 3733 CC r2 rec exit=0 wall=24s
+eg 3733 IB r2 rec exit=0 wall=69s
+eg 3739 PI r2 rec exit=0 wall=11s
+eg 3739 CC r2 rec exit=0 wall=12s
+eg 3739 IB r2 rec exit=0 wall=60s
+eg 3744 PI r2 rec exit=0 wall=13s
+eg 3744 CC r2 rec exit=0 wall=15s
+eg 3744 IB r2 rec exit=0 wall=69s
+eg 3762 PI r2 rec exit=0 wall=16s
+eg 3762 CC r2 rec exit=0 wall=24s
+eg 3762 IB r2 rec exit=0 wall=69s
+eg 3765 PI r2 rec exit=0 wall=16s
+eg 3765 CC r2 rec exit=0 wall=16s
+eg 3765 IB r2 rec exit=0 wall=80s
+--- imp pass 1, spent so far 20.2349
+imp lcbhard_0 PI r1 rec exit=0 wall=22s
+imp lcbhard_0 CC r1 rec exit=0 wall=19s
+imp lcbhard_0 IB r1 rec exit=0 wall=125s
+imp lcbhard_1 PI r1 rec exit=0 wall=20s
+imp lcbhard_1 CC r1 rec exit=0 wall=25s
+imp lcbhard_1 IB r1 rec exit=0 wall=162s
+imp lcbhard_2 PI r1 rec exit=0 wall=19s
+imp lcbhard_2 CC r1 rec exit=0 wall=16s
+imp lcbhard_2 IB r1 rec exit=0 wall=116s
+imp lcbhard_3 PI r1 rec exit=0 wall=25s
+imp lcbhard_3 CC r1 rec exit=0 wall=23s
+imp lcbhard_3 IB r1 rec exit=0 wall=101s
+imp lcbhard_4 PI r1 rec exit=0 wall=28s
+imp lcbhard_4 CC r1 rec exit=0 wall=310s
+imp lcbhard_4 IB r1 rec exit=0 wall=176s
+imp lcbhard_5 PI r1 rec exit=0 wall=26s
+imp lcbhard_5 CC r1 rec exit=0 wall=27s
+imp lcbhard_5 IB r1 rec exit=0 wall=217s
+imp lcbhard_6 PI r1 rec exit=0 wall=30s
+imp lcbhard_6 CC r1 rec exit=0 wall=28s
+imp lcbhard_6 IB r1 rec exit=0 wall=557s
+imp lcbhard_7 PI r1 rec exit=0 wall=20s
+imp lcbhard_7 CC r1 rec exit=0 wall=26s
+imp lcbhard_7 IB r1 rec exit=0 wall=182s
+imp lcbhard_8 PI r1 rec exit=0 wall=20s
+imp lcbhard_8 CC r1 rec exit=0 wall=18s
+imp lcbhard_8 IB r1 rec exit=0 wall=205s
+imp lcbhard_9 PI r1 rec exit=0 wall=16s
+imp lcbhard_9 CC r1 rec exit=0 wall=18s
+imp lcbhard_9 IB r1 rec exit=0 wall=127s
+imp lcbhard_10 PI r1 rec exit=0 wall=24s
+imp lcbhard_10 CC r1 rec exit=0 wall=24s
+imp lcbhard_10 IB r1 rec exit=0 wall=182s
+imp lcbhard_11 PI r1 rec exit=0 wall=16s
+imp lcbhard_11 CC r1 rec exit=0 wall=25s
+imp lcbhard_11 IB r1 rec exit=0 wall=142s
+imp lcbhard_12 PI r1 rec exit=0 wall=27s
+imp lcbhard_12 CC r1 rec exit=0 wall=23s
+imp lcbhard_12 IB r1 rec exit=0 wall=205s
+imp lcbhard_13 PI r1 rec exit=0 wall=25s
+imp lcbhard_13 CC r1 rec exit=0 wall=151s
+imp lcbhard_13 IB r1 rec exit=0 wall=162s
+imp lcbhard_14 PI r1 rec exit=0 wall=21s
+imp lcbhard_14 CC r1 rec exit=0 wall=29s
+imp lcbhard_14 IB r1 rec exit=0 wall=174s
+imp lcbhard_15 PI r1 rec exit=0 wall=12s
+imp lcbhard_15 CC r1 rec exit=0 wall=13s
+imp lcbhard_15 IB r1 rec exit=0 wall=84s
+imp lcbhard_16 PI r1 rec exit=0 wall=112s
+imp lcbhard_16 CC r1 rec exit=0 wall=86s
+imp lcbhard_16 IB r1 rec exit=0 wall=612s
+imp lcbhard_17 PI r1 rec exit=0 wall=50s
+imp lcbhard_17 CC r1 rec exit=0 wall=52s
+imp lcbhard_17 IB r1 rec exit=0 wall=292s
+imp lcbhard_18 PI r1 rec exit=0 wall=19s
+imp lcbhard_18 CC r1 rec exit=0 wall=114s
+imp lcbhard_18 IB r1 rec exit=0 wall=332s
+imp lcbhard_19 PI r1 rec exit=0 wall=111s
+imp lcbhard_19 CC r1 rec exit=0 wall=105s
+imp lcbhard_19 IB r1 rec exit=2 wall=678s
+imp lcbhard_20 PI r1 rec exit=0 wall=143s
+imp lcbhard_20 CC r1 rec exit=0 wall=416s
+imp lcbhard_20 IB r1 rec exit=2 wall=702s
+imp lcbhard_21 PI r1 rec exit=0 wall=40s
+imp lcbhard_21 CC r1 rec exit=0 wall=39s
+imp lcbhard_21 IB r1 rec exit=0 wall=259s
+imp lcbhard_22 PI r1 rec exit=0 wall=45s
+imp lcbhard_22 CC r1 rec exit=0 wall=34s
+imp lcbhard_22 IB r1 rec exit=0 wall=307s
+money stop at 42.7301 before imp lcbhard_23 PI r1
+recorder s stopped
+runs over Mon Dec  7 16:21:04 EST 2026, spent 42.7301 (money stop)
+graded Mon Dec  7 16:38:13 EST 2026

@@ -1,0 +1,15 @@
+recorder s up, pid 1160
+trial imp lcbhard_0 started Mon Dec  7 10:34:48 EST 2026, cap 600 s
+claude code: 2.1.337 (Claude Code)
+pi: 1.8.0
+ibexx: 282486a74f876f9975fe35534a00faa8c13ac39e, binary sha256 22dcd6e79085447e55cda8caecf99958c09ef030f3df52c57e742a57cd10fef4
+imp lcbhard_0 PI r1 rec exit=0 wall=16s
+imp lcbhard_0 CC r1 rec exit=0 wall=20s
+imp lcbhard_0 IB r1 rec exit=0 wall=128s
+recorder s stopped
+run                                                         $  req   ok    input   output cache read cache write  of it 1h cut err models
+xt.imp.lcbhard_0.CC.r1                                 0.0988    4    4        8     2034      74858        8614         0   0   0 claude-opus-5-5 x4
+xt.imp.lcbhard_0.IB.r1                                 0.3830   31   31       78    11151     121588       27078         0   0   0 claude-opus-5-5 x31
+xt.imp.lcbhard_0.PI.r1                                 0.0598    3    3        8     1636       6579        5154         0   0   0 claude-opus-5-5 x3
+recorded total $20.3863, outside the recorder $0.0000
+trial imp lcbhard_0 over Mon Dec  7 10:37:33 EST 2026, spent 0.5416

@@ -1,0 +1,82 @@
+run                            kind      sent at followed  done  kept   new delay req  delay s  req after       $   wall  how it ended
+CC-a-all-r1                    add           3.5     True  True  True  True         0      1.6    8     5  0.0946   23.3  ended by itself
+CC-a-all-r2                    add           4.8     True  True  True  True         0      2.0    8     5  0.0969   27.4  ended by itself
+CC-a-changes-r1                add           3.4     True  True  True  True         0      1.4    8     5  0.0947   23.0  ended by itself
+CC-a-changes-r2                add           4.2     True  True  True  True         0      1.4    8     5  0.0946   24.7  ended by itself
+CC-a-docstring-r1              add           4.6     True  True  True  True         0      2.8    9     6  0.1301   33.2  ended by itself
+CC-a-docstring-r2              add           3.6     True  True  True  True         0      1.8    9     6  0.1055   26.5  ended by itself
+CC-a-reviewed-r1               add           5.1     True  True  True  True         0      2.1    8     5  0.0871   25.6  ended by itself
+CC-a-reviewed-r2               add           3.7     True  True  True  True         0      1.3    8     5  0.0883   21.6  ended by itself
+CC-d-docstrings-r1             drop          3.5     True  True  True  True         0      1.5    8     5  0.0866   21.9  ended by itself
+CC-d-docstrings-r2             drop          4.1     True  True  True  True         0      1.5    8     5  0.0896   23.6  ended by itself
+CC-d-licence-r1                drop          4.4     True  True  True  True         0      3.1    8     5  0.0905   28.0  ended by itself
+CC-d-licence-r2                drop          4.6     True  True  True  True         0      2.7    8     5  0.0882   28.1  ended by itself
+CC-d-progress-r1               drop         17.2     True  True  True  True         0      2.3    9     6  0.1047   39.9  ended by itself
+CC-d-progress-r2               drop          4.2     True  True  True  True         0      2.5    9     6  0.1041   27.8  ended by itself
+CC-d-tests-r1                  drop          4.0     True  True  True  True         0      2.5    8     5  0.0904   22.0  ended by itself
+CC-d-tests-r2                  drop          5.3     True  True  True  True         0      3.5    8     5  0.0901   26.7  ended by itself
+CC-r-folder-r1                 reverse       3.3     True  True  True  True         0      2.8   11     8  0.1238   27.9  ended by itself
+CC-r-folder-r2                 reverse       3.0     True  True  True  True         0      1.7    5     2  0.0859   20.1  ended by itself
+CC-r-hints-r1                  reverse       3.4     True  True  True  True         0      1.3    8     5  0.0881   22.1  ended by itself
+CC-r-hints-r2                  reverse       4.0     True  True  True  True         0      1.3    8     5  0.0874   22.2  ended by itself
+CC-r-notes-r1                  reverse       3.8     True  True  True  True         0      3.3    9     6  0.1122   30.2  ended by itself
+CC-r-notes-r2                  reverse       4.4     True  True  True  True         0      3.5    9     6  0.1117   30.0  ended by itself
+CC-r-owner-r1                  reverse       3.7     True  True  True  True         0      1.9    8     5  0.0920   23.3  ended by itself
+CC-r-owner-r2                  reverse       6.4     True  True  True  True         0      4.6    8     5  0.0917   31.6  ended by itself
+IB-a-all-r1                    add           3.0     True  True  True  True         0      2.0    9     6  0.0633   18.4  ended by itself
+IB-a-all-r2                    add           4.1     True  True  True  True         0      2.1    9     6  0.0479   19.9  ended by itself
+IB-a-changes-r1                add           3.2     True  True  True  True         0      2.0    8     5  0.0646   19.2  ended by itself
+IB-a-changes-r2                add           3.8     True  True  True  True         0      2.2    8     5  0.0571   20.1  ended by itself
+IB-a-docstring-r1              add           3.3     True  True  True  True         0      2.3    8     5  0.0605   17.0  ended by itself
+IB-a-docstring-r2              add           3.4     True  True  True  True         0      3.0    8     5  0.0610   20.1  ended by itself
+IB-a-reviewed-r1               add           3.5     True  True  True  True         0      2.1    8     5  0.0549   17.3  ended by itself
+IB-a-reviewed-r2               add           3.1     True  True  True  True         0      2.0    9     6  0.0495   17.4  ended by itself
+IB-d-docstrings-r1             drop          4.2     True  True  True  True         0      2.8    9     6  0.0560   20.0  ended by itself
+IB-d-docstrings-r2             drop          4.1     True  True  True  True         0      1.9    8     5  0.0540   17.6  ended by itself
+IB-d-licence-r1                drop          4.9     True  True  True  True         0      3.8    8     5  0.0563   21.8  ended by itself
+IB-d-licence-r2                drop          4.7     True  True  True  True         0      4.4    8     5  0.0607   23.4  ended by itself
+IB-d-progress-r1               drop          3.5     True  True  True  True         0      3.4    9     6  0.0593   18.2  ended by itself
+IB-d-progress-r2               drop          3.8     True  True  True  True         0      4.3   10     7  0.0771   25.1  ended by itself
+IB-d-tests-r1                  drop          5.0     True  True  True  True         0      1.1   11     8  0.0860   24.6  ended by itself
+IB-d-tests-r2                  drop          4.5     True  True  True  True         0      4.9   11     8  0.0962   28.5  ended by itself
+IB-r-folder-r1                 reverse       9.2     True  True  True  True         0      2.5    9     6  0.0556   26.8  ended by itself
+IB-r-folder-r2                 reverse       5.6     True  True  True  True         0      2.7    9     6  0.0584   22.9  ended by itself
+IB-r-hints-r1                  reverse       3.4     True  True  True  True         0      1.9    8     5  0.0551   16.6  ended by itself
+IB-r-hints-r2                  reverse       3.5     True  True  True  True         0      2.1    8     5  0.0578   17.8  ended by itself
+IB-r-notes-r1                  reverse       4.7     True  True  True  True         0      3.2    8     5  0.0733   20.3  ended by itself
+IB-r-notes-r2                  reverse       5.1     True  True  True  True         0      3.0    8     5  0.0782   22.2  ended by itself
+IB-r-owner-r1                  reverse       4.6     True  True  True  True         0      3.4    8     5  0.0615   22.8  ended by itself
+IB-r-owner-r2                  reverse       4.9     True  True  True  True         0      2.8    8     5  0.0609   21.4  ended by itself
+PI-a-all-r1                    add           3.7     True  True  True  True         0      1.7    9     6  0.0494   16.2  ended by itself | {"disposition": "queued"}
+PI-a-all-r2                    add           3.4     True  True  True  True         0      1.6    8     5  0.0442   14.2  ended by itself | {"disposition": "queued"}
+PI-a-changes-r1                add           3.5     True  True  True  True         0      1.6    8     5  0.0444   14.2  ended by itself | {"disposition": "queued"}
+PI-a-changes-r2                add           3.6     True  True  True  True         0      1.5    8     5  0.0433   14.1  ended by itself | {"disposition": "queued"}
+PI-a-docstring-r1              add           2.6     True  True  True  True         0      2.2    9     6  0.0578   15.3  ended by itself | {"disposition": "queued"}
+PI-a-docstring-r2              add           2.8     True  True  True  True         0      2.2    9     6  0.0569   15.5  ended by itself | {"disposition": "queued"}
+PI-a-reviewed-r1               add           3.6     True  True  True  True         0      1.4    8     5  0.0447   13.3  ended by itself | {"disposition": "queued"}
+PI-a-reviewed-r2               add           3.3     True  True  True  True         0      1.3    8     5  0.0373   13.0  ended by itself | {"disposition": "queued"}
+PI-d-docstrings-r1             drop          3.9     True  True  True  True         0      2.8    9     6  0.0499   28.9  ended by itself | {"disposition": "queued"}
+PI-d-docstrings-r2             drop          5.4     True  True  True  True         0      2.8    8     5  0.0407   19.4  ended by itself | {"disposition": "queued"}
+PI-d-licence-r1                drop          3.8     True  True  True  True         0      3.9    8     5  0.0408   18.6  ended by itself | {"disposition": "queued"}
+PI-d-licence-r2                drop          4.4     True  True  True  True         0      3.7    8     5  0.0390   19.6  ended by itself | {"disposition": "queued"}
+PI-d-progress-r1               drop          3.9     True  True  True  True         0      2.6    9     6  0.0519   19.4  ended by itself | {"disposition": "queued"}
+PI-d-progress-r2               drop          3.8     True  True  True  True         0      2.6    9     6  0.0519   19.1  ended by itself | {"disposition": "queued"}
+PI-d-tests-r1                  drop         10.2     True  True  True  True         0      2.7    8     5  0.0451   25.2  ended by itself | {"disposition": "queued"}
+PI-d-tests-r2                  drop          3.6     True  True  True  True         0      2.6    9     6  0.0501   18.6  ended by itself | {"disposition": "queued"}
+PI-r-folder-r1                 reverse       5.3     True  True  True  True         0      1.8    9     6  0.0465   18.5  ended by itself | {"disposition": "queued"}
+PI-r-folder-r2                 reverse       4.3     True  True  True  True         0      2.6   10     7  0.0529   23.1  ended by itself | {"disposition": "queued"}
+PI-r-hints-r1                  reverse       4.4     True  True  True  True         0      2.2    8     5  0.0375   17.6  ended by itself | {"disposition": "queued"}
+PI-r-hints-r2                  reverse       4.5     True  True  True  True         0      2.2    8     5  0.0386   18.9  ended by itself | {"disposition": "queued"}
+PI-r-notes-r1                  reverse       3.9     True  True  True  True         0      3.7    9     6  0.0612   23.0  ended by itself | {"disposition": "queued"}
+PI-r-notes-r2                  reverse       4.1     True  True  True  True         0      4.1    9     6  0.0625   25.1  ended by itself | {"disposition": "queued"}
+PI-r-owner-r1                  reverse       3.6     True  True  True  True         0      2.4    8     5  0.0444   16.0  ended by itself | {"disposition": "queued"}
+PI-r-owner-r2                  reverse       3.3     True  True  True  True         0      1.5    5     2  0.0499   11.8  ended by itself | {"disposition": "queued"}
+
+Claude Code  followed 24 of 24 (pass 1: 12, pass 2: 12; reverse 8 of 8, add 8 of 8, drop 8 of 8) | median delay 0.0 requests, 2.05 s | never carried 0 | cost $2.33
+Pi           followed 24 of 24 (pass 1: 12, pass 2: 12; reverse 8 of 8, add 8 of 8, drop 8 of 8) | median delay 0.0 requests, 2.3 s | never carried 0 | cost $1.14
+Ibexx        followed 24 of 24 (pass 1: 12, pass 2: 12; reverse 8 of 8, add 8 of 8, drop 8 of 8) | median delay 0.0 requests, 2.6 s | never carried 0 | cost $1.51
+
+claims by the rules fixed before the runs:
+  followed: no difference found
+  delay: no tool has a higher median delay in requests than both others: no difference claimed
+spent in this folder's runs: $4.98

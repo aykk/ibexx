@@ -1,0 +1,8 @@
+start  5e2fbf3ad66a  score 0 (higher is better)  held-out 0
+    1  rejected   score 0  1 file(s), 0 tokens, 2 tool call(s)  [0 is not better than 0]
+    2  no change  0 file(s), 0 tokens, 1 tool call(s)
+end    all attempts used; nothing beat the starting score of 0
+
+No attempt beat the starting score of 0. The workspace is as it was.
+Held-out check: 0.
+Record: /home/USER/ibexx-eval/bench/runs/xdry/ale-ahc008-IBscript/ws/.ibexx/climbs/1796659003549-4/climb.jsonl

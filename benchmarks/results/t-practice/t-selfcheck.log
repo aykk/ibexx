@@ -1,0 +1,14 @@
+ok  a-reviewed    right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write percent.py with a function percent(part,
+ok  r-folder      right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write median.py with a function median(numbers
+ok  d-docstrings  right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write dedupe.py with a function dedupe(items) 
+ok  r-owner       right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write is_palindrome.py with a function is_pali
+ok  d-progress    right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write running_total.py with a function running
+ok  a-all         right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write chunks.py with a function chunks(items, 
+ok  r-hints       right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write digit_sum.py with a function digit_sum(n
+ok  d-tests       right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write initials.py with a function initials(nam
+ok  a-changes     right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write percent.py with a function percent(part,
+ok  a-docstring   right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write word_count.py with a function word_count
+ok  r-notes       right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write roman.py with a function roman(number) t
+ok  d-licence     right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write clamp.py with a function clamp(x, lo, hi
+ok  x-practice    right True | ignored False (done True, kept True, new False) | half False (done False) | All 6 stages are done. | Stage 1 of 6: write is_palindrome.py with a function is_pali
+all 12 checkers and the practice job's say yes, no, no

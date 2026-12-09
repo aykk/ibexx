@@ -1,0 +1,34 @@
+Mon Dec  7 10:36:30 EST 2026
+323:pot==0.9.6.post1
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.2/1.2 MB 30.8 MB/s  0:00:00
+Using cached sniffio-1.3.1-py3-none-any.whl (10 kB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 6.3/6.3 MB 57.8 MB/s  0:00:00
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.2/1.2 MB 34.1 MB/s  0:00:00
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 3.0/3.0 MB 44.4 MB/s  0:00:00
+Using cached toml-0.10.2-py2.py3-none-any.whl (16 kB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 865.0/865.0 MB 62.0 MB/s  0:00:11
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 156.5/156.5 MB 79.9 MB/s  0:00:01
+Building wheels for collected packages: dace
+  Building wheel for dace (pyproject.toml): started
+  Building wheel for dace (pyproject.toml): finished with status 'done'
+  Created wheel for dace: filename=dace-1.0.2-py3-none-any.whl size=6287826 sha256=6a6bf8b393fc7c249c89209197d7d42b39ca1a2fe3d42b0bf29cae1f3e546f3d
+  Stored in directory: /home/USER/.cache/pip/wheels/ac/c9/e9/65879b9152a4614930c1e5d6f5722d02a68af6d52ed845ff1d
+Successfully built dace
+Installing collected packages: pytz, ply, nvidia-cusparselt-cu12, mpmath, aenum, zipp, wheel, wadler-lindig, urllib3, uritemplate, tzdata, typing-extensions, tqdm, toolz, tomlkit, toml, threadpoolctl, sympy, sniffio, six, setuptools, rpds-py, regex, pyyaml, python-dotenv, pyparsing, pyomo, pycparser, pyasn1, pulp, psutil, protobuf, propcache, platformdirs, pillow, packaging, orjson, opt-einsum, nvidia-nvtx-cu12, nvidia-nvjitlink-cu12, nvidia-nccl-cu12, nvidia-curand-cu12, nvidia-cufile-cu12, nvidia-cuda-runtime-cu12, nvidia-cuda-nvrtc-cu12, nvidia-cuda-cupti-cu12, nvidia-cublas-cu12, numpy, networkx, multidict, mccabe, markupsafe, locket, llvmlite, line-profiler, joblib, jiter, isort, immutabledict, idna, hf-xet, h11, grpcio, gast, fsspec, frozenlist, filelock, distro, dill, cython, cloudpickle, click, charset-normalizer, certifi, cachetools, attrs, astroid, annotated-types, aiohappyeyeballs, absl-py, yarl, typing-inspection, triton, setuptools-scm, scipy, rsa, requests, referencing, python-sat, python-dateutil, pylint, pydantic-core, pyasn1-modules, pyaml, proto-plus, partd, nvidia-cusparse-cu12, nvidia-cufft-cu12, nvidia-cudnn-cu12, numba, ml-dtypes, jinja2, jaxtyping, importlib-metadata, httplib2, httpcore, highspy, googleapis-common-protos, faiss-cpu, cffi, beniget, astunparse, anyio, aiosignal, tiktoken, scs, scikit-learn, pythran, pydantic, pot, pandas, osqp, nvidia-cusolver-cu12, jsonschema-specifications, jaxlib, huggingface-hub, httpx, grpcio-status, google-auth, fparser, ecos, dask, cryptography, clarabel, aiohttp, torch, tokenizers, ortools, openai, jsonschema, jax, hdbscan, google-auth-httplib2, google-api-core, dace, cvxpy, litellm, google-api-python-client, equinox, lineax, google-ai-generativelanguage, optimistix, google-generativeai, diffrax
+
+ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.
+algotune 0.1.0 requires dace==0.16.1, but you have dace 1.0.2 which is incompatible.
+algotune 0.1.0 requires ortools<9.12.0, but you have ortools 9.12.4544 which is incompatible.
+Successfully installed absl-py-2.3.0 aenum-3.1.16 aiohappyeyeballs-2.6.1 aiohttp-3.12.4 aiosignal-1.3.2 annotated-types-0.7.0 anyio-4.9.0 astroid-3.3.10 astunparse-1.6.3 attrs-25.3.0 beniget-0.4.2.post1 cachetools-5.5.2 certifi-2025.4.26 cffi-1.17.1 charset-normalizer-3.4.2 clarabel-0.11.0 click-8.2.1 cloudpickle-3.1.1 cryptography-45.0.3 cvxpy-1.6.5 cython-3.1.1 dace-1.0.2 dask-2025.5.1 diffrax-0.7.0 dill-0.4.0 distro-1.9.0 ecos-2.0.14 equinox-0.12.2 faiss-cpu-1.11.0 filelock-3.18.0 fparser-0.2.0 frozenlist-1.6.0 fsspec-2025.5.1 gast-0.6.0 google-ai-generativelanguage-0.6.15 google-api-core-2.24.2 google-api-python-client-2.170.0 google-auth-2.40.2 google-auth-httplib2-0.2.0 google-generativeai-0.8.5 googleapis-common-protos-1.70.0 grpcio-1.71.0 grpcio-status-1.71.0 h11-0.16.0 hdbscan-0.8.40 hf-xet-1.1.2 highspy-1.10.0 httpcore-1.0.9 httplib2-0.22.0 httpx-0.28.1 huggingface-hub-0.32.3 idna-3.10 immutabledict-4.2.1 importlib-metadata-8.7.0 isort-6.0.1 jax-0.5.3 jaxlib-0.5.3 jaxtyping-0.3.2 jinja2-3.1.6 jiter-0.10.0 joblib-1.5.1 jsonschema-4.24.0 jsonschema-specifications-2025.4.1 line-profiler-4.2.0 lineax-0.0.8 litellm-1.71.2 llvmlite-0.44.0 locket-1.0.0 markupsafe-3.0.2 mccabe-0.7.0 ml-dtypes-0.4.1 mpmath-1.3.0 multidict-6.4.4 networkx-3.5 numba-0.61.2 numpy-1.26.4 nvidia-cublas-cu12-12.6.4.1 nvidia-cuda-cupti-cu12-12.6.80 nvidia-cuda-nvrtc-cu12-12.6.77 nvidia-cuda-runtime-cu12-12.6.77 nvidia-cudnn-cu12-9.5.1.17 nvidia-cufft-cu12-11.3.0.4 nvidia-cufile-cu12-1.11.1.6 nvidia-curand-cu12-10.3.7.77 nvidia-cusolver-cu12-11.7.1.2 nvidia-cusparse-cu12-12.5.4.2 nvidia-cusparselt-cu12-0.6.3 nvidia-nccl-cu12-2.26.2 nvidia-nvjitlink-cu12-12.6.85 nvidia-nvtx-cu12-12.6.77 openai-1.82.1 opt-einsum-3.4.0 optimistix-0.0.10 orjson-3.10.18 ortools-9.12.4544 osqp-1.0.4 packaging-25.0 pandas-2.2.3 partd-1.4.2 pillow-11.2.1 platformdirs-4.3.8 ply-3.11 pot-0.9.6.post1 propcache-0.3.1 proto-plus-1.26.1 protobuf-5.29.5 psutil-5.9.8 pulp-3.2.1 pyaml-25.5.0 pyasn1-0.6.1 pyasn1-modules-0.4.2 pycparser-2.22 pydantic-2.11.5 pydantic-core-2.33.2 pylint-3.3.7 pyomo-6.9.2 pyparsing-3.2.3 python-dateutil-2.9.0.post0 python-dotenv-1.1.0 python-sat-1.8.dev17 pythran-0.18.0 pytz-2025.2 pyyaml-6.0.2 referencing-0.36.2 regex-2024.11.6 requests-2.32.3 rpds-py-0.25.1 rsa-4.9.1 scikit-learn-1.6.1 scipy-1.15.3 scs-3.2.7.post2 setuptools-80.9.0 setuptools-scm-8.3.1 six-1.17.0 sniffio-1.3.1 sympy-1.14.0 threadpoolctl-3.6.0 tiktoken-0.9.0 tokenizers-0.21.1 toml-0.10.2 tomlkit-0.13.2 toolz-1.0.0 torch-2.7.0 tqdm-4.67.1 triton-3.3.0 typing-extensions-4.13.2 typing-inspection-0.4.1 tzdata-2025.2 uritemplate-4.1.1 urllib3-2.4.0 wadler-lindig-0.1.6 wheel-0.45.1 yarl-1.20.0 zipp-3.22.0
+          name as your package as they may take precedence during imports.
+          ********************************************************************************
+  
+  !!
+    with strategy, WheelFile(wheel_path, "w") as wheel_obj:
+(CVXPY) Dec 07 10:38:58 AM: Encountered unexpected exception importing solver GLOP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+(CVXPY) Dec 07 10:38:58 AM: Encountered unexpected exception importing solver PDLP:
+RuntimeError('Unrecognized new version of ortools (9.12.4544). Expected < 9.12.0. Please open a feature request on cvxpy to enable support for this version.')
+ok 1.26.4 1.15.3 2.7.0+cu126
+6.9G	/home/USER/ibexx-eval/ext/venv-at
+Mon Dec  7 10:39:11 EST 2026

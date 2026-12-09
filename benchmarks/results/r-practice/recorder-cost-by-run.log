@@ -1,0 +1,8 @@
+run                                                               $  req   ok    input   output cache read cache write  of it 1h cut err models
+pong.CC                                                      0.0300    1    1        2        4      13525        5443         0   0   0 claude-opus-5-5 x1
+pong.IB                                                      0.0006    1    1        4        4       2569           0         0   0   0 claude-opus-5-5 x1
+pong.PI                                                      0.0056    1    1        4        4       1310        1050         0   0   0 claude-opus-5-5 x1
+r-prac-rec.CC.django__django-15695.r1                        0.0918    5    5       10     1328      98325        9114         0   0   0 claude-opus-5-5 x5
+r-prac-rec.IB.django__django-15695.r1                        0.0389    6    6       14     1430      25723        1018         0   0   0 claude-opus-5-5 x6
+r-prac-rec.PI.django__django-15695.r1                        0.0385    5    5       12     1265      18139        1910         0   0   0 claude-opus-5-5 x5
+recorded total $0.2055, outside the recorder $0.2267
