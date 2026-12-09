@@ -307,8 +307,15 @@ pub fn headers_for(
         // the value is never put in an error: it may hold the token itself
         let (value, read) = fill(&value, look)
             .with_context(|| format!("in the header {header} for the tool server `{name}`"))?;
-        if value.chars().any(|c| c.is_control()) {
-            bail!("the header {header} for the tool server `{name}` holds a line break or a control character");
+        // what a request can carry: a tab, a space and the plain characters.
+        // anything else the http library refuses, and its refusal quotes the
+        // whole line, token and all. a no-break space pasted behind a token
+        // is enough, so it is said here, by the header's name only
+        if value
+            .chars()
+            .any(|c| c != '\t' && !(' '..='~').contains(&c))
+        {
+            bail!("the header {header} for the tool server `{name}` holds a line break or a character a header cannot carry, such as a space that is not a plain one");
         }
         for var in read {
             crate::tools::hide_key_var(&var);
@@ -316,6 +323,26 @@ pub fn headers_for(
         headers.push((header, value));
     }
     Ok(headers)
+}
+
+/// Whether an address has a name or a password written into it.
+fn holds_a_login(address: &str) -> bool {
+    url::Url::parse(address).is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
+}
+
+/// An address as it may be shown: without a login written into it, and
+/// without what follows a `?`, where a token is often put.
+fn shown(address: &str) -> String {
+    match url::Url::parse(address) {
+        Ok(mut url) => {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            url.to_string()
+        }
+        Err(_) => "an address that does not read".to_string(),
+    }
 }
 
 /// Whether `address` is on this machine: only there may headers go over
@@ -383,9 +410,19 @@ impl Http {
             }
             Err(ureq::Error::Status(code, response)) => {
                 let said = response.into_string().unwrap_or_default();
-                bail!("the server answered HTTP {code}: {}", said.trim())
+                // the start of it: a page of an error is no use in a message
+                let said: String = said.trim().chars().take(500).collect();
+                bail!("the server answered HTTP {code}: {said}")
             }
-            Err(error) => Err(anyhow!(error)).context("reaching the tool server"),
+            // not the library's own words: they begin with the whole address,
+            // a login or a token in it included, and for a header it will not
+            // take they quote the header
+            Err(ureq::Error::Transport(failed)) => {
+                let why = std::error::Error::source(&failed)
+                    .map(|source| format!(": {source}"))
+                    .unwrap_or_default();
+                bail!("reaching the tool server: {}{why}", failed.kind())
+            }
         }
     }
 }
@@ -550,14 +587,19 @@ impl Server {
         headers: &[(String, String)],
     ) -> Result<Arc<Server>> {
         let command = command.trim();
-        let at_address = command.starts_with("http://") || command.starts_with("https://");
+        // `HTTP://` is an address too: read as a command, it was handed to the shell
+        let scheme = command.get(..8).unwrap_or(command).to_ascii_lowercase();
+        let plain = scheme.starts_with("http://");
+        let at_address = plain || scheme.starts_with("https://");
         if !headers.is_empty() && !at_address {
             bail!(
                 "the tool server `{name}` is a command, and headers go to a server at an address"
             );
         }
-        if !headers.is_empty() && command.starts_with("http://") && !on_this_machine(command) {
-            bail!("the tool server `{name}` is at an http:// address on another machine, where anyone on the way could read its headers: give an https:// address");
+        // a name and password written into the address go out as a header too
+        let secret = !headers.is_empty() || holds_a_login(command);
+        if secret && plain && !on_this_machine(command) {
+            bail!("the tool server `{name}` is at an http:// address on another machine, where anyone on the way could read its headers or the login in its address: give an https:// address");
         }
         if at_address {
             let mut http = Http {
@@ -572,8 +614,9 @@ impl Server {
                 version: None,
                 next_id: 0,
             };
-            let modern = greet(&mut http)
-                .with_context(|| format!("talking to the tool server `{name}` at {command}"))?;
+            let modern = greet(&mut http).with_context(|| {
+                format!("talking to the tool server `{name}` at {}", shown(command))
+            })?;
             return Ok(Arc::new(Server {
                 name: name.to_string(),
                 modern,

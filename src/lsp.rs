@@ -54,6 +54,8 @@ const SHOWN: usize = 8;
 /// Files that use the changed one which are shown to the server, and
 /// problems in other files listed under an edit.
 const OTHERS: usize = 6;
+/// The most one message from a server may hold.
+const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 /// A larger file is not shown to the server on another file's account.
 const OPEN_BYTES: u64 = 512 * 1024;
 
@@ -83,6 +85,15 @@ impl std::fmt::Debug for Permit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Permit")
     }
+}
+
+/// What stands between an edit and a server that runs the project's code:
+/// the gate it has to pass, and the person's Stop, which takes a question
+/// away without answering it.
+#[derive(Default, Clone, Copy)]
+pub struct Gate<'a> {
+    pub permit: Option<&'a Permit>,
+    pub stop: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 /// The servers of one kind of project.
@@ -175,6 +186,9 @@ pub struct Lsp {
 struct Slot {
     state: Mutex<State>,
     changed: Condvar,
+    /// the person said yes to it: a start that failed is tried again later
+    /// without their being asked a second time
+    allowed: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -328,7 +342,7 @@ impl Lsp {
                 .iter()
                 .any(|marker| workspace.join(marker).is_file())
             {
-                self.server(workspace, command, Duration::ZERO, permit, false);
+                self.server(workspace, command, Duration::ZERO, permit, false, None);
             }
         }
     }
@@ -337,7 +351,7 @@ impl Lsp {
     /// it is one that needs no asking.
     pub fn start_for(&self, workspace: &Path, ext: &str) {
         if let Some(command) = self.commands.get(ext) {
-            self.server(workspace, command, Duration::ZERO, None, false);
+            self.server(workspace, command, Duration::ZERO, None, false, None);
         }
     }
 
@@ -354,6 +368,7 @@ impl Lsp {
         wait: Duration,
         permit: Option<&Permit>,
         ask: bool,
+        stop: Option<&std::sync::atomic::AtomicBool>,
     ) -> Option<Arc<Server>> {
         let slot = self
             .servers
@@ -370,6 +385,7 @@ impl Lsp {
         let program = self.asked_about.get(command);
         let free = || match (program, permit) {
             (None, _) => true,
+            _ if slot.allowed.load(Ordering::Relaxed) => true,
             (Some(program), Some(permit)) => (permit.0)(program, false),
             (Some(_), None) => false,
         };
@@ -394,8 +410,16 @@ impl Lsp {
             if !matches!(*state, State::Asking) {
                 return None;
             }
-            if !yes {
-                *state = State::Refused;
+            if yes {
+                slot.allowed.store(true, Ordering::Relaxed);
+            } else {
+                // a no is kept. a question that Stop took away was not
+                // answered at all, and is asked again another time
+                *state = if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    State::Idle
+                } else {
+                    State::Refused
+                };
                 begin = false;
             }
         }
@@ -466,7 +490,7 @@ impl Lsp {
         after: &str,
         users: &[PathBuf],
     ) -> Option<String> {
-        self.problems_through(workspace, path, before, after, users, None)
+        self.problems_through(workspace, path, before, after, users, Gate::default())
     }
 
     /// As [`Lsp::problems_after_with`], with the gate a server that runs the
@@ -478,11 +502,18 @@ impl Lsp {
         before: Option<&str>,
         after: &str,
         users: &[PathBuf],
-        permit: Option<&Permit>,
+        Gate { permit, stop }: Gate<'_>,
     ) -> Option<String> {
         let ext = path.extension()?.to_string_lossy().to_lowercase();
         let command = self.commands.get(&ext)?;
-        let server = self.server(workspace, command, WAIT, permit, true)?;
+        // a file too large to be worth a server's while: sent whole twice,
+        // it could also fill the pipe to a server that is slow to read
+        if after.len() as u64 > OPEN_BYTES
+            || before.is_some_and(|text| text.len() as u64 > OPEN_BYTES)
+        {
+            return None;
+        }
+        let server = self.server(workspace, command, WAIT, permit, true, stop)?;
         // only the files this same server is for
         let users: Vec<&PathBuf> = users
             .iter()
@@ -582,6 +613,9 @@ struct Heard {
 
 struct Server {
     child: Mutex<Child>,
+    /// held while one edit is judged. two at once, from two tabs in one
+    /// folder, each took what the other's change brought for its own
+    judging: Mutex<()>,
     input: Mutex<ChildStdin>,
     heard: Arc<(Mutex<Heard>, Condvar)>,
     next: AtomicU64,
@@ -684,6 +718,7 @@ impl Server {
         let heard: Arc<(Mutex<Heard>, Condvar)> = Arc::default();
         let server = Arc::new(Server {
             child: Mutex::new(child),
+            judging: Mutex::new(()),
             input: Mutex::new(input),
             heard: heard.clone(),
             next: AtomicU64::new(1),
@@ -743,7 +778,10 @@ impl Server {
         })();
         if let Err(error) = greeted {
             // not left running with nobody to talk to it
-            let _ = server.child.lock().expect("child lock").kill();
+            let mut child = server.child.lock().expect("child lock");
+            let _ = child.kill();
+            let _ = child.wait();
+            drop(child);
             return Err(error);
         }
         Ok(server)
@@ -867,6 +905,7 @@ impl Server {
         after: &str,
         users: &[&PathBuf],
     ) -> Result<Brought> {
+        let _one = self.judging.lock().unwrap_or_else(|held| held.into_inner());
         let uri = uri_of(path)?;
         let key = key_of(&uri);
         // first as things were, so that what was already wrong is not laid
@@ -899,14 +938,25 @@ impl Server {
             }
             watched.push(user_key);
         }
-        for (key, seen) in &awaited {
-            self.reported_by(key, *seen, until);
+        let mut looked_before = true;
+        for (awaited_key, seen) in &awaited {
+            let reported = self.reported_by(awaited_key, *seen, until);
+            if *awaited_key == key && !reported {
+                looked_before = false;
+            }
         }
         let earlier = self.heard.0.lock().expect("heard lock").said.clone();
         let seen = earlier.get(&key).map_or(0, |said| said.count);
 
         if self.show(&uri, &key, ext, after)?.is_none() {
             // the text did not change: nothing new can have come of it
+            return Ok(Brought::default());
+        }
+        // the server said nothing of the file as it was, in the time given: a
+        // server still reading the project. what it says next could not be
+        // told from what the file had all along, and every old warning was
+        // laid on this edit. the server has the new text; nothing is reported
+        if !looked_before {
             return Ok(Brought::default());
         }
         let until = Instant::now() + WAIT;
@@ -949,7 +999,9 @@ impl Server {
     fn end(&self) {
         let _ = self.request("shutdown", Value::Null);
         let _ = self.notify("exit", Value::Null);
-        let _ = self.child.lock().expect("child lock").kill();
+        let mut child = self.child.lock().expect("child lock");
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -986,6 +1038,11 @@ fn read_message(reader: &mut impl BufRead) -> Result<Value> {
         }
     }
     let length = length.context("a message without a length")?;
+    // asked to make room for more than any message holds, the program gave
+    // out or waited for bytes that never came
+    if length > MAX_MESSAGE {
+        bail!("a language server's message of {length} bytes is larger than any it has reason to send");
+    }
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body)?;
     Ok(serde_json::from_slice(&body)?)

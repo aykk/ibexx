@@ -292,6 +292,18 @@ const KEPT_OUTPUT: usize = 240;
 /// How a tool's output that was dropped begins, so it is not dropped twice.
 const DROPPED: &str = "[dropped to keep the conversation short";
 
+/// The tools that only look: calling one again for its output changes nothing.
+const LOOKS_ONLY: [&str; 8] = [
+    "read_file",
+    "list_dir",
+    "search",
+    "web_fetch",
+    "web_search",
+    "job_output",
+    "consult",
+    "skill",
+];
+
 /// The most of a call's target kept in the line that stands for its output.
 const TARGET_CHARS: usize = 100;
 
@@ -1006,7 +1018,19 @@ impl Agent {
                     },
                 };
                 match shortened {
-                    Shortened::Done => just_shortened = true,
+                    Shortened::Done => {
+                        just_shortened = true;
+                        // what the next look goes by, should the request
+                        // that follows fail: left at the size from before,
+                        // the next message found nothing more to drop and
+                        // paid for a summary of a conversation already short
+                        let weighed = messages
+                            .iter()
+                            .map(|message| message.content.len() as u64)
+                            .sum::<u64>()
+                            / 4;
+                        self.last_size.store(weighed, Ordering::Relaxed);
+                    }
                     Shortened::Wait => {}
                     // no summary came of it. asking again at every turn would
                     // pay for the attempt each time, so wait for a fifth more.
@@ -1229,8 +1253,16 @@ impl Agent {
                 None => String::new(),
             };
             let lines = message.content.lines().count();
+            // only a call that looks is safe to make again for its output.
+            // told to run a command again to see what it printed, a model
+            // pushed twice
+            let again = if LOOKS_ONLY.contains(&tool) || tool.starts_with("topo") {
+                "Run it again if you need it."
+            } else {
+                "What it did still stands: do not run it again only to see this."
+            };
             let line = format!(
-                "{DROPPED}: what {tool} gave back{of}, {lines} line{}. Run it again if you need it.]",
+                "{DROPPED}: what {tool} gave back{of}, {lines} line{}. {again}]",
                 if lines == 1 { "" } else { "s" }
             );
             chars += message.content.len().saturating_sub(line.len());

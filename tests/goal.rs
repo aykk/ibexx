@@ -557,7 +557,7 @@ fn the_checks_a_project_comes_with_are_found_by_its_files() {
                 ("tsconfig.json", "{}")
             ]
         )),
-        ["npx tsc --noEmit"]
+        ["npx --no-install tsc --noEmit"]
     );
     assert_eq!(
         detect_checks(&make(
@@ -632,4 +632,200 @@ fn a_flag_of_the_loop_given_without_the_loop_is_refused() {
     assert!(refused(&["--until-timeout", "30"]).contains("--until-timeout goes with --until"));
     assert!(refused(&["--until-timeout", "30", "--review"])
         .contains("--until-timeout goes with --until"));
+}
+
+#[test]
+fn a_failed_checks_own_output_reaches_the_agent_past_a_page_of_warnings() {
+    let rig = rig();
+    let steps: Vec<Value> = writes("1", "Done.")
+        .into_iter()
+        .chain(writes("2", "Fixed it."))
+        .collect();
+    let mut agent = agent(&rig, script(Value::Array(steps)));
+    // the failure on one output, a hundred lines of noise on the other, as a test runner does
+    let noisy = r#"test "$(cat value.txt)" = 2 || { echo "FAILED tests::the_value_is_two"; i=0; while [ $i -lt 100 ]; do echo "warning: unused import $i" >&2; i=$((i+1)); done; exit 1; }"#;
+    let mut messages = Vec::new();
+    let reached = goal(&[noisy])
+        .run(
+            &mut agent,
+            &mut messages,
+            "Make value.txt hold 2.",
+            false,
+            Some(&rig.store),
+        )
+        .unwrap();
+    assert!(reached.met, "{}", reached.why);
+    let told = format!("{messages:?}");
+    assert!(
+        told.contains("FAILED tests::the_value_is_two"),
+        "the failure itself did not reach the agent"
+    );
+    assert!(told.contains("warning: unused import 99"));
+}
+
+#[test]
+fn a_stop_while_a_check_runs_ends_the_loop_and_undoes_nothing() {
+    let rig = rig();
+    // round 1 passes its check and the reviewer wants more; round 2 changes the file again
+    let steps: Vec<Value> = writes("2", "Done.")
+        .into_iter()
+        .chain(writes("2\n", "Added the line break."))
+        .collect();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // the person presses Stop as round 2's last reply comes in: the check
+    // that follows is cut off, which without care reads as a check that failed
+    let mut agent = agent(
+        &rig,
+        Arc::new(StopsAtReply {
+            inner: ScriptedModel::from_json(&Value::Array(steps).to_string()).unwrap(),
+            at: 4,
+            asked: std::sync::Mutex::new(0),
+            stop: stop.clone(),
+        }),
+    );
+    agent.stop = Some(stop.clone());
+    let mut looped = goal(&["grep -q 2 value.txt"]);
+    looped.review = Some((
+        "a-reviewer".to_string(),
+        script(json!([{"text": "FAIL: no line break."}])),
+    ));
+    let reached = looped
+        .run(
+            &mut agent,
+            &mut Vec::new(),
+            "Make value.txt hold 2.",
+            false,
+            Some(&rig.store),
+        )
+        .unwrap();
+    assert!(!reached.met);
+    assert_eq!(reached.why, "it was stopped");
+    assert_eq!(reached.rounds, 2);
+    // round 2's work is still there: a stop is no failed check, and nothing is undone for it
+    assert_eq!(fs::read_to_string(rig.ws.join("value.txt")).unwrap(), "2\n");
+    let logged = events(&rig.log);
+    assert!(!logged
+        .iter()
+        .any(|event| matches!(event, Event::RoundUndone { .. })));
+    // and no failed check is on record for round 2
+    assert!(!logged.iter().any(|event| matches!(
+        event,
+        Event::Check {
+            round: 2,
+            passed: false,
+            ..
+        }
+    )));
+}
+
+/// A model that sets the person's Stop as one of its replies comes in.
+struct StopsAtReply {
+    inner: ScriptedModel,
+    at: usize,
+    asked: std::sync::Mutex<usize>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Model for StopsAtReply {
+    fn complete(
+        &self,
+        messages: &[ibexx::model::Message],
+        tools: &[ibexx::model::ToolSpec],
+    ) -> anyhow::Result<ibexx::model::Completion> {
+        let answer = self.inner.complete(messages, tools);
+        let mut asked = self.asked.lock().unwrap();
+        *asked += 1;
+        if *asked == self.at {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        answer
+    }
+}
+
+#[test]
+fn a_reviewer_that_gives_no_verdict_ends_the_loop_without_a_round_for_nothing() {
+    let rig = rig();
+    let mut agent = agent(&rig, script(Value::Array(writes("2", "Done.").to_vec())));
+    // it reads on and on, and never says PASS or FAIL
+    let reading: Vec<Value> = (0..40)
+        .map(|_| json!({"tool_calls": [{"name": "list_dir", "args": {}}]}))
+        .collect();
+    let mut looped = goal(&[WANTS_TWO]);
+    looped.review = Some(("a-reviewer".to_string(), script(Value::Array(reading))));
+    let reached = looped
+        .run(
+            &mut agent,
+            &mut Vec::new(),
+            "Make value.txt hold 2.",
+            false,
+            Some(&rig.store),
+        )
+        .unwrap();
+    assert!(!reached.met);
+    assert_eq!(reached.rounds, 1);
+    assert!(reached.why.contains("gave no verdict"), "{}", reached.why);
+    // no FAIL is on record for a verdict that was never given
+    assert!(!events(&rig.log)
+        .iter()
+        .any(|event| matches!(event, Event::Review { .. })));
+}
+
+#[test]
+fn a_message_that_carries_a_conversation_on_still_shows_the_reviewer_what_changed() {
+    let rig = rig();
+    let steps: Vec<Value> = writes("1", "First done.")
+        .into_iter()
+        .chain(writes("2", "Second done."))
+        .collect();
+    let mut agent = agent(&rig, script(Value::Array(steps)));
+    let mut messages = Vec::new();
+    agent
+        .start(&mut messages, "Make value.txt hold 1.")
+        .unwrap();
+    let mut looped = goal(&[]);
+    looped.review = Some(("a-reviewer".to_string(), script(json!([{"text": "PASS"}]))));
+    let reached = looped
+        .run(
+            &mut agent,
+            &mut messages,
+            "Now make it hold 2.",
+            true,
+            Some(&rig.store),
+        )
+        .unwrap();
+    assert!(reached.met, "{}", reached.why);
+    let asked = asked_of_reviewers(&rig);
+    assert!(!asked[0].contains("cannot be shown"), "{}", asked[0]);
+    // what this message changed, from how it found the folder
+    assert!(
+        asked[0].contains("-1") && asked[0].contains("+2"),
+        "{}",
+        asked[0]
+    );
+}
+
+#[test]
+fn checks_that_cannot_be_meant_are_refused() {
+    let rig = rig();
+    let script_file = rig.data.parent().unwrap().join("script.json");
+    fs::write(&script_file, r#"[{"text": "done"}]"#).unwrap();
+    let refused = |more: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env("IBEXX_HOME", rig.data.parent().unwrap().join("home"))
+            .arg("--workspace")
+            .arg(&rig.ws)
+            .args(["run", "Anything.", "--script"])
+            .arg(&script_file)
+            .args(more)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{more:?} was taken");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert!(refused(&["--until", ""]).contains("one given is empty"));
+    assert!(refused(&["--until", "true", "--rounds", "0"]).contains("--rounds takes 1 or more"));
+    assert!(refused(&["--until", "true", "--until-timeout", "0"]).contains("every check fails"));
+    // `auto` twice is one set of checks, and this folder has none
+    assert!(refused(&["--until", "auto", "--until", "auto"]).contains("--until auto found nothing"));
 }

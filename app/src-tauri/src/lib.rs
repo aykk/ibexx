@@ -1083,7 +1083,11 @@ fn send(
 /// in it. None when the person pressed Stop meanwhile. A folder that cannot be
 /// found is not waited for: the message says so when it runs.
 fn wait_for_folder(app: &AppHandle, shared: &Arc<Tab>, workspace: &str) -> Option<FolderHeld> {
-    let folder = PathBuf::from(workspace).canonicalize().ok()?;
+    // a folder that is gone is not waited for, and is not "stopped" either:
+    // taken as it was typed, the message runs and says the folder was not found
+    let folder = PathBuf::from(workspace)
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from(workspace));
     let mut said = false;
     loop {
         match shared.common.folders.claim(&folder, shared.id) {

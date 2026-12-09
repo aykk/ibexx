@@ -83,6 +83,42 @@ pub struct Merged {
     pub applied: Vec<String>,
     /// changed in the folder too while the helper worked, so left as the folder has them
     pub held: Vec<String>,
+    /// not put back, because a change there is one the agent itself would
+    /// have to ask about, or one no save point could undo
+    pub asked: Vec<String>,
+}
+
+/// Whether a helper's change to `key` may be put into the folder unasked.
+/// The agent's own write of such a file is asked about, or refused: one
+/// that leads out of the folder through a link, one the save point does not
+/// hold (too large, or only in the cloud), a file that says what save
+/// points hold, the person's rules, their own settings. A helper works
+/// where nobody is asked, so its change to one of these is left out.
+fn unasked(store: &Store, before: &crate::snapshot::Manifest, workspace: &Path, key: &str) -> bool {
+    let dest = workspace.join(key);
+    if !crate::snapshot::lands_inside(workspace, &dest) {
+        return false;
+    }
+    // there in the folder, and not in the save point the copy was made
+    // from: a link, or a file left out of it. the helper never saw it
+    if !before.files.contains_key(key) && fs::symlink_metadata(&dest).is_ok() {
+        return false;
+    }
+    if before.skipped.contains(key) {
+        return false;
+    }
+    let name = key.rsplit('/').next().unwrap_or(key).to_lowercase();
+    if name == ".gitignore" || name == ".ignore" || crate::standing::is_rules_file(workspace, key) {
+        return false;
+    }
+    if crate::tools::persons_own(
+        &crate::tools::resolved(&dest),
+        &crate::tools::resolved(workspace),
+    ) {
+        return false;
+    }
+    // a new file that the folder's rules ignore is held by no save point
+    before.files.contains_key(key) || store.holds(workspace, key)
 }
 
 /// Put what the helper changed in `copy`, from save point `start`, into
@@ -90,12 +126,19 @@ pub struct Merged {
 /// the folder changed too is left alone and named.
 pub fn merge(store: &Store, start: &str, copy: &Path, workspace: &Path) -> Result<Merged> {
     let before = store.manifest(start)?;
-    let after = store.scan(copy, false)?;
+    // every file in the copy, whatever its ignore rules say now: a helper
+    // that wrote `*` into .gitignore made every file of the project look
+    // removed, and the files were then removed from the project
+    let after = store.scan_whole(copy)?;
     let now = store.scan(workspace, false)?;
     let helped = Store::diff(&before, &after);
     let mut merged = Merged::default();
     let as_it_was = |key: &String| before.files.get(key) == now.files.get(key);
     for key in helped.changed.iter().chain(helped.added.iter()) {
+        if !unasked(store, &before, workspace, key) {
+            merged.asked.push(key.clone());
+            continue;
+        }
         if !as_it_was(key) {
             merged.held.push(key.clone());
             continue;
@@ -108,6 +151,10 @@ pub fn merge(store: &Store, start: &str, copy: &Path, workspace: &Path) -> Resul
         merged.applied.push(key.clone());
     }
     for key in &helped.removed {
+        if !unasked(store, &before, workspace, key) {
+            merged.asked.push(key.clone());
+            continue;
+        }
         if !as_it_was(key) {
             merged.held.push(key.clone());
             continue;
@@ -120,6 +167,7 @@ pub fn merge(store: &Store, start: &str, copy: &Path, workspace: &Path) -> Resul
     }
     merged.applied.sort();
     merged.held.sort();
+    merged.asked.sort();
     Ok(merged)
 }
 
@@ -189,8 +237,16 @@ impl Tool for Delegate {
                         "\n\nPut into the project: {}.",
                         merged.applied.join(", ")
                     ));
-                } else {
+                } else if merged.held.is_empty() && merged.asked.is_empty() {
                     text.push_str("\n\nThe helper changed no file.");
+                } else {
+                    text.push_str("\n\nNothing was put into the project.");
+                }
+                if !merged.asked.is_empty() {
+                    text.push_str(&format!(
+                        "\nNot put into the project, because a change there is asked about first or is held by no save point: {}. Make that change yourself if it is wanted.",
+                        merged.asked.join(", ")
+                    ));
                 }
                 if !merged.held.is_empty() {
                     text.push_str(&format!(

@@ -80,6 +80,12 @@ while True:
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"capabilities": {"textDocumentSync": 1}}})
     elif method == "textDocument/didOpen":
         doc = message["params"]["textDocument"]
+        late = os.path.join(here, "late-open")
+        if os.path.exists(late):
+            time.sleep(float(open(late).read()))
+        if os.path.exists(os.path.join(here, "huge")):
+            sys.stdout.buffer.write(b"Content-Length: 99999999999\r\n\r\n")
+            sys.stdout.buffer.flush()
         told(doc["uri"], doc["text"])
     elif method == "textDocument/didChange":
         params = message["params"]
@@ -888,5 +894,132 @@ fn the_command_line_puts_a_server_that_runs_code_through_its_gate() {
     // turned off, nothing is asked or started
     let log = run(&["--yes", "--no-diagnostics"]);
     assert!(!log.contains("language server"), "{log}");
+    assert_eq!(starts(&root), 1);
+}
+
+#[test]
+fn what_a_file_had_all_along_is_not_laid_on_an_edit_when_the_first_look_comes_late() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    // the server is still reading the project: its first word on a file takes longer than an edit waits
+    fs::write(root.join("late-open"), "5").unwrap();
+    fs::write(ws.join("a.py"), "fine\nBAD from before\n").unwrap();
+    let ctx = ctx_with(&ws, Lsp::with(&[("py", &command)]));
+    let said = run(
+        &ctx,
+        "edit_file",
+        json!({"path": "a.py", "old": "fine", "new": "still fine"}),
+    );
+    assert!(
+        !found(&said).contains("BAD from before"),
+        "an old problem was laid on the edit: {said}"
+    );
+    assert!(!said.contains("language server"), "{said}");
+}
+
+#[test]
+fn a_message_of_a_length_nobody_means_ends_the_server_and_not_the_program() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    fs::write(root.join("huge"), "").unwrap();
+    fs::write(ws.join("a.py"), "one\n").unwrap();
+    let ctx = ctx_with(&ws, Lsp::with(&[("py", &command)]));
+    let began = Instant::now();
+    let said = run(
+        &ctx,
+        "edit_file",
+        json!({"path": "a.py", "old": "one", "new": "BAD one"}),
+    );
+    // the edit is done and answered, without a report and without the full wait twice over
+    assert!(!said.contains("language server"), "{said}");
+    assert_eq!(fs::read_to_string(ws.join("a.py")).unwrap(), "BAD one\n");
+    assert!(
+        began.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn a_file_too_large_to_send_whole_is_edited_without_a_server() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    let long = format!("start\n{}", "x = 1\n".repeat(120_000));
+    fs::write(ws.join("big.py"), &long).unwrap();
+    let ctx = ctx_with(&ws, Lsp::with(&[("py", &command)]));
+    let said = run(
+        &ctx,
+        "edit_file",
+        json!({"path": "big.py", "old": "start", "new": "BAD start"}),
+    );
+    assert!(!said.contains("language server"), "{said}");
+    assert_eq!(
+        starts(&root),
+        0,
+        "a server was started for a file it is not sent"
+    );
+}
+
+#[test]
+fn a_yes_is_kept_when_the_start_fails_and_a_question_stop_took_away_is_asked_again() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    // said yes to, and the first start fails: tried again later without a second question
+    fs::write(root.join("fail-once"), "").unwrap();
+    let (gate, permit) = gate(false, true);
+    let mut ctx = ctx_with(
+        &ws,
+        Lsp::with(&[("py", &command)])
+            .asked_about(&command, "stand-in")
+            .retry_after(Duration::ZERO),
+    );
+    ctx.permit = Some(permit);
+    assert!(!bad_edit(&ctx, 0).contains("language server"));
+    let mut told = String::new();
+    for n in 1..20 {
+        std::thread::sleep(Duration::from_millis(250));
+        told = bad_edit(&ctx, n);
+        if told.contains("language server") {
+            break;
+        }
+    }
+    assert!(
+        told.contains("language server"),
+        "it was never started again: {told}"
+    );
+    assert_eq!(
+        gate.asked.load(Ordering::SeqCst),
+        1,
+        "asked again after a yes"
+    );
+    assert_eq!(starts(&root), 2);
+
+    // a question open when the person presses Stop comes back as a no. it was not answered
+    let Some((_dir, ws, root, command)) = places() else {
+        return;
+    };
+    let (gate, permit) = self::gate(false, false);
+    let stop = Arc::new(AtomicBool::new(true));
+    let mut ctx = ctx_with(
+        &ws,
+        Lsp::with(&[("py", &command)]).asked_about(&command, "stand-in"),
+    )
+    .with_stop(stop.clone());
+    ctx.permit = Some(permit);
+    assert!(!bad_edit(&ctx, 0).contains("language server"));
+    assert_eq!(gate.asked.load(Ordering::SeqCst), 1);
+    // the next time the work goes on, the person is asked again, and says yes
+    stop.store(false, Ordering::SeqCst);
+    gate.yes.store(true, Ordering::SeqCst);
+    assert!(bad_edit(&ctx, 1).contains("bad line: BAD 1"));
+    assert_eq!(gate.asked.load(Ordering::SeqCst), 2);
     assert_eq!(starts(&root), 1);
 }

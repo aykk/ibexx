@@ -268,7 +268,10 @@ impl ToolCtx {
                     before,
                     after,
                     &users,
-                    self.permit.as_ref(),
+                    crate::lsp::Gate {
+                        permit: self.permit.as_ref(),
+                        stop: self.stop.as_deref(),
+                    },
                 )
             })
             .map(|said| {
