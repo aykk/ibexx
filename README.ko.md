@@ -35,6 +35,12 @@
   - `ibexx log --plan`으로 터미널에서 계획을 봅니다
 - 검사가 통과하고 새 리뷰어가 끝났다고 할 때까지 계속 작업합니다.
   - `ibexx run "<작업>" --until "cargo test" --review`
+  - `--until auto`는 프로젝트의 자체 테스트를 씁니다. 통과하던 검사를 깨뜨린 라운드는 되돌립니다
+- 코드 지도를 만듭니다. 다른 코드가 가장 많이 쓰는 파일이 프롬프트 맨 위에 놓이고, 에이전트는 이름이 어디서 정의되고 누가 쓰며 변경이 어디까지 닿는지 찾아볼 수 있습니다.
+  - `ibexx topo`는 지도를 출력하고, `--no-topo`는 지도를 뺍니다
+- 수정할 때마다 언어 서버로 확인하고, 그 파일과 그 파일을 쓰는 파일에서 무엇이 깨졌는지 에이전트에게 알려 줍니다.
+  - PATH에 있는 것을 씁니다: rust-analyzer, basedpyright, pyright, ruff, TypeScript 언어 서버, vtsls, gopls, clangd
+  - rust-analyzer처럼 프로젝트 코드를 실행하는 서버는 프로젝트마다 한 번 묻습니다. `--no-diagnostics`로 끕니다
 - 작업 도중에도 방향을 바꿀 수 있고, 보낸 메시지는 에이전트의 다음 단계 전에 전달됩니다.
   - `ibexx chat`을 켜고 에이전트가 일하는 중에 입력하면 됩니다
 - git 기록은 건드리지 않고 어느 저장 지점으로든 되돌릴 수 있습니다.
@@ -44,7 +50,9 @@
   - `ibexx fork <id> <dir>`는 저장 지점을 새 폴더로 꺼냅니다
 - 묻지 않고 실행할 것을 직접 정합니다: 파일 수정, 네트워크, 셸 명령.
   - `--allow read,write`는 읽기와 수정을 묻지 않고 하고, 명령 실행과 네트워크는 여전히 묻습니다
-- 에이전트 텔레메트리: 컨텍스트 사용량, 토큰, 캐시 적중, 비용, 시간.
+- 앱에서 보는 에이전트 텔레메트리: 컨텍스트 사용량, 토큰, 캐시 적중, 비용, 시간.
+- 긴 세션을 줄입니다. 100,000 토큰을 넘으면 오래된 도구 호출의 출력을 버리고, 내 메시지와 에이전트의 답은 한 글자도 바꾸지 않습니다.
+  - 버릴 출력이 더 없을 때만 요약을 씁니다. `--shorten-at 0`은 줄이지 않습니다
 - Claude, ChatGPT 구독, OpenAI 방식의 엔드포인트라면 로컬 모델까지 무엇이든 쓸 수 있습니다.
   - `ibexx chat --provider anthropic --model claude-opus-5-5` (`ANTHROPIC_API_KEY` 설정 필요)
   - `ibexx login chatgpt` 후 `ibexx chat --provider chatgpt --model <목록에 나온 모델>`
@@ -54,6 +62,6 @@
   - `ibexx skills`는 찾은 스킬을 보여 줍니다
   - `--mcp name=command`는 MCP 서버를 시작하고, `--mcp name=https://...`는 HTTP로 연결합니다
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'`은 토큰을 보내며, 토큰은 해당 환경 변수에서 읽습니다
-- Windows에서 **44 ms** 만에 시작 · Rust **18,800**줄 · 의존성 **25**개 · Windows · macOS · Linux
+- Windows에서 **47 ms** 만에 시작 · Rust **22,800**줄 · 의존성 **26**개 · Windows · macOS · Linux
 
 문서: [ibexx.dev/docs](https://www.ibexx.dev/docs)

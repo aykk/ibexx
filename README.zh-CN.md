@@ -35,6 +35,12 @@
   - `ibexx log --plan` 在终端里显示计划
 - 一直工作到你的检查通过，并由一个全新的审查者确认完成。
   - `ibexx run "<任务>" --until "cargo test" --review`
+  - `--until auto` 使用项目自带的测试；某一轮弄坏了原本通过的检查，这一轮的改动会被撤销
+- 绘制代码地图：被其他代码用得最多的文件列在提示词开头，智能体还能查一个名字在哪里定义、谁在用它、一处改动会波及哪里。
+  - `ibexx topo` 打印地图，`--no-topo` 关掉它
+- 每次修改后用你的语言服务器检查，并告诉智能体这次修改弄坏了什么，包括这个文件和用到它的文件。
+  - 使用 PATH 上已有的：rust-analyzer、basedpyright、pyright、ruff、TypeScript 语言服务器、vtsls、gopls 或 clangd
+  - 会运行项目代码的服务器（如 rust-analyzer）每个项目只问一次；`--no-diagnostics` 关掉它
 - 任务进行中随时转向：你的消息会在智能体下一步之前送达。
   - `ibexx chat`，在它工作时直接输入
 - 可回退到任意保存点，不动你的 git 历史。
@@ -44,7 +50,9 @@
   - `ibexx fork <id> <dir>` 把一个保存点导出成新文件夹
 - 由你决定哪些操作无需询问：改文件、联网、运行 shell 命令。
   - `--allow read,write` 读写文件不再询问，运行命令和联网前仍会询问
-- 智能体遥测：上下文占用、token、缓存命中、花费和耗时。
+- 应用里的智能体遥测：上下文占用、token、缓存命中、花费和耗时。
+- 缩短长会话：超过 100,000 个 token 后丢弃旧工具调用的输出；你的消息和它的回复一字不改。
+  - 只有再没有可丢弃的输出时才写摘要；`--shorten-at 0` 永不缩短
 - 可用 Claude、你的 ChatGPT 订阅，或任何 OpenAI 风格的接口，包括本地模型。
   - `ibexx chat --provider anthropic --model claude-opus-5-5`，需设置 `ANTHROPIC_API_KEY`
   - `ibexx login chatgpt`，然后 `ibexx chat --provider chatgpt --model <它列出的一个模型>`
@@ -54,6 +62,6 @@
   - `ibexx skills` 列出找到的技能
   - `--mcp name=command` 启动一个 MCP 服务器；`--mcp name=https://...` 通过 HTTP 连接一个
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` 发送令牌，令牌从该环境变量读取
-- Windows 上 **44 ms** 启动 · **18,800** 行 Rust · **25** 个依赖 · Windows · macOS · Linux
+- Windows 上 **47 ms** 启动 · **22,800** 行 Rust · **26** 个依赖 · Windows · macOS · Linux
 
 文档：[ibexx.dev/docs](https://www.ibexx.dev/docs)

@@ -35,6 +35,12 @@
   - `ibexx log --plan` prints it in the terminal
 - Keeps working until your checks pass and a fresh reviewer agrees it is done.
   - `ibexx run "<task>" --until "cargo test" --review`
+  - `--until auto` uses the project's own tests; a round that breaks a passing check is undone
+- Maps your code: the files the rest of the code uses most sit at the top of the prompt, and the agent can look up where a name is defined, who uses it and what a change reaches.
+  - `ibexx topo` prints the map, `--no-topo` leaves it out
+- Checks each edit with your language server and tells the agent what it broke, in that file and in the files that use it.
+  - uses the one on your PATH: rust-analyzer, basedpyright, pyright, ruff, the TypeScript server, vtsls, gopls or clangd
+  - a server that runs your project's code, like rust-analyzer, asks once per project; `--no-diagnostics` turns it off
 - Steer it mid-task: your message reaches the agent before its next step.
   - `ibexx chat`, then type while it works
 - Revert to any save point, without touching your git history.
@@ -44,7 +50,9 @@
   - `ibexx fork <id> <dir>` writes a save point out as a new folder
 - You decide what runs without asking: file edits, network, shell commands.
   - `--allow read,write` reads and edits without asking, and still asks before commands and the network
-- Agent telemetry: context used, tokens, cache hits, cost and time.
+- Agent telemetry in the app: context used, tokens, cache hits, cost and time.
+- Shortens a long session by dropping the output of old tool calls past 100,000 tokens; your messages and its replies stay word for word.
+  - a summary is written only when nothing is left to drop; `--shorten-at 0` never shortens
 - Runs on Claude, your ChatGPT plan, or any OpenAI-style endpoint, local models included.
   - `ibexx chat --provider anthropic --model claude-opus-5-5` with `ANTHROPIC_API_KEY` set
   - `ibexx login chatgpt`, then `ibexx chat --provider chatgpt --model <one it lists>`
@@ -54,6 +62,6 @@
   - `ibexx skills` lists the skills it found
   - `--mcp name=command` starts an MCP server; `--mcp name=https://...` reaches one over HTTP
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` sends a token, read from that environment variable
-- Starts in **44 ms** on Windows · **18,800** lines of Rust · **25** dependencies · Windows · macOS · Linux
+- Starts in **47 ms** on Windows · **22,800** lines of Rust · **26** dependencies · Windows · macOS · Linux
 
 Docs: [ibexx.dev/docs](https://www.ibexx.dev/docs)
