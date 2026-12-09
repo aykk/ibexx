@@ -76,8 +76,8 @@ pub struct Settings {
     /// skills kept somewhere none of the tools look. Read as your own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills_dirs: Vec<String>,
-    /// Give the agent the code map: the `topo` tools, and a short map at the
-    /// top of its prompt. Off unless set, until a test shows that it helps.
+    /// The code map: the `topo` tools, and a short map at the top of the
+    /// agent's prompt. On unless this is false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topo: Option<bool>,
     /// Give the agent the `script` tool. Off unless set, until a test shows

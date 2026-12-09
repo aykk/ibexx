@@ -49,7 +49,20 @@ const PROMPT_DEFS: usize = 6;
 /// and the provider's cache of it would be lost each time. The tools show
 /// the map as it is now.
 pub fn prompt_map(ctx: &ToolCtx) -> String {
-    let Ok(map) = Map::build(ctx) else {
+    prompt_map_within(ctx, PROMPT_WAIT)
+}
+
+/// As [`prompt_map`], waiting no longer than `wait` for the map. The first
+/// reply is not held up by a folder that takes long to read: the session
+/// starts without the map at the top, the tools still give it, and the map
+/// goes on being made so that it is kept for next time.
+pub fn prompt_map_within(ctx: &ToolCtx, wait: Duration) -> String {
+    let (made, waiting) = std::sync::mpsc::channel();
+    let theirs = ctx.clone();
+    std::thread::spawn(move || {
+        let _ = made.send(Map::build(&theirs));
+    });
+    let Ok(Ok(map)) = waiting.recv_timeout(wait) else {
         return String::new();
     };
     if map.is_empty() {
@@ -89,6 +102,13 @@ const CACHE_VERSION: u32 = 2;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 /// The most files one map reads.
 const MAX_FILES: usize = 20_000;
+/// The most files and folders one walk looks at. A home folder opened as a
+/// project holds millions, and the walk for one map took minutes.
+const MAX_SEEN: usize = 200_000;
+/// How long the start of a session waits for the map at the top of its
+/// prompt. One that takes longer is finished behind the session and kept,
+/// so the next session has it at once.
+pub const PROMPT_WAIT: Duration = Duration::from_secs(3);
 /// A file changed within this long is recent.
 const RECENT: Duration = Duration::from_secs(24 * 60 * 60);
 /// How much more weight a recent file starts the ranking with.
@@ -775,6 +795,8 @@ pub struct Map {
     order: Vec<usize>,
     /// files found past the most one map reads
     left_out: usize,
+    /// the walk stopped at the most it looks at, with more of the folder unseen
+    cut_short: bool,
     /// what git's history says, empty outside a repository
     history: git::History,
 }
@@ -812,6 +834,7 @@ impl Map {
         let now = SystemTime::now();
         let mut found = Vec::new();
         let mut left_out = 0;
+        let (mut looked_at, mut cut_short) = (0usize, false);
         let mut walk = walker(&ctx.workspace, ctx);
         // in the same order every time, so the files past the limit are too
         walk.sort_by_file_name(|a, b| a.cmp(b));
@@ -819,6 +842,11 @@ impl Map {
             let Ok(dent) = dent else {
                 continue;
             };
+            looked_at += 1;
+            if looked_at > MAX_SEEN {
+                cut_short = true;
+                break;
+            }
             // a link is not followed: it can lead out of the project
             if !dent.file_type().is_some_and(|kind| kind.is_file()) {
                 continue;
@@ -830,6 +858,11 @@ impl Map {
                 continue;
             };
             if meta.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            // reading it would download it: OneDrive and iCloud keep such
+            // files as names only until they are opened
+            if crate::snapshot::only_in_cloud(&meta) {
                 continue;
             }
             if found.len() >= MAX_FILES {
@@ -859,7 +892,7 @@ impl Map {
         for file in &found {
             (&file.rel, file.lang, file.size, file.modified, file.recent).hash(&mut seen);
         }
-        (left_out, &head).hash(&mut seen);
+        (left_out, cut_short, &head).hash(&mut seen);
         // and the cache on disk as it was left: written by another program,
         // or by hand, it is read again
         let cache_path = cache_file(&ctx.data);
@@ -939,7 +972,9 @@ impl Map {
                 methods: entry.methods,
             })
             .collect();
-        let map = Arc::new(Map::from_files(files, left_out, history));
+        let mut map = Map::from_files(files, left_out, history);
+        map.cut_short = cut_short;
+        let map = Arc::new(map);
         *LAST.lock().unwrap_or_else(|p| p.into_inner()) =
             Some((made_from, on_disk(&cache_path), map.clone()));
         Ok(map)
@@ -1095,6 +1130,7 @@ impl Map {
             rank,
             order,
             left_out,
+            cut_short: false,
             history,
         }
     }
@@ -1203,6 +1239,11 @@ impl Map {
             out.push_str(&format!(
                 "\n{} files were left out: one map reads {MAX_FILES} at most.\n",
                 self.left_out
+            ));
+        }
+        if self.cut_short {
+            out.push_str(&format!(
+                "\nThis folder holds more than {MAX_SEEN} files and folders: the map covers the first {MAX_SEEN} and stops there.\n"
             ));
         }
         out
