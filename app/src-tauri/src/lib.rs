@@ -725,6 +725,7 @@ fn turn(
             log,
             ToolCtx::new(&workspace)
                 .with_data(ibexx::home::project_data(&workspace))
+                .with_diagnostics(set.diagnostics.unwrap_or(false).then(ibexx::lsp::shared))
                 .with_stop(shared.stop.clone()),
         )
     };
@@ -2475,6 +2476,7 @@ pub fn run() {
                 }
                 // background jobs the agent started end with the window
                 ibexx::jobs::end_all();
+                ibexx::lsp::end_all();
             }
         })
         .invoke_handler(tauri::generate_handler![

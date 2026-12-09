@@ -102,6 +102,13 @@ struct AgentArgs {
     /// and every message and reply stays word for word, with no model asked.
     #[arg(long)]
     shorten_by: Option<String>,
+    /// After each edit, ask a language server on the PATH (rust-analyzer,
+    /// pyright, the TypeScript server, gopls, clangd) what the edit broke,
+    /// and add that to the edit's answer. `"diagnostics": true` in your
+    /// settings turns it on everywhere. Off unless asked for, until a test
+    /// shows that it helps.
+    #[arg(long)]
+    diagnostics: bool,
     /// A path the agent may not read or change. Repeatable. Switches the
     /// shell tool off, because a shell command could read it anyway.
     #[arg(long)]
@@ -225,6 +232,7 @@ impl AgentArgs {
         self.shorten_by = self.shorten_by.take().or_else(|| set.shorten_by.clone());
         self.topo |= set.topo.unwrap_or(false);
         self.scripting |= set.scripting.unwrap_or(false);
+        self.diagnostics |= set.diagnostics.unwrap_or(false);
         self.skills_from = set.skills_from.clone();
         self.skills_dirs = set.skills_dirs.clone();
         // a script, or another agent's command, brings its own model and tools
@@ -493,8 +501,9 @@ fn main() {
         std::process::exit(code);
     }
     let result = real_main();
-    // background jobs end with the program that started them
+    // background jobs and language servers end with the program that started them
     ibexx::jobs::end_all();
+    ibexx::lsp::end_all();
     if let Err(error) = result {
         eprintln!("ibexx: {error:#}");
         std::process::exit(1);
@@ -504,6 +513,7 @@ fn main() {
 /// Leave with `code`, ending the background jobs first.
 fn leave(code: i32) -> ! {
     ibexx::jobs::end_all();
+    ibexx::lsp::end_all();
     std::process::exit(code)
 }
 
@@ -519,6 +529,8 @@ struct Setup {
     max_turns: usize,
     shorten_at: Option<u64>,
     shorten_by: ShortenBy,
+    /// the language servers that say what an edit broke, when asked for
+    diagnostics: Option<Arc<ibexx::lsp::Lsp>>,
     /// what the person allowed for good in this project
     allowed: Arc<Allowed>,
     /// what `/name` stands for in a chat: the person's commands, and the skills
@@ -830,6 +842,7 @@ fn setup(
         sandbox: shell_sandbox,
         max_turns: args.max_turns,
         shorten_at: args.shorten_at.filter(|at| *at > 0),
+        diagnostics: args.diagnostics.then(ibexx::lsp::shared),
         shorten_by: match &args.shorten_by {
             Some(word) => word.parse().map_err(|said: String| anyhow!(said))?,
             None => ShortenBy::Summary,
@@ -908,6 +921,7 @@ fn session_in(
                 )
                 .with_rules(setup.rules.clone())
                 .with_sandbox(setup.sandbox.clone())
+                .with_diagnostics(setup.diagnostics.clone())
                 .with_stop(ibexx::interrupt::flag()),
         )
     })
