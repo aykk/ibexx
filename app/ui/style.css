@@ -104,22 +104,35 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 .text-button:disabled { opacity: 0.4; cursor: default; background: none; }
 .text-button.boxed:disabled { background: var(--raised); }
 
+/* the tabs: each a session of its own. the one on screen stands out; the others say what they are doing */
+.tab-list { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .tab {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   height: 32px;
-  max-width: 320px;
-  padding: 0 14px 0 10px;
+  max-width: 280px;
+  padding: 0 6px 0 10px;
   border-radius: 7px;
-  background: rgba(129, 124, 156, 0.18);
   font-size: 14px;
-  color: var(--bright);
+  color: var(--body);
+  cursor: pointer;
 }
-.tab span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab:hover { background: var(--hover); }
+.tab.on { background: rgba(129, 124, 156, 0.18); color: var(--bright); }
+.tab .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tab .icon { color: var(--label); }
-.tab.working .icon { color: var(--blue); animation: turn 1.1s linear infinite; }
-.tab.done .icon { color: var(--peach); }
+.tab.working > .icon:first-child { color: var(--blue); animation: turn 1.1s linear infinite; }
+.tab.done > .icon:first-child { color: var(--peach); }
+.tab.asking > .icon:first-child { color: var(--yellow); }
+.tab-folder { flex: none; font: 11.5px var(--mono); color: var(--label); white-space: nowrap; }
+.tab-close { display: inline-flex; flex: none; padding: 3px; border-radius: 5px; color: var(--label); }
+.tab-close:hover { background: var(--hover); color: var(--bright); }
+.tab.closing .tab-close { color: var(--red); }
+/* each tab's conversation in a pane of its own; the one on screen shown */
+.tab-pane:not(.on) { display: none; }
 @keyframes turn { to { transform: rotate(360deg); } }
 
 .figure { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; font: 12.5px var(--mono); color: var(--bright); }

@@ -1101,6 +1101,16 @@ fn note(state: State<'_, Arc<Shared>>, tab: Option<u32>, text: String) -> Result
     leave_note(&inbox, text.trim()).map_err(|e| e.to_string())
 }
 
+/// A tab closed in the window: its work is stopped and its session let go.
+/// A step under way finishes first, and the session's file is let go when
+/// nothing holds the session any more.
+#[tauri::command]
+fn close_tab(state: State<'_, Arc<Shared>>, tab: u32) {
+    if let Some(gone) = state.tabs.lock().expect("tabs lock").remove(&tab) {
+        gone.stop.store(true, Ordering::SeqCst);
+    }
+}
+
 /// Stop after the step now under way.
 #[tauri::command]
 fn stop(state: State<'_, Arc<Shared>>, tab: Option<u32>) {
@@ -2258,6 +2268,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             close_anyway,
+            close_tab,
             send,
             note,
             stop,

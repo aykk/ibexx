@@ -3159,3 +3159,114 @@ fn every_session_call_names_the_tab_and_news_of_another_tab_is_not_shown() {
         "another tab finishing ended this one's work"
     );
 }
+
+#[test]
+fn a_tab_in_the_background_keeps_working_and_its_news_waits_in_its_own_pane() {
+    let Some(result) = page(
+        r##"
+        // the first tab starts work
+        await begin("first tab's work");
+        // a second tab, from the + button, on screen now
+        document.getElementById("fresh").click();
+        await tick();
+        const strip = () => [...document.querySelectorAll("#tab-list .tab")].map((tab) => ({ id: tab.dataset.tab, on: tab.classList.contains("on"),
+          kind: ["working", "asking", "done"].find((kind) => tab.classList.contains(kind)) || "", title: tab.querySelector(".title").textContent }));
+        const two = strip();
+        await begin("second tab's work");
+        const sentTo = tabsOf("send");
+        // the first tab's news, while the second is on screen
+        emit("ibexx-event", { tab: 0, type: "model_response", text: "first tab's reply", tool_calls: [], usage: { input_tokens: 50000, output_tokens: 10 } });
+        emit("ibexx-finished", { tab: 0, text: "first tab's reply", stop: "done", turns: 1, error: null, next: null, unread: null });
+        await frame();
+        const panes = [...document.querySelectorAll("#transcript .tab-pane")];
+        const shownPane = panes.find((pane) => pane.classList.contains("on"));
+        const onScreen = shownPane.textContent;
+        const meter = document.getElementById("context").textContent;
+        const afterNews = strip();
+        // a question in the background marks its tab
+        emit("ibexx-event", { tab: 1, type: "model_response", text: null, tool_calls: [{ id: "c1", name: "shell", args: { command: "ls" } }], usage: { input_tokens: 10, output_tokens: 1 } });
+        // back to the first tab: its reply is there
+        document.querySelector('#tab-list .tab[data-tab="0"]').click();
+        await tick();
+        const back = { text: panes.find((pane) => pane.classList.contains("on")).textContent.includes("first tab's reply"), busy };
+        emit("ibexx-ask", { tab: 1, id: 4, tool: "shell", effect: "irreversible", detail: "ls", forever: null, session: "commands" });
+        await tick();
+        const asking = strip().find((tab) => tab.id === "1").kind;
+        return { two, sentTo, onScreen, meter, afterNews, back, asking };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["two"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        result["two"][1]["on"], true,
+        "the new tab was not put on screen"
+    );
+    assert_eq!(result["sentTo"], serde_json::json!([0, 1]));
+    assert!(
+        !result["onScreen"]
+            .as_str()
+            .unwrap()
+            .contains("first tab's reply"),
+        "the background tab's reply was drawn on screen"
+    );
+    assert_eq!(
+        result["meter"], "0%",
+        "the background tab's numbers took over the header"
+    );
+    assert_eq!(result["afterNews"][0]["kind"], "done");
+    assert_eq!(result["afterNews"][0]["title"], "first tab's work");
+    assert_eq!(result["afterNews"][1]["kind"], "working");
+    assert_eq!(result["back"]["text"], true, "the reply was lost");
+    assert_eq!(result["back"]["busy"], false);
+    assert_eq!(
+        result["asking"], "asking",
+        "a tab waiting for an answer was not marked"
+    );
+}
+
+#[test]
+fn a_working_tab_closes_on_a_second_press_and_the_last_tab_starts_over() {
+    let Some(result) = page(
+        r##"
+        document.getElementById("fresh").click();
+        await tick();
+        await begin("work in the second tab");
+        const closeOf = (id) => document.querySelector(`#tab-list .tab[data-tab="${id}"] .tab-close`);
+        closeOf(1).click();
+        await tick();
+        const afterOne = { tabs: document.querySelectorAll("#tab-list .tab").length, closed: made("close_tab").length };
+        closeOf(1).click();
+        await tick();
+        const afterTwo = { tabs: document.querySelectorAll("#tab-list .tab").length, closed: tabsOf("close_tab"), on: document.querySelector("#tab-list .tab.on").dataset.tab };
+        // the last tab starts over rather than going
+        closeOf(0).click();
+        for (let n = 0; n < 4; n++) await tick();
+        const last = { tabs: document.querySelectorAll("#tab-list .tab").length, fresh: made("new_conversation").length };
+        // and the keys: Ctrl+T a new tab, Ctrl+Tab the next
+        press(document, "t", { ctrlKey: true });
+        await tick();
+        press(document, "Tab", { ctrlKey: true });
+        await tick();
+        const keys = { tabs: document.querySelectorAll("#tab-list .tab").length, on: document.querySelector("#tab-list .tab.on").dataset.tab };
+        return { afterOne, afterTwo, last, keys };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["afterOne"]["tabs"], 2,
+        "a working tab closed on the first press"
+    );
+    assert_eq!(result["afterOne"]["closed"], 0);
+    assert_eq!(result["afterTwo"]["tabs"], 1);
+    assert_eq!(result["afterTwo"]["closed"], serde_json::json!([1]));
+    assert_eq!(result["afterTwo"]["on"], "0");
+    assert_eq!(result["last"]["tabs"], 1, "the last tab went");
+    assert!(result["last"]["fresh"].as_u64().unwrap() >= 1);
+    assert_eq!(result["keys"]["tabs"], 2);
+    assert_eq!(
+        result["keys"]["on"], "0",
+        "Ctrl+Tab did not go to the next tab"
+    );
+}
