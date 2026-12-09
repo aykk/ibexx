@@ -312,6 +312,8 @@ struct Helped {
     finished: bool,
     /// it ended in an error
     failed: bool,
+    /// the files its own write and edit calls changed, as it named them
+    edited: Vec<String>,
 }
 
 impl Delegate {
@@ -337,17 +339,42 @@ impl Delegate {
                 files.sort();
                 files
             });
-        match changed {
-            Some(files) if files.is_empty() => text.push_str("\n\nNo file of the project was changed."),
-            Some(files) if helped.finished => {
-                text.push_str(&format!("\n\nChanged in the project: {}.", files.join(", ")))
+        if let Some(files) = changed {
+            // what its own edits changed is the change it was sent for. what
+            // its commands left behind, a test run's caches, is said apart
+            // and in short: listed with the rest, five cache files stood
+            // before the one file that mattered
+            let (own, left): (Vec<String>, Vec<String>) = files
+                .into_iter()
+                .partition(|file| helped.edited.contains(file));
+            if own.is_empty() && left.is_empty() {
+                text.push_str("\n\nNo file of the project was changed.");
+            } else {
+                if own.is_empty() {
+                    text.push_str("\n\nIts own edits changed no file of the project.");
+                } else if helped.finished {
+                    text.push_str(&format!("\n\nChanged in the project: {}.", own.join(", ")));
+                } else {
+                    text.push_str(&format!(
+                        "\n\nThe helper did not finish. What it had changed is in the project as it left it: {}. Check it, or put those files back.",
+                        own.join(", ")
+                    ));
+                }
+                if !left.is_empty() {
+                    let shown: Vec<&str> = left.iter().take(3).map(String::as_str).collect();
+                    text.push_str(&format!(
+                        " Its commands left {} more file{} changed or made: {}{}.",
+                        left.len(),
+                        if left.len() == 1 { "" } else { "s" },
+                        shown.join(", "),
+                        if left.len() > shown.len() {
+                            format!(", and {} more", left.len() - shown.len())
+                        } else {
+                            String::new()
+                        }
+                    ));
+                }
             }
-            Some(files) => text.push_str(&format!(
-                "\n\nThe helper did not finish. What it had changed is in the project as it left it: {}. Check it, or put those files back.",
-                files.join(", ")
-            )),
-            // a folder too large for save points: the helper's own words are all there is
-            None => {}
         }
         Ok(Returned {
             text,
@@ -405,12 +432,40 @@ impl Delegate {
         // the copy's map is of no use once the copy is gone
         let _ = fs::remove_dir_all(record.join("topo"));
         let mut usage = Usage::default();
+        // which file each of its write and edit calls named, and which went through
+        let mut named: std::collections::HashMap<String, String> = Default::default();
+        let mut edited: Vec<String> = Vec::new();
         for record in EventLog::read(&log_path)? {
-            if let Event::ModelResponse { usage: used, .. } = record.event {
-                usage.input_tokens += used.input_tokens;
-                usage.output_tokens += used.output_tokens;
-                usage.cache_read_tokens += used.cache_read_tokens;
-                usage.cache_write_tokens += used.cache_write_tokens;
+            match record.event {
+                Event::ModelResponse {
+                    usage: used,
+                    tool_calls,
+                    ..
+                } => {
+                    usage.input_tokens += used.input_tokens;
+                    usage.output_tokens += used.output_tokens;
+                    usage.cache_read_tokens += used.cache_read_tokens;
+                    usage.cache_write_tokens += used.cache_write_tokens;
+                    for call in tool_calls {
+                        if let ("write_file" | "edit_file", Some(path)) = (
+                            call.name.as_str(),
+                            call.args.get("path").and_then(Value::as_str),
+                        ) {
+                            let path = path.replace('\\', "/");
+                            named.insert(call.id, path.trim_start_matches("./").to_string());
+                        }
+                    }
+                }
+                Event::ToolResult {
+                    call_id, ok: true, ..
+                } => {
+                    if let Some(path) = named.remove(&call_id) {
+                        if !edited.contains(&path) {
+                            edited.push(path);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         let spent = Some(Spent {
@@ -426,6 +481,7 @@ impl Delegate {
                     spent,
                     finished: false,
                     failed: true,
+                    edited,
                 })
             }
         };
@@ -454,6 +510,7 @@ impl Delegate {
             spent,
             finished,
             failed: false,
+            edited,
         })
     }
 }
