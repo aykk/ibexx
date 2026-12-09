@@ -294,3 +294,81 @@ fn a_save_point_written_out_by_several_hands_is_the_folder_it_was_taken_of() {
     // a folder that is not empty is still refused
     assert!(store.materialize(&id, &out).is_err());
 }
+
+/// A helper's model that makes one change and then fails, as a provider that
+/// goes down part way does.
+struct FailsAfterOne {
+    first: ScriptedModel,
+    asked: Mutex<usize>,
+}
+
+impl Model for FailsAfterOne {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
+        let mut asked = self.asked.lock().unwrap();
+        *asked += 1;
+        if *asked > 1 {
+            anyhow::bail!("model endpoint returned HTTP 500: down");
+        }
+        self.first.complete(messages, tools)
+    }
+}
+
+#[test]
+fn a_helper_that_fails_part_way_puts_nothing_back_and_what_it_used_is_still_counted() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old line\n").unwrap();
+    let helper = Delegate {
+        model: Arc::new(FailsAfterOne {
+            first: ScriptedModel::from_json(
+                &json!([{"tool_calls": [{"name": "write_file", "args": {"path": "a.txt", "content": "half done\n"}}],
+                         "usage": {"input_tokens": 700, "output_tokens": 30}}])
+                .to_string(),
+            )
+            .unwrap(),
+            asked: Mutex::new(0),
+        }),
+        model_name: Some("a-helper-model".to_string()),
+        topo: false,
+    };
+    let came = helper
+        .run_full(&ctx(&ws, &data), &json!({"task": "Change the line."}))
+        .unwrap();
+    assert!(came.failed);
+    assert!(came.text.starts_with("The helper failed:"), "{}", came.text);
+    assert!(
+        came.text.contains("Nothing was put into the project"),
+        "{}",
+        came.text
+    );
+    // the project is as it was
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "old line\n");
+    // the request it made before it failed was paid for
+    let spent = came.spent.expect("what it used is handed back");
+    assert_eq!(spent.usage.input_tokens, 700);
+    assert_eq!(spent.model.as_deref(), Some("a-helper-model"));
+}
+
+#[test]
+fn a_helper_that_runs_out_of_turns_puts_nothing_back() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old line\n").unwrap();
+    // more steps than a helper gets: it never says it is done
+    let steps: Vec<Value> = (0..60)
+        .map(|n| json!({"tool_calls": [{"name": "write_file", "args": {"path": "a.txt", "content": format!("try {n}\n")}}]}))
+        .collect();
+    let helper = Delegate {
+        model: script(Value::Array(steps)),
+        model_name: None,
+        topo: false,
+    };
+    let came = helper
+        .run_full(&ctx(&ws, &data), &json!({"task": "Keep changing it."}))
+        .unwrap();
+    assert!(came.text.contains("ran out of turns"), "{}", came.text);
+    assert!(
+        came.text.contains("Nothing was put into the project"),
+        "{}",
+        came.text
+    );
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "old line\n");
+}

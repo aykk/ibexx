@@ -1310,3 +1310,74 @@ fn parallel_attempts_keep_a_path_that_was_given_in_full() {
     );
     assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "8");
 }
+
+#[test]
+fn the_log_of_a_session_is_asked_for_by_its_number_as_run_and_chat_take_it() {
+    let (_guard, ws, script) = project();
+    let script = script.to_str().unwrap();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "fix the sign",
+            "--script",
+            script,
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let by_number = ibexx(&ws, &["log", "--session", "1"]);
+    assert!(by_number.status.success(), "{}", text(&by_number.stderr));
+    assert_eq!(text(&by_number.stdout), text(&ibexx(&ws, &["log"]).stdout));
+    // a session that is not there is said, not read as an empty one
+    let missing = ibexx(&ws, &["log", "--session", "7"]);
+    assert!(!missing.status.success());
+    // the climb's record is another thing than a session's
+    let both = ibexx(&ws, &["log", "--session", "1", "--climb"]);
+    assert!(!both.status.success());
+    assert!(
+        text(&both.stderr).contains("cannot be used with"),
+        "{}",
+        text(&both.stderr)
+    );
+}
+
+#[test]
+fn helpers_that_change_things_are_not_offered_with_a_path_kept_out_of_reach() {
+    let (_guard, ws, _script) = project();
+    let root = ws.parent().unwrap();
+    fs::write(ws.join("secret.txt"), "s").unwrap();
+    let script = root.join("delegate.json");
+    fs::write(
+        &script,
+        r#"[{"tool_calls": [{"name": "delegate", "args": {"task": "Change the sign."}}]}, {"text": "done"}]"#,
+    )
+    .unwrap();
+    let script = script.to_str().unwrap();
+    let log_of = |more: &[&str]| {
+        let mut args = vec![
+            "run",
+            "do it",
+            "--script",
+            script,
+            "--allow",
+            "read,write",
+            "--delegate",
+        ];
+        args.extend(more);
+        let run = ibexx(&ws, &args);
+        assert!(run.status.success(), "{}", text(&run.stderr));
+        text(&ibexx(&ws, &["log"]).stdout)
+    };
+    // offered: the call passes the gate as a change
+    let offered = log_of(&[]);
+    assert!(offered.contains("gate      delegate [write]"), "{offered}");
+    // with a path protected it is not among the tools at all, where before every call of it failed
+    let guarded = log_of(&["--protect", "secret.txt"]);
+    assert!(!guarded.contains("gate      delegate"), "{guarded}");
+    assert!(
+        !guarded.contains("not offered while paths are hidden"),
+        "{guarded}"
+    );
+}

@@ -126,7 +126,8 @@ struct AgentArgs {
     /// a copy of the folder, whose changes come back when it is done, except
     /// files changed meanwhile, which are named and left as they are.
     /// `"delegate": true` in your settings turns it on everywhere. Off unless
-    /// asked for, until a test shows that it helps.
+    /// asked for, until a test shows that it helps. Not offered with --hide
+    /// or --protect: a helper's copy would hold those paths.
     #[arg(long)]
     delegate: bool,
     /// A model to ask when the one before it fails in a way waiting might
@@ -135,8 +136,10 @@ struct AgentArgs {
     /// tried in order. `"fallback": [...]` in your settings sets the list.
     #[arg(long)]
     fallback: Vec<String>,
-    /// A path the agent may not read or change. Repeatable. Switches the
-    /// shell tool off, because a shell command could read it anyway.
+    /// A path the agent may not read or change. Repeatable. The agent's
+    /// shell then runs in an OS sandbox that keeps the path from it; where
+    /// this machine has none, the shell is switched off, because a command
+    /// could read the path anyway.
     #[arg(long)]
     hide: Vec<String>,
     /// A path the agent may read but not change. Repeatable.
@@ -144,7 +147,8 @@ struct AgentArgs {
     protect: Vec<String>,
     /// Run the scoring and held-out commands, and an external agent, inside an
     /// OS sandbox, so code they run cannot read a hidden path or write a
-    /// protected one. Linux and bubblewrap only.
+    /// protected one: bubblewrap on Linux, sandbox-exec on macOS, and on
+    /// Windows an account of its own, made once with `ibexx sandbox setup`.
     #[arg(long)]
     sandbox: bool,
     /// Use another agent's command line instead of the built-in agent, such
@@ -367,15 +371,16 @@ enum Cmd {
         review: bool,
         /// The most rounds for --until and --review: the first piece of work
         /// and each try after a failure.
-        #[arg(long, default_value_t = 5)]
-        rounds: usize,
+        #[arg(long)]
+        rounds: Option<usize>,
         /// Go on with this model when the same check, or the reviewer, fails
         /// two rounds in a row. Same provider and key as --model.
         #[arg(long)]
         escalate: Option<String>,
-        /// Seconds one --until check may run before it counts as failed.
-        #[arg(long, default_value_t = 600)]
-        until_timeout: u64,
+        /// Seconds one --until check may run before it counts as failed:
+        /// 600 unless said.
+        #[arg(long)]
+        until_timeout: Option<u64>,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -547,7 +552,8 @@ enum Cmd {
     Update,
     /// Show what a session did. Defaults to the latest session.
     Log {
-        #[arg(long)]
+        /// The session to show: its number in `ibexx sessions`, or its name.
+        #[arg(long, conflicts_with = "climb")]
         session: Option<String>,
         /// Show the latest climb instead: one line per attempt.
         #[arg(long)]
@@ -600,6 +606,8 @@ fn leave(code: i32) -> ! {
 #[derive(Clone)]
 struct Setup {
     model: Arc<dyn Model>,
+    /// the model's name, where one was named: not for a script or another agent
+    model_name: Option<String>,
     policy: Policy,
     tools: Registry,
     rules: PathRules,
@@ -803,10 +811,29 @@ fn setup(
             model,
         )];
         for name in &args.fallback {
+            // the app names a model with its provider in front. one of this
+            // run's provider is asked by its own name; one of another cannot
+            // be asked on this run's key, and is left out with a word
+            let ours = match provider {
+                Some("anthropic") => "anthropic",
+                Some("chatgpt") => "chatgpt",
+                Some("gemini") => "gemini",
+                _ => "other",
+            };
+            let name = match name.split_once(':') {
+                Some((named, own)) if named == ours => own,
+                Some((named, _))
+                    if ["anthropic", "chatgpt", "gemini", "other"].contains(&named) =>
+                {
+                    eprintln!("ibexx: the fallback model {name} is another provider's than this run's, and is left out");
+                    continue;
+                }
+                _ => name.as_str(),
+            };
             let other = same_endpoint(name, args.effort.clone()).ok_or_else(|| {
                 anyhow!("--fallback {name}: a fallback model is asked on the same provider as --model, and none is set up")
             })?;
-            chain.push((name.clone(), other));
+            chain.push((name.to_string(), other));
         }
         Arc::new(
             ibexx::model::Fallback::new(chain).on_switch(Box::new(|from, to, why| {
@@ -966,7 +993,8 @@ fn setup(
         }
     }
     // helpers that change things, in copies of the folder, on the main model
-    if args.delegate {
+    // not with a path kept out of reach: every call would be refused
+    if args.delegate && rules.is_empty() {
         ibexx::delegate::register(&mut tools, &model, None, args.topo);
     }
     // the servers this kind of project will want are started now, behind
@@ -981,6 +1009,10 @@ fn setup(
     }
     Ok(Setup {
         model,
+        model_name: args
+            .model
+            .clone()
+            .filter(|_| args.script.is_none() && args.agent_cmd.is_none()),
         policy,
         tools,
         rules,
@@ -1023,6 +1055,11 @@ fn session_in(
     session_dir: &Path,
 ) -> Result<Agent> {
     let log = Arc::new(EventLog::open(session_dir.join("events.jsonl"))?);
+    // which model the turns from here ran on. without it a session of the
+    // command line, opened in the app, had a cost nobody could work out
+    if let Some(name) = &setup.model_name {
+        log.append(Event::Model { name: name.clone() })?;
+    }
     let inbox = session_dir.join("inbox");
     // Made if missing, and left alone if a note is already waiting in it.
     fs::OpenOptions::new()
@@ -2103,6 +2140,12 @@ fn real_main() -> Result<()> {
             if escalate.is_some() && !looping {
                 bail!("--escalate goes with --until or --review");
             }
+            if rounds.is_some() && !looping {
+                bail!("--rounds goes with --until or --review");
+            }
+            if until_timeout.is_some() && until.is_empty() {
+                bail!("--until-timeout goes with --until");
+            }
             if let Some(command) = &args.agent_cmd {
                 if session.is_some() {
                     bail!("--session picks one of Ibexx's own conversations, and an outside agent keeps its own. Use --continue with --agent");
@@ -2160,10 +2203,10 @@ fn real_main() -> Result<()> {
                 say_rounds(&agent);
                 let goal = ibexx::goal::GoalLoop {
                     checks: until,
-                    timeout: Duration::from_secs(until_timeout),
+                    timeout: Duration::from_secs(until_timeout.unwrap_or(600)),
                     sandbox: setup.sandbox.clone(),
                     review: review.then(|| (named, setup.model.clone())),
-                    rounds,
+                    rounds: rounds.unwrap_or(5),
                     escalate,
                 };
                 goal.run(&mut agent, &mut messages, &task, carry_on, Some(&store))
@@ -2769,7 +2812,8 @@ fn real_main() -> Result<()> {
                 return Ok(());
             }
             let dir = match session {
-                Some(name) => sessions_dir(&workspace).join(name),
+                // by its number in `ibexx sessions` or by its name, as run and chat take it
+                Some(which) => sessions::pick(home::dir().as_deref(), &workspace, &which)?.dir,
                 None => active_session(&workspace)?,
             };
             let records = EventLog::read(&dir.join("events.jsonl"))?;

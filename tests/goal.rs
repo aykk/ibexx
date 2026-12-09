@@ -608,3 +608,28 @@ fn until_auto_says_so_when_nothing_tells_how_the_folder_is_checked() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("--until auto found nothing"), "{stderr}");
 }
+
+#[test]
+fn a_flag_of_the_loop_given_without_the_loop_is_refused() {
+    let rig = rig();
+    let script_file = rig.data.parent().unwrap().join("script.json");
+    fs::write(&script_file, r#"[{"text": "done"}]"#).unwrap();
+    let refused = |more: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env("IBEXX_HOME", rig.data.parent().unwrap().join("home"))
+            .arg("--workspace")
+            .arg(&rig.ws)
+            .args(["run", "Anything.", "--script"])
+            .arg(&script_file)
+            .args(more)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{more:?} was taken");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert!(refused(&["--rounds", "3"]).contains("--rounds goes with --until or --review"));
+    assert!(refused(&["--until-timeout", "30"]).contains("--until-timeout goes with --until"));
+    assert!(refused(&["--until-timeout", "30", "--review"])
+        .contains("--until-timeout goes with --until"));
+}

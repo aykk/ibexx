@@ -167,48 +167,65 @@ impl Tool for Delegate {
             std::process::id(),
             crate::eventlog::now_ms()
         ));
-        store.materialize(&start, &copy)?;
-        let ran = self.help(ctx, task, &copy, n);
-        let merged = ran
-            .as_ref()
-            .ok()
-            .map(|_| merge(&store, &start, &copy, &ctx.workspace));
+        let helped = store
+            .materialize(&start, &copy)
+            .and_then(|_| self.help(ctx, task, &copy, n));
+        // only what a helper finished comes back: one that failed, was
+        // stopped or ran out of turns left half a change, and half a change
+        // in the project is worse than none
+        let merged = match &helped {
+            Ok(helped) if helped.finished => Some(merge(&store, &start, &copy, &ctx.workspace)),
+            _ => None,
+        };
+        // the copy goes whatever came of it, a copy half written out too
         let _ = fs::remove_dir_all(&copy);
-        let (said, spent) = ran?;
-        let merged = merged.expect("the helper ran")?;
-        let mut text = said;
-        if !merged.applied.is_empty() {
-            text.push_str(&format!(
-                "\n\nPut into the project: {}.",
-                merged.applied.join(", ")
-            ));
-        } else {
-            text.push_str("\n\nThe helper changed no file.");
-        }
-        if !merged.held.is_empty() {
-            text.push_str(&format!(
-                "\nLeft as the project has them, because they changed here while the helper worked: {}.",
-                merged.held.join(", ")
-            ));
+        let helped = helped?;
+        let mut text = helped.said;
+        match merged {
+            Some(merged) => {
+                let merged = merged?;
+                if !merged.applied.is_empty() {
+                    text.push_str(&format!(
+                        "\n\nPut into the project: {}.",
+                        merged.applied.join(", ")
+                    ));
+                } else {
+                    text.push_str("\n\nThe helper changed no file.");
+                }
+                if !merged.held.is_empty() {
+                    text.push_str(&format!(
+                        "\nLeft as the project has them, because they changed here while the helper worked: {}.",
+                        merged.held.join(", ")
+                    ));
+                }
+            }
+            None => text.push_str(
+                "\n\nNothing was put into the project: the helper did not finish, and what it had changed went with its copy.",
+            ),
         }
         Ok(Returned {
             text,
             image: None,
-            spent,
-            failed: false,
+            // what it used was paid for, also when it failed part way
+            spent: helped.spent,
+            failed: helped.failed,
         })
     }
 }
 
+/// What a helper came back with.
+struct Helped {
+    said: String,
+    spent: Option<Spent>,
+    /// it said it was done: only then do its changes come back
+    finished: bool,
+    /// it ended in an error
+    failed: bool,
+}
+
 impl Delegate {
     /// Run the helper in `copy`: what it said, and what it used.
-    fn help(
-        &self,
-        ctx: &ToolCtx,
-        task: &str,
-        copy: &Path,
-        n: u64,
-    ) -> Result<(String, Option<Spent>)> {
+    fn help(&self, ctx: &ToolCtx, task: &str, copy: &Path, n: u64) -> Result<Helped> {
         let record = helper_dir(ctx, n);
         let log_path = record.join("events.jsonl");
         let agent = Agent {
@@ -255,16 +272,43 @@ impl Delegate {
             searches: 0,
             model: self.model_name.clone(),
         });
-        let outcome = outcome?;
-        let said = outcome.text.unwrap_or_default();
-        let said = match outcome.stop {
-            Stop::Done if !said.trim().is_empty() => said,
-            Stop::Done => "The helper came back without saying what it did.".to_string(),
-            Stop::Stopped => "The helper was stopped before it was done.".to_string(),
-            Stop::Budget(reason) => format!("The helper stopped before it was done: {reason}."),
-            _ => "The helper ran out of turns before it was done.".to_string(),
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return Ok(Helped {
+                    said: format!("The helper failed: {error:#}"),
+                    spent,
+                    finished: false,
+                    failed: true,
+                })
+            }
         };
-        Ok((said, spent))
+        let said = outcome.text.unwrap_or_default();
+        let (said, finished) = match outcome.stop {
+            Stop::Done if !said.trim().is_empty() => (said, true),
+            Stop::Done => (
+                "The helper came back without saying what it did.".to_string(),
+                true,
+            ),
+            Stop::Stopped => (
+                "The helper was stopped before it was done.".to_string(),
+                false,
+            ),
+            Stop::Budget(reason) => (
+                format!("The helper stopped before it was done: {reason}."),
+                false,
+            ),
+            _ => (
+                "The helper ran out of turns before it was done.".to_string(),
+                false,
+            ),
+        };
+        Ok(Helped {
+            said,
+            spent,
+            finished,
+            failed: false,
+        })
     }
 }
 
