@@ -140,6 +140,17 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         tail: String,
     },
+    /// A round of the goal loop broke a check that passed before it, and
+    /// its changes were undone.
+    RoundUndone {
+        round: usize,
+        /// the check that failed
+        command: String,
+        /// the save point the files were put back to
+        to: String,
+        /// the save point that holds what the round had made
+        kept: String,
+    },
     /// A fresh reviewer read the task and the changes after a round of the
     /// goal loop.
     Review {
