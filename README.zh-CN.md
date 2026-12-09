@@ -37,7 +37,7 @@
   - `ibexx run "<任务>" --until "cargo test" --review`
   - `--until auto` 使用项目自带的测试；某一轮弄坏了原本通过的检查，这一轮的改动会被撤销
 - 绘制代码地图：被其他代码用得最多的文件列在提示词开头，智能体还能查一个名字在哪里定义、谁在用它、一处改动会波及哪里。
-  - `ibexx topo` 打印地图，`--no-topo` 关掉它
+  - `ibexx topo` 打印地图；加上 `--topo`，或在设置里写 `"topo": true`，智能体才会拿到它
 - 每次修改后用你的语言服务器检查，并告诉智能体这次修改弄坏了什么，包括这个文件和用到它的文件。
   - 使用 PATH 上已有的：rust-analyzer、basedpyright、pyright、ruff、TypeScript 语言服务器、vtsls、gopls 或 clangd
   - 会运行项目代码的服务器（如 rust-analyzer）每个项目只问一次；`--no-diagnostics` 关掉它

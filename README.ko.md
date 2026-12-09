@@ -37,7 +37,7 @@
   - `ibexx run "<작업>" --until "cargo test" --review`
   - `--until auto`는 프로젝트의 자체 테스트를 씁니다. 통과하던 검사를 깨뜨린 라운드는 되돌립니다
 - 코드 지도를 만듭니다. 다른 코드가 가장 많이 쓰는 파일이 프롬프트 맨 위에 놓이고, 에이전트는 이름이 어디서 정의되고 누가 쓰며 변경이 어디까지 닿는지 찾아볼 수 있습니다.
-  - `ibexx topo`는 지도를 출력하고, `--no-topo`는 지도를 뺍니다
+  - `ibexx topo`는 지도를 출력합니다. `--topo`를 붙이거나 설정에 `"topo": true`를 넣으면 에이전트가 지도를 받습니다
 - 수정할 때마다 언어 서버로 확인하고, 그 파일과 그 파일을 쓰는 파일에서 무엇이 깨졌는지 에이전트에게 알려 줍니다.
   - PATH에 있는 것을 씁니다: rust-analyzer, basedpyright, pyright, ruff, TypeScript 언어 서버, vtsls, gopls, clangd
   - rust-analyzer처럼 프로젝트 코드를 실행하는 서버는 프로젝트마다 한 번 묻습니다. `--no-diagnostics`로 끕니다

@@ -196,16 +196,17 @@ struct AgentArgs {
     /// when the work calls for it. `ibexx skills` lists them.
     #[arg(long)]
     no_skills: bool,
-    /// Give the agent the code map, whatever the settings say. It is on
-    /// unless turned off, so this only undoes `"topo": false` for one run.
+    /// Give the agent the code map: the `topo` tools (the files the rest
+    /// of the code uses most, where a name is defined and who calls it,
+    /// what a change reaches, unused code, several look-ups in one call)
+    /// and a short map at the top of its prompt. Off unless asked for: it
+    /// makes every request larger. `ibexx topo` shows the map, and
+    /// `"topo": true` in your settings turns it on everywhere, the app
+    /// included.
     #[arg(long, conflicts_with = "no_topo")]
     topo: bool,
-    /// Leave out the code map: the `topo` tools (the files the rest of the
-    /// code uses most, where a name is defined and who calls it, what a
-    /// change reaches, unused code, several look-ups in one call) and the
-    /// short map at the top of the agent's prompt. `ibexx topo` shows the
-    /// map, and `"topo": false` in your settings turns it off everywhere,
-    /// the app included.
+    /// Leave out the code map, whatever the settings say: undoes
+    /// `"topo": true` for one run.
     #[arg(long)]
     no_topo: bool,
     /// Give the agent the `script` tool: a short Python 3 script that calls
@@ -273,9 +274,9 @@ impl AgentArgs {
         }
         self.shorten_at = self.shorten_at.or(set.shorten_at);
         self.shorten_by = self.shorten_by.take().or_else(|| set.shorten_by.clone());
-        // on unless turned off: by --no-topo this time, or in the settings
-        // file, which --topo undoes for one run
-        self.topo = !self.no_topo && (self.topo || set.topo.unwrap_or(true));
+        // off unless asked for: by --topo this time, or in the settings
+        // file, which --no-topo undoes for one run
+        self.topo = !self.no_topo && (self.topo || settings::topo_on(set.topo));
         self.scripting |= set.scripting.unwrap_or(false);
         let asked = match (self.diagnostics, self.no_diagnostics) {
             (true, _) => Some(true),
@@ -526,8 +527,8 @@ enum Cmd {
     /// from the folders of Ibexx, Claude Code, Codex and Antigravity.
     Skills,
     /// Show a map of the code: the files the rest of the code uses most,
-    /// each with its main definitions. The agent gets the same map, unless
-    /// --no-topo or `"topo": false` in your settings leaves it out.
+    /// each with its main definitions. The agent gets the same map with
+    /// --topo, or with `"topo": true` in your settings.
     Topo {
         /// Where this function, type or class is defined and which files use it.
         #[arg(long, conflicts_with = "file")]

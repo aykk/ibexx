@@ -37,7 +37,7 @@
   - `ibexx run "<task>" --until "cargo test" --review`
   - `--until auto` uses the project's own tests; a round that breaks a passing check is undone
 - Maps your code: the files the rest of the code uses most sit at the top of the prompt, and the agent can look up where a name is defined, who uses it and what a change reaches.
-  - `ibexx topo` prints the map, `--no-topo` leaves it out
+  - `ibexx topo` prints the map; `--topo`, or `"topo": true` in your settings, gives it to the agent
 - Checks each edit with your language server and tells the agent what it broke, in that file and in the files that use it.
   - uses the one on your PATH: rust-analyzer, basedpyright, pyright, ruff, the TypeScript server, vtsls, gopls or clangd
   - a server that runs your project's code, like rust-analyzer, asks once per project; `--no-diagnostics` turns it off

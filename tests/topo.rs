@@ -983,7 +983,7 @@ fn program() -> Command {
 }
 
 #[test]
-fn the_command_prints_the_map_and_the_agent_has_the_tool_unless_it_is_left_out() {
+fn the_command_prints_the_map_and_the_agent_has_the_tool_only_when_asked_for() {
     let (_guard, ws) = places();
     write(&ws, "src/store.rs", "pub struct Store {}\n");
     write(&ws, "src/main.rs", "fn main() { let s: Store; }\n");
@@ -1032,22 +1032,23 @@ fn the_command_prints_the_map_and_the_agent_has_the_tool_unless_it_is_left_out()
             .unwrap();
         String::from_utf8_lossy(&log.stdout).into_owned()
     };
-    // on unless turned off
-    let with = run(None);
+    // off unless asked for: in the test of it the agent resolved no more
+    // with the map, and every request was larger
+    let without = run(None);
+    assert!(!without.contains("gate      topo [read]"), "{without}");
+    let with = run(Some("--topo"));
     assert!(
         with.contains("gate      topo [read] -> AutoAllowed"),
         "{with}"
     );
-    let without = run(Some("--no-topo"));
-    assert!(!without.contains("gate      topo [read]"), "{without}");
 }
 
 #[test]
-fn the_settings_file_can_turn_the_code_map_off_and_the_flag_brings_it_back() {
+fn the_settings_file_can_turn_the_code_map_on_and_the_flags_hold_for_one_run() {
     let (guard, ws) = places();
     write(&ws, "src/store.rs", "pub struct Store {}\n");
     let home = guard.path().join("home");
-    write(&home, "settings.json", r#"{"topo": false}"#);
+    write(&home, "settings.json", r#"{"topo": true}"#);
     let script = ws.parent().unwrap().join("script.json");
     fs::write(
         &script,
@@ -1070,10 +1071,26 @@ fn the_settings_file_can_turn_the_code_map_off_and_the_flag_brings_it_back() {
         );
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
+    let had = |log: &str| log.contains("gate      topo_analyze [read] -> AutoAllowed");
+    // the file turns it on for every run
+    with_home(&["run", "look", "--script", script.to_str().unwrap()]);
+    let log = with_home(&["log"]);
+    assert!(had(&log), "{log}");
+    // left out for this run only, whatever the file says
+    with_home(&[
+        "run",
+        "look",
+        "--no-topo",
+        "--script",
+        script.to_str().unwrap(),
+    ]);
+    let log = with_home(&["log"]);
+    assert!(!log.contains("gate      topo_analyze [read]"), "{log}");
+    // a file that says no: off, and --topo brings it back for one run
+    write(&home, "settings.json", r#"{"topo": false}"#);
     with_home(&["run", "look", "--script", script.to_str().unwrap()]);
     let log = with_home(&["log"]);
     assert!(!log.contains("gate      topo_analyze [read]"), "{log}");
-    // for this run only, whatever the file says
     with_home(&[
         "run",
         "look",
@@ -1082,10 +1099,10 @@ fn the_settings_file_can_turn_the_code_map_off_and_the_flag_brings_it_back() {
         script.to_str().unwrap(),
     ]);
     let log = with_home(&["log"]);
-    assert!(
-        log.contains("gate      topo_analyze [read] -> AutoAllowed"),
-        "{log}"
-    );
+    assert!(had(&log), "{log}");
+    // and where the file says nothing, it is off
+    assert!(!ibexx::settings::topo_on(None));
+    assert!(ibexx::settings::topo_on(Some(true)));
 }
 
 #[test]
