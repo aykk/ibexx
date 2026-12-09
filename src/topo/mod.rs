@@ -801,9 +801,13 @@ pub struct Map {
     history: git::History,
 }
 
-/// The map made last, what it was made from, and the size and time of the
-/// cache on disk it left. One is kept, for the project the program works in.
-static LAST: Mutex<Option<(MadeFrom, OnDisk, Arc<Map>)>> = Mutex::new(None);
+/// The maps made last, the newest first: what each was made from, and the
+/// size and time of the cache on disk it left. A few are kept, one for each
+/// folder: the project the program works in, and a helper's copy of it,
+/// whose map would otherwise push the project's own out.
+static LAST: Mutex<Vec<(MadeFrom, OnDisk, Arc<Map>)>> = Mutex::new(Vec::new());
+/// How many folders' maps are kept.
+const LAST_KEPT: usize = 3;
 
 /// What a map was made from: its workspace, and a hash of its files as found.
 type MadeFrom = (PathBuf, u64);
@@ -816,12 +820,12 @@ type MadeFrom = (PathBuf, u64);
 /// that fast.
 pub fn last_users(workspace: &Path, path: &Path, most: usize) -> Vec<PathBuf> {
     let last = LAST.lock().unwrap_or_else(|p| p.into_inner());
-    let Some(((made_for, _), _, map)) = last.as_ref() else {
+    let Some((_, _, map)) = last
+        .iter()
+        .find(|((made_for, _), _, _)| made_for == workspace)
+    else {
         return Vec::new();
     };
-    if made_for != workspace {
-        return Vec::new();
-    }
     let Ok(rel) = path.strip_prefix(workspace) else {
         return Vec::new();
     };
@@ -932,10 +936,13 @@ impl Map {
                 .map(|meta| (meta.len(), meta.modified().ok().map(nanos).unwrap_or(0)))
         };
         let made_from = (ctx.workspace.clone(), seen.finish());
-        if let Some((from, disk, map)) = LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-            if *from == made_from && *disk == on_disk(&cache_path) {
-                return Ok(map.clone());
-            }
+        if let Some((_, _, map)) = LAST
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .find(|(from, disk, _)| *from == made_from && *disk == on_disk(&cache_path))
+        {
+            return Ok(map.clone());
         }
 
         let mut old = load(&cache_path);
@@ -1005,8 +1012,12 @@ impl Map {
         let mut map = Map::from_files(files, left_out, history);
         map.cut_short = cut_short;
         let map = Arc::new(map);
-        *LAST.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some((made_from, on_disk(&cache_path), map.clone()));
+        let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+        // one map for each folder, the newest first
+        last.retain(|((folder, _), _, _)| *folder != made_from.0);
+        last.insert(0, (made_from, on_disk(&cache_path), map.clone()));
+        last.truncate(LAST_KEPT);
+        drop(last);
         Ok(map)
     }
 

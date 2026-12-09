@@ -148,6 +148,12 @@ pub struct FileChange {
 /// The largest file that is compared line by line.
 const MAX_COMPARED: usize = 1024 * 1024;
 
+/// The most threads that write a save point out as a folder.
+const COPY_HANDS: usize = 8;
+/// Files for each of them before another joins: a small folder is written
+/// by one, where starting more would cost more than it saves.
+const COPY_SHARE: usize = 64;
+
 /// What an undo did, and the save point that holds what was there before it.
 #[derive(Debug, Clone)]
 pub struct Undone {
@@ -1165,10 +1171,45 @@ impl Store {
         }
         fs::create_dir_all(dest)?;
         let manifest = self.manifest(id)?;
-        for (key, entry) in &manifest.files {
-            self.write_entry(entry, &dest.join(key))?;
+        let files: Vec<(&String, &Entry)> = manifest.files.iter().collect();
+        // by several hands at once: one after another, 5,000 files took five
+        // seconds here, nearly all of it the making of each file
+        let hands = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(COPY_HANDS)
+            .min(files.len() / COPY_SHARE + 1);
+        if hands <= 1 {
+            for (key, entry) in &files {
+                self.write_entry(entry, &dest.join(key))?;
+            }
+            return Ok(files.len());
         }
-        Ok(manifest.files.len())
+        let share = files.len().div_ceil(hands);
+        std::thread::scope(|scope| {
+            let writing: Vec<_> = files
+                .chunks(share)
+                .map(|part| {
+                    scope.spawn(move || -> Result<()> {
+                        for (key, entry) in part {
+                            self.write_entry(entry, &dest.join(key))?;
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            // every hand is waited for, and the first failure is the one said
+            let mut failed = None;
+            for hand in writing {
+                let done = hand
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("writing the files out failed")));
+                if let (Err(error), None) = (done, &failed) {
+                    failed = Some(error);
+                }
+            }
+            failed.map_or(Ok(()), Err)
+        })?;
+        Ok(files.len())
     }
 
     /// Undo: make the workspace match a snapshot. Ignored files are left
