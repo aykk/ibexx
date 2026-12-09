@@ -921,11 +921,27 @@ fn setup(
             bail!("--mcp-header takes name=Header: value for a server given with --mcp or in your settings, got `{spec}`");
         }
     }
-    let kept_headers = settings::load(home::dir().as_deref())?.mcp_headers;
+    let kept = settings::load(home::dir().as_deref())?;
     let look = |name: &str| std::env::var(name).ok();
+    let none_kept = Default::default();
     let mut with_headers = Vec::new();
     for (name, command) in &servers {
-        let headers = mcp::headers_for(name, &kept_headers, &args.mcp_header, &look)?;
+        // the headers kept in the settings go to the address kept with
+        // them. a server of the same name given another address this time
+        // does not get them: a token would go to a place it was not kept for
+        let as_kept = kept.mcp.iter().any(|spec| {
+            spec.split_once('=')
+                .is_some_and(|(n, c)| n.trim() == *name && c.trim() == *command)
+        });
+        if !as_kept && kept.mcp_headers.contains_key(*name) {
+            eprintln!("ibexx: the headers kept for the tool server `{name}` are for the address in your settings, and are not sent to this one. Give them with --mcp-header if they are meant for it.");
+        }
+        let kept_headers = if as_kept {
+            &kept.mcp_headers
+        } else {
+            &none_kept
+        };
+        let headers = mcp::headers_for(name, kept_headers, &args.mcp_header, &look)?;
         with_headers.push((*name, *command, headers));
     }
     // started side by side, and taken in the order they were given
@@ -2113,8 +2129,22 @@ fn real_main() -> Result<()> {
             if plan_first && args.agent_cmd.is_some() {
                 bail!("--plan-first works with Ibexx's own agent, which it can hold to reading. An outside agent is not bound by it");
             }
-            // `auto`: the checks this kind of project comes with, in its place
+            // a check that is no command passes at once, and "goal met" follows
+            if until.iter().any(|check| check.trim().is_empty()) {
+                bail!("--until takes a command, and one given is empty");
+            }
+            if rounds == Some(0) {
+                bail!("--rounds takes 1 or more");
+            }
+            if until_timeout == Some(0) {
+                bail!("--until-timeout takes 1 or more seconds: at 0 every check fails");
+            }
+            // `auto`: the checks this kind of project comes with, in its place.
+            // said twice it is still one set of checks
             let mut until = until;
+            let mut seen_auto = false;
+            until
+                .retain(|check| check.trim() != "auto" || !std::mem::replace(&mut seen_auto, true));
             if let Some(at) = until.iter().position(|check| check.trim() == "auto") {
                 let found = ibexx::goal::detect_checks(&workspace);
                 if found.is_empty() {

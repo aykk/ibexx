@@ -3699,6 +3699,21 @@ fn the_line_for_a_dropped_output_names_the_command_or_pattern_it_was_for() {
             .any(|line| line.contains("what search gave back for `needle`,")),
         "{dropped:?}"
     );
+    // a look can be had again; a command that ran is not to be run again for its output
+    assert!(
+        dropped
+            .iter()
+            .any(|line| line.contains("what search gave back")
+                && line.ends_with("Run it again if you need it.]")),
+        "{dropped:?}"
+    );
+    assert!(
+        dropped
+            .iter()
+            .any(|line| line.contains("what shell gave back")
+                && line.contains("do not run it again only to see this")),
+        "{dropped:?}"
+    );
     // on one line, and with nothing that would end the quoting
     assert!(
         dropped

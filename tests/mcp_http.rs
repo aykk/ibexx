@@ -406,3 +406,130 @@ fn the_command_line_sends_a_header_named_with_a_variable() {
         "{seen:?}"
     );
 }
+
+#[test]
+fn a_header_with_a_character_a_request_cannot_carry_is_refused_by_its_name_alone() {
+    let kept = |value: &str| {
+        BTreeMap::from([(
+            "relay".to_string(),
+            BTreeMap::from([("Authorization".to_string(), value.to_string())]),
+        )])
+    };
+    // a no-break space behind the token, a zero-width space, a typographic quote: pasted, not seen
+    for value in [
+        "Bearer s3cret-t0ken\u{a0}",
+        "Bearer s3cret\u{200b}-t0ken",
+        "Bearer \u{2019}s3cret-t0ken",
+    ] {
+        let error = format!(
+            "{:#}",
+            headers_for("relay", &kept(value), &[], &|_| None).unwrap_err()
+        );
+        assert!(error.contains("Authorization"), "{error}");
+        assert!(error.contains("cannot carry"), "{error}");
+        assert!(
+            !error.contains("s3cret"),
+            "the token is in the error: {error}"
+        );
+    }
+    // a tab and plain signs are fine
+    assert!(headers_for("relay", &kept("Bearer a.b-c_d~e\tf"), &[], &|_| None).is_ok());
+}
+
+#[test]
+fn a_login_in_the_address_is_a_secret_as_a_header_is_and_is_not_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = |address: &str| match Server::start("relay", address, dir.path()) {
+        Ok(_) => panic!("{address} was started"),
+        Err(error) => format!("{error:#}"),
+    };
+    // over plain http to another machine: refused before anything is sent
+    let far = start("http://ada:hunter2@tools.example.invalid/mcp");
+    assert!(far.contains("give an https:// address"), "{far}");
+    assert!(!far.contains("hunter2"), "{far}");
+    // to this machine it may go, and when nothing answers, neither the login
+    // nor a token after the `?` is in what is said
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let gone = start(&format!(
+        "http://ada:hunter2@127.0.0.1:{port}/mcp?token=t0p-s3cret"
+    ));
+    assert!(gone.contains(&format!("127.0.0.1:{port}/mcp")), "{gone}");
+    assert!(
+        !gone.contains("hunter2") && !gone.contains("t0p-s3cret") && !gone.contains("ada"),
+        "{gone}"
+    );
+}
+
+#[test]
+fn an_address_is_an_address_whatever_the_case_of_its_letters() {
+    let (url, seen) = serve(false);
+    let dir = tempfile::tempdir().unwrap();
+    let shouted = url.replacen("http://", "HTTP://", 1);
+    let server = Server::start("relay", &shouted, dir.path()).unwrap();
+    assert_eq!(server.tools().unwrap()[0].name, "echo");
+    assert!(!seen.lock().unwrap().lines.is_empty());
+}
+
+#[test]
+fn headers_kept_in_the_settings_go_to_the_address_kept_with_them_and_to_no_other() {
+    let (kept_url, kept_seen) = serve(false);
+    let (other_url, other_seen) = serve(false);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (ws, home) = (root.join("ws"), root.join("home"));
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("settings.json"),
+        json!({"mcp": [format!("relay={kept_url}")], "mcp_headers": {"relay": {"Authorization": "Bearer kept-t0ken"}}}).to_string(),
+    )
+    .unwrap();
+    let script = root.join("script.json");
+    std::fs::write(&script, r#"[{"text": "done"}]"#).unwrap();
+    let run = |more: &[String]| {
+        Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env("IBEXX_HOME", &home)
+            .stdin(Stdio::null())
+            .arg("--workspace")
+            .arg(&ws)
+            .args(["run", "look", "--no-topo", "--script"])
+            .arg(&script)
+            .args(more)
+            .output()
+            .unwrap()
+    };
+    // the server of the settings, at its own address: the token goes with every request
+    let out = run(&["--mcp".to_string(), format!("relay={kept_url}")]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    {
+        let seen = kept_seen.lock().unwrap();
+        assert!(!seen.auth.is_empty());
+        assert!(
+            seen.auth
+                .iter()
+                .all(|auth| auth.as_deref() == Some("Bearer kept-t0ken")),
+            "{seen:?}"
+        );
+    }
+    // the same name at another address, given for this run: the kept token stays home
+    let out = run(&["--mcp".to_string(), format!("relay={other_url}")]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let seen = other_seen.lock().unwrap();
+    assert!(!seen.auth.is_empty(), "the other server was not reached");
+    assert!(
+        seen.auth.iter().all(Option::is_none),
+        "the kept token went to another address: {seen:?}"
+    );
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("are not sent to this one"), "{said}");
+}

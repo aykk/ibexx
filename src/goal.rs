@@ -106,6 +106,39 @@ enum How {
     },
     /// what the reviewer said was missing or wrong
     Review { said: String },
+    /// nothing was judged: the person stopped the work, or the reviewer
+    /// came back without a verdict. the loop ends here, with this as why
+    Ended(String),
+}
+
+/// Whether the person has asked for the work to stop.
+fn stopped(agent: &Agent) -> bool {
+    agent
+        .stop
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+/// The end of what a check wrote, of each of its two outputs. Taken as one
+/// text, sixty lines of warnings on the second hid every failed test on
+/// the first: the agent was told a check failed and shown nothing of why.
+fn tails(out: &crate::tools::ShOutput) -> String {
+    let written = last_lines(
+        &String::from_utf8_lossy(&out.stdout),
+        TAIL_LINES,
+        TAIL_CHARS,
+    );
+    let warned = last_lines(
+        &String::from_utf8_lossy(&out.stderr),
+        TAIL_LINES / 2,
+        TAIL_CHARS / 2,
+    );
+    match (written.trim().is_empty(), warned.trim().is_empty()) {
+        (false, false) => format!("{written}\n[stderr]\n{warned}"),
+        (false, true) => written,
+        (true, false) => warned,
+        (true, true) => String::new(),
+    }
 }
 
 /// The most of one earlier round that the next reviewer is told.
@@ -136,7 +169,9 @@ pub fn detect_checks(workspace: &Path) -> Vec<String> {
     if has("package.json") {
         let scripts = std::fs::read_to_string(workspace.join("package.json"))
             .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|text| {
+                serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok()
+            })
             .and_then(|json| json.get("scripts").cloned())
             .unwrap_or_default();
         let script = |name: &str| scripts.get(name).and_then(serde_json::Value::as_str);
@@ -152,7 +187,9 @@ pub fn detect_checks(workspace: &Path) -> Vec<String> {
         if script("typecheck").is_some() {
             found.push(format!("{runner} run typecheck"));
         } else if has("tsconfig.json") {
-            found.push("npx tsc --noEmit".to_string());
+            // not fetched when it is not installed: with nobody at a
+            // terminal npx would download and run whatever is called `tsc`
+            found.push("npx --no-install tsc --noEmit".to_string());
         }
         // the line npm writes into a new project is no test
         if script("test").is_some_and(|line| !line.contains("no test specified")) {
@@ -189,12 +226,19 @@ impl GoalLoop {
         carried: bool,
         store: Option<&Store>,
     ) -> Result<Reached> {
+        // a message that carries a conversation on is not handed a start
+        // point. the folder as this message found it is taken here, so the
+        // reviewer is shown what changed since, and not "nothing to show"
+        let found = match (carried, store) {
+            (true, Some(store)) => store.snapshot(&agent.ctx.workspace).ok(),
+            _ => None,
+        };
         let mut outcome = if carried {
             agent.follow_up(messages, task)?
         } else {
             agent.start(messages, task)?
         };
-        let start_point = outcome.start_point.clone();
+        let start_point = outcome.start_point.clone().or(found);
         let mut save_points = outcome.save_points.clone();
         let mut last_on: Option<String> = None;
         let mut escalated = false;
@@ -222,7 +266,23 @@ impl GoalLoop {
                     save_points,
                 });
             }
-            let failed = match self.check(agent, round)? {
+            let checked = self.check(agent, round)?;
+            // the person pressed Stop while a check ran. the command was cut
+            // off, which is no failure of the work: nothing is undone for it
+            if matches!(
+                checked.as_ref().map(|failed| &failed.how),
+                Some(How::Ended(_))
+            ) {
+                return Ok(Reached {
+                    met: false,
+                    rounds: round,
+                    why: "it was stopped".to_string(),
+                    outcome,
+                    start_point,
+                    save_points,
+                });
+            }
+            let failed = match checked {
                 Some(mut failed) => {
                     let How::Check {
                         command,
@@ -268,8 +328,10 @@ impl GoalLoop {
                 }
                 None => {
                     // every check passes on these files: the place to come back to
+                    // where the folder is too large for save points there
+                    // is none: the work goes on, as the agent's own does
                     if let (Some(store), false) = (store, self.checks.is_empty()) {
-                        good = Some(store.snapshot(&agent.ctx.workspace)?);
+                        good = store.snapshot(&agent.ctx.workspace).ok();
                     }
                     match &self.review {
                         Some(reviewer) => {
@@ -297,6 +359,18 @@ impl GoalLoop {
                     }
                 }
             };
+            // the reviewer was cut off or ran out of turns: there is no
+            // verdict to act on, and a round spent on none would be wasted
+            if let Some(How::Ended(why)) = failed.as_ref().map(|failed| &failed.how) {
+                return Ok(Reached {
+                    met: false,
+                    rounds: round,
+                    why: why.clone(),
+                    outcome,
+                    start_point,
+                    save_points,
+                });
+            }
             let Some(failed) = failed else {
                 return Ok(Reached {
                     met: true,
@@ -344,8 +418,15 @@ impl GoalLoop {
                 agent.stop.as_deref(),
             )
             .with_context(|| format!("running the check `{command}`"))?;
+            if stopped(agent) {
+                return Ok(Some(Failed {
+                    on: "it was stopped".to_string(),
+                    message: String::new(),
+                    how: How::Ended("it was stopped".to_string()),
+                }));
+            }
             let passed = out.code == Some(0) && !out.timed_out;
-            let tail = last_lines(&out.combined(), TAIL_LINES, TAIL_CHARS);
+            let tail = tails(&out);
             agent.log.append(Event::Check {
                 round,
                 command: command.clone(),
@@ -470,14 +551,22 @@ impl GoalLoop {
             model: Some(name.clone()),
         })?;
         let outcome = outcome.context("the reviewer failed")?;
+        // no verdict: stopped by the person, or out of turns or allowance.
+        // it is not a FAIL, and the agent is not sent off to mend nothing
+        if stopped(agent) || outcome.stop != Stop::Done {
+            let why = if stopped(agent) {
+                "it was stopped".to_string()
+            } else {
+                "the reviewer gave no verdict: it ran out of turns or allowance".to_string()
+            };
+            return Ok(Some(Failed {
+                on: why.clone(),
+                message: String::new(),
+                how: How::Ended(why),
+            }));
+        }
         let said = outcome.text.unwrap_or_default();
-        let (passed, said) = match outcome.stop {
-            Stop::Done => verdict(&said),
-            _ => (
-                false,
-                "The reviewer stopped before it gave a verdict.".to_string(),
-            ),
-        };
+        let (passed, said) = verdict(&said);
         agent.log.append(Event::Review {
             round,
             passed,

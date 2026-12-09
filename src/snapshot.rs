@@ -457,7 +457,7 @@ fn is_own_folder(name: &std::ffi::OsStr) -> bool {
 /// Whether a file a restore is about to write lands in the folder, seen
 /// through any link or short name on the way to it. [`walk`] never follows
 /// a link, so a save point taken honestly never needs one followed.
-fn lands_inside(workspace: &Path, dest: &Path) -> bool {
+pub(crate) fn lands_inside(workspace: &Path, dest: &Path) -> bool {
     let Ok(root) = workspace.canonicalize() else {
         return false;
     };
@@ -907,12 +907,24 @@ impl Store {
     /// Describe the workspace as it is now. With `store_objects`, also copy
     /// any file contents the store does not have yet.
     pub fn scan(&self, workspace: &Path, store_objects: bool) -> Result<Manifest> {
-        let mut files = walk(workspace, self.track_ignored)?;
+        self.scan_as(workspace, store_objects, self.track_ignored)
+    }
+
+    /// Describe every file in a folder, the ignored and the large ones too,
+    /// whatever this store tracks. For a helper's copy of a project: what
+    /// its ignore rules say now may be the helper's own doing, and a file
+    /// they hide is still in the copy.
+    pub fn scan_whole(&self, folder: &Path) -> Result<Manifest> {
+        self.scan_as(folder, false, true)
+    }
+
+    fn scan_as(&self, workspace: &Path, store_objects: bool, whole: bool) -> Result<Manifest> {
+        let mut files = walk(workspace, whole)?;
         // an everyday save point, not a climb's: too big, too many, or only in
         // the cloud is left out, by what the listing says and before anything
         // is read
         let mut skipped = BTreeSet::new();
-        if !self.track_ignored {
+        if !whole {
             files.retain(|(key, _, meta)| {
                 let out = meta.as_ref().is_some_and(left_out);
                 if out {

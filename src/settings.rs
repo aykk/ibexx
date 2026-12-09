@@ -143,10 +143,13 @@ pub fn load(home: Option<&Path>) -> Result<Settings> {
         }
         Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
     };
+    // the mark some editors, and Windows PowerShell, put at the start of a
+    // file. it is no part of the settings, and with it nothing would read
+    let text = text.trim_start_matches('\u{feff}');
     if text.trim().is_empty() {
         return Ok(Settings::default());
     }
-    serde_json::from_str(&text).with_context(|| format!("{} is not valid settings", path.display()))
+    serde_json::from_str(text).with_context(|| format!("{} is not valid settings", path.display()))
 }
 
 /// Write down whose skills are read, and leave every other setting as it is.

@@ -129,6 +129,9 @@ fn git(workspace: &Path, args: &[&str]) -> Option<String> {
         .arg("-C")
         .arg(workspace)
         .args(["-c", "core.fsmonitor=false", "-c", "core.pager=cat"])
+        // a folder's own settings can ask for every commit's signature to be
+        // checked, by a program the same settings name
+        .args(["-c", "log.showSignature=false"])
         // names as they are: quoted in octal, a name with letters past ASCII
         // matched no file, and that file had no history
         .args(["-c", "core.quotePath=false"])

@@ -404,3 +404,16 @@ fn a_conversation_is_shortened_past_a_hundred_thousand_tokens_unless_told_otherw
     assert_eq!(shorten_at(None, Some(0)), None);
     assert_eq!(shorten_at(Some(0), Some(250_000)), None);
 }
+
+#[test]
+fn a_settings_file_that_starts_with_a_byte_order_mark_reads_as_it_would_without() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    // as Windows PowerShell writes a file: the mark, then the text
+    std::fs::write(home.join("settings.json"), "\u{feff}{\"topo\": false}\n").unwrap();
+    let set = ibexx::settings::load(Some(home)).unwrap();
+    assert_eq!(set.topo, Some(false));
+    // the mark alone is an empty file, not a broken one
+    std::fs::write(home.join("settings.json"), "\u{feff}\n").unwrap();
+    assert!(ibexx::settings::load(Some(home)).unwrap().topo.is_none());
+}

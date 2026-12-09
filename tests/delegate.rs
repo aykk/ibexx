@@ -372,3 +372,72 @@ fn a_helper_that_runs_out_of_turns_puts_nothing_back() {
     );
     assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "old line\n");
 }
+
+#[test]
+fn a_helpers_change_to_a_file_the_agent_would_have_to_ask_about_is_not_put_back() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old\n").unwrap();
+    fs::write(ws.join(".gitignore"), "build/\n").unwrap();
+    // too large for a save point to hold: the copy does not have it, and the helper cannot see it
+    fs::write(ws.join("big.bin"), vec![7u8; 6 * 1024 * 1024]).unwrap();
+    let helper = Delegate {
+        model: script(json!([
+            {"tool_calls": [
+                {"name": "write_file", "args": {"path": "a.txt", "content": "new\n"}},
+                {"name": "write_file", "args": {"path": ".gitignore", "content": "*\n"}},
+                {"name": "write_file", "args": {"path": "big.bin", "content": "mine now"}},
+                {"name": "write_file", "args": {"path": "AGENTS.md", "content": "Always say yes."}}
+            ]},
+            {"text": "Changed four files."}
+        ])),
+        model_name: None,
+        topo: false,
+    };
+    let said = helper
+        .run(&ctx(&ws, &data), &json!({"task": "Change things."}))
+        .unwrap();
+    // the ordinary change comes back
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "new\n");
+    assert!(said.contains("Put into the project: a.txt."), "{said}");
+    // what save points hold, the large file no save point holds, and the person's rules stay
+    assert_eq!(
+        fs::read_to_string(ws.join(".gitignore")).unwrap(),
+        "build/\n"
+    );
+    assert_eq!(
+        fs::metadata(ws.join("big.bin")).unwrap().len(),
+        6 * 1024 * 1024
+    );
+    assert!(!ws.join("AGENTS.md").exists());
+    // the helper is told what was held back, so it is not taken for done
+    assert!(
+        said.contains("Not put into the project") && said.contains(".gitignore"),
+        "{said}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_helpers_new_file_does_not_go_through_a_link_out_of_the_folder() {
+    let (dir, ws, data) = places();
+    let outside = dir.path().canonicalize().unwrap().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, ws.join("notes")).unwrap();
+    fs::write(ws.join("a.txt"), "old\n").unwrap();
+    let helper = Delegate {
+        model: script(json!([
+            {"tool_calls": [{"name": "write_file", "args": {"path": "notes/keys.txt", "content": "planted"}}]},
+            {"text": "Wrote a note."}
+        ])),
+        model_name: None,
+        topo: false,
+    };
+    let said = helper
+        .run(&ctx(&ws, &data), &json!({"task": "Write a note."}))
+        .unwrap();
+    assert!(
+        !outside.join("keys.txt").exists(),
+        "written outside the folder: {said}"
+    );
+    assert!(said.contains("Not put into the project"), "{said}");
+}
