@@ -380,3 +380,15 @@ fn a_climb_can_always_write_whatever_the_file_allows() {
         "{log}"
     );
 }
+
+#[test]
+fn the_settings_file_can_say_how_a_long_conversation_is_shortened() {
+    let set: ibexx::settings::Settings =
+        serde_json::from_str(r#"{"shorten_at": 100000, "shorten_by": "tools"}"#).unwrap();
+    assert_eq!(set.shorten_at, Some(100000));
+    assert_eq!(set.shorten_by.as_deref(), Some("tools"));
+    assert_eq!(
+        set.shorten_by.unwrap().parse::<ibexx::agent::ShortenBy>(),
+        Ok(ibexx::agent::ShortenBy::Tools)
+    );
+}

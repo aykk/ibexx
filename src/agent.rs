@@ -109,6 +109,9 @@ pub struct Agent {
     /// request carries the whole conversation, so without this a long
     /// session costs more with each message. None never shortens.
     pub shorten_at: Option<u64>,
+    /// How a long conversation is made shorter: a summary, or dropping the
+    /// output of older tool calls.
+    pub shorten_by: ShortenBy,
     /// Handed the conversation each time it is whole: before every request
     /// to the model, when no call is waiting for its answer. Whoever keeps
     /// the conversation writes it down here, so that a run that is killed
@@ -222,6 +225,42 @@ enum Shortened {
 /// How many of the latest replies stay word for word when the conversation
 /// is shortened, each with what its tools returned.
 pub const KEEP_REPLIES: usize = 6;
+
+/// How a long conversation is made shorter once its prompt passes
+/// [`Agent::shorten_at`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShortenBy {
+    /// The model writes a summary of the older turns.
+    #[default]
+    Summary,
+    /// No model is asked. The output of older tool calls is replaced by a
+    /// line that says what it was; every message of the person's and every
+    /// reply of the agent's stays word for word. A summary restated the
+    /// person's rules in its own words, and in one test run of two the agent
+    /// then followed rules that had been replaced.
+    Tools,
+}
+
+impl std::str::FromStr for ShortenBy {
+    type Err = String;
+
+    fn from_str(word: &str) -> Result<Self, String> {
+        match word {
+            "summary" => Ok(ShortenBy::Summary),
+            "tools" => Ok(ShortenBy::Tools),
+            other => Err(format!(
+                "`{other}` is not a way to shorten: use summary or tools"
+            )),
+        }
+    }
+}
+
+/// A tool's output this short stays as it is when a conversation is
+/// shortened by its tools: the line put in its place would be no shorter.
+const KEPT_OUTPUT: usize = 240;
+
+/// How a tool's output that was dropped begins, so it is not dropped twice.
+const DROPPED: &str = "[dropped to keep the conversation short";
 
 /// What a summary has to carry.
 ///
@@ -508,6 +547,7 @@ impl Agent {
             on_saving: None,
             saves_off: AtomicBool::new(false),
             shorten_at: None,
+            shorten_by: ShortenBy::Summary,
             keep: None,
             shorten_wait: Default::default(),
             standing: None,
@@ -890,7 +930,11 @@ impl Agent {
             }
 
             if shorten_at.is_some_and(|at| size >= at) {
-                match self.shorten(messages, &specs)? {
+                let shortened = match self.shorten_by {
+                    ShortenBy::Summary => self.shorten(messages, &specs)?,
+                    ShortenBy::Tools => self.drop_old_outputs(messages)?,
+                };
+                match shortened {
                     Shortened::Done => just_shortened = true,
                     Shortened::Wait => {}
                     // no summary came of it. asking again at every turn would
@@ -1084,6 +1128,49 @@ impl Agent {
     }
 
     /// Put a summary in place of the older turns.
+    /// Shorten by tools: the output of every tool call before the latest
+    /// replies is put aside, a line in its place says what it was. Nothing is
+    /// asked of the model, and no message is taken out: the person's
+    /// messages and the agent's replies, its reasoning signed by its provider
+    /// among them, stay as they were.
+    fn drop_old_outputs(&self, messages: &mut [Message]) -> Result<Shortened> {
+        let Some(cut) = cut_point(messages, KEEP_REPLIES) else {
+            return Ok(Shortened::Wait);
+        };
+        // which tool each call was, by its id
+        let named: std::collections::HashMap<String, String> = messages[..cut]
+            .iter()
+            .flat_map(|message| message.tool_calls.iter())
+            .map(|call| (call.id.clone(), call.name.clone()))
+            .collect();
+        let (mut outputs, mut chars) = (0usize, 0usize);
+        for message in messages[..cut].iter_mut() {
+            let long = message.content.chars().count() > KEPT_OUTPUT;
+            if message.role != Role::Tool || !long || message.content.starts_with(DROPPED) {
+                continue;
+            }
+            let tool = message
+                .tool_call_id
+                .as_ref()
+                .and_then(|id| named.get(id))
+                .map(String::as_str)
+                .unwrap_or("a tool");
+            let lines = message.content.lines().count();
+            let line = format!(
+                "{DROPPED}: what {tool} gave back, {lines} line{}. Run it again if you need it.]",
+                if lines == 1 { "" } else { "s" }
+            );
+            chars += message.content.len().saturating_sub(line.len());
+            message.content = line;
+            outputs += 1;
+        }
+        if outputs == 0 {
+            return Ok(Shortened::Not);
+        }
+        self.log.append(Event::Pruned { outputs, chars })?;
+        Ok(Shortened::Done)
+    }
+
     fn shorten(&self, messages: &mut Vec<Message>, specs: &[ToolSpec]) -> Result<Shortened> {
         let Some(cut) = cut_point(messages, KEEP_REPLIES) else {
             return Ok(Shortened::Wait);

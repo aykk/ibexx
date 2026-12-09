@@ -71,6 +71,13 @@ pub enum Event {
         /// it can be priced
         usage: Usage,
     },
+    /// The conversation was shortened by its tools: the output of this many
+    /// older tool calls was put aside, this many characters in all, and no
+    /// model was asked.
+    Pruned {
+        outputs: usize,
+        chars: usize,
+    },
     /// The person's standing rules went into the conversation: at its start,
     /// or again because their file changed since.
     Rules {
