@@ -134,6 +134,16 @@ pub fn topo_on(set: Option<bool>) -> bool {
     set.unwrap_or(TOPO)
 }
 
+/// Whether a consult agent is given the code map: unless the code map is
+/// turned off. On where nothing is said since test F2 (2026-12-09): a small
+/// model finding files in four projects it had not seen named the same
+/// files with the map, for 17 per 100 fewer requests and 15 per 100 less
+/// money. That is a consult agent's job and its model. For the agent
+/// itself the map stays something to ask for.
+pub fn consult_map(set: Option<bool>) -> bool {
+    set != Some(false)
+}
+
 /// Whether the code map's four tools are given too: only where asked for.
 pub fn topo_tools_on(set: Option<bool>) -> bool {
     set.unwrap_or(false)

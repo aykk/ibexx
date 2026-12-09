@@ -157,6 +157,7 @@ fn a_consult_agent_has_the_code_maps_tools_when_the_agent_that_sends_it_does() {
             ])),
             None,
             topo,
+            false,
         );
         let consult = tools.get("consult").unwrap();
         consult
@@ -817,4 +818,83 @@ fn helpers_sent_together_have_no_commands_and_work_in_copies() {
         let log = record.unwrap().path().join("events.jsonl");
         assert!(!fs::read_to_string(log).unwrap().contains("\"shell\""));
     }
+}
+
+/// A consult agent's model that keeps what it was told and answers at once.
+#[derive(Default)]
+struct Told {
+    seen: Mutex<Vec<Message>>,
+    offered: Mutex<Vec<String>>,
+}
+
+impl Model for Told {
+    fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
+        *self.seen.lock().unwrap() = messages.to_vec();
+        *self.offered.lock().unwrap() = tools.iter().map(|tool| tool.name.clone()).collect();
+        Ok(Completion {
+            text: Some("Found it.".to_string()),
+            ..Completion::default()
+        })
+    }
+}
+
+#[test]
+fn a_consult_agent_has_the_code_map_and_its_note_unless_the_map_is_turned_off() {
+    let (_dir, ws, data) = places();
+    fs::create_dir_all(ws.join("src")).unwrap();
+    fs::write(ws.join("src/store.rs"), "pub fn open_store() {}\n").unwrap();
+    fs::write(ws.join("src/api.rs"), "pub fn login() { open_store(); }\n").unwrap();
+    let told = |map: bool| {
+        let model = Arc::new(Told::default());
+        let run_by: Arc<dyn Model> = model.clone();
+        let mut tools = Registry::new();
+        ibexx::consult::register(&mut tools, &run_by, None, false, map);
+        tools
+            .get("consult")
+            .unwrap()
+            .run(
+                &ctx(&ws, &data),
+                &json!({"task": "Where is `open_store` called from?"}),
+            )
+            .unwrap();
+        let seen = model.seen.lock().unwrap().clone();
+        let offered = model.offered.lock().unwrap().clone();
+        (seen, offered)
+    };
+
+    let (with, offered) = told(true);
+    // the map after its own brief, and beside the question the map's line on what it names
+    assert!(with[0].content.starts_with(ibexx::consult::CONSULT_BRIEF));
+    assert!(
+        with[0].content.contains("## Code map")
+            && with[0]
+                .content
+                .contains("src/store.rs (used by 1 file): open_store:1"),
+        "{}",
+        with[0].content
+    );
+    assert_eq!(with[1].content, "Where is `open_store` called from?");
+    assert!(
+        with[2].content.starts_with(ibexx::topo::NOTE_HEAD),
+        "{}",
+        with[2].content
+    );
+    assert!(
+        with[2]
+            .content
+            .contains("`open_store`: src/store.rs:1 (function); used in 1 file: src/api.rs"),
+        "{}",
+        with[2].content
+    );
+    // the map, and none of its tools: no agent called one in 240 test runs
+    assert_eq!(offered, ["list_dir", "read_file", "search"]);
+
+    let (without, _) = told(false);
+    assert_eq!(without[0].content, ibexx::consult::CONSULT_BRIEF);
+    assert_eq!(without.len(), 2, "{without:?}");
+
+    // on where nothing is said, off where the map is turned off, on where it is asked for
+    assert!(ibexx::settings::consult_map(None));
+    assert!(!ibexx::settings::consult_map(Some(false)));
+    assert!(ibexx::settings::consult_map(Some(true)));
 }

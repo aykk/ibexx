@@ -1126,8 +1126,11 @@ pub fn defined_in(workspace: &Path, name: &str) -> Vec<String> {
 /// folder: the project the program works in, and a helper's copy of it,
 /// whose map would otherwise push the project's own out.
 static LAST: Mutex<Vec<(MadeFrom, OnDisk, Arc<Map>)>> = Mutex::new(Vec::new());
-/// How many folders' maps are kept.
-const LAST_KEPT: usize = 3;
+/// How many folders' maps are kept. A window with several tabs has a
+/// folder each, helpers sent together a copy each, and a consult agent asks
+/// for its folder's map at every question: with three kept, a fourth
+/// folder pushed the first one's map out, and it was read from disk again.
+const LAST_KEPT: usize = 8;
 
 /// What a map was made from: its workspace, and a hash of its files as found.
 type MadeFrom = (PathBuf, u64);
@@ -1185,6 +1188,11 @@ impl Map {
     pub fn build(ctx: &ToolCtx) -> Result<Arc<Map>> {
         // said once and plainly, not as a file that failed to read
         grammars_ready().map_err(anyhow::Error::msg)?;
+        // one at a time: several consult agents sent in one reply each ask
+        // for the map at once, and each would read every file. the ones that
+        // wait find the first one's map kept
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|held| held.into_inner());
         let now = SystemTime::now();
         let mut found = Vec::new();
         let mut left_out = 0;

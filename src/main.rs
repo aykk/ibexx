@@ -214,9 +214,14 @@ struct AgentArgs {
     #[arg(long, conflicts_with = "no_topo")]
     topo_tools: bool,
     /// Leave out the code map and its tools, whatever the settings say,
-    /// for one run.
+    /// for one run: the agent's, and the one consult agents have unless
+    /// `"topo": false` is in your settings.
     #[arg(long)]
     no_topo: bool,
+    /// Whether consult agents get the code map, from the settings file and
+    /// --no-topo. Not a flag.
+    #[arg(skip)]
+    consult_map: bool,
     /// Give the agent the `script` tool: a short Python 3 script that calls
     /// its other tools, so several look-ups and their sifting take one turn,
     /// and only what the script prints comes back. Each call it makes is
@@ -285,6 +290,8 @@ impl AgentArgs {
         // off unless asked for: by --topo this time, or in the settings
         // file, which --no-topo undoes for one run
         self.topo_tools = !self.no_topo && (self.topo_tools || set.topo_tools.unwrap_or(false));
+        // a consult agent has the map unless the map is turned off
+        self.consult_map = !self.no_topo && settings::consult_map(set.topo);
         // the tools come with the map
         self.topo = !self.no_topo && (self.topo || self.topo_tools || settings::topo_on(set.topo));
         self.scripting |= set.scripting.unwrap_or(false);
@@ -1010,14 +1017,20 @@ fn setup(
         (ours && args.script.is_none() && !small).then(|| Anthropic::LOOKUP_MODEL.to_string())
     });
     match &consult_model {
-        None => consult::register(&mut tools, &model, None, args.topo_tools),
+        None => consult::register(&mut tools, &model, None, args.topo_tools, args.consult_map),
         Some(name) => {
             // helpers read and report: the effort of the main model is not theirs
             match same_endpoint(name, None) {
-                Some(helper) => {
-                    consult::register(&mut tools, &helper, Some(name.clone()), args.topo_tools)
+                Some(helper) => consult::register(
+                    &mut tools,
+                    &helper,
+                    Some(name.clone()),
+                    args.topo_tools,
+                    args.consult_map,
+                ),
+                None => {
+                    consult::register(&mut tools, &model, None, args.topo_tools, args.consult_map)
                 }
-                None => consult::register(&mut tools, &model, None, args.topo_tools),
             }
         }
     }
