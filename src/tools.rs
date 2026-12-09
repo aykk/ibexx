@@ -1433,6 +1433,19 @@ impl Tool for Search {
             return Ok("No matches.".to_string());
         }
         hits.sort();
+        // a search for a name, where this session has the code map: the
+        // files that define it come first, so a cut-off list still holds
+        // them, and one line ahead says where it is defined and who uses it
+        let name = Some(pattern).filter(|name| {
+            name.len() >= 3
+                && !ctx.rules.has_hidden()
+                && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        });
+        let said = name.and_then(|name| crate::topo::said_of(&ctx.workspace, name));
+        if let (Some(name), Some(_)) = (name, &said) {
+            let defined = crate::topo::defined_in(&ctx.workspace, name);
+            hits.sort_by_key(|(path, _, _)| !defined.iter().any(|file| file == path));
+        }
         let total = hits.len();
         let mut lines: Vec<String> = hits
             .into_iter()
@@ -1441,6 +1454,9 @@ impl Tool for Search {
             .collect();
         if total > max {
             lines.push(format!("[showing the first {max} matches]"));
+        }
+        if let Some(said) = said {
+            lines.insert(0, format!("Code map: {said}\n"));
         }
         Ok(lines.join("\n"))
     }

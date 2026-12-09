@@ -682,7 +682,7 @@ fn turn(
     let text = expanded.as_deref().unwrap_or(text);
     ibexx::skills::register(&mut tools, &ibexx::tools::PathRules::default(), found);
     // the code map, when the person's settings turn it on
-    if ibexx::settings::topo_on(set.topo) {
+    if ibexx::settings::topo_tools_on(set.topo_tools) {
         ibexx::topo::register(&mut tools);
     }
     // searching the web and reading a page. the gate asks before either.
@@ -694,15 +694,23 @@ fn turn(
             &mut tools,
             small,
             Some(name.clone()),
-            ibexx::settings::topo_on(set.topo),
+            ibexx::settings::topo_tools_on(set.topo_tools),
         ),
-        None => {
-            ibexx::consult::register(&mut tools, &model, None, ibexx::settings::topo_on(set.topo))
-        }
+        None => ibexx::consult::register(
+            &mut tools,
+            &model,
+            None,
+            ibexx::settings::topo_tools_on(set.topo_tools),
+        ),
     }
     // helpers that change things, in copies of the folder, when the settings ask for them
     if set.delegate == Some(true) {
-        ibexx::delegate::register(&mut tools, &model, None, ibexx::settings::topo_on(set.topo));
+        ibexx::delegate::register(
+            &mut tools,
+            &model,
+            None,
+            ibexx::settings::topo_tools_on(set.topo_tools),
+        );
     }
     // the script tool, when the settings ask for it, as on the command line.
     // a script can do what a shell command can, so it is there where the shell is
@@ -744,6 +752,8 @@ fn turn(
         store: Some(Arc::new(store_of(&workspace)?)),
         inbox: Some(inbox),
         max_turns: 200,
+        // the code map and its notes, when the settings turn it on
+        code_map: ibexx::settings::maps(&set),
         // from the person's settings, as on the command line: off unless asked
         // for. shortening makes a long session much cheaper, and in tests the
         // agent kept the person's rules worse after a summary
@@ -1403,7 +1413,7 @@ fn climb_in(
     // their hooks, their rules, the code map, how a long try is shortened.
     // without the hooks a guard of theirs did not run in a climb at all
     let set = ibexx::settings::load(home.as_deref())?;
-    if ibexx::settings::topo_on(set.topo) {
+    if ibexx::settings::topo_tools_on(set.topo_tools) {
         ibexx::topo::register(&mut tools);
     }
     let shorten_by = set
@@ -1461,6 +1471,7 @@ fn climb_in(
             budget: budget.clone(),
             max_turns: 200,
             deadline,
+            code_map: ibexx::settings::maps(&set),
             stop: Some(shared.stop.clone()),
             shorten_at: ibexx::settings::shorten_at(None, set.shorten_at),
             shorten_by,
@@ -1731,7 +1742,7 @@ fn open_session(
         let mut notes = ibexx::memory::opening(ibexx::home::dir().as_deref(), &workspace);
         // the code map, made anew, when the settings turn it on
         let set = ibexx::settings::load(home.as_deref()).unwrap_or_default();
-        if ibexx::settings::topo_on(set.topo) {
+        if ibexx::settings::maps(&set) {
             notes.push_str(&ibexx::topo::prompt_map(
                 &ibexx::tools::ToolCtx::new(&workspace)
                     .with_data(ibexx::home::project_data(&workspace)),

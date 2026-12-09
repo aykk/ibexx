@@ -196,17 +196,25 @@ struct AgentArgs {
     /// when the work calls for it. `ibexx skills` lists them.
     #[arg(long)]
     no_skills: bool,
-    /// Give the agent the code map: the `topo` tools (the files the rest
-    /// of the code uses most, where a name is defined and who calls it,
-    /// what a change reaches, unused code, several look-ups in one call)
-    /// and a short map at the top of its prompt. Off unless asked for: it
-    /// makes every request larger. `ibexx topo` shows the map, and
-    /// `"topo": true` in your settings turns it on everywhere, the app
-    /// included.
+    /// Give the agent the code map: a short map at the top of its prompt
+    /// (the files the rest of the code uses most, their main definitions
+    /// and lines), beside each message of yours a note on the names and
+    /// files it mentions (where each is defined, which files use it, what
+    /// changes with it), and the same line on a name it searches for. Off
+    /// unless asked for: the map makes every request larger. `ibexx topo`
+    /// shows the map, and `"topo": true` in your settings turns it on
+    /// everywhere, the app included.
     #[arg(long, conflicts_with = "no_topo")]
     topo: bool,
-    /// Leave out the code map, whatever the settings say: undoes
-    /// `"topo": true` for one run.
+    /// The code map with its four tools too: `topo`, `topo_impact`,
+    /// `topo_analyze` and `topo_query` (what a change reaches, unused code,
+    /// several look-ups in one call), for the agent and its helpers. They
+    /// add to every request, and in tests no agent called one.
+    /// `"topo_tools": true` in your settings does the same.
+    #[arg(long, conflicts_with = "no_topo")]
+    topo_tools: bool,
+    /// Leave out the code map and its tools, whatever the settings say,
+    /// for one run.
     #[arg(long)]
     no_topo: bool,
     /// Give the agent the `script` tool: a short Python 3 script that calls
@@ -276,7 +284,9 @@ impl AgentArgs {
         self.shorten_by = self.shorten_by.take().or_else(|| set.shorten_by.clone());
         // off unless asked for: by --topo this time, or in the settings
         // file, which --no-topo undoes for one run
-        self.topo = !self.no_topo && (self.topo || settings::topo_on(set.topo));
+        self.topo_tools = !self.no_topo && (self.topo_tools || set.topo_tools.unwrap_or(false));
+        // the tools come with the map
+        self.topo = !self.no_topo && (self.topo || self.topo_tools || settings::topo_on(set.topo));
         self.scripting |= set.scripting.unwrap_or(false);
         let asked = match (self.diagnostics, self.no_diagnostics) {
             (true, _) => Some(true),
@@ -609,6 +619,8 @@ struct Setup {
     model: Arc<dyn Model>,
     /// the model's name, where one was named: not for a script or another agent
     model_name: Option<String>,
+    /// the code map at the top of the prompt, and its notes beside messages
+    code_map: bool,
     policy: Policy,
     tools: Registry,
     rules: PathRules,
@@ -984,7 +996,7 @@ fn setup(
         tools.register(Arc::new(ibexx::script::ScriptTool));
     }
     // it keeps out of hidden paths as the file tools do, so it stays with --hide
-    if args.topo {
+    if args.topo_tools {
         ibexx::topo::register(&mut tools);
     }
     // searching the web and reading a page, where the model's provider can
@@ -998,21 +1010,21 @@ fn setup(
         (ours && args.script.is_none() && !small).then(|| Anthropic::LOOKUP_MODEL.to_string())
     });
     match &consult_model {
-        None => consult::register(&mut tools, &model, None, args.topo),
+        None => consult::register(&mut tools, &model, None, args.topo_tools),
         Some(name) => {
             // helpers read and report: the effort of the main model is not theirs
             match same_endpoint(name, None) {
                 Some(helper) => {
-                    consult::register(&mut tools, &helper, Some(name.clone()), args.topo)
+                    consult::register(&mut tools, &helper, Some(name.clone()), args.topo_tools)
                 }
-                None => consult::register(&mut tools, &model, None, args.topo),
+                None => consult::register(&mut tools, &model, None, args.topo_tools),
             }
         }
     }
     // helpers that change things, in copies of the folder, on the main model
     // not with a path kept out of reach: every call would be refused
     if args.delegate && rules.is_empty() {
-        ibexx::delegate::register(&mut tools, &model, None, args.topo);
+        ibexx::delegate::register(&mut tools, &model, None, args.topo_tools);
     }
     // the servers this kind of project will want are started now, behind
     // the work, so the first edit finds one up
@@ -1045,6 +1057,7 @@ fn setup(
         allowed,
         own: Arc::new(own),
         plan_model,
+        code_map: args.topo,
         hooks,
     })
 }
@@ -1092,6 +1105,7 @@ fn session_in(
         shorten_at: setup.shorten_at,
         shorten_by: setup.shorten_by,
         plan_model: setup.plan_model.clone(),
+        code_map: setup.code_map,
         hooks: ibexx::hooks::Hooks::new(
             &setup.hooks,
             workspace,
@@ -1219,7 +1233,7 @@ fn with_writable(sandbox: Option<Sandbox>, args: &AgentArgs) -> Result<Option<Sa
 /// The flags that shape Ibexx's own agent: its model, its tools, what it may
 /// do unasked, how long it may go on. Another agent's command line has its
 /// own for all of these.
-const OWN_AGENT_ONLY: [&str; 24] = [
+const OWN_AGENT_ONLY: [&str; 25] = [
     "--model",
     "--provider",
     "--base-url",
@@ -1240,6 +1254,7 @@ const OWN_AGENT_ONLY: [&str; 24] = [
     "--delegate",
     "--scripting",
     "--topo",
+    "--topo-tools",
     "--no-topo",
     "--no-skills",
     "--mcp-header",

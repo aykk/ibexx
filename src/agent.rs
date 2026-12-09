@@ -160,6 +160,10 @@ pub struct Agent {
     /// each as a message of its own: a command they ran themselves since the
     /// last one. Taken when that message is sent.
     pub aside: Mutex<Vec<String>>,
+    /// The code map: a short map at the top of the prompt, and beside each
+    /// message of the person's a note on the names and files it mentions.
+    /// Also on wherever the agent has the `topo` tool.
+    pub code_map: bool,
     /// Set for the length of a planning turn, by [`Agent::plan_with`]: the
     /// agent reads and lays out a plan, and no call that changes or runs
     /// anything goes through, whatever is allowed.
@@ -658,6 +662,7 @@ impl Agent {
             standing: None,
             last_size: Default::default(),
             aside: Default::default(),
+            code_map: false,
             planning: Default::default(),
             plan_model: None,
             hooks: None,
@@ -831,9 +836,9 @@ impl Agent {
             self.ctx.home.as_deref(),
             &self.ctx.workspace,
         ));
-        // the code map, when the agent has its tools: made now, kept all
-        // session. before the rules, which have to come last.
-        if self.tools.get("topo").is_some() {
+        // the code map: made now, kept all session. before the rules,
+        // which have to come last.
+        if self.maps() {
             brief.push_str(&crate::topo::prompt_map(&self.ctx));
         }
         if let Some(standing) = self.standing.as_ref().filter(|s| !s.text.is_empty()) {
@@ -850,6 +855,7 @@ impl Agent {
             messages.push(Message::user(from_hook(&text)));
         }
         messages.push(Message::user_with(task, pictures));
+        self.note_on(messages, task);
         for text in added {
             messages.push(Message::user(from_hook(&text)));
         }
@@ -896,6 +902,7 @@ impl Agent {
         })?;
         self.tell_aside(messages);
         messages.push(Message::user_with(text, pictures));
+        self.note_on(messages, text);
         for text in added {
             messages.push(Message::user(from_hook(&text)));
         }
@@ -904,6 +911,27 @@ impl Agent {
         }
         let outcome = self.work(messages, None);
         self.forget_declined(messages, before, outcome)
+    }
+
+    /// Whether this agent works with the code map.
+    fn maps(&self) -> bool {
+        self.code_map || self.tools.get("topo").is_some()
+    }
+
+    /// Beside a message of the person's, what the code map holds on the
+    /// names and files it mentions: where each is defined and which files
+    /// use it. A message of its own after theirs, so their words stay as
+    /// they wrote them, and nothing earlier in the conversation changes: the
+    /// provider's cache of it holds. The whole map at the top was all the
+    /// agent had before, and in sixty test runs it never once asked the map's
+    /// tools where a thing was.
+    fn note_on(&self, messages: &mut Vec<Message>, text: &str) {
+        if !self.maps() {
+            return;
+        }
+        if let Some(note) = crate::topo::note_for(&self.ctx, text, crate::topo::PROMPT_WAIT) {
+            messages.push(Message::user(note));
+        }
     }
 
     /// The Stop hooks, as the agent is about to end its turn: a reason to go

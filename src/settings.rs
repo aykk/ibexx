@@ -86,10 +86,17 @@ pub struct Settings {
     /// skills kept somewhere none of the tools look. Read as your own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills_dirs: Vec<String>,
-    /// The code map: the `topo` tools, and a short map at the top of the
-    /// agent's prompt. Off unless this is true.
+    /// The code map: a short map at the top of the agent's prompt, a note
+    /// on what each message names, and a line on a name that is searched
+    /// for. Off unless this is true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topo: Option<bool>,
+    /// The code map's four tools too (`topo`, `topo_impact`,
+    /// `topo_analyze`, `topo_query`), for the agent and its helpers. Off
+    /// unless this is true: they add to every request, and in 240 test runs
+    /// no agent called one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topo_tools: Option<bool>,
     /// Give the agent the `script` tool. Off unless set, until a test shows
     /// that it helps.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -125,6 +132,17 @@ pub const TOPO: bool = false;
 /// Whether the code map is given to the agent: where the settings ask for it.
 pub fn topo_on(set: Option<bool>) -> bool {
     set.unwrap_or(TOPO)
+}
+
+/// Whether the code map's four tools are given too: only where asked for.
+pub fn topo_tools_on(set: Option<bool>) -> bool {
+    set.unwrap_or(false)
+}
+
+/// Whether the agent works with the code map at all: asked for by itself,
+/// or with its tools.
+pub fn maps(set: &Settings) -> bool {
+    topo_on(set.topo) || topo_tools_on(set.topo_tools)
 }
 
 /// Whether edits are checked by a language server. `asked` is what was

@@ -93,13 +93,157 @@ fn the_code_map_is_in_the_brief_before_the_rules_only_with_topo() {
     let with = brief(true);
     let map_at = with.find("## Code map").expect("a map");
     assert!(map_at < with.find("Use tabs.").unwrap(), "{with}");
+    // each name with the line it is on
     assert!(
-        with.contains("src/core.rs (used by 1 file): shared\n"),
+        with.contains("src/core.rs (used by 1 file): shared:1\n"),
         "{with}"
     );
     let without = brief(false);
     assert!(!without.contains("## Code map"), "{without}");
     assert!(without.contains("Use tabs."));
+}
+
+#[test]
+fn with_the_code_map_a_message_gets_a_note_on_what_it_names_and_search_says_where_a_name_is() {
+    let (_guard, ws) = workspace();
+    write(
+        &ws,
+        "src/store.rs",
+        "pub struct SessionStore {}\npub fn open_store() {}\n",
+    );
+    write(
+        &ws,
+        "src/api.rs",
+        "pub fn login() { let s: SessionStore; open_store(); }\n",
+    );
+    write(&ws, "src/jobs.rs", "pub fn sweep() { open_store(); }\n");
+    let model = script(json!([
+        {"tool_calls": [{"name": "search", "args": {"pattern": "open_store"}}]},
+        {"text": "ok"},
+        {"text": "again"},
+        {"text": "nothing"}
+    ]));
+    // the map and its notes, with none of the map's own tools
+    let mut rig = rig(
+        &ws,
+        model,
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.code_map = true;
+    let mut messages = Vec::new();
+    rig.agent
+        .start(
+            &mut messages,
+            "Why does `open_store` fail when SessionStore is empty?",
+        )
+        .unwrap();
+    assert!(
+        messages[0].content.contains("## Code map"),
+        "{}",
+        messages[0].content
+    );
+    // their words as they wrote them, and the note as a message of its own after them
+    assert_eq!(
+        messages[1].content,
+        "Why does `open_store` fail when SessionStore is empty?"
+    );
+    let note = &messages[2].content;
+    assert!(note.starts_with(ibexx::topo::NOTE_HEAD), "{note}");
+    assert!(
+        note.contains("`open_store`: src/store.rs:2 (function); used in 2 files: "),
+        "{note}"
+    );
+    assert!(
+        note.contains("`SessionStore`: src/store.rs:1 (class); used in 1 file: src/api.rs")
+            || note.contains("`SessionStore`: src/store.rs:1 (struct); used in 1 file: src/api.rs"),
+        "{note}"
+    );
+    // the search for a name it knows: where it is defined ahead of the matches, and that file's matches first
+    let found = messages
+        .iter()
+        .find(|m| m.role == ibexx::model::Role::Tool)
+        .unwrap();
+    assert!(
+        found
+            .content
+            .starts_with("Code map: `open_store`: src/store.rs:2 (function); used in 2 files: "),
+        "{}",
+        found.content
+    );
+    let first_match = found
+        .content
+        .lines()
+        .find(|line| line.contains(": ") && !line.starts_with("Code map"))
+        .unwrap();
+    assert!(
+        first_match.starts_with("src/store.rs:2:"),
+        "{}",
+        found.content
+    );
+
+    // a later message that names a file: a note on that file
+    let before = messages.len();
+    rig.agent
+        .follow_up(&mut messages, "Now look at src/jobs.rs too.")
+        .unwrap();
+    let note = &messages[before + 1].content;
+    assert!(note.starts_with(ibexx::topo::NOTE_HEAD), "{note}");
+    assert!(
+        note.contains("src/jobs.rs: used by no other file; defines sweep:1"),
+        "{note}"
+    );
+    // and one that names nothing the map holds: no note, nothing added
+    let before = messages.len();
+    rig.agent
+        .follow_up(&mut messages, "Thanks, that is all for today.")
+        .unwrap();
+    assert!(
+        !messages[before..]
+            .iter()
+            .any(|m| m.content.starts_with(ibexx::topo::NOTE_HEAD)),
+        "a note on nothing"
+    );
+}
+
+#[test]
+fn without_the_code_map_no_note_is_added_and_a_search_is_as_it_was() {
+    let (_guard, ws) = workspace();
+    write(&ws, "src/zeta.rs", "pub fn only_here_once() {}\n");
+    write(
+        &ws,
+        "src/alpha.rs",
+        "pub fn caller() { only_here_once(); }\n",
+    );
+    let model = script(json!([
+        {"tool_calls": [{"name": "search", "args": {"pattern": "only_here_once"}}]},
+        {"text": "ok"}
+    ]));
+    let rig = rig(
+        &ws,
+        model,
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    rig.agent
+        .start(&mut messages, "Where is `only_here_once` used?")
+        .unwrap();
+    assert!(!messages
+        .iter()
+        .any(|m| m.content.starts_with(ibexx::topo::NOTE_HEAD)));
+    let found = messages
+        .iter()
+        .find(|m| m.role == ibexx::model::Role::Tool)
+        .unwrap();
+    // by path, as ever: no map was made here, so nothing is said of it
+    assert!(
+        found.content.starts_with("src/alpha.rs:1:"),
+        "{}",
+        found.content
+    );
 }
 
 // ---------------------------------------------------------------- effects
