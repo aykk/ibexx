@@ -1499,7 +1499,27 @@ impl Tool for EditFile {
         };
         let (old, new) = (old.as_str(), new.as_str());
         match text.matches(old).count() {
-            0 => bail!("`old` text not found in {rel}"),
+            0 => {
+                // quoted with other spaces at the start or end of its lines, as a
+                // model quotes from memory: found when the lines match without
+                // them, and only when they match in one place. a turn spent
+                // quoting again was the usual cost of a near miss.
+                match loose_match(&text, old) {
+                    Loose::One { start, end, indent } => {
+                        let new = reindent(new, &indent);
+                        let updated = format!("{}{}{}", &text[..start], new, &text[end..]);
+                        fs::write(&path, &updated).with_context(|| format!("writing {rel}"))?;
+                        let shown = landing(&updated, start, &text[start..end], &new);
+                        return Ok(format!(
+                            "Edited {rel}, where `old` matched once with other spaces at the start or end of its lines. {shown}"
+                        ));
+                    }
+                    Loose::Many(n) => bail!(
+                        "`old` text not found in {rel} as written, and found {n} times when spaces at the start and end of lines are left out; include more context so it is unique"
+                    ),
+                    Loose::None => bail!("`old` text not found in {rel}{}", nearest(&text, old)),
+                }
+            }
             1 => {}
             n => {
                 bail!("`old` text appears {n} times in {rel}; include more context so it is unique")
@@ -1509,6 +1529,138 @@ impl Tool for EditFile {
         let updated = text.replacen(old, new, 1);
         fs::write(&path, &updated).with_context(|| format!("writing {rel}"))?;
         Ok(format!("Edited {rel}. {}", landing(&updated, at, old, new)))
+    }
+}
+
+/// Where quoted text stands in a file when spaces at the start and end of
+/// each line are left out of the comparison.
+enum Loose {
+    None,
+    /// Found once: the bytes it spans, whole lines, and what the file's
+    /// lines there begin with beyond what the quote's begin with (or, with a
+    /// leading `-`, short of it).
+    One {
+        start: usize,
+        end: usize,
+        indent: Reindent,
+    },
+    Many(usize),
+}
+
+/// How the replacement's lines are moved to sit as the file's lines do.
+#[derive(Debug, Clone, PartialEq)]
+enum Reindent {
+    Add(String),
+    Take(usize),
+}
+
+fn indent_of(line: &str) -> &str {
+    &line[..line.len() - line.trim_start().len()]
+}
+
+/// Find `old` among the file's lines, comparing each line without the spaces
+/// at its start and end. Only whole lines are compared, so a quote that
+/// begins or ends inside a line is never found this way.
+fn loose_match(text: &str, old: &str) -> Loose {
+    let quote: Vec<&str> = old.trim_end_matches(['\r', '\n']).split('\n').collect();
+    if quote.iter().all(|line| line.trim().is_empty()) {
+        return Loose::None;
+    }
+    // where each of the file's lines begins and ends, its own line break left out
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices('\n') {
+        lines.push((from, at));
+        from = at + 1;
+    }
+    if from < text.len() {
+        lines.push((from, text.len()));
+    }
+    let same = |file: &str, quoted: &str| file.trim() == quoted.trim();
+    let mut found = Vec::new();
+    for top in 0..lines.len().saturating_sub(quote.len() - 1) {
+        let fits = quote.iter().enumerate().all(|(i, quoted)| {
+            let (a, b) = lines[top + i];
+            same(&text[a..b], quoted)
+        });
+        if fits {
+            found.push(top);
+        }
+    }
+    match found.as_slice() {
+        [] => Loose::None,
+        [top] => {
+            let (start, _) = lines[*top];
+            let (_, mut end) = lines[top + quote.len() - 1];
+            // a line ending the Windows way keeps its carriage return
+            if text[..end].ends_with('\r') {
+                end -= 1;
+            }
+            // the indent the file uses where the quote's first written line is
+            let first = quote
+                .iter()
+                .position(|line| !line.trim().is_empty())
+                .unwrap_or(0);
+            let (a, b) = lines[top + first];
+            let (have, quoted) = (indent_of(&text[a..b]), indent_of(quote[first]));
+            let indent = match have.strip_prefix(quoted) {
+                Some(more) => Reindent::Add(more.to_string()),
+                None => Reindent::Take(quoted.len().saturating_sub(have.len())),
+            };
+            Loose::One { start, end, indent }
+        }
+        many => Loose::Many(many.len()),
+    }
+}
+
+/// The replacement, its lines moved by what the file's lines had more or
+/// less than the quote's. A blank line stays blank.
+fn reindent(new: &str, indent: &Reindent) -> String {
+    new.split('\n')
+        .map(|line| {
+            if line.trim().is_empty() {
+                return line.trim_end_matches(' ').to_string();
+            }
+            match indent {
+                Reindent::Add(more) => format!("{more}{line}"),
+                Reindent::Take(n) => {
+                    let lead = indent_of(line).len().min(*n);
+                    line[lead..].to_string()
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Where the quote's first line most likely is, for an edit that found
+/// nothing: the agent quotes again from there, not from memory.
+fn nearest(text: &str, old: &str) -> String {
+    let Some(first) = old.lines().map(str::trim).find(|line| !line.is_empty()) else {
+        return String::new();
+    };
+    let near: Vec<usize> = text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let line = line.trim();
+            !line.is_empty() && (line.contains(first) || first.contains(line) && line.len() > 8)
+        })
+        .map(|(n, _)| n + 1)
+        .take(3)
+        .collect();
+    match near.as_slice() {
+        [] => ". Read the file again before quoting from it".to_string(),
+        [one] => format!(
+            ". Its first line is like line {one}: read the lines there and quote them exactly"
+        ),
+        many => format!(
+            ". Its first line is like lines {}: read the lines there and quote them exactly",
+            many.iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
