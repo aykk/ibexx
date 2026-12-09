@@ -270,11 +270,24 @@ fn on_tab(tab: u32, payload: impl Serialize) -> Value {
 }
 
 /// The tool servers named in the settings file, kept running from one
-/// message to the next, and the folder and list they were started for.
+/// message to the next: for each folder a tab has open, the ones started
+/// there. One set for the whole app was started again each time two tabs in
+/// two folders took turns, and was started under a lock every tab's message
+/// waited behind.
 #[derive(Default)]
 struct Servers {
-    running: Vec<Arc<mcp::Server>>,
-    started_for: Option<(PathBuf, Vec<String>, HeadersKept)>,
+    by_folder: HashMap<PathBuf, Arc<Mutex<Kept>>>,
+}
+
+/// One folder's tool servers.
+#[derive(Default)]
+struct Kept {
+    /// the list and the headers of the settings they were started for
+    wanted: Option<(Vec<String>, HeadersKept)>,
+    /// those that are running, each under the line of the settings that
+    /// names it. one that did not start is not here, and so is tried again
+    /// with the next message
+    running: Vec<(String, Arc<mcp::Server>)>,
 }
 
 /// The browser helper: Playwright's own tool server, started by the app when
@@ -714,6 +727,7 @@ fn turn(
                     "ibexx-servers",
                     format!("The tool server {} gave no tools: {error:#}", server.name()),
                 );
+                forget_server(&shared.common.servers, &workspace, &server);
             }
         }
     }
@@ -938,48 +952,146 @@ fn servers_for(
     specs: &[String],
     headers: &HeadersKept,
 ) -> Vec<Arc<mcp::Server>> {
-    let mut servers = shared.common.servers.lock().expect("servers lock");
-    let wanted = (workspace.to_path_buf(), specs.to_vec(), headers.clone());
-    if servers.started_for.as_ref() == Some(&wanted) {
-        return servers.running.clone();
+    // the folders some tab has open: their servers are kept, the rest go
+    let open: Vec<PathBuf> = app
+        .try_state::<Arc<Shared>>()
+        .map(|all| {
+            all.all()
+                .iter()
+                .filter_map(|tab| {
+                    let conversation = tab.conversation.lock().expect("conversation lock");
+                    conversation.workspace.clone()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    servers_in(
+        &shared.common.servers,
+        &open,
+        workspace,
+        specs,
+        headers,
+        &|said| {
+            let _ = app.emit("ibexx-servers", said);
+        },
+    )
+}
+
+/// A line of the settings' `mcp` list as it was read: the server's name, its
+/// command and its headers, or what is wrong with it.
+type Read<'a> = Result<(&'a str, &'a str, mcp::Headers), String>;
+
+/// As [`servers_for`], with the folders that are open and the way to tell
+/// the window handed in.
+fn servers_in(
+    servers: &Mutex<Servers>,
+    open: &[PathBuf],
+    workspace: &Path,
+    specs: &[String],
+    headers: &HeadersKept,
+    say: &dyn Fn(String),
+) -> Vec<Arc<mcp::Server>> {
+    // the lock on all folders is held only to find this folder's own. a
+    // start can take minutes, and another tab's message is not held up by it
+    let kept = {
+        let mut servers = servers.lock().expect("servers lock");
+        // a folder no tab has open any more: its servers go
+        servers
+            .by_folder
+            .retain(|folder, _| folder == workspace || open.contains(folder));
+        servers
+            .by_folder
+            .entry(workspace.to_path_buf())
+            .or_default()
+            .clone()
+    };
+    let mut kept = kept.lock().expect("kept servers lock");
+    let wanted = (specs.to_vec(), headers.clone());
+    if kept.wanted.as_ref() != Some(&wanted) {
+        // another list, or other headers: the old ones go
+        kept.running.clear();
+        kept.wanted = Some(wanted);
     }
-    // another folder or another list: the old ones go
-    servers.running.clear();
+    // one whose line is no longer there cannot be left, the list being the same
+    let missing: Vec<&String> = specs
+        .iter()
+        .filter(|spec| !kept.running.iter().any(|(of, _)| of == *spec))
+        .collect();
+    if missing.is_empty() {
+        return in_order(&kept, specs);
+    }
     // a header that cannot be made, such as one whose variable is not set,
     // is that server's problem: the others still start
     let look = |name: &str| std::env::var(name).ok();
-    let read: Vec<Result<(&str, &str, mcp::Headers), String>> = specs
-        .iter()
+    let read: Vec<(&String, Read<'_>)> = missing
+        .into_iter()
         .map(|spec| {
-            let (name, command) = server_spec(spec)?;
-            let headers = mcp::headers_for(name, headers, &[], &look)
-                .map_err(|error| format!("The tool server {name} did not start: {error:#}"))?;
-            Ok((name, command, headers))
+            let read = server_spec(spec).and_then(|(name, command)| {
+                let headers = mcp::headers_for(name, headers, &[], &look)
+                    .map_err(|error| format!("The tool server {name} did not start: {error:#}"))?;
+                Ok((name, command, headers))
+            });
+            (spec, read)
         })
         .collect();
-    let wanted_now: Vec<(&str, &str, mcp::Headers)> =
-        read.iter().filter_map(|spec| spec.clone().ok()).collect();
+    let wanted_now: Vec<(&str, &str, mcp::Headers)> = read
+        .iter()
+        .filter_map(|(_, spec)| spec.clone().ok())
+        .collect();
     for (name, _, _) in &wanted_now {
-        let _ = app.emit("ibexx-servers", format!("Starting the tool server {name}"));
+        say(format!("Starting the tool server {name}"));
     }
     // started side by side, in the project folder, like ones typed there, and
     // said in the order the settings list them
     let mut started = mcp::start_all_with(&wanted_now, workspace).into_iter();
     let mut problems = Vec::new();
-    for spec in read {
-        match spec {
+    for (spec, read) in read {
+        match read {
             Err(problem) => problems.push(problem),
             Ok((name, _, _)) => match started.next().expect("one start for each server") {
-                Ok(server) => servers.running.push(server),
+                Ok(server) => kept.running.push((spec.clone(), server)),
+                // not kept: the next message tries it again. kept as a
+                // failure, a server that was only not up yet stayed away
+                // until the app was started again
                 Err(error) => {
                     problems.push(format!("The tool server {name} did not start: {error:#}"))
                 }
             },
         }
     }
-    let _ = app.emit("ibexx-servers", problems.join("\n"));
-    servers.started_for = Some(wanted);
-    servers.running.clone()
+    say(problems.join("\n"));
+    in_order(&kept, specs)
+}
+
+/// A folder's running servers, in the order the settings list them.
+fn in_order(kept: &Kept, specs: &[String]) -> Vec<Arc<mcp::Server>> {
+    specs
+        .iter()
+        .filter_map(|spec| {
+            kept.running
+                .iter()
+                .find(|(of, _)| of == spec)
+                .map(|(_, server)| server.clone())
+        })
+        .collect()
+}
+
+/// A server that no longer answers is let go, so that the next message
+/// starts it again: one whose program ended, or whose session at an address
+/// ran out, stayed in the list and gave no tools for as long as the app ran.
+fn forget_server(servers: &Mutex<Servers>, workspace: &Path, gone: &Arc<mcp::Server>) {
+    let kept = servers
+        .lock()
+        .expect("servers lock")
+        .by_folder
+        .get(workspace)
+        .cloned();
+    if let Some(kept) = kept {
+        kept.lock()
+            .expect("kept servers lock")
+            .running
+            .retain(|(_, server)| !Arc::ptr_eq(server, gone));
+    }
 }
 
 /// One `name=command` of the settings file's `mcp` list.
@@ -3220,6 +3332,212 @@ mod tests {
         assert!(summaries_asked_over_six_messages(false) > 1);
         // a new conversation begins at nothing
         assert_eq!(Conversation::default().shortening, Shortening::default());
+    }
+
+    /// A tool server that stands in for a real one: it counts its starts,
+    /// greets, and lists one tool. A file beside it called `<name>.down` makes
+    /// it end at once.
+    const STAND_IN: &str = r#"
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+name = sys.argv[1]
+with open(os.path.join(here, name + ".starts"), "a") as log:
+    log.write("x\n")
+if os.path.exists(os.path.join(here, name + ".down")):
+    sys.exit(1)
+for line in sys.stdin:
+    try:
+        message = json.loads(line)
+    except ValueError:
+        continue
+    if message.get("id") is None:
+        continue
+    method = message.get("method")
+    if method == "initialize":
+        answer = {"result": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": name, "version": "1"}}}
+    elif method == "tools/list":
+        answer = {"result": {"tools": [{"name": "shout", "description": "Upper-case a word.", "inputSchema": {"type": "object", "properties": {}}}]}}
+    else:
+        answer = {"error": {"code": -32601, "message": "Method not found"}}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], **answer}) + "\n")
+    sys.stdout.flush()
+"#;
+
+    /// A folder for a test of the tool servers: the stand-in's script in it,
+    /// and the settings line that starts the stand-in under a name.
+    struct Stand {
+        dir: PathBuf,
+        python: String,
+    }
+
+    impl Stand {
+        fn new(name: &str) -> Option<Stand> {
+            let python = ibexx::script::python()?;
+            let dir = std::env::temp_dir()
+                .join(format!("ibexx-app-servers-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let dir = dir.canonicalize().unwrap();
+            fs::write(dir.join("server.py"), STAND_IN).unwrap();
+            Some(Stand {
+                dir,
+                python: python.to_string(),
+            })
+        }
+
+        fn folder(&self, name: &str) -> PathBuf {
+            let folder = self.dir.join(name);
+            fs::create_dir_all(&folder).unwrap();
+            folder
+        }
+
+        fn line(&self, name: &str) -> String {
+            let script = self
+                .dir
+                .join("server.py")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let script = script.trim_start_matches("//?/");
+            format!("{name}={} '{script}' {name}", self.python)
+        }
+
+        fn starts(&self, name: &str) -> usize {
+            fs::read_to_string(self.dir.join(format!("{name}.starts")))
+                .map(|log| log.lines().count())
+                .unwrap_or(0)
+        }
+    }
+
+    impl Drop for Stand {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn tool_servers_are_kept_for_each_folder_a_tab_has_open() {
+        let Some(stand) = Stand::new("folders") else {
+            eprintln!("skipping: no Python 3 here");
+            return;
+        };
+        let (one, two) = (stand.folder("one"), stand.folder("two"));
+        let servers = Mutex::new(Servers::default());
+        let specs = vec![stand.line("relay")];
+        let none = HeadersKept::new();
+        let open = vec![one.clone(), two.clone()];
+        let quiet = |_: String| {};
+
+        let first = servers_in(&servers, &open, &one, &specs, &none, &quiet);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].name(), "relay");
+        assert!(mcp::tools_of(&first[0], Effect::Irreversible).is_ok());
+        // a tab in another folder has servers of its own, started in that folder
+        let other = servers_in(&servers, &open, &two, &specs, &none, &quiet);
+        assert_eq!(other.len(), 1);
+        assert_eq!(stand.starts("relay"), 2);
+        // and the first tab's next message finds its own still there: with one
+        // set for the whole app, two tabs taking turns started every server
+        // again at each message
+        let again = servers_in(&servers, &open, &one, &specs, &none, &quiet);
+        assert!(Arc::ptr_eq(&first[0], &again[0]), "started again");
+        assert_eq!(stand.starts("relay"), 2);
+
+        // a folder no tab has open any more: its servers go
+        servers_in(
+            &servers,
+            std::slice::from_ref(&two),
+            &two,
+            &specs,
+            &none,
+            &quiet,
+        );
+        let kept = servers.lock().unwrap();
+        assert_eq!(kept.by_folder.len(), 1);
+        assert!(kept.by_folder.contains_key(&two));
+    }
+
+    #[test]
+    fn a_tool_server_that_did_not_start_is_tried_again_and_the_others_are_left_running() {
+        let Some(stand) = Stand::new("retry") else {
+            eprintln!("skipping: no Python 3 here");
+            return;
+        };
+        let ws = stand.folder("ws");
+        let servers = Mutex::new(Servers::default());
+        let specs = vec![stand.line("up"), stand.line("late")];
+        let none = HeadersKept::new();
+        let open = vec![ws.clone()];
+        let said = Mutex::new(Vec::new());
+        let say = |text: String| said.lock().unwrap().push(text);
+
+        // the second server is not up when the first message is sent
+        fs::write(stand.dir.join("late.down"), "").unwrap();
+        let first = servers_in(&servers, &open, &ws, &specs, &none, &say);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].name(), "up");
+        let told = said.lock().unwrap().join("\n");
+        assert!(
+            told.contains("The tool server late did not start"),
+            "{told}"
+        );
+
+        // it is by the next one. kept as a failure before, it stayed away
+        // until the app was started again
+        fs::remove_file(stand.dir.join("late.down")).unwrap();
+        let next = servers_in(&servers, &open, &ws, &specs, &none, &say);
+        assert_eq!(
+            next.iter().map(|server| server.name()).collect::<Vec<_>>(),
+            ["up", "late"]
+        );
+        assert!(
+            Arc::ptr_eq(&first[0], &next[0]),
+            "the one that ran was started again"
+        );
+        assert_eq!(stand.starts("up"), 1);
+        assert_eq!(stand.starts("late"), 2);
+        // with every server running nothing is started and nothing is said
+        said.lock().unwrap().clear();
+        servers_in(&servers, &open, &ws, &specs, &none, &say);
+        assert!(said.lock().unwrap().is_empty());
+        assert_eq!(stand.starts("late"), 2);
+    }
+
+    #[test]
+    fn a_tool_server_that_no_longer_answers_is_started_again_and_a_changed_list_starts_over() {
+        let Some(stand) = Stand::new("gone") else {
+            eprintln!("skipping: no Python 3 here");
+            return;
+        };
+        let ws = stand.folder("ws");
+        let servers = Mutex::new(Servers::default());
+        let specs = vec![stand.line("relay"), stand.line("files")];
+        let none = HeadersKept::new();
+        let open = vec![ws.clone()];
+        let quiet = |_: String| {};
+
+        let first = servers_in(&servers, &open, &ws, &specs, &none, &quiet);
+        assert_eq!(first.len(), 2);
+        // the turn found that one gave no tools any more, and let it go
+        forget_server(&servers, &ws, &first[0]);
+        let next = servers_in(&servers, &open, &ws, &specs, &none, &quiet);
+        assert_eq!(next.len(), 2);
+        assert_eq!(next[0].name(), "relay");
+        assert!(
+            !Arc::ptr_eq(&first[0], &next[0]),
+            "the one that was gone was kept"
+        );
+        assert!(
+            Arc::ptr_eq(&first[1], &next[1]),
+            "the other was started again"
+        );
+        assert_eq!((stand.starts("relay"), stand.starts("files")), (2, 1));
+
+        // another list in the settings: the old ones go, and the list is started as it now is
+        let fewer = vec![stand.line("files")];
+        let last = servers_in(&servers, &open, &ws, &fewer, &none, &quiet);
+        assert_eq!(last.len(), 1);
+        assert!(!Arc::ptr_eq(&next[1], &last[0]));
+        assert_eq!((stand.starts("relay"), stand.starts("files")), (2, 2));
     }
 
     #[test]
