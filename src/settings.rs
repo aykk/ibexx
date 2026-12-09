@@ -45,11 +45,12 @@ pub struct Settings {
     /// The model that consult agents run on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consult_model: Option<String>,
-    /// Summarise the older turns once a prompt has passed this many tokens.
+    /// Shorten the conversation once a prompt has passed this many tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shorten_at: Option<u64>,
-    /// How a long conversation is shortened: "summary" (the default) or
-    /// "tools", which drops the output of older tool calls and asks no model.
+    /// How a long conversation is shortened: "tools" (the default), which
+    /// drops the output of older tool calls and asks no model, or "summary",
+    /// where the model writes a summary of the older turns.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shorten_by: Option<String>,
     /// After each edit, ask a language server on the PATH what the edit

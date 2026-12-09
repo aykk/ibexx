@@ -258,13 +258,16 @@ pub const KEEP_REPLIES: usize = 6;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ShortenBy {
     /// The model writes a summary of the older turns.
-    #[default]
     Summary,
-    /// No model is asked. The output of older tool calls is replaced by a
-    /// line that says what it was; every message of the person's and every
-    /// reply of the agent's stays word for word. A summary restated the
+    /// The output of older tool calls is replaced by a line that says what
+    /// it was; every message of the person's and every reply of the agent's
+    /// stays word for word, and no model is asked. A summary restated the
     /// person's rules in its own words, and in one test run of two the agent
-    /// then followed rules that had been replaced.
+    /// then followed rules that had been replaced. Only when no output is
+    /// left to drop and the conversation is still too long are the older
+    /// turns summarised: the other end of that road is a prompt the model
+    /// refuses for its length.
+    #[default]
     Tools,
 }
 
@@ -288,6 +291,36 @@ const KEPT_OUTPUT: usize = 240;
 
 /// How a tool's output that was dropped begins, so it is not dropped twice.
 const DROPPED: &str = "[dropped to keep the conversation short";
+
+/// The most of a call's target kept in the line that stands for its output.
+const TARGET_CHARS: usize = 100;
+
+/// What a call acted on, on one line: the command run, the pattern searched
+/// for, the address fetched, the file read. None for a call that names
+/// nothing of the kind.
+fn target_of(args: &serde_json::Value) -> Option<String> {
+    const KEYS: [&str; 8] = [
+        "command", "pattern", "query", "url", "path", "file", "name", "task",
+    ];
+    let found = KEYS
+        .iter()
+        .find_map(|key| args.get(*key).and_then(serde_json::Value::as_str))?;
+    // a backtick would end the quoting the line puts it in
+    let one_line = found
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('`', "'");
+    if one_line.is_empty() {
+        return None;
+    }
+    let short: String = one_line.chars().take(TARGET_CHARS).collect();
+    Some(if short.len() < one_line.len() {
+        format!("{short}...")
+    } else {
+        short
+    })
+}
 
 /// What a summary has to carry.
 ///
@@ -580,7 +613,7 @@ impl Agent {
             on_saving: None,
             saves_off: AtomicBool::new(false),
             shorten_at: None,
-            shorten_by: ShortenBy::Summary,
+            shorten_by: ShortenBy::default(),
             keep: None,
             shorten_wait: Default::default(),
             standing: None,
@@ -965,7 +998,12 @@ impl Agent {
             if shorten_at.is_some_and(|at| size >= at) {
                 let shortened = match self.shorten_by {
                     ShortenBy::Summary => self.shorten(messages, &specs)?,
-                    ShortenBy::Tools => self.drop_old_outputs(messages)?,
+                    ShortenBy::Tools => match self.drop_old_outputs(messages)? {
+                        // no output left to drop, and still too long: only
+                        // a summary of the older turns makes it shorter now
+                        Shortened::Not => self.shorten(messages, &specs)?,
+                        dropped => dropped,
+                    },
                 };
                 match shortened {
                     Shortened::Done => just_shortened = true,
@@ -1170,11 +1208,11 @@ impl Agent {
         let Some(cut) = cut_point(messages, KEEP_REPLIES) else {
             return Ok(Shortened::Wait);
         };
-        // which tool each call was, by its id
-        let named: std::collections::HashMap<String, String> = messages[..cut]
+        // which tool each call was and what it acted on, by its id
+        let named: std::collections::HashMap<String, (String, Option<String>)> = messages[..cut]
             .iter()
             .flat_map(|message| message.tool_calls.iter())
-            .map(|call| (call.id.clone(), call.name.clone()))
+            .map(|call| (call.id.clone(), (call.name.clone(), target_of(&call.args))))
             .collect();
         let (mut outputs, mut chars) = (0usize, 0usize);
         for message in messages[..cut].iter_mut() {
@@ -1182,15 +1220,17 @@ impl Agent {
             if message.role != Role::Tool || !long || message.content.starts_with(DROPPED) {
                 continue;
             }
-            let tool = message
-                .tool_call_id
-                .as_ref()
-                .and_then(|id| named.get(id))
-                .map(String::as_str)
-                .unwrap_or("a tool");
+            let call = message.tool_call_id.as_ref().and_then(|id| named.get(id));
+            let tool = call.map_or("a tool", |(name, _)| name.as_str());
+            // the file, pattern or command, so the line says what is gone:
+            // told only that something was read, the model read it again
+            let of = match call.and_then(|(_, target)| target.as_ref()) {
+                Some(target) => format!(" for `{target}`"),
+                None => String::new(),
+            };
             let lines = message.content.lines().count();
             let line = format!(
-                "{DROPPED}: what {tool} gave back, {lines} line{}. Run it again if you need it.]",
+                "{DROPPED}: what {tool} gave back{of}, {lines} line{}. Run it again if you need it.]",
                 if lines == 1 { "" } else { "s" }
             );
             chars += message.content.len().saturating_sub(line.len());

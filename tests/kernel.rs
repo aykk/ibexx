@@ -3414,8 +3414,14 @@ fn a_connection_closed_under_a_request_is_asked_again_at_once() {
             let mut sent = vec![0u8; length];
             reader.read_exact(&mut sent).unwrap();
             // the first time the server hangs up with no answer, as one that
-            // closed a kept connection during a pause does
-            let Some(body) = answer else { continue };
+            // closed a kept connection during a pause does. said outright:
+            // dropped only, the line stayed open on Windows for as long as a
+            // child process another test had started held a copy of the
+            // socket, and the request waited six seconds for that
+            let Some(body) = answer else {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                continue;
+            };
             let response = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
@@ -3564,8 +3570,11 @@ fn shortening_by_tools_drops_older_outputs_asks_no_model_and_keeps_every_message
     assert!(dropped >= 1, "nothing was dropped");
     // the latest ones stay word for word
     assert!(tools.last().unwrap().content.contains("alpha line"));
+    // the line says what is gone: which tool, and of which file
     assert!(
-        tools[0].content.contains("read_file"),
+        tools[0]
+            .content
+            .contains("what read_file gave back for `a.txt`, 60 lines"),
         "{}",
         tools[0].content
     );
@@ -3582,7 +3591,7 @@ fn shortening_by_tools_drops_older_outputs_asks_no_model_and_keeps_every_message
 }
 
 #[test]
-fn a_short_output_and_an_unknown_way_to_shorten_are_left_alone() {
+fn with_no_output_left_to_drop_the_older_turns_are_summarised() {
     let (_guard, ws) = workspace();
     // too short to be worth a line of its own
     write(&ws, "a.txt", "alpha");
@@ -3600,13 +3609,102 @@ fn a_short_output_and_an_unknown_way_to_shorten_are_left_alone() {
     rig.agent
         .start(&mut messages, "Read it many times.")
         .unwrap();
+    // a short output is left as it is
     assert!(!messages.iter().any(|m| m
         .content
         .starts_with("[dropped to keep the conversation short")));
-    assert!(model.asked.lock().unwrap().is_empty());
+    // and the conversation was still too long: a summary, as the last resort
+    assert!(
+        !model.asked.lock().unwrap().is_empty(),
+        "no summary was asked for"
+    );
+    assert!(messages.iter().any(|m| m.content == "SUMMARY"));
     assert_eq!(
         "tools".parse::<ibexx::agent::ShortenBy>(),
         Ok(ibexx::agent::ShortenBy::Tools)
     );
     assert!("shrink".parse::<ibexx::agent::ShortenBy>().is_err());
+    // dropping outputs is how a conversation is shortened unless told otherwise
+    assert_eq!(
+        ibexx::agent::ShortenBy::default(),
+        ibexx::agent::ShortenBy::Tools
+    );
+}
+
+#[test]
+fn outputs_are_not_dropped_again_until_the_conversation_is_half_as_long_again() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", &"alpha line\n".repeat(60));
+    // every request is reported twice the size at which shortening starts,
+    // whatever was dropped: dropping can never bring this one under the mark
+    let model = long_script(30, None);
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.max_turns = 40;
+    rig.agent.shorten_at = Some(500);
+    rig.agent.shorten_by = ibexx::agent::ShortenBy::Tools;
+    let mut messages = Vec::new();
+    rig.agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    let pruned = events(&rig.log_path)
+        .into_iter()
+        .filter(|event| matches!(event, Event::Pruned { .. }))
+        .count();
+    // once: each time it happens the provider's cache of the prompt is lost
+    // from the first dropped output on. without the wait it was 23 times in
+    // these 30 turns
+    assert_eq!(pruned, 1, "outputs were dropped {pruned} times in 30 turns");
+}
+
+#[test]
+fn the_line_for_a_dropped_output_names_the_command_or_pattern_it_was_for() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", &"needle here\n".repeat(60));
+    let big = json!({"input_tokens": 1000, "output_tokens": 0});
+    let mut steps = vec![
+        json!({"tool_calls": [{"name": "search", "args": {"pattern": "needle", "path": "."}}], "usage": big}),
+        json!({"tool_calls": [{"name": "shell", "args": {"command": "cat a.txt   # with `ticks`\nand more"}}], "usage": big}),
+    ];
+    steps.extend(
+        (0..8).map(|_| json!({"tool_calls": [{"name": "list_dir", "args": {}}], "usage": big})),
+    );
+    steps.push(json!({"text": "Done.", "usage": big}));
+    let mut rig = rig(
+        &ws,
+        script(Value::Array(steps)),
+        Policy::allowing([Effect::Read, Effect::Irreversible]),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(500);
+    let mut messages = Vec::new();
+    rig.agent.start(&mut messages, "Look around.").unwrap();
+    let dropped: Vec<&str> = messages
+        .iter()
+        .filter(|m| {
+            m.content
+                .starts_with("[dropped to keep the conversation short")
+        })
+        .map(|m| m.content.as_str())
+        .collect();
+    assert!(
+        dropped
+            .iter()
+            .any(|line| line.contains("what search gave back for `needle`,")),
+        "{dropped:?}"
+    );
+    // on one line, and with nothing that would end the quoting
+    assert!(
+        dropped
+            .iter()
+            .any(|line| line
+                .contains("what shell gave back for `cat a.txt # with 'ticks' and more`,")),
+        "{dropped:?}"
+    );
 }
