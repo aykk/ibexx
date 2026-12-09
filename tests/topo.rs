@@ -1328,3 +1328,104 @@ fn without_its_grammars_file_the_map_says_where_it_belongs() {
         "{said}"
     );
 }
+
+#[test]
+fn read_file_with_a_symbol_gives_that_definition_alone_with_its_lines() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "src/store.rs",
+        "use std::fs;\n\n/// Opens the store.\n#[inline]\npub fn open_store() {\n    let x = 1;\n}\n\npub struct Store {}\n\nimpl Store {\n    /// A new one.\n    pub fn open(&self) {\n        let y = 2;\n    }\n}\n\npub struct Cache {}\n\nimpl Cache {\n    pub fn open(&self) {}\n}\n",
+    );
+    write(&ws, "notes.txt", "open_store is described here\n");
+    let ctx = ctx(&ws);
+    let read = Registry::builtin().get("read_file").unwrap();
+    let ask = |args: Value| run(read.as_ref(), &ctx, args);
+
+    // one function, with the comment and the attribute that stand right above it, and nothing else
+    let said = ask(json!({"path": "src/store.rs", "symbol": "open_store"})).unwrap();
+    assert_eq!(
+        said,
+        "src/store.rs:3-7 (function)\n/// Opens the store.\n#[inline]\npub fn open_store() {\n    let x = 1;\n}"
+    );
+    // a method of one type among two of that name
+    let said = ask(json!({"path": "src/store.rs", "symbol": "Cache::open"})).unwrap();
+    assert!(said.starts_with("src/store.rs:21-21 ("), "{said}");
+    assert!(said.ends_with("pub fn open(&self) {}"), "{said}");
+    let said = ask(json!({"path": "src/store.rs", "symbol": "Store.open"})).unwrap();
+    assert!(said.starts_with("src/store.rs:12-15 ("), "{said}");
+    assert!(
+        said.contains("/// A new one.") && said.contains("let y = 2;"),
+        "{said}"
+    );
+    assert!(!said.contains("pub fn open(&self) {}"), "{said}");
+    // the name alone: both, each with its lines
+    let said = ask(json!({"path": "src/store.rs", "symbol": "open"})).unwrap();
+    assert!(
+        said.contains("src/store.rs:12-15 (") && said.contains("src/store.rs:21-21 ("),
+        "{said}"
+    );
+    // a name the file does not define: what it does define
+    let said = ask(json!({"path": "src/store.rs", "symbol": "missing"})).unwrap_err();
+    assert!(
+        said.contains(
+            "src/store.rs does not define `missing`. It defines: open_store, Store, open, Cache"
+        ),
+        "{said}"
+    );
+    // a file the map does not read, and a symbol with lines beside it
+    let said = ask(json!({"path": "notes.txt", "symbol": "open_store"})).unwrap_err();
+    assert!(said.contains("use `offset` and `limit`"), "{said}");
+    let said = ask(json!({"path": "src/store.rs", "symbol": "open", "limit": 3})).unwrap_err();
+    assert!(said.contains("not both"), "{said}");
+    // without `symbol` a read is as it was
+    assert!(ask(json!({"path": "src/store.rs"}))
+        .unwrap()
+        .starts_with("use std::fs;"));
+}
+
+#[test]
+fn an_edit_of_a_definitions_own_line_says_which_other_files_use_it() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "src/core.rs",
+        "pub fn shared(x: u32) -> u32 {\n    x + 1\n}\n\nfn kept_here() {}\n\npub fn caller() { kept_here(); }\n",
+    );
+    write(&ws, "src/a.rs", "pub fn a() { shared(1); }\n");
+    write(&ws, "src/b.rs", "pub fn b() { shared(2); }\n");
+    let ctx = ctx(&ws);
+    let edit = Registry::builtin().get("edit_file").unwrap();
+    let change = |old: &str, new: &str| {
+        run(
+            edit.as_ref(),
+            &ctx,
+            json!({"path": "src/core.rs", "old": old, "new": new}),
+        )
+        .unwrap()
+    };
+    // no map was made in this session: an edit says nothing of it
+    let said = change(
+        "pub fn shared(x: u32) -> u32 {",
+        "pub fn shared(x: u64) -> u64 {",
+    );
+    assert!(!said.contains("Code map"), "{said}");
+
+    // the session has the map
+    assert!(ibexx::topo::prompt_map(&ctx).contains("src/core.rs"));
+    // a change inside a body reaches nobody
+    let said = change("x + 1", "x + 2");
+    assert!(!said.contains("Code map"), "{said}");
+    // the line the definition stands on: the files that call it are named
+    let said = change(
+        "pub fn shared(x: u64) -> u64 {",
+        "pub fn shared(x: u64, y: u64) -> u64 {",
+    );
+    assert!(
+        said.contains("Code map: this changed the line a definition stands on. `shared` is used in 2 other files: src/a.rs, src/b.rs."),
+        "{said}"
+    );
+    // one that no other file uses: nothing to say
+    let said = change("fn kept_here() {}", "fn kept_here(_n: u8) {}");
+    assert!(!said.contains("Code map"), "{said}");
+}
