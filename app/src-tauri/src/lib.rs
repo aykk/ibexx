@@ -834,6 +834,13 @@ fn turn(
                 until.push(check);
             }
         }
+        // nothing to check and nobody to review: said, where it would have
+        // been "done" after the first round with nothing looked at
+        if until.is_empty() && !checked.review {
+            bail!(
+                "No checks were found for this kind of project. Name the command that has to pass."
+            );
+        }
         let goal = ibexx::goal::GoalLoop {
             checks: until,
             timeout: Duration::from_secs(600),
@@ -2195,8 +2202,14 @@ fn keep_pref(home: &Path, name: &str, on: bool) -> Result<Prefs> {
     let set = ibexx::settings::change(home, |set| match name {
         "topo" => set.topo = Some(on),
         "diagnostics" => set.diagnostics = Some(on),
-        // on is the mark it has when nothing is said; off is 0, which is never
-        "shorten" => set.shorten_at = if on { None } else { Some(0) },
+        // on is the mark it has when nothing is said; off is 0, which is never.
+        // a mark of the person's own is kept; only "never" is taken away
+        "shorten" if on => {
+            if set.shorten_at == Some(0) {
+                set.shorten_at = None;
+            }
+        }
+        "shorten" => set.shorten_at = Some(0),
         "delegate" => set.delegate = Some(on),
         _ => set.scripting = Some(on),
     })?;
