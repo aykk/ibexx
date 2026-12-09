@@ -1,8 +1,8 @@
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use ibexx::agent::{
-    keep_in, leave_note, own_brief, save_conversation, take_note, Agent, Stop, SAVE_POINT,
-    START_POINT,
+    keep_in, leave_note, own_brief, save_conversation, take_note, Agent, ShortenBy, Stop,
+    SAVE_POINT, START_POINT,
 };
 use ibexx::allowed::{printable, Allowed, Rule};
 use ibexx::auth;
@@ -97,6 +97,11 @@ struct AgentArgs {
     /// worse after it, so it is off unless asked for: 0 never shortens.
     #[arg(long)]
     shorten_at: Option<u64>,
+    /// How to shorten: summary, where the model writes a summary of the
+    /// older turns, or tools, where the output of older tool calls is dropped
+    /// and every message and reply stays word for word, with no model asked.
+    #[arg(long)]
+    shorten_by: Option<String>,
     /// A path the agent may not read or change. Repeatable. Switches the
     /// shell tool off, because a shell command could read it anyway.
     #[arg(long)]
@@ -217,6 +222,7 @@ impl AgentArgs {
             self.mcp.clear();
         }
         self.shorten_at = self.shorten_at.or(set.shorten_at);
+        self.shorten_by = self.shorten_by.take().or_else(|| set.shorten_by.clone());
         self.topo |= set.topo.unwrap_or(false);
         self.scripting |= set.scripting.unwrap_or(false);
         self.skills_from = set.skills_from.clone();
@@ -512,6 +518,7 @@ struct Setup {
     sandbox: Option<Sandbox>,
     max_turns: usize,
     shorten_at: Option<u64>,
+    shorten_by: ShortenBy,
     /// what the person allowed for good in this project
     allowed: Arc<Allowed>,
     /// what `/name` stands for in a chat: the person's commands, and the skills
@@ -823,6 +830,10 @@ fn setup(
         sandbox: shell_sandbox,
         max_turns: args.max_turns,
         shorten_at: args.shorten_at.filter(|at| *at > 0),
+        shorten_by: match &args.shorten_by {
+            Some(word) => word.parse().map_err(|said: String| anyhow!(said))?,
+            None => ShortenBy::Summary,
+        },
         allowed,
         own: Arc::new(own),
         plan_model,
@@ -866,6 +877,7 @@ fn session_in(
         max_turns: setup.max_turns,
         stop: Some(ibexx::interrupt::flag()),
         shorten_at: setup.shorten_at,
+        shorten_by: setup.shorten_by,
         plan_model: setup.plan_model.clone(),
         hooks: ibexx::hooks::Hooks::new(
             &setup.hooks,
@@ -2914,6 +2926,9 @@ fn describe(event: &Event) -> String {
             format!("snapshot  off: {files} files, more than one save point holds")
         }
         Event::BudgetExceeded { reason } => format!("budget    {reason}"),
+        Event::Pruned { outputs, chars } => format!(
+            "shorten   the output of {outputs} older tool call(s) dropped, {chars} characters, no model asked"
+        ),
         Event::Compacted {
             summarized: 0,
             usage,

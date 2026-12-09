@@ -669,9 +669,17 @@ fn turn(
         store: Some(Arc::new(store_of(&workspace)?)),
         inbox: Some(inbox),
         max_turns: 200,
-        // off for now: shortening makes a long session much cheaper, and in
-        // one test run of two the agent kept the person's rules worse after it
-        shorten_at: None,
+        // from the person's settings, as on the command line: off unless asked
+        // for. shortening makes a long session much cheaper, and in tests the
+        // agent kept the person's rules worse after a summary
+        shorten_at: set.shorten_at.filter(|at| *at > 0),
+        shorten_by: set
+            .shorten_by
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(|said: String| anyhow!("in your settings file: {said}"))?
+            .unwrap_or_default(),
         // written down at every step, so a turn cut short by closing the window
         // can be carried on
         keep: Some(keep_in(&session_dir)),

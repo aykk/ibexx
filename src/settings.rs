@@ -48,6 +48,10 @@ pub struct Settings {
     /// Summarise the older turns once a prompt has passed this many tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shorten_at: Option<u64>,
+    /// How a long conversation is shortened: "summary" (the default) or
+    /// "tools", which drops the output of older tool calls and asks no model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shorten_by: Option<String>,
     /// Outside tool servers to start, each as `name=command`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<String>,

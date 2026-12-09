@@ -3517,3 +3517,96 @@ fn a_watcher_is_told_when_each_save_point_begins_and_ends() {
         "a save point began or ended unsaid"
     );
 }
+
+#[test]
+fn shortening_by_tools_drops_older_outputs_asks_no_model_and_keeps_every_message() {
+    let (_guard, ws) = workspace();
+    // long enough to be dropped once it is old
+    let long = "alpha line\n".repeat(60);
+    write(&ws, "a.txt", &long);
+    let model = long_script(10, Some("SUMMARY"));
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(500);
+    rig.agent.shorten_by = ibexx::agent::ShortenBy::Tools;
+    let mut messages = Vec::new();
+    let outcome = rig
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    assert!(
+        model.asked.lock().unwrap().is_empty(),
+        "a summary was asked for"
+    );
+    // no message taken out: the person's, every reply, every tool's place
+    assert!(messages
+        .iter()
+        .any(|m| m.role == ibexx::model::Role::User && m.content.contains("Read it many times.")));
+    assert!(!messages.iter().any(|m| m.content.contains("SUMMARY")));
+    let tools: Vec<&Message> = messages
+        .iter()
+        .filter(|m| m.role == ibexx::model::Role::Tool)
+        .collect();
+    assert_eq!(tools.len(), 10, "a tool's answer was taken out");
+    let dropped = tools
+        .iter()
+        .filter(|m| {
+            m.content
+                .starts_with("[dropped to keep the conversation short")
+        })
+        .count();
+    assert!(dropped >= 1, "nothing was dropped");
+    // the latest ones stay word for word
+    assert!(tools.last().unwrap().content.contains("alpha line"));
+    assert!(
+        tools[0].content.contains("read_file"),
+        "{}",
+        tools[0].content
+    );
+    // the model's last request had the older outputs dropped too
+    let seen = model.last_seen.lock().unwrap();
+    assert!(seen.iter().any(|m| m
+        .content
+        .starts_with("[dropped to keep the conversation short")));
+    let pruned = events(&rig.log_path)
+        .into_iter()
+        .filter(|event| matches!(event, Event::Pruned { .. }))
+        .count();
+    assert!(pruned >= 1, "the dropping was not written in the record");
+}
+
+#[test]
+fn a_short_output_and_an_unknown_way_to_shorten_are_left_alone() {
+    let (_guard, ws) = workspace();
+    // too short to be worth a line of its own
+    write(&ws, "a.txt", "alpha");
+    let model = long_script(10, Some("SUMMARY"));
+    let mut rig = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(500);
+    rig.agent.shorten_by = ibexx::agent::ShortenBy::Tools;
+    let mut messages = Vec::new();
+    rig.agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert!(!messages.iter().any(|m| m
+        .content
+        .starts_with("[dropped to keep the conversation short")));
+    assert!(model.asked.lock().unwrap().is_empty());
+    assert_eq!(
+        "tools".parse::<ibexx::agent::ShortenBy>(),
+        Ok(ibexx::agent::ShortenBy::Tools)
+    );
+    assert!("shrink".parse::<ibexx::agent::ShortenBy>().is_err());
+}
