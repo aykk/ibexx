@@ -1142,6 +1142,8 @@ function block(isYou, at = 0) {
 
 function tally() {
   const t = turn;
+  // a climb's tries keep their own count, in their own sessions: a line of this turn's would read 0
+  if (t.climb) return;
   const line = el("div", "tally");
   const first = el("span", "first");
   first.append(icon("i-clock", "small"), el("b", "", span(Math.round((Date.now() - t.started) / 1000))));
@@ -1799,6 +1801,11 @@ function onAsk(ask) {
 function onFinished(finished) {
   if (!turn) return;
   closeAsk();
+  if (turn.climb && finished.text) {
+    const said = el("div", "reply");
+    prose(said, finished.text);
+    turn.box.append(said);
+  }
   if (finished.error) turn.box.append(el("div", "problem", finished.error));
   else if (finished.stop !== "done") turn.box.append(el("div", "problem", finished.stop === "stopped" ? "Stopped" : `Stopped: ${finished.stop}`));
   all.ms += Date.now() - turn.started;
@@ -2550,6 +2557,116 @@ window.__TAURI__.app
   ?.getVersion?.()
   .then((version) => ($("home-version").textContent = `v${version}`))
   .catch(() => {});
+
+// ------------------------------------------------------------ climbs
+
+// a climb from the app: the form, set up in a tab of its own, and its tries as they come. the climb
+// itself runs in the engine, as `ibexx climb` runs it.
+const VERDICTS = { kept: "kept", rejected: "not better", no_change: "no change", no_score: "no score", tampered: "touched a guarded file" };
+
+function showClimbForm() {
+  if (busy || starting || !folder) return;
+  // a tab with a conversation in it keeps it: the climb gets a tab of its own
+  if (transcript.querySelector(".turn")) newTab();
+  if (transcript.querySelector(".climb-card")) return transcript.querySelector(".climb-card textarea").focus();
+  transcript.querySelector("#empty")?.remove();
+  const card = el("div", "climb-card");
+  const title = el("h2");
+  title.append(icon("i-chart"), el("span", "", "Climb"));
+  const field = (label, tag, value, hint) => {
+    const input = el(tag, "field");
+    input.value = value;
+    if (hint) input.placeholder = hint;
+    const name = el("label", "", label);
+    card.append(name, input);
+    return input;
+  };
+  card.append(title);
+  const task = field("Goal", "textarea", $("message").value.trim(), "Get the score as high as you can. One change at a time.");
+  const score = field("Score command: its last line is the score, higher is better", "input", "", "python score.py");
+  const holdout = field("Held-out check, kept from the agent (optional)", "input", "", "python ../holdout.py");
+  const row = el("div", "row");
+  const tries = el("input", "field");
+  tries.type = "number";
+  tries.min = "1";
+  tries.value = "8";
+  const minutes = el("input", "field");
+  minutes.type = "number";
+  minutes.min = "1";
+  minutes.placeholder = "none";
+  const one = el("div");
+  one.append(el("label", "", "Tries"), tries);
+  const two = el("div");
+  two.append(el("label", "", "Time limit, minutes"), minutes);
+  row.append(one, two);
+  const problem = el("p", "problem", "");
+  const foot = el("div", "foot");
+  const cancel = el("button", "text-button", "Cancel");
+  const go = el("button", "send", "Start climb");
+  foot.append(el("span", "spacer"), cancel, go);
+  card.append(row, problem, foot);
+  transcript.append(card);
+  $("message").value = "";
+  task.focus();
+  cancel.onclick = () => {
+    card.remove();
+    transcript.append(emptyState());
+  };
+  go.onclick = () =>
+    startClimb(card, problem, {
+      task: task.value.trim(),
+      score: score.value.trim(),
+      holdout: holdout.value.trim() || null,
+      attempts: Number(tries.value) || 8,
+      minutes: Number(minutes.value) || null,
+    });
+  card.onkeydown = (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) go.click();
+    if (event.key === "Escape") cancel.click();
+  };
+}
+
+async function startClimb(card, problem, asked) {
+  if (!asked.task) return (problem.textContent = "Say what the climb is for.");
+  if (!asked.score) return (problem.textContent = "A climb needs a command that prints the score.");
+  card.remove();
+  open(asked.task);
+  turn.climb = true;
+  nameTab(`Climb: ${asked.task.split("\n")[0].slice(0, 50)}`);
+  const meta = [`score: ${asked.score}`, asked.holdout ? `held out: ${asked.holdout}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""].filter(Boolean).join(" · ");
+  turn.box.append(el("div", "climb-meta", meta));
+  turn.climbList = el("ul", "attempts");
+  turn.box.append(turn.climbList);
+  setBusy(true, "Climbing");
+  try {
+    await invoke("start_climb", { tab: TAB, workspace: folder, ...asked, model: $("model").value, effort: effort() || null });
+  } catch (error) {
+    turn.box.append(el("div", "problem", String(error)));
+    setBusy(false);
+  }
+}
+
+// a line of the climb's record, as it is written
+function onClimb(event) {
+  if (!turn?.climb) return;
+  const row = el("li");
+  if (event.type === "start") {
+    row.classList.add("start");
+    row.append(el("span", "n", "start"), el("span", "note", "as the folder is now"), el("span", "verdict", ""), el("span", "score", fmtNum(event.score?.value)));
+  } else if (event.type === "attempt") {
+    const word = VERDICTS[event.verdict] || String(event.verdict).replaceAll("_", " ");
+    const note = el("span", "note", event.note || event.reason || "");
+    note.title = note.textContent;
+    row.append(el("span", "n", `try ${event.attempt}`), note, el("span", `verdict ${event.verdict}`, word), el("span", "score", event.score ? fmtNum(event.score.value) : ""));
+  } else return;
+  turn.climbList.append(row);
+  follow();
+  if (camp.part === "dashboard") refreshClimb();
+}
+// a score as the command line shows it: no digits that are only noise
+const fmtNum = (value) => (typeof value === "number" ? String(Number(value.toPrecision(6))) : "");
+$("climb").onclick = () => showClimbForm();
+listen("ibexx-climb", (message) => route(message, onClimb));
 
 // ------------------------------------------------------------ tabs
 

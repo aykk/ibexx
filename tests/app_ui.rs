@@ -3270,3 +3270,73 @@ fn a_working_tab_closes_on_a_second_press_and_the_last_tab_starts_over() {
         "Ctrl+Tab did not go to the next tab"
     );
 }
+
+#[test]
+fn a_climb_is_set_up_in_a_tab_runs_in_the_engine_and_its_tries_come_in_as_they_are_made() {
+    let Some(result) = page(
+        r##"
+        document.getElementById("climb").click();
+        await tick();
+        const card = document.querySelector("#transcript .climb-card");
+        const fields = [...card.querySelectorAll(".field")];
+        const [task, score] = fields;
+        task.value = "Raise the number";
+        // no score command: said, and nothing starts
+        card.querySelector(".send").click();
+        await tick();
+        const refused = { said: card.querySelector(".problem").textContent, started: made("start_climb").length };
+        score.value = "cat value.txt";
+        card.querySelector(".send").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const asked = made("start_climb");
+        const tab = tabsOf("start_climb");
+        const working = busy;
+        emit("ibexx-climb", { tab: 0, type: "start", score: { value: 5, runs: [5], ms: 3 } });
+        emit("ibexx-climb", { tab: 0, type: "attempt", attempt: 1, verdict: "kept", note: "raised it to 7", score: { value: 7, runs: [7], ms: 2 } });
+        emit("ibexx-climb", { tab: 0, type: "attempt", attempt: 2, verdict: "rejected", note: "tried 6", score: { value: 6, runs: [6], ms: 2 } });
+        emit("ibexx-finished", { tab: 0, text: "Best: attempt 1, score 7 (started at 5).\nRecord: x/climb.jsonl", stop: "done", turns: 2, error: null, next: null, unread: null });
+        await frame();
+        const rows = [...document.querySelectorAll("#transcript .attempts li")].map((row) => [...row.children].map((cell) => cell.textContent));
+        const said = document.querySelector("#transcript .reply")?.textContent || "";
+        const title = document.querySelector("#tab-list .tab.on .title").textContent;
+        // with a conversation in the tab, a climb gets a tab of its own
+        document.getElementById("climb").click();
+        await tick();
+        const tabs = document.querySelectorAll("#tab-list .tab").length;
+        return { refused, asked, tab, working, rows, said, title, busy, tabs };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["refused"]["said"],
+        "A climb needs a command that prints the score."
+    );
+    assert_eq!(result["refused"]["started"], 0);
+    assert_eq!(result["asked"][0]["task"], "Raise the number");
+    assert_eq!(result["asked"][0]["score"], "cat value.txt");
+    assert_eq!(result["asked"][0]["holdout"], serde_json::Value::Null);
+    assert_eq!(result["asked"][0]["attempts"], 8);
+    assert_eq!(result["asked"][0]["workspace"], "C:/work");
+    assert_eq!(result["tab"], serde_json::json!([0]));
+    assert_eq!(result["working"], true);
+    assert_eq!(
+        result["rows"],
+        serde_json::json!([
+            ["start", "as the folder is now", "", "5"],
+            ["try 1", "raised it to 7", "kept", "7"],
+            ["try 2", "tried 6", "not better", "6"]
+        ])
+    );
+    assert!(
+        result["said"]
+            .as_str()
+            .unwrap()
+            .contains("Best: attempt 1, score 7"),
+        "{}",
+        result["said"]
+    );
+    assert_eq!(result["title"], "Climb: Raise the number");
+    assert_eq!(result["busy"], false);
+    assert_eq!(result["tabs"], 2);
+}

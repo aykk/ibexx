@@ -2127,6 +2127,8 @@ fn real_main() -> Result<()> {
                 log: Some(record.clone()),
                 resume: earlier,
                 holdout_gate,
+                // Ctrl-C stops a climb on the command line, through the interrupt flag
+                stop: None,
             };
             // from here Ctrl-C, or `kill` from another program, stops the
             // climb and puts the best version back instead of ending it mid-attempt
@@ -2238,80 +2240,9 @@ fn real_main() -> Result<()> {
             };
 
             println!();
-            match report.best_attempt {
-                Some(n) => println!(
-                    "Best: attempt {n}, score {} (started at {}).",
-                    climb::fmt_num(report.best_score),
-                    climb::fmt_num(report.start_score.value)
-                ),
-                None => {
-                    println!(
-                        "No attempt beat the starting score of {}. The workspace is as it was.",
-                        climb::fmt_num(report.start_score.value)
-                    );
-                    // what the agent made and said still reaches the person: when the
-                    // scoring itself is wrong, that is the useful part
-                    if let Some(closest) = report.closest_try(goal) {
-                        let scored = closest
-                            .score
-                            .as_ref()
-                            .map(|s| format!("score {}", climb::fmt_num(s.value)))
-                            .unwrap_or_else(|| "no score".to_string());
-                        println!(
-                            "The attempt that came closest, {} ({scored}), is kept as a save point: ibexx restore {}",
-                            closest.attempt,
-                            short_id(closest.snapshot.as_deref().unwrap_or_default())
-                        );
-                    }
-                    if let Some(said) = report.attempts.iter().rev().find_map(|a| a.note.as_deref())
-                    {
-                        println!("The agent's last words: {said}");
-                    }
-                }
+            for line in climb::closing_lines(&report, goal, &record) {
+                println!("{line}");
             }
-            if let Some(start) = &report.start_holdout {
-                match (report.best_attempt, report.best_holdout) {
-                    (Some(_), Some(best)) => println!(
-                        "Held-out check: {} at the start, {} for the best version.",
-                        climb::fmt_num(start.value),
-                        climb::fmt_num(best)
-                    ),
-                    (Some(_), None) => println!(
-                        "Held-out check: {} at the start; it gave no score for the best version.",
-                        climb::fmt_num(start.value)
-                    ),
-                    (None, _) => println!("Held-out check: {}.", climb::fmt_num(start.value)),
-                }
-            }
-            if report.handed_back_earlier() {
-                // only a version the held-out check confirms is handed over
-                let which = match report.sound_attempt {
-                    Some(n) => {
-                        format!("attempt {n} (score {})", climb::fmt_num(report.sound_score))
-                    }
-                    None => "the starting version".to_string(),
-                };
-                println!(
-                    "The score improved but the held-out check did not improve with it, so the gain may be fitted to the scoring command. The workspace holds {which}, the best version the held-out check confirms. The best-scoring version is kept as a save point: ibexx restore {}",
-                    short_id(&report.best_snapshot)
-                );
-            } else if report.holdout_got_worse(goal) {
-                println!(
-                    "Warning: the score improved but the held-out check got worse. The gain may be fitted to the scoring command and may not carry over."
-                );
-            }
-            if report.sound_attempt.is_some() {
-                let what = if report.handed_back_earlier() {
-                    "that version"
-                } else {
-                    "the best version"
-                };
-                println!(
-                    "The workspace holds {what}. To go back to the start: ibexx restore {}",
-                    short_id(&report.start_snapshot)
-                );
-            }
-            println!("Record: {}", record.display());
             if matches!(report.ended, Ended::AllowanceUsedUp | Ended::OutOfTime) {
                 leave(2);
             }

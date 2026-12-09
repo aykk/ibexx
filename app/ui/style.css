@@ -131,6 +131,27 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 .tab-close { display: inline-flex; flex: none; padding: 3px; border-radius: 5px; color: var(--label); }
 .tab-close:hover { background: var(--hover); color: var(--bright); }
 .tab.closing .tab-close { color: var(--red); }
+/* a climb set up in a tab, and its tries as they come */
+.climb-card { width: min(640px, 100%); margin: 8vh auto 0; padding: 18px 20px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--block); }
+.climb-card h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--bright); }
+.climb-card label { display: block; margin: 12px 0 5px; font-size: 12px; color: var(--label); }
+.climb-card .field { width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; outline: 0; background: var(--well); color: var(--bright); font: 12.5px var(--mono); }
+.climb-card .field:focus { border-color: var(--label); }
+.climb-card textarea.field { height: 58px; resize: none; font: 13px var(--sans); }
+.climb-card .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.climb-card .foot { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.climb-card .problem { margin: 10px 0 0; color: var(--red); font-size: 12px; }
+.climb-card .problem:empty { display: none; }
+.climb-meta { margin: 4px 0 6px; font: 12px var(--mono); color: var(--label); }
+.attempts { margin: 6px 0 0; padding: 0; list-style: none; }
+.attempts li { display: grid; grid-template-columns: 64px 1fr 120px 80px; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.attempts .n { font: 12px var(--mono); color: var(--label); }
+.attempts .note { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.attempts .verdict { color: var(--label); }
+.attempts .verdict.kept { color: var(--peach); }
+.attempts .score { text-align: right; font: 12.5px var(--mono); color: var(--bright); }
+.attempts .start { color: var(--label); }
+
 /* each tab's conversation in a pane of its own; the one on screen shown */
 .tab-pane:not(.on) { display: none; }
 @keyframes turn { to { transform: rotate(360deg); } }
