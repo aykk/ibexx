@@ -9,6 +9,13 @@
 //! reviewer, fails two rounds in a row, the agent goes on with a stronger
 //! model if one was named. Each check and each verdict is written to the
 //! session's record.
+//!
+//! The reviewer is new each round, but it is told what the rounds before
+//! came to: one that knew nothing of them asked for a thing, saw it done,
+//! and in the next round's place another asked for it to be taken out. And
+//! when a round breaks a check that passed before it, that round's changes
+//! are undone, so the work goes on from files the checks pass on and not
+//! from the breakage.
 
 use crate::agent::{Agent, Outcome, Stop};
 use crate::effects::Policy;
@@ -78,6 +85,96 @@ pub struct Reached {
 struct Failed {
     on: String,
     message: String,
+    how: How,
+}
+
+/// What a round's reviewer is asked about: the task, which round this is,
+/// and what the rounds before it came to.
+struct Asked<'a> {
+    task: &'a str,
+    round: usize,
+    history: &'a [String],
+}
+
+/// How a round failed.
+enum How {
+    /// this check, in this way, with these last lines of its output
+    Check {
+        command: String,
+        ended: String,
+        tail: String,
+    },
+    /// what the reviewer said was missing or wrong
+    Review { said: String },
+}
+
+/// The most of one earlier round that the next reviewer is told.
+const HISTORY_CHARS: usize = 600;
+
+fn short(text: &str, most: usize) -> String {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() <= most {
+        one_line
+    } else {
+        format!("{}...", one_line.chars().take(most).collect::<String>())
+    }
+}
+
+/// The checks a folder's kind of project comes with, for `--until auto`:
+/// its tests, and its type check where that is a command of its own. By
+/// the files at the folder's top, in a fixed order. Empty when nothing
+/// there says how the project is checked.
+pub fn detect_checks(workspace: &Path) -> Vec<String> {
+    let has = |name: &str| workspace.join(name).is_file();
+    let mut found = Vec::new();
+    if has("Cargo.toml") {
+        found.push("cargo test".to_string());
+    }
+    if has("go.mod") {
+        found.push("go test ./...".to_string());
+    }
+    if has("package.json") {
+        let scripts = std::fs::read_to_string(workspace.join("package.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|json| json.get("scripts").cloned())
+            .unwrap_or_default();
+        let script = |name: &str| scripts.get(name).and_then(serde_json::Value::as_str);
+        let runner = if has("pnpm-lock.yaml") {
+            "pnpm"
+        } else if has("yarn.lock") {
+            "yarn"
+        } else if has("bun.lock") || has("bun.lockb") {
+            "bun"
+        } else {
+            "npm"
+        };
+        if script("typecheck").is_some() {
+            found.push(format!("{runner} run typecheck"));
+        } else if has("tsconfig.json") {
+            found.push("npx tsc --noEmit".to_string());
+        }
+        // the line npm writes into a new project is no test
+        if script("test").is_some_and(|line| !line.contains("no test specified")) {
+            found.push(format!("{runner} run test"));
+        }
+    }
+    let pytest = has("pytest.ini")
+        || std::fs::read_to_string(workspace.join("pyproject.toml"))
+            .is_ok_and(|text| text.contains("[tool.pytest"))
+        || ((has("pyproject.toml") || has("setup.py") || has("setup.cfg"))
+            && (workspace.join("tests").is_dir() || workspace.join("test").is_dir()));
+    if pytest {
+        found.push("python -m pytest -q".to_string());
+    }
+    if found.is_empty() {
+        let makes_test = std::fs::read_to_string(workspace.join("Makefile"))
+            .is_ok_and(|text| text.lines().any(|line| line.starts_with("test:")));
+        if makes_test {
+            found.push("make test".to_string());
+        }
+    }
+    found
 }
 
 impl GoalLoop {
@@ -101,6 +198,12 @@ impl GoalLoop {
         let mut save_points = outcome.save_points.clone();
         let mut last_on: Option<String> = None;
         let mut escalated = false;
+        // what each round so far came to, for the next round's reviewer
+        let mut history: Vec<String> = Vec::new();
+        // the files as they were when the checks last passed
+        let mut good: Option<String> = None;
+        // what the reviewer last asked for
+        let mut points: Option<String> = None;
         let rounds = self.rounds.max(1);
         for round in 1..=rounds {
             if outcome.stop != Stop::Done {
@@ -120,13 +223,79 @@ impl GoalLoop {
                 });
             }
             let failed = match self.check(agent, round)? {
-                Some(failed) => Some(failed),
-                None => match &self.review {
-                    Some(reviewer) => {
-                        self.review(agent, reviewer, task, round, store, start_point.as_deref())?
+                Some(mut failed) => {
+                    let How::Check {
+                        command,
+                        ended,
+                        tail,
+                    } = &failed.how
+                    else {
+                        unreachable!("a check fails as a check")
+                    };
+                    // the checks passed before this round and one fails now:
+                    // the round's changes are undone, and kept as a save point
+                    let undone = match (store, &good) {
+                        (Some(store), Some(to)) => {
+                            let undone = store.restore_keeping(to, &agent.ctx.workspace)?;
+                            agent.log.append(Event::RoundUndone {
+                                round,
+                                command: command.clone(),
+                                to: to.clone(),
+                                kept: undone.kept.clone(),
+                            })?;
+                            Some(undone.kept)
+                        }
+                        _ => None,
+                    };
+                    history.push(match &undone {
+                        Some(_) => format!(
+                            "Round {round}: the check `{command}` failed, having passed before, and that round's changes were undone."
+                        ),
+                        None => format!("Round {round}: the check `{command}` failed."),
+                    });
+                    if let Some(kept) = undone {
+                        let asked = match &points {
+                            Some(said) => format!(
+                                " What the reviewer asked for before still stands:\n\n{said}\n\n"
+                            ),
+                            None => " ".to_string(),
+                        };
+                        failed.message = format!(
+                            "The check `{command}` {ended}, and it passed before your last changes. Its last output:\n\n{tail}\n\nThose changes were undone: the files are as they were when the checks last passed. What you had is kept as save point {kept}.{asked}Make the change again without breaking the check, then say what you changed."
+                        );
                     }
-                    None => None,
-                },
+                    Some(failed)
+                }
+                None => {
+                    // every check passes on these files: the place to come back to
+                    if let (Some(store), false) = (store, self.checks.is_empty()) {
+                        good = Some(store.snapshot(&agent.ctx.workspace)?);
+                    }
+                    match &self.review {
+                        Some(reviewer) => {
+                            let failed = self.review(
+                                agent,
+                                reviewer,
+                                Asked {
+                                    task,
+                                    round,
+                                    history: &history,
+                                },
+                                store,
+                                start_point.as_deref(),
+                            )?;
+                            if let Some(How::Review { said }) = failed.as_ref().map(|f| &f.how) {
+                                history.push(format!(
+                                    "Round {round}: the checks passed and the reviewer said FAIL: {}",
+                                    short(said, HISTORY_CHARS)
+                                ));
+                                points = Some(said.clone());
+                            }
+                            failed
+                        }
+                        None => None,
+                    }
+                }
             };
             let Some(failed) = failed else {
                 return Ok(Reached {
@@ -187,7 +356,7 @@ impl GoalLoop {
             if passed {
                 continue;
             }
-            let how = if out.timed_out {
+            let ended = if out.timed_out {
                 format!("ran longer than {} seconds", self.timeout.as_secs())
             } else {
                 match out.code {
@@ -198,8 +367,13 @@ impl GoalLoop {
             return Ok(Some(Failed {
                 on: format!("the check `{command}` failed"),
                 message: format!(
-                    "The check `{command}` {how}. It has to pass before the task is done. Its last output:\n\n{tail}\n\nFix what it reports, then say what you changed."
+                    "The check `{command}` {ended}. It has to pass before the task is done. Its last output:\n\n{tail}\n\nFix what it reports, then say what you changed."
                 ),
+                how: How::Check {
+                    command: command.clone(),
+                    ended,
+                    tail,
+                },
             }));
         }
         Ok(None)
@@ -210,8 +384,11 @@ impl GoalLoop {
         &self,
         agent: &Agent,
         (name, model): &(String, Arc<dyn Model>),
-        task: &str,
-        round: usize,
+        Asked {
+            task,
+            round,
+            history,
+        }: Asked<'_>,
         store: Option<&Store>,
         start: Option<&str>,
     ) -> Result<Option<Failed>> {
@@ -234,7 +411,8 @@ impl GoalLoop {
             stop: agent.stop.clone(),
             ..Agent::new(
                 model.clone(),
-                crate::consult::reading_tools(false),
+                // the code map too, when the agent it reviews has it
+                crate::consult::reading_tools(agent.tools.get("topo").is_some()),
                 Policy::read_only(),
                 Arc::new(EventLog::open(&log_path)?),
                 agent.ctx.clone(),
@@ -257,8 +435,20 @@ impl GoalLoop {
                     .join(", ")
             )
         };
+        let earlier = if history.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\nThis is round {round}. What the rounds before it came to, so that you can see whether what was asked for then is done now, and that nothing asked for then is asked to be taken back:\n\n{}",
+                history
+                    .iter()
+                    .map(|line| format!("- {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        };
         let asked = format!(
-            "The task:\n\n{task}\n\nWhat changed since the work began:\n\n{changes}{checks}\n\nIs the task done? PASS or FAIL on the first line."
+            "The task:\n\n{task}\n\nWhat changed since the work began:\n\n{changes}{checks}{earlier}\n\nIs the task done? PASS or FAIL on the first line."
         );
         let mut conversation = vec![Message::system(REVIEW_BRIEF)];
         let outcome = reviewer.follow_up(&mut conversation, &asked);
@@ -301,6 +491,7 @@ impl GoalLoop {
             message: format!(
                 "A reviewer who has not seen this conversation read the task and your changes, and says it is not done yet:\n\n{said}\n\nDeal with each point, then say what you changed."
             ),
+            how: How::Review { said },
         }))
     }
 }

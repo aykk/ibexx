@@ -354,7 +354,10 @@ enum Cmd {
         /// Keep going until this command exits 0. It runs in the folder each
         /// time the agent finishes; when it fails, its output goes back to the
         /// agent for another round. Your own command, such as `cargo test`.
-        /// Repeatable, run in order.
+        /// Repeatable, run in order. `--until auto` takes the checks this kind
+        /// of project comes with (`cargo test`, `go test ./...`, the test and
+        /// typecheck scripts of package.json, pytest) and says which it took.
+        /// A round that breaks a check which passed before it is undone.
         #[arg(long)]
         until: Vec<String>,
         /// Once the --until checks pass, a fresh reviewer that has not seen
@@ -2072,6 +2075,23 @@ fn real_main() -> Result<()> {
             if plan_first && args.agent_cmd.is_some() {
                 bail!("--plan-first works with Ibexx's own agent, which it can hold to reading. An outside agent is not bound by it");
             }
+            // `auto`: the checks this kind of project comes with, in its place
+            let mut until = until;
+            if let Some(at) = until.iter().position(|check| check.trim() == "auto") {
+                let found = ibexx::goal::detect_checks(&workspace);
+                if found.is_empty() {
+                    bail!("--until auto found nothing in this folder that says how it is checked: name the command, as in --until \"cargo test\"");
+                }
+                eprintln!(
+                    "ibexx: checks for this project: {}",
+                    found
+                        .iter()
+                        .map(|check| format!("`{check}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                until.splice(at..=at, found);
+            }
             let looping = !until.is_empty() || review;
             if looping && plan_first {
                 bail!("--until and --review keep the agent working, and --plan-first changes nothing: use one or the other");
@@ -3136,6 +3156,12 @@ fn say_rounds(agent: &Agent) {
                 );
             }
         }
+        Event::RoundUndone { round, kept, .. } => {
+            eprintln!(
+                "ibexx: round {round}: its changes broke a check that passed before and were undone (kept as save point {})",
+                short_id(kept)
+            );
+        }
         Event::Model { name } if under_way.load(Ordering::Relaxed) => {
             eprintln!("ibexx: going on with {name}");
         }
@@ -3270,6 +3296,13 @@ fn describe(event: &Event) -> String {
                 (false, Some(code)) => format!("failed, exit {code}"),
                 (false, None) => "failed, no exit code".to_string(),
             }
+        ),
+        Event::RoundUndone {
+            round, to, kept, ..
+        } => format!(
+            "undone    round {round}: back to {}, the round kept as {}",
+            short_id(to),
+            short_id(kept)
         ),
         Event::Review {
             round,

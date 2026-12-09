@@ -314,3 +314,297 @@ fn run_until_a_check_passes_from_the_command_line() {
     assert!(stderr.contains("goal met in 2 round(s)."), "{stderr}");
     assert_eq!(fs::read_to_string(rig.ws.join("value.txt")).unwrap(), "2");
 }
+
+/// What each fresh reviewer of a run was asked, the first one first.
+fn asked_of_reviewers(rig: &Rig) -> Vec<String> {
+    let mut records: Vec<PathBuf> = fs::read_dir(rig.data.join("reviews"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    records.sort();
+    records
+        .iter()
+        .map(|dir| {
+            events(&dir.join("events.jsonl"))
+                .into_iter()
+                .find_map(|event| match event {
+                    Event::UserMessage { text, .. } => Some(text),
+                    _ => None,
+                })
+                .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_later_reviewer_is_told_what_the_rounds_before_came_to() {
+    let rig = rig();
+    let steps: Vec<Value> = writes("2", "Done.")
+        .into_iter()
+        .chain(writes("2\n", "Added the line break."))
+        .collect();
+    let mut agent = agent(&rig, script(Value::Array(steps)));
+    let mut looped = goal(&[]);
+    looped.review = Some((
+        "a-reviewer".to_string(),
+        script(json!([
+            {"text": "FAIL: value.txt has no line break at the end."},
+            {"text": "PASS"}
+        ])),
+    ));
+    let reached = looped
+        .run(
+            &mut agent,
+            &mut Vec::new(),
+            "Make value.txt hold 2.",
+            false,
+            Some(&rig.store),
+        )
+        .unwrap();
+    assert!(reached.met, "{}", reached.why);
+    let asked = asked_of_reviewers(&rig);
+    assert_eq!(asked.len(), 2);
+    // the first has nothing before it to be told of
+    assert!(!asked[0].contains("rounds before"), "{}", asked[0]);
+    assert!(asked[1].contains("This is round 2."), "{}", asked[1]);
+    assert!(
+        asked[1].contains("- Round 1: the checks passed and the reviewer said FAIL: value.txt has no line break at the end."),
+        "{}",
+        asked[1]
+    );
+}
+
+#[test]
+fn the_reviewer_has_the_code_map_when_the_agent_it_reviews_does() {
+    for (with_map, expect_ok) in [(true, true), (false, false)] {
+        let rig = rig();
+        fs::write(rig.ws.join("lib.rs"), "pub fn store() {}\n").unwrap();
+        let mut agent = agent(&rig, script(json!([{"text": "Nothing to change."}])));
+        if with_map {
+            ibexx::topo::register(&mut agent.tools);
+        }
+        let mut looped = goal(&[]);
+        looped.review = Some((
+            "a-reviewer".to_string(),
+            script(json!([
+                {"tool_calls": [{"name": "topo", "args": {}}]},
+                {"text": "PASS"}
+            ])),
+        ));
+        looped
+            .run(
+                &mut agent,
+                &mut Vec::new(),
+                "Look.",
+                false,
+                Some(&rig.store),
+            )
+            .unwrap();
+        let record = fs::read_dir(rig.data.join("reviews"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+            .join("events.jsonl");
+        let ran = events(&record).into_iter().find_map(|event| match event {
+            Event::ToolResult { tool, ok, .. } if tool == "topo" => Some(ok),
+            _ => None,
+        });
+        assert_eq!(ran, Some(expect_ok), "with the map: {with_map}");
+    }
+}
+
+#[test]
+fn a_round_that_breaks_a_check_that_passed_is_undone() {
+    let rig = rig();
+    let steps = vec![
+        // round 1: the check passes, the reviewer wants a line break
+        json!({"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "2"}}]}),
+        json!({"text": "Done."}),
+        // round 2: breaks the check
+        json!({"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "3"}}]}),
+        json!({"text": "Changed it."}),
+        // round 3: an edit that only fits the file as it was after round 1
+        json!({"tool_calls": [{"name": "edit_file", "args": {"path": "value.txt", "old": "2", "new": "2\n"}}]}),
+        json!({"text": "Added the line break."}),
+    ];
+    let mut agent = agent(&rig, script(Value::Array(steps)));
+    let mut looped = goal(&[WANTS_TWO]);
+    looped.review = Some((
+        "a-reviewer".to_string(),
+        script(json!([
+            {"text": "FAIL: value.txt has no line break at the end."},
+            {"text": "PASS"}
+        ])),
+    ));
+    let mut messages = Vec::new();
+    let reached = looped
+        .run(
+            &mut agent,
+            &mut messages,
+            "Make value.txt hold 2.",
+            false,
+            Some(&rig.store),
+        )
+        .unwrap();
+    assert!(reached.met, "{}", reached.why);
+    assert_eq!(reached.rounds, 3);
+    // the edit of round 3 found the 2 of round 1: round 2's 3 was gone
+    assert_eq!(fs::read_to_string(rig.ws.join("value.txt")).unwrap(), "2\n");
+    let undone: Vec<(usize, String, String)> = events(&rig.log)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::RoundUndone {
+                round,
+                command,
+                kept,
+                ..
+            } => Some((round, command, kept)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(undone.len(), 1, "{undone:?}");
+    assert_eq!(undone[0].0, 2);
+    assert_eq!(undone[0].1, WANTS_TWO);
+    // what round 2 had made is not lost: it is a save point of its own
+    let kept = rig.store.manifest(&undone[0].2).unwrap();
+    assert!(kept.files.contains_key("value.txt"));
+    let told = format!("{messages:?}");
+    assert!(told.contains("Those changes were undone"), "{told}");
+    assert!(
+        told.contains("What the reviewer asked for before still stands"),
+        "{told}"
+    );
+    // the reviewer of round 3 is told of the round that was undone
+    let asked = asked_of_reviewers(&rig);
+    assert!(
+        asked[1].contains("Round 2: the check")
+            && asked[1].contains("that round's changes were undone"),
+        "{}",
+        asked[1]
+    );
+}
+
+#[test]
+fn a_check_that_never_passed_undoes_nothing() {
+    let rig = rig();
+    let steps: Vec<Value> = writes("1", "Done.")
+        .into_iter()
+        .chain(writes("2", "Fixed it."))
+        .collect();
+    let mut agent = agent(&rig, script(Value::Array(steps)));
+    let reached = goal(&[WANTS_TWO])
+        .run(
+            &mut agent,
+            &mut Vec::new(),
+            "Make value.txt hold 2.",
+            false,
+            Some(&rig.store),
+        )
+        .unwrap();
+    assert!(reached.met);
+    assert!(!events(&rig.log)
+        .iter()
+        .any(|event| matches!(event, Event::RoundUndone { .. })));
+}
+
+#[test]
+fn the_checks_a_project_comes_with_are_found_by_its_files() {
+    use ibexx::goal::detect_checks;
+    let dir = tempfile::tempdir().unwrap();
+    let make = |name: &str, files: &[(&str, &str)]| {
+        let root = dir.path().join(name);
+        for (file, text) in files {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        fs::create_dir_all(&root).unwrap();
+        root
+    };
+    assert_eq!(
+        detect_checks(&make("rust", &[("Cargo.toml", "")])),
+        ["cargo test"]
+    );
+    assert_eq!(
+        detect_checks(&make("go", &[("go.mod", "")])),
+        ["go test ./..."]
+    );
+    assert_eq!(
+        detect_checks(&make(
+            "web",
+            &[
+                (
+                    "package.json",
+                    r#"{"scripts": {"typecheck": "tsc", "test": "vitest run"}}"#
+                ),
+                ("pnpm-lock.yaml", ""),
+                ("tsconfig.json", "{}")
+            ]
+        )),
+        ["pnpm run typecheck", "pnpm run test"]
+    );
+    // the test line npm writes into a new project is no test
+    assert_eq!(
+        detect_checks(&make(
+            "new",
+            &[
+                (
+                    "package.json",
+                    r#"{"scripts": {"test": "echo \"Error: no test specified\" && exit 1"}}"#
+                ),
+                ("tsconfig.json", "{}")
+            ]
+        )),
+        ["npx tsc --noEmit"]
+    );
+    assert_eq!(
+        detect_checks(&make(
+            "py",
+            &[("pyproject.toml", "[tool.pytest.ini_options]\n")]
+        )),
+        ["python -m pytest -q"]
+    );
+    assert_eq!(
+        detect_checks(&make("py2", &[("setup.py", ""), ("tests/test_a.py", "")])),
+        ["python -m pytest -q"]
+    );
+    assert!(detect_checks(&make("py3", &[("setup.py", "")])).is_empty());
+    assert_eq!(
+        detect_checks(&make(
+            "made",
+            &[("Makefile", "build:\n\tcc a.c\ntest:\n\t./run\n")]
+        )),
+        ["make test"]
+    );
+    // two kinds of project in one folder: the checks of both
+    assert_eq!(
+        detect_checks(&make(
+            "both",
+            &[("Cargo.toml", ""), ("go.mod", ""), ("Makefile", "test:\n")]
+        )),
+        ["cargo test", "go test ./..."]
+    );
+    assert!(detect_checks(&make("bare", &[("notes.txt", "")])).is_empty());
+}
+
+#[test]
+fn until_auto_says_so_when_nothing_tells_how_the_folder_is_checked() {
+    let rig = rig();
+    let script_file = rig.data.parent().unwrap().join("script.json");
+    fs::write(&script_file, r#"[{"text": "done"}]"#).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env("IBEXX_HOME", rig.data.parent().unwrap().join("home"))
+        .arg("--workspace")
+        .arg(&rig.ws)
+        .args(["run", "Anything.", "--script"])
+        .arg(&script_file)
+        .args(["--until", "auto"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--until auto found nothing"), "{stderr}");
+}
