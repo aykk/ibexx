@@ -1496,6 +1496,15 @@ fn climb_in(
         scorer: visible.clone(),
         goal: ibexx::climb::Goal::Max,
     }));
+    // and read what the tries before it did, each whole, from a folder beside
+    // the record that holds nothing of the held-out check
+    let attempts_dir = record
+        .parent()
+        .map(|dir| dir.join("attempts"))
+        .context("the climb's record has no folder")?;
+    tools.register(Arc::new(ibexx::climb::AttemptsTool {
+        dir: attempts_dir.clone(),
+    }));
     // what the person set once holds for a climb's tries as for a message:
     // their hooks, their rules, the code map, how a long try is shortened.
     // without the hooks a guard of theirs did not run in a climb at all
@@ -1531,6 +1540,8 @@ fn climb_in(
         resume: Vec::new(),
         holdout_gate: false,
         stop: Some(shared.stop.clone()),
+        attempts_dir: Some(attempts_dir),
+        agent_reads_attempts: true,
     };
     let mut runner = |_attempt: usize, prompt: &str| -> Result<ibexx::climb::AttemptRun> {
         let session_dir = stamped(&data.join("sessions"))?;

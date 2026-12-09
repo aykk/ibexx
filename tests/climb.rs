@@ -61,6 +61,8 @@ fn climb<'a>(ws: &'a Path, store: &'a Store, rules: &'a PathRules, score: &str) 
         resume: Vec::new(),
         holdout_gate: false,
         stop: None,
+        attempts_dir: None,
+        agent_reads_attempts: false,
     }
 }
 
@@ -1686,4 +1688,260 @@ fn a_climb_asked_to_stop_starts_no_more_attempts_and_says_so_at_the_end() {
     let lines = ibexx::climb::closing_lines(&report, Goal::Max, Path::new("record.jsonl"));
     assert_eq!(lines[0], "Best: attempt 1, score 7 (started at 5).");
     assert_eq!(lines.last().unwrap(), "Record: record.jsonl");
+}
+
+// ------------------------------------------------- what later attempts can read of earlier ones
+
+fn attempts_tool(dir: &Path) -> ibexx::climb::AttemptsTool {
+    ibexx::climb::AttemptsTool {
+        dir: dir.to_path_buf(),
+    }
+}
+
+fn ask_attempts(dir: &Path, ws: &Path, args: serde_json::Value) -> Result<String, String> {
+    use ibexx::tools::Tool;
+    attempts_tool(dir)
+        .run(&ToolCtx::new(ws.to_path_buf()), &args)
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[test]
+fn each_attempt_is_written_out_whole_and_a_later_attempt_can_read_it() {
+    let (guard, ws) = workspace();
+    write(&ws, "value.txt", "5\n");
+    let kept = guard.path().join("attempts");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "echo measured; cat value.txt");
+    c.attempts = 3;
+    c.attempts_dir = Some(kept.clone());
+    c.agent_reads_attempts = true;
+
+    let prompts = std::sync::Mutex::new(Vec::new());
+    let seen_by_second = std::sync::Mutex::new(String::new());
+    let report = c
+        .run(
+            &mut |n, prompt| {
+                prompts.lock().unwrap().push(prompt.to_string());
+                if n == 2 {
+                    // the second attempt reads the first, as its agent would with the tool
+                    *seen_by_second.lock().unwrap() =
+                        ask_attempts(&kept, &ws, json!({"attempt": 1})).unwrap();
+                }
+                write(&ws, "value.txt", ["3\n", "9\n", "7\n"][n - 1]);
+                Ok(AttemptRun {
+                    text: Some(format!(
+                        "I set the value for attempt {n} because it seemed right."
+                    )),
+                    ..done()
+                })
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        verdicts(&report),
+        [Verdict::Rejected, Verdict::Kept, Verdict::Rejected]
+    );
+
+    // the first attempt, as the second one read it: why it failed, not only that it did
+    let first = seen_by_second.lock().unwrap().clone();
+    assert!(first.starts_with("attempt 1: thrown away, "), "{first}");
+    assert!(first.contains("1 file(s) changed."), "{first}");
+    assert!(
+        first.contains("What it said when it finished:\nI set the value for attempt 1 because it seemed right."),
+        "{first}"
+    );
+    assert!(
+        first.contains("What the scoring command printed for it (last lines):\nmeasured\n3"),
+        "{first}"
+    );
+    assert!(first.contains("Its change:\n"), "{first}");
+    assert!(first.contains("-5") && first.contains("+3"), "{first}");
+
+    // one line an attempt, each whole on asking, and a search through all of them
+    let list = ask_attempts(&kept, &ws, json!({})).unwrap();
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines.len(), 3, "{list}");
+    assert!(lines[1].starts_with("attempt 2: kept, score 9"), "{list}");
+    let third = ask_attempts(&kept, &ws, json!({"attempt": 3})).unwrap();
+    // it began from the kept version, so its change is from 9
+    assert!(third.contains("-9") && third.contains("+7"), "{third}");
+    let hits = ask_attempts(&kept, &ws, json!({"search": "SEEMED right"})).unwrap();
+    assert_eq!(hits.lines().count(), 3, "{hits}");
+    assert!(
+        hits.starts_with("attempt 1: I set the value for attempt 1"),
+        "{hits}"
+    );
+    assert_eq!(
+        ask_attempts(&kept, &ws, json!({"search": "no such words anywhere"})).unwrap(),
+        "No attempt holds that text."
+    );
+    let missing = ask_attempts(&kept, &ws, json!({"attempt": 8})).unwrap_err();
+    assert!(
+        missing.contains("there is no attempt 8 on file; there are 1, 2, 3"),
+        "{missing}"
+    );
+
+    // the agent is told of the tool once there is something to read
+    let prompts = prompts.lock().unwrap();
+    assert!(!prompts[0].contains("`attempts` tool"), "{}", prompts[0]);
+    assert!(
+        prompts[1].contains("The `attempts` tool shows any earlier attempt whole"),
+        "{}",
+        prompts[1]
+    );
+}
+
+#[test]
+fn before_any_attempt_the_tool_says_so_and_an_agent_without_it_is_not_told_of_it() {
+    let (guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let kept = guard.path().join("attempts");
+    assert_eq!(
+        ask_attempts(&kept, &ws, json!({})).unwrap(),
+        "No attempt is on file yet: this is the first."
+    );
+    // an outside agent brings its own tools: the files are kept, and the prompt does not name a tool it lacks
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    c.attempts = 2;
+    c.attempts_dir = Some(kept.clone());
+    let prompts = std::sync::Mutex::new(Vec::new());
+    c.run(
+        &mut |n, prompt| {
+            prompts.lock().unwrap().push(prompt.to_string());
+            write(&ws, "value.txt", ["6", "4"][n - 1]);
+            Ok(done())
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(kept.join("1.txt").exists() && kept.join("2.txt").exists());
+    assert!(prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|prompt| !prompt.contains("`attempts` tool")));
+    // and with no folder named, none is made
+    let mut plain = climb(&ws, &store, &rules, "cat value.txt");
+    plain.attempts = 1;
+    plain
+        .run(
+            &mut |_, _| {
+                write(&ws, "value.txt", "8");
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(fs::read_dir(&kept).unwrap().count(), 2);
+}
+
+#[test]
+fn nothing_of_the_held_out_check_is_written_where_attempts_can_read() {
+    let (guard, ws) = workspace();
+    write(&ws, "value.txt", "5\n");
+    let kept = guard.path().join("attempts");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    // the held-out check prints a line of its own and a number no visible score has
+    c.holdout = Some(Scorer::new("echo HELD-OUT-LINE-41; echo 0.4242"));
+    c.holdout_gate = true;
+    c.attempts = 2;
+    c.attempts_dir = Some(kept.clone());
+
+    let report = c
+        .run(
+            &mut |n, _| {
+                write(&ws, "value.txt", ["100\n", "200\n"][n - 1]);
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(verdicts(&report), [Verdict::HeldBack, Verdict::HeldBack]);
+    // the record, which the person reads, has the numbers
+    assert!(report.attempts[0]
+        .reason
+        .as_deref()
+        .unwrap()
+        .contains("0.4242"));
+    // the files an agent reads have none of it
+    for n in [1, 2] {
+        let text = fs::read_to_string(kept.join(format!("{n}.txt"))).unwrap();
+        assert!(
+            text.starts_with(&format!(
+                "attempt {n}: thrown away, it did no better on a check that is kept from you"
+            )),
+            "{text}"
+        );
+        for leaked in ["0.4242", "HELD-OUT-LINE-41", "held-out", "0.42"] {
+            assert!(
+                !text.contains(leaked),
+                "`{leaked}` in what an attempt can read: {text}"
+            );
+        }
+    }
+    let all = ask_attempts(&kept, &ws, json!({"search": "4242"})).unwrap();
+    assert_eq!(all, "No attempt holds that text.");
+}
+
+#[test]
+fn an_attempt_that_touched_a_guarded_path_is_kept_without_its_diff() {
+    let (guard, ws) = workspace();
+    write(&ws, "value.txt", "5\n");
+    write(&ws, "grader/answers.txt", "THE-HIDDEN-ANSWER\n");
+    let kept = guard.path().join("attempts");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::new(&ws, &["grader".to_string()], &[]).unwrap();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    c.attempts = 1;
+    c.attempts_dir = Some(kept.clone());
+    let report = c
+        .run(
+            &mut |_, _| {
+                // what an agent with a shell could do: rewrite a file kept from it
+                write(&ws, "grader/answers.txt", "REWRITTEN\n");
+                write(&ws, "value.txt", "9\n");
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(verdicts(&report), [Verdict::Tampered]);
+    let text = fs::read_to_string(kept.join("1.txt")).unwrap();
+    assert!(
+        text.starts_with("attempt 1: thrown away unscored, it "),
+        "{text}"
+    );
+    // a diff of it would hold the hidden file's lines as they were
+    assert!(!text.contains("Its change:"), "{text}");
+    assert!(!text.contains("THE-HIDDEN-ANSWER"), "{text}");
+}
+
+#[test]
+fn attempts_tried_at_the_same_time_are_each_written_out_too() {
+    let (guard, ws) = workspace();
+    write(&ws, "value.txt", "5\n");
+    let kept = guard.path().join("attempts");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let c = Climb {
+        attempts: 2,
+        attempts_dir: Some(kept.clone()),
+        ..climb(&ws, &store, &rules, "cat value.txt")
+    };
+    let plan = [(1, "7\n"), (2, "9\n")];
+    let report = c.run_rounds(2, &writing(&plan), &mut |_| {}).unwrap();
+    assert_eq!(verdicts(&report), vec![Verdict::Rejected, Verdict::Kept]);
+    let first = fs::read_to_string(kept.join("1.txt")).unwrap();
+    // each from the version the round began from, in a copy of its own
+    assert!(first.starts_with("attempt 1: thrown away, "), "{first}");
+    assert!(first.contains("-5") && first.contains("+7"), "{first}");
+    let second = fs::read_to_string(kept.join("2.txt")).unwrap();
+    assert!(second.starts_with("attempt 2: kept, score 9"), "{second}");
+    assert!(second.contains("-5") && second.contains("+9"), "{second}");
 }

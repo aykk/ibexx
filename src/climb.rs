@@ -283,6 +283,127 @@ impl crate::tools::Tool for ScoreTool {
     }
 }
 
+/// The most of one attempt's file that a call of the `attempts` tool gives back.
+const ATTEMPT_SHOWN: usize = 24_000;
+/// The most lines a search through the attempts gives back.
+const ATTEMPT_HITS: usize = 60;
+
+/// The `attempts` tool of a climb's own agent: what the attempts before
+/// this one did, each as a whole. The prompt has one line an attempt: its
+/// verdict, its score, a sentence it said. That tells the agent that a
+/// change failed and not why, and an agent that cannot see why tries it
+/// again in other words. A search over harnesses that gave its proposer the
+/// code and the raw output of every earlier try did far better than one
+/// that gave it scores and summaries (Meta-Harness, Lee et al. 2026: 50.0
+/// against 34.9 median accuracy). It reads only the folder the climb writes
+/// for it, where nothing of the held-out check is put.
+pub struct AttemptsTool {
+    pub dir: PathBuf,
+}
+
+impl AttemptsTool {
+    /// The attempts on file, by number.
+    fn on_file(&self) -> Vec<(usize, PathBuf)> {
+        let mut found: Vec<(usize, PathBuf)> = fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|dent| {
+                let path = dent.path();
+                let n = path.file_stem()?.to_str()?.parse().ok()?;
+                (path.extension()? == "txt").then_some((n, path))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+}
+
+impl crate::tools::Tool for AttemptsTool {
+    fn name(&self) -> &str {
+        "attempts"
+    }
+    fn description(&self) -> &str {
+        "Read what the earlier attempts of this climb did. With no argument: the list, one line an attempt. With `attempt`: that attempt whole, its change as a diff, what it said when it finished, and what the scoring command printed for it. With `search`: the lines of all attempts that hold that text. Before you try something, read the attempts like it, kept or thrown away: the diff and the scoring command's output say why one failed, which its one line in your instructions does not."
+    }
+    fn schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "attempt": {"type": "integer", "minimum": 1, "description": "The number of the attempt to read whole."},
+                "search": {"type": "string", "description": "Text to look for in every attempt, letters of either case."}
+            }
+        })
+    }
+    fn effect(&self, _args: &serde_json::Value) -> crate::effects::Effect {
+        crate::effects::Effect::Read
+    }
+    fn run(&self, _ctx: &crate::tools::ToolCtx, args: &serde_json::Value) -> Result<String> {
+        let on_file = self.on_file();
+        if on_file.is_empty() {
+            return Ok("No attempt is on file yet: this is the first.".to_string());
+        }
+        if let Some(n) = args.get("attempt").and_then(serde_json::Value::as_u64) {
+            let Some((_, path)) = on_file.iter().find(|(at, _)| *at as u64 == n) else {
+                let have: Vec<String> = on_file.iter().map(|(at, _)| at.to_string()).collect();
+                bail!(
+                    "there is no attempt {n} on file; there are {}",
+                    have.join(", ")
+                );
+            };
+            let mut text = fs::read_to_string(path)?;
+            if text.len() > ATTEMPT_SHOWN {
+                let mut cut = ATTEMPT_SHOWN;
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                text.truncate(cut);
+                text.push_str("\n[the rest is cut short: `search` finds a line in it]");
+            }
+            return Ok(text);
+        }
+        if let Some(wanted) = args
+            .get("search")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|wanted| !wanted.is_empty())
+        {
+            let wanted = wanted.to_lowercase();
+            let mut hits = Vec::new();
+            let mut more = 0usize;
+            for (n, path) in &on_file {
+                for line in fs::read_to_string(path).unwrap_or_default().lines() {
+                    if line.to_lowercase().contains(&wanted) {
+                        if hits.len() < ATTEMPT_HITS {
+                            hits.push(format!("attempt {n}: {}", one_line(line, 300)));
+                        } else {
+                            more += 1;
+                        }
+                    }
+                }
+            }
+            if hits.is_empty() {
+                return Ok("No attempt holds that text.".to_string());
+            }
+            if more > 0 {
+                hits.push(format!("[and {more} more lines]"));
+            }
+            return Ok(hits.join("\n"));
+        }
+        // the list: each attempt's own first line
+        let lines: Vec<String> = on_file
+            .iter()
+            .map(|(_, path)| {
+                fs::read_to_string(path)
+                    .ok()
+                    .and_then(|text| text.lines().next().map(str::to_string))
+                    .unwrap_or_default()
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+}
+
 /// What became of an attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -746,6 +867,12 @@ pub struct Climb<'a> {
     /// Set from outside to stop the climb, as Ctrl-C does on the command
     /// line: no attempt starts after it, and the best version is put back.
     pub stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Where each attempt is written out whole for later attempts to read:
+    /// its change as a diff, what it said, what the scoring command printed.
+    /// Nothing of the held-out check goes there. None keeps no such files.
+    pub attempts_dir: Option<PathBuf>,
+    /// The agent has the `attempts` tool, and is told so.
+    pub agent_reads_attempts: bool,
 }
 
 /// the best version so far that the held-out check confirms: the last kept
@@ -779,6 +906,41 @@ struct Standing {
     /// how far the score of the unchanged start moved: a gain within it is
     /// no gain. 0 when the start was measured once.
     noise: f64,
+}
+
+/// What became of an attempt, in the words its agent and later ones may
+/// read. The reason on record can hold the held-out check's numbers, so a
+/// held-back attempt gets fixed words, and a kept one its score alone.
+fn told(a: &Attempt) -> String {
+    match a.verdict {
+        Verdict::Kept => format!(
+            "kept, score {}",
+            a.score
+                .as_ref()
+                .map(|m| fmt_num(m.value))
+                .unwrap_or_default()
+        ),
+        Verdict::Rejected => format!(
+            "thrown away, {}",
+            a.reason.as_deref().unwrap_or("the score did not improve")
+        ),
+        Verdict::NoChange => "changed nothing, no file was edited".to_string(),
+        Verdict::NoScore => format!(
+            "thrown away, {}",
+            a.reason
+                .as_deref()
+                .unwrap_or("the scoring command gave no score")
+        ),
+        Verdict::Tampered => format!(
+            "thrown away unscored, it {}",
+            a.reason.as_deref().unwrap_or("changed a guarded path")
+        ),
+        // the reason on record holds held-out numbers, so the agent gets
+        // fixed words instead
+        Verdict::HeldBack => {
+            "thrown away, it did no better on a check that is kept from you".to_string()
+        }
+    }
 }
 
 /// How an attempt of a round is run: its number, what it is told, and the
@@ -923,6 +1085,10 @@ impl Climb<'_> {
                         .chain(diff.removed.iter())
                         .chain(diff.changed.iter()),
                 );
+                // read off the folder now, while it still holds the change
+                let change = (touched.is_empty() && !diff.is_empty())
+                    .then(|| self.change_text(&best, ws))
+                    .flatten();
                 let mut attempt = Attempt {
                     attempt: n,
                     verdict: Verdict::Rejected,
@@ -1020,6 +1186,7 @@ impl Climb<'_> {
                 } else {
                     misses + 1
                 };
+                self.keep_for_later(&attempt, run.text.as_deref(), change.as_deref());
                 self.emit(ClimbEvent::Attempt(attempt.clone()), on_event)?;
                 history.push(attempt);
 
@@ -1229,6 +1396,8 @@ impl Climb<'_> {
 
         // what each one left behind
         let mut attempts: Vec<Attempt> = Vec::with_capacity(numbers.len());
+        // what each said and changed, in the order of `attempts`, for the file kept of it
+        let mut said: Vec<(Option<String>, Option<String>)> = Vec::with_capacity(numbers.len());
         let mut left: Vec<Left> = Vec::new();
         let mut allowance_gone = false;
         for ((n, dir, _), (run, agent_ms)) in places.iter().zip(runs) {
@@ -1244,6 +1413,12 @@ impl Climb<'_> {
                     .chain(diff.removed.iter())
                     .chain(diff.changed.iter()),
             );
+            said.push((
+                run.text.clone(),
+                (touched.is_empty() && !diff.is_empty())
+                    .then(|| self.change_text(&standing.best, dir))
+                    .flatten(),
+            ));
             let mut attempt = Attempt {
                 attempt: *n,
                 verdict: Verdict::Rejected,
@@ -1386,8 +1561,56 @@ impl Climb<'_> {
                 }
             }
         }
+        for (attempt, (words, change)) in attempts.iter().zip(&said) {
+            self.keep_for_later(attempt, words.as_deref(), change.as_deref());
+        }
         self.store.restore(&standing.best, ws)?;
         Ok((attempts, allowance_gone))
+    }
+
+    /// The change an attempt made, as a diff against the version it began
+    /// from, read off the folder while that still holds it. None where no
+    /// files are kept for the agent, or the diff could not be made.
+    fn change_text(&self, began_from: &str, folder: &Path) -> Option<String> {
+        self.attempts_dir.as_ref()?;
+        crate::goal::changes_since(self.store, began_from, folder).ok()
+    }
+
+    /// Write an attempt out whole for later attempts to read. Its verdict
+    /// in the words the agent may read, what it said, what the scoring
+    /// command printed, and its change. Never the held-out check's score or
+    /// output, and no diff of an attempt that touched a guarded path: that
+    /// diff could hold a hidden file's lines. Best effort: a climb does not
+    /// end because this file could not be written.
+    fn keep_for_later(&self, a: &Attempt, said: Option<&str>, change: Option<&str>) {
+        let Some(dir) = &self.attempts_dir else {
+            return;
+        };
+        let mut text = format!("attempt {}: {}\n", a.attempt, told(a));
+        let _ = writeln!(text, "{} file(s) changed.", a.files_changed);
+        if let Some(said) = said.map(str::trim).filter(|said| !said.is_empty()) {
+            let _ = write!(text, "\nWhat it said when it finished:\n{said}\n");
+        }
+        // the held-out measurement is another field, and is not read here
+        if let Some(tail) = a
+            .score
+            .as_ref()
+            .map(|measured| measured.tail.trim_end())
+            .filter(|tail| !tail.trim().is_empty())
+        {
+            let _ = write!(
+                text,
+                "\nWhat the scoring command printed for it (last lines):\n{tail}\n"
+            );
+        }
+        if a.verdict != Verdict::Tampered {
+            if let Some(change) = change.filter(|change| !change.trim().is_empty()) {
+                let _ = write!(text, "\nIts change:\n{}\n", change.trim_end());
+            }
+        }
+        if fs::create_dir_all(dir).is_ok() {
+            let _ = fs::write(dir.join(format!("{}.txt", a.attempt)), text);
+        }
     }
 
     /// How much an attempt has to beat the best by: `--min-delta`, or how
@@ -1804,35 +2027,7 @@ impl Climb<'_> {
             text.push_str("\nEarlier attempts:\n");
             let from = history.len().saturating_sub(HISTORY_SHOWN);
             for a in &history[from..] {
-                let what = match a.verdict {
-                    Verdict::Kept => format!(
-                        "kept, score {}",
-                        a.score
-                            .as_ref()
-                            .map(|m| fmt_num(m.value))
-                            .unwrap_or_default()
-                    ),
-                    Verdict::Rejected => format!(
-                        "thrown away, {}",
-                        a.reason.as_deref().unwrap_or("the score did not improve")
-                    ),
-                    Verdict::NoChange => "changed nothing, no file was edited".to_string(),
-                    Verdict::NoScore => format!(
-                        "thrown away, {}",
-                        a.reason
-                            .as_deref()
-                            .unwrap_or("the scoring command gave no score")
-                    ),
-                    Verdict::Tampered => format!(
-                        "thrown away unscored, it {}",
-                        a.reason.as_deref().unwrap_or("changed a guarded path")
-                    ),
-                    // the reason on record holds held-out numbers, so the
-                    // agent gets fixed words instead
-                    Verdict::HeldBack => {
-                        "thrown away, it did no better on a check that is kept from you".to_string()
-                    }
-                };
+                let what = told(a);
                 let _ = write!(text, "- attempt {}: {what}", a.attempt);
                 // An attempt that edited nothing only described a change. Quoting that
                 // back makes a weak model describe it again instead of making it.
@@ -1842,6 +2037,14 @@ impl Climb<'_> {
                 }
                 text.push('\n');
             }
+        }
+
+        if self.agent_reads_attempts && !history.is_empty() {
+            text.push_str(
+                "\nThe `attempts` tool shows any earlier attempt whole: its change as a diff, what it \
+                 said, and what the scoring command printed for it. Read the ones like what you \
+                 mean to try before you edit.\n",
+            );
         }
 
         if !best_tail.trim().is_empty() {

@@ -633,7 +633,7 @@ pub fn verdict(said: &str) -> (bool, String) {
 }
 
 /// The changes since save point `start`, as a line diff, cut short past a length.
-fn changes_since(store: &Store, start: &str, workspace: &Path) -> Result<String> {
+pub(crate) fn changes_since(store: &Store, start: &str, workspace: &Path) -> Result<String> {
     let diff = store.changed_since(start, workspace)?;
     let mut paths: Vec<&String> = diff
         .changed

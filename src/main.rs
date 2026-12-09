@@ -2518,10 +2518,17 @@ fn real_main() -> Result<()> {
             // the agent can run the scoring command itself. an attempt that
             // cannot check its own change works blind. an outside agent
             // brings its own tools.
+            // each attempt is written out whole in a folder of its own beside
+            // the record, for later attempts and for the person. the record
+            // holds the held-out numbers; that folder never does
+            let attempts_dir = climb_dir.join("attempts");
             if args.agent_cmd.is_none() {
                 setup.tools.register(Arc::new(climb::ScoreTool {
                     scorer: visible.clone(),
                     goal,
+                }));
+                setup.tools.register(Arc::new(climb::AttemptsTool {
+                    dir: attempts_dir.clone(),
                 }));
             }
             let climb = Climb {
@@ -2542,6 +2549,8 @@ fn real_main() -> Result<()> {
                 holdout_gate,
                 // Ctrl-C stops a climb on the command line, through the interrupt flag
                 stop: None,
+                attempts_dir: Some(attempts_dir),
+                agent_reads_attempts: args.agent_cmd.is_none(),
             };
             // from here Ctrl-C, or `kill` from another program, stops the
             // climb and puts the best version back instead of ending it mid-attempt
