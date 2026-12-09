@@ -2160,6 +2160,33 @@ impl Model for ChatGpt {
         *self.stop.lock().expect("stop lock poisoned") = Some(stop);
     }
 
+    /// A summary of the older turns, asked for as a reply like any other.
+    /// Without this a long conversation on a ChatGPT plan was never
+    /// shortened by a summary, and nothing said so.
+    fn compact(
+        &self,
+        older: &[Message],
+        _tools: &[ToolSpec],
+        instructions: &str,
+    ) -> Result<Option<Compaction>> {
+        let mut ask = older.to_vec();
+        ask.push(Message::user(instructions));
+        let done = self.complete(&ask, &[])?;
+        let message = done
+            .text
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| {
+                Message::user(format!(
+                    "[The conversation up to here grew long and was put into this summary.]\n\n{}",
+                    text.trim()
+                ))
+            });
+        Ok(Some(Compaction {
+            message,
+            usage: done.usage,
+        }))
+    }
+
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
         let url = format!("{}/responses", self.endpoints.api);
         let body = self.request_body(messages, tools);

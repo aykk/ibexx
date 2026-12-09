@@ -3358,3 +3358,71 @@ fn a_model_that_fails_and_hands_over_is_said_in_the_turn() {
         "Opus 5.5 failed (HTTP 529: overloaded). Sonnet 5.5 answers instead."
     );
 }
+
+#[test]
+fn dropped_outputs_are_said_helpers_that_change_things_are_listed_and_an_unknown_window_shows_tokens(
+) {
+    let Some(result) = page(
+        r##"
+        await begin("work");
+        emit("ibexx-event", { tab: 0, type: "pruned", outputs: 3, chars: 9000 });
+        emit("ibexx-event", { tab: 0, type: "pruned", outputs: 1, chars: 500 });
+        emit("ibexx-event", { tab: 0, type: "model_response", text: null, tool_calls: [{ id: "c1", name: "delegate", args: { task: "Rename the flag\nin every file" } }], usage: { input_tokens: 250000, output_tokens: 10, cache_read_tokens: 0, cache_write_tokens: 0 } });
+        await tick();
+        const said = [...document.querySelectorAll("#transcript .step.noted .target")].map((line) => line.textContent);
+        const known = document.getElementById("context").textContent;
+        // a model of another provider: no share of a window nobody here knows
+        document.getElementById("model").innerHTML += '<option value="other:local-model">local</option>';
+        return { said, known, helpers: camp.helpers.size, task: [...camp.helpers.values()][0]?.task, ids: document.querySelectorAll("#climb").length };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["said"],
+        serde_json::json!([
+            "the output of 3 earlier tool calls was dropped",
+            "the output of 1 earlier tool call was dropped"
+        ])
+    );
+    assert_eq!(result["known"], "25%");
+    assert_eq!(result["helpers"], 1);
+    assert_eq!(result["task"], "Rename the flag");
+    assert_eq!(result["ids"], 1, "two elements share the id climb");
+}
+
+#[test]
+fn in_a_climb_an_answered_question_goes_and_the_requests_of_its_tries_are_counted() {
+    let Some(result) = page(
+        r##"
+        document.getElementById("climb").click();
+        await tick();
+        const card = document.querySelector("#transcript .climb-card");
+        const [task, score] = [...card.querySelectorAll(".field")];
+        task.value = "Raise the number";
+        score.value = "cat value.txt";
+        card.querySelector(".send").click();
+        for (let n = 0; n < 4; n++) await tick();
+        // a try asks before a command, and the person answers
+        emit("ibexx-ask", { tab: 0, id: 3, tool: "shell", effect: "irreversible", detail: "python train.py", forever: null });
+        await settle();
+        const asked = document.querySelectorAll("#transcript .ask").length;
+        emit("ibexx-event", { tab: 0, type: "gate_decision", call_id: "c1", tool: "shell", effect: "irreversible", decision: "approved" });
+        await tick();
+        const after = document.querySelectorAll("#transcript .ask").length;
+        // a request of the try: counted in the session's figures
+        emit("ibexx-event", { tab: 0, type: "model_response", text: null, tool_calls: [], usage: { input_tokens: 12000, output_tokens: 300, cache_read_tokens: 0, cache_write_tokens: 0 } });
+        await tick();
+        return { asked, after, tokensIn: document.getElementById("tokens-in").textContent, cost: document.getElementById("p-cost").textContent };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["asked"], 1);
+    assert_eq!(
+        result["after"], 0,
+        "the question stayed after it was answered"
+    );
+    assert_ne!(result["tokensIn"], "0");
+    assert_ne!(result["cost"], "$0.0000");
+}

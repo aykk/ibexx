@@ -517,3 +517,49 @@ fn stop_ends_a_reply_that_is_still_being_written() {
         began.elapsed()
     );
 }
+
+#[test]
+fn a_long_conversation_on_the_plan_can_be_put_into_a_summary() {
+    let (_guard, file) = signed_in();
+    let (base, received) = stub(vec![stream(&answer(&[said(
+        1,
+        "  The person wants X. Done so far: Y.  ",
+    )]))]);
+    let older = vec![
+        Message::system("be brief"),
+        Message::user("do X"),
+        Message::assistant(Some("Did Y.".into()), Vec::new()),
+    ];
+    let done = model(&base, &file)
+        .compact(&older, &tools(), "Summarise what matters.")
+        .unwrap()
+        .expect("the plan's model can write a summary");
+    let summary = done.message.expect("a summary came");
+    assert!(
+        summary
+            .content
+            .starts_with("[The conversation up to here grew long and was put into this summary.]"),
+        "{}",
+        summary.content
+    );
+    assert!(
+        summary
+            .content
+            .ends_with("The person wants X. Done so far: Y."),
+        "{}",
+        summary.content
+    );
+    // what writing it used is handed back, to be counted like any request
+    assert_eq!(done.usage.output_tokens, 12);
+    // asked as a message at the end of the older turns, with no tools offered
+    let (_, body) = received.recv().unwrap();
+    assert!(
+        body.to_string().contains("Summarise what matters."),
+        "{body}"
+    );
+    assert!(
+        body.get("tools")
+            .is_none_or(|tools| tools.as_array().is_some_and(Vec::is_empty)),
+        "{body}"
+    );
+}

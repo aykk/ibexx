@@ -658,6 +658,11 @@ fn turn(
     if set.delegate == Some(true) {
         ibexx::delegate::register(&mut tools, &model, None, set.topo != Some(false));
     }
+    // the script tool, when the settings ask for it, as on the command line.
+    // a script can do what a shell command can, so it is there where the shell is
+    if set.scripting == Some(true) && tools.get("shell").is_some() {
+        tools.register(Arc::new(ibexx::script::ScriptTool));
+    }
     // a browser to drive, when the switch is on. its tools reach the network,
     // so the gate asks before the first one.
     if let Some(helper) = browser_for(app, shared, &workspace)? {
@@ -1135,6 +1140,18 @@ fn start_climb(
     let holdout = holdout
         .map(|command| command.trim().to_string())
         .filter(|command| !command.is_empty());
+    // as for a message: what the menu picked, else what the settings file says
+    let effort = effort.or_else(|| {
+        ibexx::settings::load(ibexx::home::dir().as_deref())
+            .ok()
+            .and_then(|set| set.effort)
+    });
+    if let Some(word) = effort.as_deref().filter(|word| !EFFORTS.contains(word)) {
+        return Err(format!(
+            "Effort is one of {}, not {word}.",
+            EFFORTS.join(", ")
+        ));
+    }
     let attempts = attempts.unwrap_or(8).clamp(1, 200);
     let shared = state.tab(tab);
     if shared.busy.swap(true, Ordering::SeqCst) {
@@ -1192,7 +1209,10 @@ struct Climbing {
 /// Run a climb in a tab's folder to its end, as `ibexx climb` does: the same
 /// loop, the same scoring and the same words at the end. Each try is the
 /// tab's agent, which asks the person in the tab as a message does, and
-/// Stop ends the climb as Ctrl-C ends it on the command line.
+/// Stop ends the climb as Ctrl-C ends it on the command line. A try has the
+/// built-in tools, the score, the code map, and the person's hooks and
+/// rules. It does not have what a try on the command line also has: skills,
+/// helpers, web lookups and tool servers.
 fn climb_in(
     app: &AppHandle,
     shared: &Arc<Tab>,
@@ -1224,6 +1244,20 @@ fn climb_in(
         scorer: visible.clone(),
         goal: ibexx::climb::Goal::Max,
     }));
+    // what the person set once holds for a climb's tries as for a message:
+    // their hooks, their rules, the code map, how a long try is shortened.
+    // without the hooks a guard of theirs did not run in a climb at all
+    let set = ibexx::settings::load(home.as_deref())?;
+    if set.topo != Some(false) {
+        ibexx::topo::register(&mut tools);
+    }
+    let shorten_by = set
+        .shorten_by
+        .as_deref()
+        .map(str::parse)
+        .transpose()
+        .map_err(|said: String| anyhow!("in your settings file: {said}"))?
+        .unwrap_or_default();
     let rules = ibexx::tools::PathRules::default();
     let deadline = asked
         .minutes
@@ -1250,6 +1284,20 @@ fn climb_in(
         let session_dir = stamped(&data.join("sessions"))?;
         ibexx::sessions::claim(home.as_deref(), &workspace, &session_dir)?;
         let log = Arc::new(EventLog::open(session_dir.join("events.jsonl"))?);
+        // what the window needs of a try: a question answered, so its box
+        // goes, and each request, so the session's tokens and cost are
+        // counted. a try's steps stay in its own record
+        log.observe({
+            let (app, tab) = (app.clone(), shared.id);
+            move |event| {
+                if matches!(
+                    event,
+                    Event::GateDecision { .. } | Event::ModelResponse { .. }
+                ) {
+                    let _ = app.emit("ibexx-event", on_tab(tab, event));
+                }
+            }
+        });
         log.append(Event::Model {
             name: model.to_string(),
         })?;
@@ -1259,6 +1307,19 @@ fn climb_in(
             max_turns: 200,
             deadline,
             stop: Some(shared.stop.clone()),
+            shorten_at: ibexx::settings::shorten_at(None, set.shorten_at),
+            shorten_by,
+            hooks: ibexx::hooks::Hooks::new(
+                &set.hooks,
+                &workspace,
+                &session_dir
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            )
+            .context("in the hooks of your settings file")?
+            .map(Arc::new),
+            standing: Some(ibexx::standing::load(&workspace, home.as_deref())),
             ..Agent::new(
                 engine.clone(),
                 tools.clone(),
@@ -1804,6 +1865,27 @@ struct Models {
     helper: Option<(Arc<dyn Model>, String)>,
 }
 
+/// A fallback model's name as the app names models: on the provider of the
+/// model picked, unless it names a provider itself. The settings file is
+/// shared with the command line, where a fallback is asked on the provider
+/// of `--model`; read as the app reads a bare name, every fallback was
+/// Anthropic's, and a person without that key had each message refused.
+fn on_the_provider_of(picked: &str, fallback: &str) -> String {
+    const PROVIDERS: [&str; 3] = ["chatgpt", "gemini", "other"];
+    let fallback = fallback.trim();
+    match fallback.split_once(':') {
+        Some((provider, _)) if PROVIDERS.contains(&provider) => fallback.to_string(),
+        // Anthropic's models go by their bare names here
+        Some(("anthropic", name)) => name.to_string(),
+        _ => match picked.split_once(':') {
+            Some((provider, _)) if PROVIDERS.contains(&provider) => {
+                format!("{provider}:{fallback}")
+            }
+            _ => fallback.to_string(),
+        },
+    }
+}
+
 /// The model the window picked, with the settings file's fallback models
 /// after it: each is asked when the one before keeps failing in a way waiting
 /// might mend. The tab is told when one answers in another's place.
@@ -1820,10 +1902,11 @@ fn with_fallbacks(
     }
     let mut chain = vec![(name.to_string(), main)];
     for other in &set.fallback {
-        let model = models_for(other, effort)
+        let other = on_the_provider_of(name, other);
+        let model = models_for(&other, effort)
             .with_context(|| format!("the fallback model {other} in your settings"))?
             .main;
-        chain.push((other.clone(), model));
+        chain.push((other, model));
     }
     let app = app.clone();
     Ok(Arc::new(ibexx::model::Fallback::new(chain).on_switch(
@@ -2586,6 +2669,38 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fallback_is_asked_on_the_provider_of_the_model_picked_unless_it_names_one() {
+        // the settings file is the command line's too: a bare name is the picked model's provider
+        assert_eq!(
+            on_the_provider_of("chatgpt:gpt-main", "gpt-small"),
+            "chatgpt:gpt-small"
+        );
+        assert_eq!(on_the_provider_of("gemini:pro", "flash"), "gemini:flash");
+        assert_eq!(
+            on_the_provider_of("claude-opus-5-5", "claude-sonnet-5-5"),
+            "claude-sonnet-5-5"
+        );
+        // a local model's name may hold a colon of its own
+        assert_eq!(
+            on_the_provider_of("other:qwen:32b", "llama3:8b"),
+            "other:llama3:8b"
+        );
+        // a provider named is the one asked
+        assert_eq!(
+            on_the_provider_of("chatgpt:gpt-main", "gemini:flash"),
+            "gemini:flash"
+        );
+        assert_eq!(
+            on_the_provider_of("chatgpt:gpt-main", "anthropic:claude-haiku-5-5"),
+            "claude-haiku-5-5"
+        );
+        assert_eq!(
+            on_the_provider_of("claude-opus-5-5", " chatgpt:gpt-small "),
+            "chatgpt:gpt-small"
+        );
+    }
 
     #[test]
     fn each_tab_has_a_session_of_its_own_and_shares_the_rest() {

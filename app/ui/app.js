@@ -457,7 +457,7 @@ function setBusy(now, state) {
   $("go-text").textContent = now ? "Stop" : "Send";
   $("go-icon").setAttribute("href", now ? "#i-stop" : "#i-send");
   $("go").classList.toggle("stop", now);
-  $("go").title = now ? "Stop. A reply being written is cut off and a command that is running is ended, at once" : "Send (Enter)";
+  $("go").title = now ? "Stop. A command that is running is ended at once. A reply being written is cut off at once with Claude and ChatGPT; with Gemini and other addresses the stop takes hold when the reply is in" : "Send (Enter)";
   $("message").placeholder = now ? "Add a note for its next step" : "Ask anything, ! to run a command.";
   $("state").textContent = state || (now ? "Working" : "Ready");
   void any;
@@ -1565,6 +1565,14 @@ function onEvent(event) {
       queued.delete(text);
     }
   }
+  if (event.type === "pruned" && turn) {
+    // the default way a long session is shortened. said in the open: the agent no longer has them
+    const line = el("li", "step noted read");
+    line.append(icon("i-fold"), el("span", "verb", "Shortened"), el("span", "target", `the output of ${event.outputs} earlier tool call${event.outputs === 1 ? "" : "s"} was dropped`), el("span", "took", ""));
+    line.title = "The session had grown long. Every message and reply is kept word for word, and the full record stays on disk.";
+    turn.steps.append(line);
+    follow();
+  }
   if (event.type === "compacted" && turn) {
     // the older turns are now a summary. said in the open, because a summary can drop a detail.
     const line = el("li", "step noted read");
@@ -1599,9 +1607,16 @@ function onEvent(event) {
     turn.replyStart = turn.facts.length;
     const usage = event.usage;
     spend(usage, cost(turn.model, usage));
-    const full = Math.min(100, (100 * usage.input_tokens) / WINDOW);
-    $("context").textContent = (full > 0 && full < 1 ? "<1" : Math.round(full)) + "%";
-    $("context-bar").style.width = Math.max(full, full > 0 ? 4 : 0) + "%";
+    // only Anthropic's models are known to hold a million tokens. for another provider's, or a
+    // local one, a share of a million would be a number about nothing: the count is shown instead
+    if (/^(chatgpt|gemini|other):/.test(turn.model || "")) {
+      $("context").textContent = short(usage.input_tokens);
+      $("context-bar").style.width = "0";
+    } else {
+      const full = Math.min(100, (100 * usage.input_tokens) / WINDOW);
+      $("context").textContent = (full > 0 && full < 1 ? "<1" : Math.round(full)) + "%";
+      $("context-bar").style.width = Math.max(full, full > 0 ? 4 : 0) + "%";
+    }
     $("tokens-in").textContent = short(all.input);
     $("tokens-out").textContent = short(all.output);
     // the whole reply is here now, so what was shown while it was written goes
@@ -1643,7 +1658,7 @@ function onEvent(event) {
       turn.tools += 1;
       turn.facts.push({ verb, glyph, target: target.textContent });
       // a helper sent to read and report, for basecamp's agents
-      if (call.name === "consult") camp.helpers.set(call.id, { task: String(args.task || "").split("\n")[0], state: "working", model: null, dollars: 0 });
+      if (call.name === "consult" || call.name === "delegate") camp.helpers.set(call.id, { task: String(args.task || "").split("\n")[0], state: "working", model: null, dollars: 0 });
     }
     if (turn.tools) turn.count.textContent = turn.tools === 1 ? "1 tool" : `${turn.tools} tools`;
     if (event.text && (!event.tool_calls.length || closing)) {
