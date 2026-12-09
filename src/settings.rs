@@ -56,7 +56,8 @@ pub struct Settings {
     /// broke, and add that to the edit's answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<bool>,
-    /// Outside tool servers to start, each as `name=command`.
+    /// Outside tool servers, each as `name=command`, or `name=address` for
+    /// one reached over HTTP at an `http://` or `https://` address.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<String>,
     /// Whose skills are read: any of `ibexx`, `claude-code`, `codex`,

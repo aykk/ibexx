@@ -1,9 +1,12 @@
-//! Outside tool servers: a client for the Model Context Protocol over stdio.
+//! Outside tool servers: a client for the Model Context Protocol, over stdio
+//! or over HTTP.
 //!
-//! A server is a command Ibexx starts. It lists tools and runs them when
-//! asked, one JSON message per line on its standard input and output. Each of
-//! its tools becomes an Ibexx tool, so calls go through the same gate, log
-//! and allowance as the built-in ones.
+//! A server is a command Ibexx starts, one JSON message per line on its
+//! standard input and output; or an address, `http://` or `https://`, that
+//! takes each message as a POST and answers with JSON or a stream of events
+//! (the protocol's streamable HTTP). It lists tools and runs them when asked.
+//! Each of its tools becomes an Ibexx tool, so calls go through the same
+//! gate, log and allowance as the built-in ones.
 //!
 //! Two generations of the protocol are in use. Revision 2026-07-28 has no
 //! session: every request names its protocol version. Revisions up to
@@ -49,6 +52,33 @@ fn lists(versions: &Value, wanted: &str) -> bool {
         .is_some_and(|all| all.iter().any(|v| v.as_str() == Some(wanted)))
 }
 
+/// How messages reach a server and its answers come back.
+trait Talk: Send {
+    /// Send a request and wait for its answer. The outer error is the
+    /// connection failing; the inner one is the server answering with an error.
+    fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        wait: Duration,
+    ) -> Result<Result<Value, Value>>;
+    /// Send a notification, which has no answer.
+    fn send(&mut self, message: &Value) -> Result<()>;
+}
+
+/// The answer a client gives a request a server makes of it: a ping gets its
+/// answer; this client offers nothing else, and says so.
+fn reply_to(asked: &str, their_id: &Value) -> Value {
+    if asked == "ping" {
+        json!({"jsonrpc": "2.0", "id": their_id, "result": {}})
+    } else {
+        json!({"jsonrpc": "2.0", "id": their_id, "error": {
+            "code": -32601,
+            "message": format!("{asked} is not supported by this client"),
+        }})
+    }
+}
+
 struct Wire {
     child: Child,
     /// the server and whatever it started, such as a browser
@@ -89,7 +119,7 @@ impl Drop for Wire {
     }
 }
 
-impl Wire {
+impl Talk for Wire {
     fn send(&mut self, message: &Value) -> Result<()> {
         let stdin = self
             .stdin
@@ -102,8 +132,6 @@ impl Wire {
         Ok(())
     }
 
-    /// Send a request and wait for its answer. The outer error is the
-    /// connection failing; the inner one is the server answering with an error.
     fn request(
         &mut self,
         method: &str,
@@ -132,14 +160,7 @@ impl Wire {
                 // An older server may ask the client things. This client
                 // offers none of them, and says so; a ping gets its answer.
                 if let Some(their_id) = message.get("id") {
-                    let reply = if asked == "ping" {
-                        json!({"jsonrpc": "2.0", "id": their_id, "result": {}})
-                    } else {
-                        json!({"jsonrpc": "2.0", "id": their_id, "error": {
-                            "code": -32601,
-                            "message": format!("{asked} is not supported by this client"),
-                        }})
-                    };
+                    let reply = reply_to(asked, their_id);
                     self.send(&reply)?;
                 }
                 continue;
@@ -154,10 +175,12 @@ impl Wire {
             return Ok(Ok(message.get("result").cloned().unwrap_or(Value::Null)));
         }
     }
+}
 
-    /// Find out which protocol the server speaks. True for the newer one.
-    fn greet(&mut self) -> Result<bool> {
-        match self.request("server/discover", json!({"_meta": meta()}), PROBE_WAIT) {
+/// Find out which protocol a server speaks. True for the newer one.
+fn greet(talk: &mut dyn Talk) -> Result<bool> {
+    {
+        match talk.request("server/discover", json!({"_meta": meta()}), PROBE_WAIT) {
             Ok(Ok(result)) => {
                 if lists(&result["supportedVersions"], MODERN) {
                     return Ok(true);
@@ -179,10 +202,151 @@ impl Wire {
         // Whatever older version the server answers with is taken. Listing
         // and calling tools is assumed to look the same in all of them; that
         // was not checked against every older revision.
-        self.request("initialize", params, CALL_WAIT)?
+        talk.request("initialize", params, CALL_WAIT)?
             .map_err(|error| anyhow!("the server refused to start a session: {error}"))?;
-        self.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+        talk.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
         Ok(false)
+    }
+}
+
+/// A server at an address: each message a POST, each answer JSON or a stream
+/// of events, with the session the server gives kept on every later request.
+struct Http {
+    url: String,
+    agent: ureq::Agent,
+    /// what the server called the session, once it gave one
+    session: Option<String>,
+    /// the protocol version agreed, sent with every request after the greeting
+    version: Option<String>,
+    next_id: u64,
+}
+
+impl Http {
+    fn post(&mut self, message: &Value, wait: Duration) -> Result<ureq::Response> {
+        let mut request = self
+            .agent
+            .post(&self.url)
+            .timeout(wait)
+            .set("content-type", "application/json")
+            .set("accept", "application/json, text/event-stream");
+        if let Some(session) = &self.session {
+            request = request.set("mcp-session-id", session);
+        }
+        if let Some(version) = &self.version {
+            request = request.set("mcp-protocol-version", version);
+        }
+        match request.send_string(&message.to_string()) {
+            Ok(response) => {
+                if let Some(session) = response.header("mcp-session-id") {
+                    self.session = Some(session.to_string());
+                }
+                Ok(response)
+            }
+            Err(ureq::Error::Status(code, response)) => {
+                let said = response.into_string().unwrap_or_default();
+                bail!("the server answered HTTP {code}: {}", said.trim())
+            }
+            Err(error) => Err(anyhow!(error)).context("reaching the tool server"),
+        }
+    }
+}
+
+impl Talk for Http {
+    fn send(&mut self, message: &Value) -> Result<()> {
+        self.post(message, CALL_WAIT).map(|_| ())
+    }
+
+    fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        wait: Duration,
+    ) -> Result<Result<Value, Value>> {
+        self.next_id += 1;
+        let id = self.next_id;
+        let response = self.post(
+            &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+            wait,
+        )?;
+        let streamed = response
+            .content_type()
+            .eq_ignore_ascii_case("text/event-stream");
+        // every message the answer carries: one JSON value, a batch, or the
+        // data of each event in a stream
+        let mut messages: Vec<Value> = Vec::new();
+        if streamed {
+            let mut data = String::new();
+            for line in BufReader::new(response.into_reader()).lines() {
+                let line = line.context("reading the server's stream")?;
+                if let Some(more) = line.strip_prefix("data:") {
+                    data.push_str(more.trim_start());
+                    continue;
+                }
+                if line.is_empty() && !data.is_empty() {
+                    let Ok(message) = serde_json::from_str::<Value>(&std::mem::take(&mut data))
+                    else {
+                        continue;
+                    };
+                    let answered = message.get("id").and_then(Value::as_u64) == Some(id)
+                        && message.get("method").is_none();
+                    messages.push(message);
+                    // the answer is in: the rest of the stream is not waited for
+                    if answered {
+                        break;
+                    }
+                }
+            }
+        } else {
+            let body: Value = response
+                .into_json()
+                .context("reading the server's answer")?;
+            match body {
+                Value::Array(batch) => messages.extend(batch),
+                one => messages.push(one),
+            }
+        }
+        let mut answer = None;
+        let mut replies = Vec::new();
+        for message in messages {
+            if let Some(asked) = message.get("method").and_then(Value::as_str) {
+                if let Some(their_id) = message.get("id") {
+                    replies.push(reply_to(asked, their_id));
+                }
+                continue;
+            }
+            if message.get("id").and_then(Value::as_u64) != Some(id) {
+                continue;
+            }
+            answer = Some(match message.get("error") {
+                Some(error) => Err(error.clone()),
+                None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
+            });
+        }
+        // an older server agreed a version in its greeting: it is named from now
+        // on, on the answers to what it asked in the same stream as well
+        if method == "initialize" {
+            if let Some(Ok(result)) = &answer {
+                self.version = result["protocolVersion"].as_str().map(str::to_string);
+            }
+        }
+        for reply in replies {
+            self.send(&reply)?;
+        }
+        answer.ok_or_else(|| anyhow!("the server gave no answer to `{method}`"))
+    }
+}
+
+/// A session is ended when the client is done with it, as the protocol asks.
+impl Drop for Http {
+    fn drop(&mut self) {
+        if let Some(session) = &self.session {
+            let _ = self
+                .agent
+                .delete(&self.url)
+                .timeout(Duration::from_secs(2))
+                .set("mcp-session-id", session)
+                .call();
+        }
     }
 }
 
@@ -218,12 +382,32 @@ pub fn start_all(servers: &[(&str, &str)], dir: &Path) -> Vec<Result<Arc<Server>
 pub struct Server {
     name: String,
     modern: bool,
-    wire: Mutex<Wire>,
+    wire: Mutex<Box<dyn Talk>>,
 }
 
 impl Server {
-    /// Start `command` in `dir` and agree on a protocol with it.
+    /// Start `command` in `dir`, or reach the server at an `http://` or
+    /// `https://` address, and agree on a protocol with it.
     pub fn start(name: &str, command: &str, dir: &Path) -> Result<Arc<Server>> {
+        let command = command.trim();
+        if command.starts_with("http://") || command.starts_with("https://") {
+            let mut http = Http {
+                url: command.to_string(),
+                agent: ureq::AgentBuilder::new()
+                    .timeout_connect(Duration::from_secs(10))
+                    .build(),
+                session: None,
+                version: None,
+                next_id: 0,
+            };
+            let modern = greet(&mut http)
+                .with_context(|| format!("talking to the tool server `{name}` at {command}"))?;
+            return Ok(Arc::new(Server {
+                name: name.to_string(),
+                modern,
+                wire: Mutex::new(Box::new(http)),
+            }));
+        }
         let mut starting = Command::new(crate::tools::shell());
         // a server runs in the project folder, among files the agent writes
         crate::tools::without_keys(&mut starting);
@@ -254,13 +438,12 @@ impl Server {
             lines,
             next_id: 0,
         };
-        let modern = wire
-            .greet()
-            .with_context(|| format!("talking to the tool server `{name}`"))?;
+        let modern =
+            greet(&mut wire).with_context(|| format!("talking to the tool server `{name}`"))?;
         Ok(Arc::new(Server {
             name: name.to_string(),
             modern,
-            wire: Mutex::new(wire),
+            wire: Mutex::new(Box::new(wire)),
         }))
     }
 
