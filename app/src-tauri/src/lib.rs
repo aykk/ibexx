@@ -564,6 +564,7 @@ fn turn(
     effort: Option<&str>,
     pictures: Vec<Image>,
     planning: bool,
+    checked: Option<Checked>,
 ) -> Result<Finished> {
     let workspace = PathBuf::from(workspace)
         .canonicalize()
@@ -651,6 +652,9 @@ fn turn(
         &workspace,
     )?);
     let policy = policy_for(app, shared, kept);
+    // the model's name, and the model again for a reviewer of this turn's work
+    let model_name = model.to_string();
+    let reviewer = engine.clone();
     let model = engine;
     let mut tools = Registry::builtin();
     // the skills on disk: the person's own and the project's
@@ -815,7 +819,39 @@ fn turn(
         )
     };
     shortening.give(&agent);
-    let outcome = if planning {
+    // the loop that works until the checks pass changes the agent's model
+    // and prompt for a round; a single message leaves it as it is
+    let mut agent = agent;
+    let mut unmet = None;
+    let outcome = if let Some(checked) = checked {
+        // the checks this kind of project comes with, where `auto` was typed.
+        // a folder that has none is left to the reviewer, and the tab is told
+        let mut until = Vec::new();
+        for check in checked.until {
+            if check == "auto" {
+                until.extend(ibexx::goal::detect_checks(&workspace));
+            } else {
+                until.push(check);
+            }
+        }
+        let goal = ibexx::goal::GoalLoop {
+            checks: until,
+            timeout: Duration::from_secs(600),
+            sandbox: None,
+            review: checked.review.then(|| (model_name.clone(), reviewer.clone())),
+            rounds: 5,
+            escalate: None,
+        };
+        let carried = !taken.messages.is_empty();
+        let store = agent.store.clone();
+        goal.run(&mut agent, &mut taken.messages, text, carried, store.as_deref())
+            .map(|reached| {
+                if !reached.met {
+                    unmet = Some(reached.why);
+                }
+                reached.outcome
+            })
+    } else if planning {
         // answered with a plan: the agent reads, and changes and runs nothing
         agent.plan_with(&mut taken.messages, text, pictures)
     } else if taken.messages.is_empty() {
@@ -837,6 +873,8 @@ fn turn(
     Ok(Finished {
         text: outcome.text,
         stop: match outcome.stop {
+            // the agent finished, and the checks or the reviewer did not agree
+            Stop::Done if unmet.is_some() => format!("not done: {}", unmet.unwrap_or_default()),
             Stop::Done => "done".to_string(),
             Stop::Stopped => "stopped".to_string(),
             Stop::MaxTurns => "turn limit".to_string(),
@@ -1142,8 +1180,27 @@ fn send(
     effort: Option<String>,
     pictures: Option<Vec<String>>,
     plan_first: Option<bool>,
+    until: Option<Vec<String>>,
+    review: Option<bool>,
 ) -> Result<(), String> {
     let planning = plan_first.unwrap_or(false);
+    // keep going until the checks pass, and a reviewer agrees when asked for
+    let checked = Checked {
+        until: until
+            .unwrap_or_default()
+            .iter()
+            .map(|check| check.trim().to_string())
+            .filter(|check| !check.is_empty())
+            .collect(),
+        review: review.unwrap_or(false),
+    };
+    let checked = (!checked.until.is_empty() || checked.review).then_some(checked);
+    if checked.is_some() && planning {
+        return Err("A plan changes nothing, so there is nothing to check: turn one of the two off.".to_string());
+    }
+    if checked.is_some() && pictures.as_ref().is_some_and(|pictures| !pictures.is_empty()) {
+        return Err("A message with pictures cannot be checked yet: send it without the checks.".to_string());
+    }
     // what the menu picked, else what the settings file says, else the model's default
     let effort = effort.or_else(|| {
         ibexx::settings::load(ibexx::home::dir().as_deref())
@@ -1177,6 +1234,7 @@ fn send(
     shared.stop.store(false, Ordering::SeqCst);
     std::thread::spawn(move || {
         let mut text = text;
+        let mut checked = checked;
         // the folder is this tab's alone while it works. another tab at work
         // in it is waited for, and the window says so; Stop ends the wait.
         let _held = match wait_for_folder(&app, &shared, &workspace) {
@@ -1210,6 +1268,8 @@ fn send(
                     effort.as_deref(),
                     with,
                     planning,
+                    // for the message it was sent with, not for a note that follows it
+                    checked.take(),
                 )
             });
             let (left, unread) = leftover(inbox_of(&shared).as_deref(), &finished);
@@ -2017,6 +2077,181 @@ fn keep_skills(sources: Vec<String>) -> Result<(), String> {
     keep().map_err(|error| format!("{error:#}"))
 }
 
+/// A message sent to be worked on until it is done: the commands that have
+/// to pass, `auto` for the ones the project comes with, and whether a fresh
+/// reviewer has to agree.
+#[derive(Clone, Debug)]
+struct Checked {
+    until: Vec<String>,
+    review: bool,
+}
+
+/// What the settings screen shows: each switch as it stands, defaults
+/// counted in, and the lists a person would otherwise edit by hand.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct Prefs {
+    /// the code map and its tools
+    topo: bool,
+    /// edits checked by a language server
+    diagnostics: bool,
+    /// long conversations shortened
+    shorten: bool,
+    /// helpers that change things
+    delegate: bool,
+    /// the script tool
+    scripting: bool,
+    /// models asked when the one picked keeps failing, in order
+    fallback: Vec<String>,
+    servers: Vec<ServerPref>,
+    /// where all of this is kept
+    file: String,
+}
+
+/// One tool server: its name, the command or address, and the headers its
+/// requests carry when it is at an address.
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+struct ServerPref {
+    name: String,
+    target: String,
+    #[serde(default)]
+    headers: Vec<(String, String)>,
+}
+
+fn prefs_of(set: &ibexx::settings::Settings, home: &Path) -> Prefs {
+    Prefs {
+        topo: set.topo != Some(false),
+        diagnostics: ibexx::settings::diagnostics_on(None, set.diagnostics, false),
+        shorten: ibexx::settings::shorten_at(None, set.shorten_at).is_some(),
+        delegate: set.delegate == Some(true),
+        scripting: set.scripting == Some(true),
+        fallback: set.fallback.clone(),
+        servers: set
+            .mcp
+            .iter()
+            .filter_map(|spec| spec.split_once('='))
+            .map(|(name, target)| ServerPref {
+                name: name.trim().to_string(),
+                target: target.trim().to_string(),
+                headers: set
+                    .mcp_headers
+                    .get(name.trim())
+                    .map(|headers| {
+                        headers
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+            .collect(),
+        file: ibexx::settings::file(Some(home))
+            .map(|file| file.display().to_string())
+            .unwrap_or_default(),
+    }
+}
+
+/// The settings as the settings screen shows them.
+#[tauri::command]
+fn prefs() -> Result<Prefs, String> {
+    let read = || -> Result<Prefs> {
+        let home =
+            ibexx::home::dir().ok_or_else(|| anyhow!("no home folder to keep settings in"))?;
+        Ok(prefs_of(&ibexx::settings::load(Some(&home))?, &home))
+    };
+    read().map_err(|error| format!("{error:#}"))
+}
+
+/// Turn one of the switches on or off. Counts from the next message.
+#[tauri::command]
+fn set_pref(name: String, on: bool) -> Result<Prefs, String> {
+    let write = || -> Result<Prefs> {
+        let home =
+            ibexx::home::dir().ok_or_else(|| anyhow!("no home folder to keep settings in"))?;
+        if !["topo", "diagnostics", "shorten", "delegate", "scripting"].contains(&name.as_str()) {
+            bail!("there is no setting called {name}");
+        }
+        let set = ibexx::settings::change(&home, |set| match name.as_str() {
+            "topo" => set.topo = Some(on),
+            "diagnostics" => set.diagnostics = Some(on),
+            // on is the mark it has when nothing is said; off is 0, which is never
+            "shorten" => set.shorten_at = if on { None } else { Some(0) },
+            "delegate" => set.delegate = Some(on),
+            _ => set.scripting = Some(on),
+        })?;
+        Ok(prefs_of(&set, &home))
+    };
+    write().map_err(|error| format!("{error:#}"))
+}
+
+/// Keep the models asked in turn when the one picked keeps failing.
+#[tauri::command]
+fn set_fallback(models: Vec<String>) -> Result<Prefs, String> {
+    let write = || -> Result<Prefs> {
+        let home =
+            ibexx::home::dir().ok_or_else(|| anyhow!("no home folder to keep settings in"))?;
+        let models: Vec<String> = models
+            .iter()
+            .map(|model| model.trim().to_string())
+            .filter(|model| !model.is_empty())
+            .collect();
+        let set = ibexx::settings::change(&home, |set| set.fallback = models)?;
+        Ok(prefs_of(&set, &home))
+    };
+    write().map_err(|error| format!("{error:#}"))
+}
+
+/// Keep the tool servers and the headers of those at an address. Checked
+/// before anything is written: a name and a command or address for each,
+/// no name twice, and headers a request can carry.
+#[tauri::command]
+fn set_servers(servers: Vec<ServerPref>) -> Result<Prefs, String> {
+    let write = || -> Result<Prefs> {
+        let home =
+            ibexx::home::dir().ok_or_else(|| anyhow!("no home folder to keep settings in"))?;
+        let mut specs = Vec::new();
+        let mut headers = std::collections::BTreeMap::new();
+        for server in &servers {
+            let (name, target) = (server.name.trim(), server.target.trim());
+            if name.is_empty() || target.is_empty() {
+                bail!("a tool server needs a name and a command or an address");
+            }
+            if name.contains('=') {
+                bail!("a tool server's name cannot hold `=`: {name}");
+            }
+            server_spec(&format!("{name}={target}")).map_err(|said| anyhow!(said))?;
+            if specs
+                .iter()
+                .any(|spec: &String| spec.split_once('=').map(|(known, _)| known) == Some(name))
+            {
+                bail!("two tool servers are called {name}");
+            }
+            let own: std::collections::BTreeMap<String, String> = server
+                .headers
+                .iter()
+                .map(|(header, value)| (header.trim().to_string(), value.trim().to_string()))
+                .filter(|(header, value)| !header.is_empty() || !value.is_empty())
+                .collect();
+            if !own.is_empty() {
+                // the same checks a start makes, with every variable taken as set:
+                // whether it is set is the start's to say, not the settings screen's
+                let as_kept = std::collections::BTreeMap::from([(name.to_string(), own.clone())]);
+                mcp::headers_for(name, &as_kept, &[], &|_| Some("set".to_string()))?;
+                if !(target.starts_with("http://") || target.starts_with("https://")) {
+                    bail!("{name} is a command, and headers go to a server at an address");
+                }
+                headers.insert(name.to_string(), own);
+            }
+            specs.push(format!("{name}={target}"));
+        }
+        let set = ibexx::settings::change(&home, |set| {
+            set.mcp = specs;
+            set.mcp_headers = headers;
+        })?;
+        Ok(prefs_of(&set, &home))
+    };
+    write().map_err(|error| format!("{error:#}"))
+}
+
 /// The rules files a session in this folder starts with: the person's own
 /// and the project's.
 #[tauri::command(async)]
@@ -2817,6 +3052,10 @@ pub fn run() {
             rules,
             skills,
             keep_skills,
+            prefs,
+            set_pref,
+            set_fallback,
+            set_servers,
             sessions,
             open_session,
             restore,

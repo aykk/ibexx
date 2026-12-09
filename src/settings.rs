@@ -183,8 +183,16 @@ pub fn load(home: Option<&Path>) -> Result<Settings> {
 
 /// Write down whose skills are read, and leave every other setting as it is.
 pub fn keep_skills_from(home: &Path, words: &[String]) -> Result<()> {
+    change(home, |set| set.skills_from = Some(words.to_vec())).map(|_| ())
+}
+
+/// Change the settings file: read it, let `with` change what it holds, and
+/// write it back, every other setting as it was. Hands back what it holds
+/// now. A file that does not read is an error and is left alone: written
+/// over, a person's settings would be gone for a slip of theirs.
+pub fn change(home: &Path, with: impl FnOnce(&mut Settings)) -> Result<Settings> {
     let mut set = load(Some(home))?;
-    set.skills_from = Some(words.to_vec());
+    with(&mut set);
     fs::create_dir_all(home).with_context(|| format!("creating {}", home.display()))?;
     let path = home.join(FILE);
     let text = serde_json::to_string_pretty(&set)?;
@@ -192,5 +200,6 @@ pub fn keep_skills_from(home: &Path, words: &[String]) -> Result<()> {
     // file did not read, and the app went on as if there were no settings
     let fresh = home.join(format!("{FILE}.tmp"));
     fs::write(&fresh, text + "\n").with_context(|| format!("writing {}", path.display()))?;
-    fs::rename(&fresh, &path).with_context(|| format!("writing {}", path.display()))
+    fs::rename(&fresh, &path).with_context(|| format!("writing {}", path.display()))?;
+    Ok(set)
 }

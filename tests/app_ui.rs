@@ -3484,3 +3484,182 @@ fn in_a_climb_an_answered_question_goes_and_the_requests_of_its_tries_are_counte
     assert_ne!(result["tokensIn"], "0");
     assert_ne!(result["cost"], "$0.0000");
 }
+
+/// What the settings screen is handed in these tests.
+const PREFS: &str = r##"
+        replies.prefs = {
+          topo: true, diagnostics: true, shorten: true, delegate: false, scripting: false,
+          fallback: ["claude-sonnet-5-5"],
+          servers: [
+            { name: "relay", target: "http://127.0.0.1:8787/mcp", headers: [["Authorization", "Bearer ${RELAY_TOKEN}"]] },
+            { name: "files", target: "npx files .", headers: [] },
+          ],
+          file: "C:/home/.ibexx/settings.json",
+        };
+        replies.set_pref = (asked) => ({ ...replies.prefs, [asked.name]: asked.on });
+        replies.set_fallback = () => replies.prefs;
+        replies.set_servers = () => replies.prefs;
+"##;
+
+#[test]
+fn the_settings_card_opens_from_the_keyboard_and_keeps_a_switch_the_moment_it_is_flipped() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        // both, so the same press is the settings key on a Mac and elsewhere
+        press(document, ",", {{ ctrlKey: true, metaKey: true }});
+        for (let n = 0; n < 4; n++) await tick();
+        const rows = [...document.querySelectorAll("#prefs-switches .setup-row")];
+        const shown = rows.map((row) => [row.querySelector(".what").textContent, row.getAttribute("aria-pressed")]);
+        rows[3].click();
+        for (let n = 0; n < 4; n++) await tick();
+        const flipped = rows[3].getAttribute("aria-pressed");
+        const typed = document.getElementById("prefs-fallback").value;
+        press(document, "Escape");
+        await tick();
+        return {{ shown, asked: made("set_pref"), flipped, typed, said: document.getElementById("prefs-said").textContent, closed: document.getElementById("prefs").hidden }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(
+        result["shown"],
+        serde_json::json!([
+            ["Code map", "true"],
+            ["Check edits", "true"],
+            ["Shorten long conversations", "true"],
+            ["Editing helpers", "false"],
+            ["Script tool", "false"]
+        ])
+    );
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{"name": "delegate", "on": true}])
+    );
+    assert_eq!(result["flipped"], "true");
+    assert_eq!(result["typed"], "claude-sonnet-5-5");
+    assert_eq!(result["said"], "Counts from your next message.");
+    assert_eq!(result["closed"], true);
+}
+
+#[test]
+fn done_keeps_the_lists_as_typed_and_a_list_that_is_refused_keeps_the_card_open() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        document.getElementById("prefs-fallback").value = "claude-sonnet-5-5, claude-haiku-5-5";
+        // a third server, added and filled in
+        document.getElementById("prefs-add").click();
+        const fresh = [...document.querySelectorAll("#prefs-servers .prefs-server")].pop().querySelectorAll("input");
+        fresh[0].value = "docs";
+        fresh[1].value = "https://docs.example/mcp";
+        fresh[2].value = "X-Api-Key: ${{DOCS_KEY}}";
+        // and the second taken away
+        document.querySelectorAll("#prefs-servers .prefs-server")[1].querySelector(".remove").click();
+        document.getElementById("prefs-done").click();
+        for (let n = 0; n < 6; n++) await tick();
+        const kept = {{ fallback: made("set_fallback"), servers: made("set_servers"), closed: document.getElementById("prefs").hidden }};
+        // a list the engine refuses: said, and the card stays
+        replies.set_servers = () => {{ throw "two tool servers are called relay"; }};
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        document.getElementById("prefs-done").click();
+        for (let n = 0; n < 6; n++) await tick();
+        return {{ ...kept, open: !document.getElementById("prefs").hidden, said: document.getElementById("prefs-said").textContent, kind: document.getElementById("prefs-said").className }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(
+        result["fallback"],
+        serde_json::json!([{"models": ["claude-sonnet-5-5", " claude-haiku-5-5"]}])
+    );
+    assert_eq!(
+        result["servers"],
+        serde_json::json!([{"servers": [
+            {"name": "relay", "target": "http://127.0.0.1:8787/mcp", "headers": [["Authorization", "Bearer ${RELAY_TOKEN}"]]},
+            {"name": "docs", "target": "https://docs.example/mcp", "headers": [["X-Api-Key", "${DOCS_KEY}"]]}
+        ]}])
+    );
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["open"], true);
+    assert_eq!(result["said"], "two tool servers are called relay");
+    assert_eq!(result["kind"], "problem");
+}
+
+#[test]
+fn a_settings_file_that_does_not_read_is_said_and_no_switch_is_shown_as_on() {
+    let Some(result) = page(
+        r##"
+        replies.prefs = () => { throw "settings.json is not valid settings: expected value at line 1"; };
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        return {
+          open: !document.getElementById("prefs").hidden,
+          on: [...document.querySelectorAll("#prefs-switches .setup-row")].filter((row) => row.getAttribute("aria-pressed") === "true").length,
+          said: document.getElementById("prefs-said").textContent,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["open"], true);
+    assert_eq!(result["on"], 0);
+    assert!(
+        result["said"]
+            .as_str()
+            .unwrap()
+            .contains("not valid settings"),
+        "{result}"
+    );
+}
+
+#[test]
+fn alt_and_a_number_shows_that_part_of_basecamp_and_ctrl_d_the_file_changed_last() {
+    let Some(result) = page(
+        r##"
+        replies.file_diff = (asked) => ({ state: "changed", binary: false, hunks: [], added: 1, removed: 0 });
+        const part = () => document.querySelector("#parts .part.on").dataset.part;
+        const first = part();
+        press(document, "3", { altKey: true });
+        await tick();
+        const third = part();
+        press(document, "1", { altKey: true });
+        await tick();
+        const back = part();
+        // a number past the last part does nothing
+        press(document, "9", { altKey: true });
+        await tick();
+        const still = part();
+        // no file changed yet: nothing to show
+        press(document, "d", { ctrlKey: true, metaKey: true });
+        await tick();
+        const none = document.getElementById("diff").hidden;
+        all.saves = [{ id: "s1" }];
+        all.files.add("src/a.rs");
+        all.files.add("src/b.rs");
+        press(document, "d", { ctrlKey: true, metaKey: true });
+        for (let n = 0; n < 4; n++) await tick();
+        const last = document.getElementById("diff-path").textContent;
+        press(document, "d", { ctrlKey: true, metaKey: true });
+        for (let n = 0; n < 4; n++) await tick();
+        const before = document.getElementById("diff-path").textContent;
+        // typed into the message box, a plain d is a letter
+        const box = document.getElementById("message");
+        box.focus();
+        press(box, "d");
+        return { first, third, back, still, none, last, before, shown: !document.getElementById("diff").hidden, asked: made("file_diff").map((call) => call.path) };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["first"], "now");
+    assert_eq!(result["third"], "choices");
+    assert_eq!(result["back"], "now");
+    assert_eq!(result["still"], "now");
+    assert_eq!(result["none"], true);
+    assert_eq!(result["last"], "src/b.rs");
+    assert_eq!(result["before"], "src/a.rs");
+    assert_eq!(result["shown"], true);
+    assert_eq!(result["asked"], serde_json::json!(["src/b.rs", "src/a.rs"]));
+}
