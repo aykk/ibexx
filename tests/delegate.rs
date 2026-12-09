@@ -44,6 +44,7 @@ fn what_a_helper_changes_in_its_copy_comes_back_into_the_folder() {
             {"text": "Changed a.txt and wrote sub/new.txt."}
         ])),
         model_name: None,
+        topo: false,
     };
     let said = helper
         .run(
@@ -107,6 +108,7 @@ fn a_file_the_folder_changed_while_the_helper_worked_is_left_as_the_folder_has_i
     let helper = Delegate {
         model,
         model_name: None,
+        topo: false,
     };
     let said = helper
         .run(&ctx(&ws, &data), &json!({"task": "Change both files."}))
@@ -130,6 +132,7 @@ fn no_helper_is_sent_while_a_path_is_kept_out_of_reach() {
     let helper = Delegate {
         model: script(json!([{"text": "unused"}])),
         model_name: None,
+        topo: false,
     };
     let ctx =
         ctx(&ws, &data).with_rules(PathRules::new(&ws, &["secret.txt".to_string()], &[]).unwrap());
@@ -175,4 +178,119 @@ fn a_consult_agent_has_the_code_maps_tools_when_the_agent_that_sends_it_does() {
             });
         assert_eq!(ran, Some(expect_ok), "topo {topo}");
     }
+}
+
+#[test]
+fn a_helper_has_the_code_map_and_the_projects_own_map_is_kept() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.py"), "def helper():\n    pass\n").unwrap();
+    fs::write(ws.join("b.py"), "from a import helper\nhelper()\n").unwrap();
+    let ctx = ctx(&ws, &data);
+    // the project's own map, made as a session does at its start
+    let map = ibexx::topo::prompt_map(&ctx);
+    assert!(map.contains("a.py"), "{map}");
+    assert_eq!(
+        ibexx::topo::last_users(&ws, &ws.join("a.py"), 6),
+        vec![ws.join("b.py")]
+    );
+    let cache = data.join("topo").join("cache.json");
+    let before = fs::read(&cache).unwrap();
+
+    let helper = Delegate {
+        model: script(json!([
+            {"tool_calls": [{"name": "topo", "args": {"name": "helper"}}]},
+            {"tool_calls": [{"name": "write_file", "args": {"path": "c.py", "content": "from a import helper\n"}}]},
+            {"text": "Added c.py."}
+        ])),
+        model_name: None,
+        topo: true,
+    };
+    let said = helper.run(&ctx, &json!({"task": "Add c.py."})).unwrap();
+    assert!(said.contains("Put into the project: c.py."), "{said}");
+    // the helper's look at the map worked, in its copy
+    let record = fs::read_dir(data.join("helpers"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let looked = EventLog::read(&record.join("events.jsonl"))
+        .unwrap()
+        .into_iter()
+        .find_map(|r| match r.event {
+            Event::ToolResult {
+                tool, ok, output, ..
+            } if tool == "topo" => Some((ok, output)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(looked.0, "{}", looked.1);
+    assert!(looked.1.contains("a.py"), "{}", looked.1);
+    // the copy's map is not left behind, and the project's cache was not written over
+    assert!(!record.join("topo").exists());
+    assert_eq!(fs::read(&cache).unwrap(), before);
+    // and what uses a.py is still known for the project, after a map was made of the copy
+    assert_eq!(
+        ibexx::topo::last_users(&ws, &ws.join("a.py"), 6),
+        vec![ws.join("b.py")]
+    );
+}
+
+#[test]
+fn a_helper_without_the_code_map_cannot_call_it() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.py"), "x = 1\n").unwrap();
+    let helper = Delegate {
+        model: script(json!([
+            {"tool_calls": [{"name": "topo", "args": {}}]},
+            {"text": "Could not look."}
+        ])),
+        model_name: None,
+        topo: false,
+    };
+    helper
+        .run(&ctx(&ws, &data), &json!({"task": "Look."}))
+        .unwrap();
+    let record = fs::read_dir(data.join("helpers"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let ok = EventLog::read(&record.join("events.jsonl"))
+        .unwrap()
+        .into_iter()
+        .find_map(|r| match r.event {
+            Event::ToolResult { tool, ok, .. } if tool == "topo" => Some(ok),
+            _ => None,
+        });
+    assert_eq!(ok, Some(false));
+}
+
+#[test]
+fn a_save_point_written_out_by_several_hands_is_the_folder_it_was_taken_of() {
+    let (dir, ws, data) = places();
+    // enough files for the writing to be shared out, some of them empty or long
+    for n in 0..700 {
+        let path = ws.join(format!("d{}/e{}/f{n}.txt", n % 9, n % 4));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "line\n".repeat(n % 40)).unwrap();
+    }
+    let store = ibexx::snapshot::Store::kept_in(&data, &ws).unwrap();
+    let id = store.snapshot(&ws).unwrap();
+    let out = dir.path().canonicalize().unwrap().join("out");
+    assert_eq!(store.materialize(&id, &out).unwrap(), 700);
+    for n in 0..700 {
+        let rel = format!("d{}/e{}/f{n}.txt", n % 9, n % 4);
+        assert_eq!(
+            fs::read(out.join(&rel)).unwrap(),
+            fs::read(ws.join(&rel)).unwrap(),
+            "{rel}"
+        );
+    }
+    // nothing more than what was in the folder
+    let written = store.scan(&out, false).unwrap().files.len();
+    assert_eq!(written, 700);
+    // a folder that is not empty is still refused
+    assert!(store.materialize(&id, &out).is_err());
 }

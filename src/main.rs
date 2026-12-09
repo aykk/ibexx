@@ -967,7 +967,7 @@ fn setup(
     }
     // helpers that change things, in copies of the folder, on the main model
     if args.delegate {
-        ibexx::delegate::register(&mut tools, &model, None);
+        ibexx::delegate::register(&mut tools, &model, None, args.topo);
     }
     // the servers this kind of project will want are started now, behind
     // the work, so the first edit finds one up

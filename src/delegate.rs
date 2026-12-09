@@ -42,23 +42,36 @@ pub struct Delegate {
     /// The model's name, when it is not the conversation's own, so that what
     /// a helper used is priced at the right rate.
     pub model_name: Option<String>,
+    /// The code map's tools too, when the agent that sends it has them: a
+    /// helper without them read file after file to find where to change.
+    pub topo: bool,
 }
 
-/// Offer helpers that change things, run by `model`.
-pub fn register(tools: &mut Registry, model: &Arc<dyn Model>, model_name: Option<String>) {
+/// Offer helpers that change things, run by `model`, with the code map's
+/// tools when `topo`.
+pub fn register(
+    tools: &mut Registry,
+    model: &Arc<dyn Model>,
+    model_name: Option<String>,
+    topo: bool,
+) {
     tools.register(Arc::new(Delegate {
         model: model.clone(),
         model_name,
+        topo,
     }));
 }
 
-fn helping_tools() -> Registry {
+fn helping_tools(topo: bool) -> Registry {
     let all = Registry::builtin();
     let mut helping = Registry::new();
     for name in HELPING {
         if let Some(tool) = all.get(name) {
             helping.register(tool);
         }
+    }
+    if topo {
+        crate::topo::register(&mut helping);
     }
     helping
 }
@@ -196,7 +209,8 @@ impl Delegate {
         copy: &Path,
         n: u64,
     ) -> Result<(String, Option<Spent>)> {
-        let log_path = helper_dir(ctx, n).join("events.jsonl");
+        let record = helper_dir(ctx, n);
+        let log_path = record.join("events.jsonl");
         let agent = Agent {
             budget: match ctx.allowance.as_ref().and_then(Budget::tokens_left) {
                 Some(left) => Budget::new(Some(left), None),
@@ -207,19 +221,26 @@ impl Delegate {
             stop: ctx.stop.clone(),
             ..Agent::new(
                 self.model.clone(),
-                helping_tools(),
+                helping_tools(self.topo),
                 Policy::allowing([Effect::Read, Effect::Write]),
                 Arc::new(EventLog::open(&log_path)?),
                 ToolCtx {
                     workspace: copy.to_path_buf(),
                     // no language server for a copy that is gone in a moment
                     diagnostics: None,
+                    // what is kept for the copy, its code map among it, is
+                    // kept apart: written beside the project's own, the map
+                    // of a copy with other file times would replace it, and
+                    // the project's would be read from nothing again
+                    data: record.clone(),
                     ..ctx.clone()
                 },
             )
         };
         let mut messages = vec![Message::system(HELPER_BRIEF)];
         let outcome = agent.follow_up(&mut messages, task);
+        // the copy's map is of no use once the copy is gone
+        let _ = fs::remove_dir_all(record.join("topo"));
         let mut usage = Usage::default();
         for record in EventLog::read(&log_path)? {
             if let Event::ModelResponse { usage: used, .. } = record.event {
