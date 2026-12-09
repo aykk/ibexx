@@ -1,0 +1,254 @@
+//! Helpers that change things: each works in a copy of the folder made from
+//! a save point, and what it changed comes back into the folder when it is
+//! done.
+//!
+//! The agent sends one off with a change to make. The helper reads, writes
+//! and edits in its copy, in a conversation of its own, and hands back what
+//! it did. Its changes are put into the folder unless the folder changed the
+//! same files while it worked: those are left as the folder has them, and
+//! named. It runs no commands, as it cannot ask the person, and sends no
+//! helpers of its own. The agent's own save point before the call covers
+//! what the helper changes, so an undo takes it back like any change.
+
+use crate::agent::{Agent, Stop};
+use crate::budget::Budget;
+use crate::effects::{Effect, Policy};
+use crate::eventlog::{Event, EventLog};
+use crate::model::{Message, Model, Usage};
+use crate::snapshot::Store;
+use crate::tools::{Registry, Returned, Spent, Tool, ToolCtx};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+/// What a helper is told before its task.
+pub const HELPER_BRIEF: &str = "You are a helper agent. Another agent sent you to make one change \
+in this project. You work in a copy of the project: read, write and edit files to make the change, \
+then reply once, briefly: what you changed, file by file, and anything you could not do. You \
+cannot run commands. Make only the change you were sent for.";
+
+/// How many turns a helper gets to make its change.
+const MAX_TURNS: usize = 40;
+/// The tools a helper has: read, list, search, write and edit.
+const HELPING: [&str; 5] = ["read_file", "list_dir", "search", "write_file", "edit_file"];
+
+static SENT: AtomicU64 = AtomicU64::new(0);
+
+pub struct Delegate {
+    pub model: Arc<dyn Model>,
+    /// The model's name, when it is not the conversation's own, so that what
+    /// a helper used is priced at the right rate.
+    pub model_name: Option<String>,
+}
+
+/// Offer helpers that change things, run by `model`.
+pub fn register(tools: &mut Registry, model: &Arc<dyn Model>, model_name: Option<String>) {
+    tools.register(Arc::new(Delegate {
+        model: model.clone(),
+        model_name,
+    }));
+}
+
+fn helping_tools() -> Registry {
+    let all = Registry::builtin();
+    let mut helping = Registry::new();
+    for name in HELPING {
+        if let Some(tool) = all.get(name) {
+            helping.register(tool);
+        }
+    }
+    helping
+}
+
+/// What came of putting a helper's changes into the folder.
+#[derive(Debug, Default, PartialEq)]
+pub struct Merged {
+    /// put into the folder, written or removed
+    pub applied: Vec<String>,
+    /// changed in the folder too while the helper worked, so left as the folder has them
+    pub held: Vec<String>,
+}
+
+/// Put what the helper changed in `copy`, from save point `start`, into
+/// `workspace`: each file the folder still has as it was at `start`. A file
+/// the folder changed too is left alone and named.
+pub fn merge(store: &Store, start: &str, copy: &Path, workspace: &Path) -> Result<Merged> {
+    let before = store.manifest(start)?;
+    let after = store.scan(copy, false)?;
+    let now = store.scan(workspace, false)?;
+    let helped = Store::diff(&before, &after);
+    let mut merged = Merged::default();
+    let as_it_was = |key: &String| before.files.get(key) == now.files.get(key);
+    for key in helped.changed.iter().chain(helped.added.iter()) {
+        if !as_it_was(key) {
+            merged.held.push(key.clone());
+            continue;
+        }
+        let dest = workspace.join(key);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(copy.join(key), &dest).with_context(|| format!("putting back {key}"))?;
+        merged.applied.push(key.clone());
+    }
+    for key in &helped.removed {
+        if !as_it_was(key) {
+            merged.held.push(key.clone());
+            continue;
+        }
+        let gone = workspace.join(key);
+        if gone.exists() {
+            fs::remove_file(&gone).with_context(|| format!("removing {key}"))?;
+        }
+        merged.applied.push(key.clone());
+    }
+    merged.applied.sort();
+    merged.held.sort();
+    Ok(merged)
+}
+
+impl Tool for Delegate {
+    fn name(&self) -> &str {
+        "delegate"
+    }
+    fn description(&self) -> &str {
+        "Send a helper agent to make one change in the project. It works in a copy of the project, in a conversation of its own, with tools that read, write and edit files but run no commands, and returns what it changed. Its changes are then put into the project, except files changed here meanwhile, which are named and left as they are. Use it for a self-contained change that takes reading and editing several files, so that work does not fill up your conversation. Put the whole change in `task`, with what you already know: it has seen nothing of this conversation."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "The change to make, in full, with what is already known."}
+            },
+            "required": ["task"]
+        })
+    }
+    fn effect(&self, _args: &Value) -> Effect {
+        Effect::Write
+    }
+    fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
+        self.run_full(ctx, args).map(|returned| returned.text)
+    }
+    fn run_full(&self, ctx: &ToolCtx, args: &Value) -> Result<Returned> {
+        let task = args
+            .get("task")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if task.is_empty() {
+            bail!("`task` is missing: say what change the helper should make");
+        }
+        // a copy holds every file, a hidden one too, and a helper's tools in
+        // it would not know which: not offered with paths kept out of reach
+        if ctx.rules.has_hidden() || ctx.rules.has_protected() {
+            bail!("helpers that change files are not offered while paths are hidden or protected");
+        }
+        let store = Store::kept_in(&ctx.data, &ctx.workspace)?;
+        let start = store.snapshot(&ctx.workspace)?;
+        let n = SENT.fetch_add(1, Ordering::Relaxed);
+        let copy = std::env::temp_dir().join(format!(
+            "ibexx-helper-{}-{}-{n}",
+            std::process::id(),
+            crate::eventlog::now_ms()
+        ));
+        store.materialize(&start, &copy)?;
+        let ran = self.help(ctx, task, &copy, n);
+        let merged = ran
+            .as_ref()
+            .ok()
+            .map(|_| merge(&store, &start, &copy, &ctx.workspace));
+        let _ = fs::remove_dir_all(&copy);
+        let (said, spent) = ran?;
+        let merged = merged.expect("the helper ran")?;
+        let mut text = said;
+        if !merged.applied.is_empty() {
+            text.push_str(&format!(
+                "\n\nPut into the project: {}.",
+                merged.applied.join(", ")
+            ));
+        } else {
+            text.push_str("\n\nThe helper changed no file.");
+        }
+        if !merged.held.is_empty() {
+            text.push_str(&format!(
+                "\nLeft as the project has them, because they changed here while the helper worked: {}.",
+                merged.held.join(", ")
+            ));
+        }
+        Ok(Returned {
+            text,
+            image: None,
+            spent,
+            failed: false,
+        })
+    }
+}
+
+impl Delegate {
+    /// Run the helper in `copy`: what it said, and what it used.
+    fn help(
+        &self,
+        ctx: &ToolCtx,
+        task: &str,
+        copy: &Path,
+        n: u64,
+    ) -> Result<(String, Option<Spent>)> {
+        let log_path = helper_dir(ctx, n).join("events.jsonl");
+        let agent = Agent {
+            budget: match ctx.allowance.as_ref().and_then(Budget::tokens_left) {
+                Some(left) => Budget::new(Some(left), None),
+                None => Budget::unlimited(),
+            },
+            max_turns: MAX_TURNS,
+            deadline: ctx.deadline,
+            stop: ctx.stop.clone(),
+            ..Agent::new(
+                self.model.clone(),
+                helping_tools(),
+                Policy::allowing([Effect::Read, Effect::Write]),
+                Arc::new(EventLog::open(&log_path)?),
+                ToolCtx {
+                    workspace: copy.to_path_buf(),
+                    ..ctx.clone()
+                },
+            )
+        };
+        let mut messages = vec![Message::system(HELPER_BRIEF)];
+        let outcome = agent.follow_up(&mut messages, task);
+        let mut usage = Usage::default();
+        for record in EventLog::read(&log_path)? {
+            if let Event::ModelResponse { usage: used, .. } = record.event {
+                usage.input_tokens += used.input_tokens;
+                usage.output_tokens += used.output_tokens;
+                usage.cache_read_tokens += used.cache_read_tokens;
+                usage.cache_write_tokens += used.cache_write_tokens;
+            }
+        }
+        let spent = Some(Spent {
+            usage,
+            searches: 0,
+            model: self.model_name.clone(),
+        });
+        let outcome = outcome?;
+        let said = outcome.text.unwrap_or_default();
+        let said = match outcome.stop {
+            Stop::Done if !said.trim().is_empty() => said,
+            Stop::Done => "The helper came back without saying what it did.".to_string(),
+            Stop::Stopped => "The helper was stopped before it was done.".to_string(),
+            Stop::Budget(reason) => format!("The helper stopped before it was done: {reason}."),
+            _ => "The helper ran out of turns before it was done.".to_string(),
+        };
+        Ok((said, spent))
+    }
+}
+
+/// A folder of its own for one helper's record.
+fn helper_dir(ctx: &ToolCtx, n: u64) -> PathBuf {
+    let millis = crate::eventlog::now_ms();
+    ctx.data
+        .join("helpers")
+        .join(format!("{millis:013}-{}-{n}", std::process::id()))
+}

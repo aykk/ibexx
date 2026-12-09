@@ -109,6 +109,13 @@ struct AgentArgs {
     /// shows that it helps.
     #[arg(long)]
     diagnostics: bool,
+    /// Give the agent the `delegate` tool: a helper that makes one change in
+    /// a copy of the folder, whose changes come back when it is done, except
+    /// files changed meanwhile, which are named and left as they are.
+    /// `"delegate": true` in your settings turns it on everywhere. Off unless
+    /// asked for, until a test shows that it helps.
+    #[arg(long)]
+    delegate: bool,
     /// A path the agent may not read or change. Repeatable. Switches the
     /// shell tool off, because a shell command could read it anyway.
     #[arg(long)]
@@ -234,6 +241,7 @@ impl AgentArgs {
         self.topo |= set.topo.unwrap_or(false);
         self.scripting |= set.scripting.unwrap_or(false);
         self.diagnostics |= set.diagnostics.unwrap_or(false);
+        self.delegate |= set.delegate.unwrap_or(false);
         self.skills_from = set.skills_from.clone();
         self.skills_dirs = set.skills_dirs.clone();
         // a script, or another agent's command, brings its own model and tools
@@ -826,14 +834,20 @@ fn setup(
         (ours && args.script.is_none() && !small).then(|| Anthropic::LOOKUP_MODEL.to_string())
     });
     match &consult_model {
-        None => consult::register(&mut tools, &model, None),
+        None => consult::register(&mut tools, &model, None, args.topo),
         Some(name) => {
             // helpers read and report: the effort of the main model is not theirs
             match same_endpoint(name, None) {
-                Some(helper) => consult::register(&mut tools, &helper, Some(name.clone())),
-                None => consult::register(&mut tools, &model, None),
+                Some(helper) => {
+                    consult::register(&mut tools, &helper, Some(name.clone()), args.topo)
+                }
+                None => consult::register(&mut tools, &model, None, args.topo),
             }
         }
+    }
+    // helpers that change things, in copies of the folder, on the main model
+    if args.delegate {
+        ibexx::delegate::register(&mut tools, &model, None);
     }
     Ok(Setup {
         model,
