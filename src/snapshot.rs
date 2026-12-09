@@ -112,7 +112,7 @@ fn left_out(meta: &fs::Metadata) -> bool {
 /// A file whose content is in the cloud and not on disk: reading it would
 /// download it. OneDrive marks these on Windows, iCloud on a Mac.
 #[cfg(windows)]
-fn only_in_cloud(meta: &fs::Metadata) -> bool {
+pub(crate) fn only_in_cloud(meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
@@ -121,14 +121,14 @@ fn only_in_cloud(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn only_in_cloud(meta: &fs::Metadata) -> bool {
+pub(crate) fn only_in_cloud(meta: &fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
     const SF_DATALESS: u32 = 0x4000_0000;
     meta.st_flags() & SF_DATALESS != 0
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn only_in_cloud(_meta: &fs::Metadata) -> bool {
+pub(crate) fn only_in_cloud(_meta: &fs::Metadata) -> bool {
     false
 }
 

@@ -983,7 +983,7 @@ fn program() -> Command {
 }
 
 #[test]
-fn the_command_prints_the_map_and_the_flag_gives_the_agent_the_tool() {
+fn the_command_prints_the_map_and_the_agent_has_the_tool_unless_it_is_left_out() {
     let (_guard, ws) = places();
     write(&ws, "src/store.rs", "pub struct Store {}\n");
     write(&ws, "src/main.rs", "fn main() { let s: Store; }\n");
@@ -1032,21 +1032,22 @@ fn the_command_prints_the_map_and_the_flag_gives_the_agent_the_tool() {
             .unwrap();
         String::from_utf8_lossy(&log.stdout).into_owned()
     };
-    let with = run(Some("--topo"));
+    // on unless turned off
+    let with = run(None);
     assert!(
         with.contains("gate      topo [read] -> AutoAllowed"),
         "{with}"
     );
-    let without = run(None);
+    let without = run(Some("--no-topo"));
     assert!(!without.contains("gate      topo [read]"), "{without}");
 }
 
 #[test]
-fn the_settings_file_can_turn_the_code_map_on() {
+fn the_settings_file_can_turn_the_code_map_off_and_the_flag_brings_it_back() {
     let (guard, ws) = places();
     write(&ws, "src/store.rs", "pub struct Store {}\n");
     let home = guard.path().join("home");
-    write(&home, "settings.json", r#"{"topo": true}"#);
+    write(&home, "settings.json", r#"{"topo": false}"#);
     let script = ws.parent().unwrap().join("script.json");
     fs::write(
         &script,
@@ -1071,10 +1072,67 @@ fn the_settings_file_can_turn_the_code_map_on() {
     };
     with_home(&["run", "look", "--script", script.to_str().unwrap()]);
     let log = with_home(&["log"]);
+    assert!(!log.contains("gate      topo_analyze [read]"), "{log}");
+    // for this run only, whatever the file says
+    with_home(&[
+        "run",
+        "look",
+        "--topo",
+        "--script",
+        script.to_str().unwrap(),
+    ]);
+    let log = with_home(&["log"]);
     assert!(
         log.contains("gate      topo_analyze [read] -> AutoAllowed"),
         "{log}"
     );
+}
+
+#[test]
+fn a_map_that_is_not_made_in_time_is_left_out_of_the_prompt_and_kept_for_next_time() {
+    use ibexx::topo::prompt_map_within;
+    let (_guard, ws) = places();
+    write(&ws, "src/store.rs", "pub struct Store {}\n");
+    write(&ws, "src/main.rs", "fn main() { let s: Store; }\n");
+    let ctx = ctx(&ws).with_data(data(&ws));
+    // no time at all: the session starts without the map
+    assert_eq!(prompt_map_within(&ctx, Duration::ZERO), "");
+    // it went on being made behind the session, and was kept
+    let cache = data(&ws).join("topo").join("cache.json");
+    let waited = std::time::Instant::now();
+    while !cache.exists() && waited.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        cache.exists(),
+        "the map was not finished behind the session"
+    );
+    let map = prompt_map_within(&ctx, Duration::from_secs(20));
+    assert!(map.contains("src/store.rs"), "{map}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_only_in_the_cloud_is_not_read_for_the_map() {
+    let (_guard, ws) = places();
+    write(&ws, "src/here.rs", "pub struct Here {}\n");
+    write(&ws, "src/cloud.rs", "pub struct InTheCloud {}\n");
+    // marked as OneDrive marks a file whose content is online only
+    let marked = Command::new("attrib")
+        .arg("+O")
+        .arg(ws.join("src/cloud.rs"))
+        .status()
+        .unwrap();
+    assert!(marked.success());
+    let map = topo(&ctx(&ws), json!({}));
+    let _ = Command::new("attrib")
+        .arg("-O")
+        .arg(ws.join("src/cloud.rs"))
+        .status();
+    let map = map.unwrap();
+    assert!(map.contains("src/here.rs"), "{map}");
+    assert!(!map.contains("cloud.rs"), "{map}");
+    assert!(!map.contains("InTheCloud"), "{map}");
 }
 
 #[test]

@@ -634,7 +634,7 @@ fn turn(
     let text = expanded.as_deref().unwrap_or(text);
     ibexx::skills::register(&mut tools, &ibexx::tools::PathRules::default(), found);
     // the code map, when the person's settings turn it on
-    if set.topo == Some(true) {
+    if set.topo != Some(false) {
         ibexx::topo::register(&mut tools);
     }
     // searching the web and reading a page. the gate asks before either.
@@ -646,9 +646,9 @@ fn turn(
             &mut tools,
             small,
             Some(name.clone()),
-            set.topo == Some(true),
+            set.topo != Some(false),
         ),
-        None => ibexx::consult::register(&mut tools, &model, None, set.topo == Some(true)),
+        None => ibexx::consult::register(&mut tools, &model, None, set.topo != Some(false)),
     }
     // helpers that change things, in copies of the folder, when the settings ask for them
     if set.delegate == Some(true) {
@@ -1487,7 +1487,7 @@ fn open_session(
         let mut notes = ibexx::memory::opening(ibexx::home::dir().as_deref(), &workspace);
         // the code map, made anew, when the settings turn it on
         let set = ibexx::settings::load(home.as_deref()).unwrap_or_default();
-        if set.topo == Some(true) {
+        if set.topo != Some(false) {
             notes.push_str(&ibexx::topo::prompt_map(
                 &ibexx::tools::ToolCtx::new(&workspace)
                     .with_data(ibexx::home::project_data(&workspace)),
