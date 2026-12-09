@@ -33,6 +33,8 @@
   - `ibexx update` installs a newer release; it says once a day when one is out, unless `"update_check": false` is in your settings
 - Shows the agent's plan, checked against what actually ran.
   - `ibexx log --plan` prints it in the terminal
+- Keeps working until your checks pass and a fresh reviewer agrees it is done.
+  - `ibexx run "<task>" --until "cargo test" --review`
 - Steer it mid-task: your message reaches the agent before its next step.
   - `ibexx chat`, then type while it works
 - Revert to any save point, without touching your git history.
@@ -47,9 +49,10 @@
   - `ibexx chat --provider anthropic --model claude-opus-5-5` with `ANTHROPIC_API_KEY` set
   - `ibexx login chatgpt`, then `ibexx chat --provider chatgpt --model <one it lists>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder` for a local model through Ollama
+  - `--fallback claude-sonnet-5-5` answers when the main model is overloaded or rate limited
 - Uses your Claude Code skills and slash commands, takes hooks in Claude Code's format, and runs MCP servers.
   - `ibexx skills` lists the skills it found
-  - `--mcp name=command` starts an MCP server
+  - `--mcp name=command` starts an MCP server; `--mcp name=https://...` reaches one over HTTP
 - Starts in **44 ms** on Windows · **18,800** lines of Rust · **25** dependencies · Windows · macOS · Linux
 
 Docs: [ibexx.dev/docs](https://www.ibexx.dev/docs)

@@ -33,6 +33,8 @@
   - `ibexx update` 安装更新的版本；有新版本时每天提示一次，在设置中写 `"update_check": false` 即可关闭
 - 显示智能体的计划，并和实际运行的内容逐项核对。
   - `ibexx log --plan` 在终端里显示计划
+- 一直工作到你的检查通过，并由一个全新的审查者确认完成。
+  - `ibexx run "<任务>" --until "cargo test" --review`
 - 任务进行中随时转向：你的消息会在智能体下一步之前送达。
   - `ibexx chat`，在它工作时直接输入
 - 可回退到任意保存点，不动你的 git 历史。
@@ -47,9 +49,10 @@
   - `ibexx chat --provider anthropic --model claude-opus-5-5`，需设置 `ANTHROPIC_API_KEY`
   - `ibexx login chatgpt`，然后 `ibexx chat --provider chatgpt --model <它列出的一个模型>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder`，通过 Ollama 用本地模型
+  - `--fallback claude-sonnet-5-5` 在主模型过载或被限流时接手回答
 - 沿用你的 Claude Code 技能和斜杠命令，钩子用 Claude Code 的格式，还能运行 MCP 服务器。
   - `ibexx skills` 列出找到的技能
-  - `--mcp name=command` 启动一个 MCP 服务器
+  - `--mcp name=command` 启动一个 MCP 服务器；`--mcp name=https://...` 通过 HTTP 连接一个
 - Windows 上 **44 ms** 启动 · **18,800** 行 Rust · **25** 个依赖 · Windows · macOS · Linux
 
 文档：[ibexx.dev/docs](https://www.ibexx.dev/docs)
