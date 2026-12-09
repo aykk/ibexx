@@ -1216,6 +1216,69 @@ fn with_writable(sandbox: Option<Sandbox>, args: &AgentArgs) -> Result<Option<Sa
         .transpose()
 }
 
+/// The flags that shape Ibexx's own agent: its model, its tools, what it may
+/// do unasked, how long it may go on. Another agent's command line has its
+/// own for all of these.
+const OWN_AGENT_ONLY: [&str; 24] = [
+    "--model",
+    "--provider",
+    "--base-url",
+    "--api-key-env",
+    "--cache",
+    "--effort",
+    "--consult-model",
+    "--web-model",
+    "--plan-model",
+    "--fallback",
+    "--allow",
+    "--yes",
+    "--max-turns",
+    "--shorten-at",
+    "--shorten-by",
+    "--diagnostics",
+    "--no-diagnostics",
+    "--delegate",
+    "--scripting",
+    "--topo",
+    "--no-topo",
+    "--no-skills",
+    "--mcp-header",
+    "--script",
+];
+
+/// Which of the flags given are for Ibexx's own agent, where another agent's
+/// command line does the work. They were taken without a word and did
+/// nothing: `--agent "..." --model X --allow read` read as if the outside
+/// agent were held to that model and to reading.
+fn unused_with_agent(given: impl IntoIterator<Item = String>) -> Vec<&'static str> {
+    let given: Vec<String> = given.into_iter().collect();
+    OWN_AGENT_ONLY
+        .into_iter()
+        .filter(|flag| {
+            given
+                .iter()
+                .any(|arg| arg == flag || arg.starts_with(&format!("{flag}=")))
+        })
+        .collect()
+}
+
+/// Say so, once, when flags were given that an outside agent does not go by.
+fn say_unused_with_agent() {
+    let unused = unused_with_agent(std::env::args().skip(1));
+    if unused.is_empty() {
+        return;
+    }
+    let (it, does) = if unused.len() == 1 {
+        ("is", "does")
+    } else {
+        ("are", "do")
+    };
+    eprintln!(
+        "ibexx: {} {it} for Ibexx's own agent and {does} nothing with --agent: the outside agent goes by its own settings",
+        unused.join(", ")
+    );
+}
+
 /// `run --agent`: another agent's command line does the task. Ibexx takes a
 /// save point first, so `ibexx undo` works on whatever the agent did, holds it
 /// in the sandbox when asked to, and says how many files it left changed.
@@ -1236,6 +1299,7 @@ fn run_outside_agent(
     if !args.sandbox && rules.has_hidden() {
         bail!("--agent with --hide needs --sandbox, because an external agent is not bound by Ibexx's own tools");
     }
+    say_unused_with_agent();
     // the save points are what `undo` restores from. the agent must not reach them.
     let sandbox = with_writable(
         sandbox_of(args, &rules, &home::project_data(workspace))?,
@@ -2362,6 +2426,7 @@ fn real_main() -> Result<()> {
                 Cache::FiveMinutes,
             )?;
             if args.agent_cmd.is_some() {
+                say_unused_with_agent();
                 // An external agent has its own tools, so only the sandbox
                 // binds it. Without one it could read the hidden paths and the
                 // climb record, which holds the held-out numbers.
