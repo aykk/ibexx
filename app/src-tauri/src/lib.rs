@@ -695,7 +695,7 @@ fn turn(
         // from the person's settings, as on the command line: off unless asked
         // for. shortening makes a long session much cheaper, and in tests the
         // agent kept the person's rules worse after a summary
-        shorten_at: set.shorten_at.filter(|at| *at > 0),
+        shorten_at: ibexx::settings::shorten_at(None, set.shorten_at),
         shorten_by: set
             .shorten_by
             .as_deref()

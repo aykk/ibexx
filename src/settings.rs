@@ -45,7 +45,8 @@ pub struct Settings {
     /// The model that consult agents run on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consult_model: Option<String>,
-    /// Shorten the conversation once a prompt has passed this many tokens.
+    /// Shorten the conversation once a prompt has passed this many tokens:
+    /// 100000 unless set, and 0 for never.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shorten_at: Option<u64>,
     /// How a long conversation is shortened: "tools" (the default), which
@@ -100,6 +101,19 @@ pub struct Settings {
     /// [`crate::hooks`].
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub hooks: std::collections::BTreeMap<String, Vec<crate::hooks::Group>>,
+}
+
+/// The size of prompt, in tokens, past which a conversation is shortened
+/// when nothing else is said. A session left to grow went on until the
+/// model refused its length. The owner's choice of 2026-12-09, made before
+/// the test of it (H7) could be paid for.
+pub const SHORTEN_AT: u64 = 100_000;
+
+/// The size of prompt past which a conversation is shortened, or None for
+/// never. `asked` is what was said for this run, `set` what the settings
+/// file says; 0 in either means never.
+pub fn shorten_at(asked: Option<u64>, set: Option<u64>) -> Option<u64> {
+    Some(asked.or(set).unwrap_or(SHORTEN_AT)).filter(|at| *at > 0)
 }
 
 /// Whether edits are checked by a language server. `asked` is what was
