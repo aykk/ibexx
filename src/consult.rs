@@ -40,24 +40,37 @@ pub struct Consult {
     /// The model's name, when it is not the conversation's own, so that what
     /// a consult agent used is priced at the right rate.
     pub model_name: Option<String>,
+    /// The code map's tools too, when the agent that sends it has them: they
+    /// only read, and a consult agent without them read file after file to
+    /// find what one look at the map gives.
+    pub topo: bool,
 }
 
-/// Offer consult agents, run by `model`.
-pub fn register(tools: &mut Registry, model: &Arc<dyn Model>, model_name: Option<String>) {
+/// Offer consult agents, run by `model`, with the code map's tools when `topo`.
+pub fn register(
+    tools: &mut Registry,
+    model: &Arc<dyn Model>,
+    model_name: Option<String>,
+    topo: bool,
+) {
     tools.register(Arc::new(Consult {
         model: model.clone(),
         model_name,
+        topo,
     }));
 }
 
-/// The tools that only read, out of the built-in ones.
-fn reading_tools() -> Registry {
+/// The tools that only read, out of the built-in ones, and the code map's.
+fn reading_tools(topo: bool) -> Registry {
     let all = Registry::builtin();
     let mut reading = Registry::new();
     for name in READING {
         if let Some(tool) = all.get(name) {
             reading.register(tool);
         }
+    }
+    if topo {
+        crate::topo::register(&mut reading);
     }
     reading
 }
@@ -113,7 +126,7 @@ impl Tool for Consult {
             stop: ctx.stop.clone(),
             ..Agent::new(
                 self.model.clone(),
-                reading_tools(),
+                reading_tools(self.topo),
                 Policy::read_only(),
                 Arc::new(EventLog::open(&log_path)?),
                 // the same folder and the same paths kept out of reach

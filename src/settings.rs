@@ -56,6 +56,10 @@ pub struct Settings {
     /// broke, and add that to the edit's answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<bool>,
+    /// Give the agent helpers that change things, each in a copy of the
+    /// folder, their changes put back when they are done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delegate: Option<bool>,
     /// Outside tool servers, each as `name=command`, or `name=address` for
     /// one reached over HTTP at an `http://` or `https://` address.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

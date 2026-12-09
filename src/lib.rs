@@ -18,6 +18,7 @@ pub mod budget;
 pub mod climb;
 pub mod commands;
 pub mod consult;
+pub mod delegate;
 pub mod diff;
 pub mod effects;
 pub mod eventlog;

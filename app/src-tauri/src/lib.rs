@@ -641,8 +641,17 @@ fn turn(
     // consult agents: helpers that read and report. on the small model, like
     // lookups: the same answers in our tests, and a consult agent reads a lot.
     match &helper {
-        Some((small, name)) => ibexx::consult::register(&mut tools, small, Some(name.clone())),
-        None => ibexx::consult::register(&mut tools, &model, None),
+        Some((small, name)) => ibexx::consult::register(
+            &mut tools,
+            small,
+            Some(name.clone()),
+            set.topo == Some(true),
+        ),
+        None => ibexx::consult::register(&mut tools, &model, None, set.topo == Some(true)),
+    }
+    // helpers that change things, in copies of the folder, when the settings ask for them
+    if set.delegate == Some(true) {
+        ibexx::delegate::register(&mut tools, &model, None);
     }
     // a browser to drive, when the switch is on. its tools reach the network,
     // so the gate asks before the first one.

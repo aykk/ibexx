@@ -338,6 +338,10 @@ impl PathRules {
         !self.hidden.is_empty()
     }
 
+    pub fn has_protected(&self) -> bool {
+        !self.protected.is_empty()
+    }
+
     pub fn is_hidden(&self, path: &Path) -> bool {
         self.hidden.iter().any(|h| under(path, h))
     }

@@ -92,7 +92,12 @@ fn agent(ws: &Path, model: Arc<Routed>, ctx: ToolCtx) -> (Agent, PathBuf) {
     let log_path = ws.join(".ibexx/sessions/test/events.jsonl");
     let mut tools = Registry::builtin();
     let run_by: Arc<dyn Model> = model.clone();
-    consult::register(&mut tools, &run_by, Some("a-small-model".to_string()));
+    consult::register(
+        &mut tools,
+        &run_by,
+        Some("a-small-model".to_string()),
+        false,
+    );
     let agent = Agent {
         max_turns: 20,
         ..Agent::new(
