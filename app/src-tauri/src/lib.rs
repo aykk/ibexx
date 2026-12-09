@@ -38,6 +38,35 @@ struct Conversation {
     /// what the agent is told ahead of the person's next message: the
     /// commands they ran themselves since the last one
     aside: Vec<String>,
+    /// what the agent goes by when it decides to shorten, kept from one
+    /// message to the next
+    shortening: Shortening,
+}
+
+/// What an agent goes by when it decides whether to shorten a conversation:
+/// how large the last request was, and the size to wait for after a drop or a
+/// summary that did not come. An agent is made anew for every message here,
+/// so both began at nothing each time the person spoke: a long conversation
+/// was shortened again at every message, and where there was nothing left to
+/// drop, a summary was paid for.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+struct Shortening {
+    wait: u64,
+    size: u64,
+}
+
+impl Shortening {
+    fn of(agent: &Agent) -> Self {
+        Shortening {
+            wait: agent.shorten_wait.load(Ordering::Relaxed),
+            size: agent.last_size.load(Ordering::Relaxed),
+        }
+    }
+
+    fn give(self, agent: &Agent) {
+        agent.shorten_wait.store(self.wait, Ordering::Relaxed);
+        agent.last_size.store(self.size, Ordering::Relaxed);
+    }
 }
 
 /// The conversation, taken out of the shared state for the length of one
@@ -535,6 +564,7 @@ fn turn(
 
     // another folder is another conversation
     let aside;
+    let shortening;
     let (session_dir, mut taken) = {
         let mut conversation = shared.conversation.lock().expect("conversation lock");
         if conversation.workspace.as_deref() != Some(workspace.as_path()) {
@@ -561,6 +591,7 @@ fn turn(
             conversation.session_dir = Some(dir);
         }
         aside = std::mem::take(&mut conversation.aside);
+        shortening = conversation.shortening;
         (
             conversation.session_dir.clone().expect("set above"),
             Taken {
@@ -757,6 +788,7 @@ fn turn(
                 .with_stop(shared.stop.clone()),
         )
     };
+    shortening.give(&agent);
     let outcome = if planning {
         // answered with a plan: the agent reads, and changes and runs nothing
         agent.plan_with(&mut taken.messages, text, pictures)
@@ -769,6 +801,11 @@ fn turn(
     // file the command line keeps, so `ibexx run --continue` can carry this on
     let saved = save_conversation(&session_dir, &taken.messages);
     drop(taken);
+    shared
+        .conversation
+        .lock()
+        .expect("conversation lock")
+        .shortening = Shortening::of(&agent);
     saved?;
     let outcome = outcome?;
     Ok(Finished {
@@ -1602,6 +1639,8 @@ fn open_session(
             messages,
             held: Some(held),
             aside: Vec::new(),
+            // another conversation: weighed anew from what it holds
+            shortening: Shortening::default(),
         };
         // what was allowed for one session does not pass to another
         state.allowed.lock().expect("allowed lock").clear();
@@ -3087,6 +3126,98 @@ mod tests {
         assert_eq!(pick_key(None, key("from-env")), key("from-env"));
         assert_eq!(pick_key(key("  "), key("from-env")), key("from-env"));
         assert_eq!(pick_key(None, key("")), None);
+    }
+
+    /// A model whose summary never comes, and that counts how often one was asked for.
+    struct NoSummary {
+        inner: ibexx::model::ScriptedModel,
+        asked: AtomicU64,
+    }
+
+    impl Model for NoSummary {
+        fn complete(
+            &self,
+            messages: &[Message],
+            tools: &[ibexx::model::ToolSpec],
+        ) -> Result<ibexx::model::Completion> {
+            self.inner.complete(messages, tools)
+        }
+
+        fn compact(
+            &self,
+            _older: &[Message],
+            _tools: &[ibexx::model::ToolSpec],
+            _instructions: &str,
+        ) -> Result<Option<ibexx::model::Compaction>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(ibexx::model::Compaction {
+                message: None,
+                usage: Default::default(),
+            }))
+        }
+    }
+
+    /// Six messages to one conversation, each by an agent of its own as in
+    /// the window, and how many summaries were asked for along the way.
+    fn summaries_asked_over_six_messages(carried: bool) -> u64 {
+        let dir = std::env::temp_dir().join(format!(
+            "ibexx-app-shorten-{}-{carried}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let ws = dir.join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(ws.join("a.txt"), "alpha").unwrap();
+        // every request reports the same large prompt, so the conversation
+        // never grows by what would justify another attempt
+        let big = serde_json::json!({"input_tokens": 1000, "output_tokens": 0});
+        let read = serde_json::json!({"tool_calls": [{"name": "read_file", "args": {"path": "a.txt"}}], "usage": big});
+        let reply = serde_json::json!({"text": "Read.", "usage": big});
+        let steps: Vec<Value> = (0..6)
+            .flat_map(|_| [read.clone(), read.clone(), reply.clone()])
+            .collect();
+        let model = Arc::new(NoSummary {
+            inner: ibexx::model::ScriptedModel::from_json(&Value::Array(steps).to_string())
+                .unwrap(),
+            asked: AtomicU64::new(0),
+        });
+        let conversation = Mutex::new(Conversation::default());
+        let mut messages = Vec::new();
+        for n in 0..6 {
+            let log = Arc::new(EventLog::open(dir.join(format!("events-{n}.jsonl"))).unwrap());
+            let mut agent = Agent::new(
+                model.clone(),
+                Registry::builtin(),
+                Policy::read_only(),
+                log,
+                ToolCtx::new(&ws),
+            );
+            agent.shorten_at = Some(500);
+            agent.shorten_by = ibexx::agent::ShortenBy::Summary;
+            if carried {
+                conversation.lock().unwrap().shortening.give(&agent);
+            }
+            if n == 0 {
+                agent.start(&mut messages, "Read it.").unwrap();
+            } else {
+                agent.follow_up(&mut messages, "Again.").unwrap();
+            }
+            conversation.lock().unwrap().shortening = Shortening::of(&agent);
+        }
+        let _ = fs::remove_dir_all(&dir);
+        model.asked.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn what_an_agent_goes_by_to_shorten_is_kept_from_one_message_to_the_next() {
+        // each attempt is a paid request that brings nothing. with what the
+        // last agent learned handed to the next, it is made once
+        assert_eq!(summaries_asked_over_six_messages(true), 1);
+        // the window as it was: an agent that began at nothing with every
+        // message asked again each time the person spoke
+        assert!(summaries_asked_over_six_messages(false) > 1);
+        // a new conversation begins at nothing
+        assert_eq!(Conversation::default().shortening, Shortening::default());
     }
 
     #[test]
