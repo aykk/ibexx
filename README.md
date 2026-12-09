@@ -53,6 +53,7 @@
 - Uses your Claude Code skills and slash commands, takes hooks in Claude Code's format, and runs MCP servers.
   - `ibexx skills` lists the skills it found
   - `--mcp name=command` starts an MCP server; `--mcp name=https://...` reaches one over HTTP
+  - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` sends a token, read from that environment variable
 - Starts in **44 ms** on Windows · **18,800** lines of Rust · **25** dependencies · Windows · macOS · Linux
 
 Docs: [ibexx.dev/docs](https://www.ibexx.dev/docs)

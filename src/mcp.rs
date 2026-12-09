@@ -17,6 +17,7 @@ use crate::effects::Effect;
 use crate::tools::{Image, Returned, Tool, ToolCtx, MAX_IMAGE_BYTES};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -209,11 +210,138 @@ fn greet(talk: &mut dyn Talk) -> Result<bool> {
     }
 }
 
+/// Headers sent with every request to a server at an address: a token, most
+/// often.
+pub type Headers = Vec<(String, String)>;
+
+/// Headers this client sets itself, which a person's own may not replace.
+const OWN_HEADERS: [&str; 8] = [
+    "content-type",
+    "accept",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "host",
+    "content-length",
+    "connection",
+    "transfer-encoding",
+];
+
+/// Fill each `${NAME}` in a header's value from the environment, so that a
+/// token is named in the settings file and kept out of it. Hands back the
+/// value and the variables it read. A variable that is not set is an error:
+/// a request with an empty token would only be refused further on.
+pub fn fill(value: &str, look: &dyn Fn(&str) -> Option<String>) -> Result<(String, Vec<String>)> {
+    let mut filled = String::new();
+    let mut read = Vec::new();
+    let mut rest = value;
+    while let Some(at) = rest.find("${") {
+        filled.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        let Some(end) = after.find('}') else {
+            bail!("`${{` is not closed with `}}`");
+        };
+        let name = &after[..end];
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            bail!("`${{{name}}}` does not name an environment variable");
+        }
+        let Some(found) = look(name).filter(|found| !found.is_empty()) else {
+            bail!("the environment variable {name} is not set");
+        };
+        filled.push_str(&found);
+        read.push(name.to_string());
+        rest = &after[end + 1..];
+    }
+    filled.push_str(rest);
+    Ok((filled, read))
+}
+
+/// The headers for the server `name`: what the settings file's `mcp_headers`
+/// gives it, then what was given this time, each as `name=Header: value`,
+/// which replaces a header of the same name. `${NAME}` is filled in from
+/// the environment, and each variable read is kept from the agent's own
+/// commands from then on, as a provider's key is.
+pub fn headers_for(
+    name: &str,
+    kept: &BTreeMap<String, BTreeMap<String, String>>,
+    given: &[String],
+    look: &dyn Fn(&str) -> Option<String>,
+) -> Result<Headers> {
+    let mut wanted: Vec<(String, String)> = kept
+        .get(name)
+        .map(|headers| {
+            headers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    for spec in given {
+        let (server, header) = spec
+            .split_once('=')
+            .ok_or_else(|| anyhow!("--mcp-header takes name=Header: value, got `{spec}`"))?;
+        if server.trim() != name {
+            continue;
+        }
+        let (header, value) = header
+            .split_once(':')
+            .ok_or_else(|| anyhow!("--mcp-header takes name=Header: value, got `{spec}`"))?;
+        wanted.retain(|(known, _)| !known.eq_ignore_ascii_case(header.trim()));
+        wanted.push((header.trim().to_string(), value.trim().to_string()));
+    }
+    let mut headers = Headers::new();
+    for (header, value) in wanted {
+        let header = header.trim().to_string();
+        if header.is_empty()
+            || !header
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            bail!("`{header}` is not a header's name, for the tool server `{name}`");
+        }
+        if OWN_HEADERS
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(&header))
+        {
+            bail!("the header {header} is set by Ibexx itself, for the tool server `{name}`");
+        }
+        // the value is never put in an error: it may hold the token itself
+        let (value, read) = fill(&value, look)
+            .with_context(|| format!("in the header {header} for the tool server `{name}`"))?;
+        if value.chars().any(|c| c.is_control()) {
+            bail!("the header {header} for the tool server `{name}` holds a line break or a control character");
+        }
+        for var in read {
+            crate::tools::hide_key_var(&var);
+        }
+        headers.push((header, value));
+    }
+    Ok(headers)
+}
+
+/// Whether `address` is on this machine: only there may headers go over
+/// plain `http://`, where anyone on the way could read them.
+fn on_this_machine(address: &str) -> bool {
+    let Ok(url) = url::Url::parse(address) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            name.eq_ignore_ascii_case("localhost")
+                || name.to_ascii_lowercase().ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 /// A server at an address: each message a POST, each answer JSON or a stream
 /// of events, with the session the server gives kept on every later request.
 struct Http {
     url: String,
     agent: ureq::Agent,
+    /// the person's own headers, sent with every request
+    headers: Headers,
     /// what the server called the session, once it gave one
     session: Option<String>,
     /// the protocol version agreed, sent with every request after the greeting
@@ -229,6 +357,9 @@ impl Http {
             .timeout(wait)
             .set("content-type", "application/json")
             .set("accept", "application/json, text/event-stream");
+        for (name, value) in &self.headers {
+            request = request.set(name, value);
+        }
         if let Some(session) = &self.session {
             request = request.set("mcp-session-id", session);
         }
@@ -236,6 +367,14 @@ impl Http {
             request = request.set("mcp-protocol-version", version);
         }
         match request.send_string(&message.to_string()) {
+            // not followed: the headers would go along to wherever it points
+            Ok(response) if (300..400).contains(&response.status()) => {
+                bail!(
+                    "the server answered HTTP {} and points to {}: a tool server is not followed to another address, so give that one",
+                    response.status(),
+                    response.header("location").unwrap_or("another address")
+                )
+            }
             Ok(response) => {
                 if let Some(session) = response.header("mcp-session-id") {
                     self.session = Some(session.to_string());
@@ -340,12 +479,11 @@ impl Talk for Http {
 impl Drop for Http {
     fn drop(&mut self) {
         if let Some(session) = &self.session {
-            let _ = self
-                .agent
-                .delete(&self.url)
-                .timeout(Duration::from_secs(2))
-                .set("mcp-session-id", session)
-                .call();
+            let mut request = self.agent.delete(&self.url).timeout(Duration::from_secs(2));
+            for (name, value) in &self.headers {
+                request = request.set(name, value);
+            }
+            let _ = request.set("mcp-session-id", session).call();
         }
     }
 }
@@ -362,10 +500,21 @@ pub struct RemoteTool {
 /// hand back how each went, in the order given. One after another, each
 /// silent one held the start up for its whole wait before the next began.
 pub fn start_all(servers: &[(&str, &str)], dir: &Path) -> Vec<Result<Arc<Server>>> {
+    let plain: Vec<(&str, &str, Headers)> = servers
+        .iter()
+        .map(|(name, command)| (*name, *command, Headers::new()))
+        .collect();
+    start_all_with(&plain, dir)
+}
+
+/// As [`start_all`], each server with the headers its requests carry.
+pub fn start_all_with(servers: &[(&str, &str, Headers)], dir: &Path) -> Vec<Result<Arc<Server>>> {
     thread::scope(|scope| {
         let starting: Vec<_> = servers
             .iter()
-            .map(|(name, command)| scope.spawn(move || Server::start(name, command, dir)))
+            .map(|(name, command, headers)| {
+                scope.spawn(move || Server::start_with(name, command, dir, headers))
+            })
             .collect();
         starting
             .into_iter()
@@ -389,13 +538,36 @@ impl Server {
     /// Start `command` in `dir`, or reach the server at an `http://` or
     /// `https://` address, and agree on a protocol with it.
     pub fn start(name: &str, command: &str, dir: &Path) -> Result<Arc<Server>> {
+        Server::start_with(name, command, dir, &[])
+    }
+
+    /// As [`Server::start`], with headers for every request to a server at
+    /// an address. They go over `https://` only, or to this machine.
+    pub fn start_with(
+        name: &str,
+        command: &str,
+        dir: &Path,
+        headers: &[(String, String)],
+    ) -> Result<Arc<Server>> {
         let command = command.trim();
-        if command.starts_with("http://") || command.starts_with("https://") {
+        let at_address = command.starts_with("http://") || command.starts_with("https://");
+        if !headers.is_empty() && !at_address {
+            bail!(
+                "the tool server `{name}` is a command, and headers go to a server at an address"
+            );
+        }
+        if !headers.is_empty() && command.starts_with("http://") && !on_this_machine(command) {
+            bail!("the tool server `{name}` is at an http:// address on another machine, where anyone on the way could read its headers: give an https:// address");
+        }
+        if at_address {
             let mut http = Http {
                 url: command.to_string(),
                 agent: ureq::AgentBuilder::new()
                     .timeout_connect(Duration::from_secs(10))
+                    // a redirect is refused, not followed: see `Http::post`
+                    .redirects(0)
                     .build(),
+                headers: headers.to_vec(),
                 session: None,
                 version: None,
                 next_id: 0,

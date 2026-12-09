@@ -53,6 +53,7 @@
 - Claude Code의 스킬과 슬래시 명령을 그대로 쓰고, 훅은 Claude Code 형식으로 받으며, MCP 서버도 실행합니다.
   - `ibexx skills`는 찾은 스킬을 보여 줍니다
   - `--mcp name=command`는 MCP 서버를 시작하고, `--mcp name=https://...`는 HTTP로 연결합니다
+  - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'`은 토큰을 보내며, 토큰은 해당 환경 변수에서 읽습니다
 - Windows에서 **44 ms** 만에 시작 · Rust **18,800**줄 · 의존성 **25**개 · Windows · macOS · Linux
 
 문서: [ibexx.dev/docs](https://www.ibexx.dev/docs)

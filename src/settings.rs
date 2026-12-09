@@ -68,6 +68,12 @@ pub struct Settings {
     /// one reached over HTTP at an `http://` or `https://` address.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<String>,
+    /// Headers for the requests to a tool server at an address, by the
+    /// server's name: `{"relay": {"Authorization": "Bearer ${RELAY_TOKEN}"}}`.
+    /// `${NAME}` is filled in from the environment, so that a token is named
+    /// here and not kept here.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub mcp_headers: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// Whose skills are read: any of `ibexx`, `claude-code`, `codex`,
     /// `antigravity` and `project`. Left out, all of them.
     #[serde(skip_serializing_if = "Option::is_none")]

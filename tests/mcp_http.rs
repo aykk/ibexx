@@ -1,11 +1,15 @@
 //! A tool server at an address: the older protocol's session over HTTP,
 //! answers as JSON or as a stream of events, the session named on every
-//! later request and ended when the client is done.
+//! later request and ended when the client is done. And the person's own
+//! headers: sent with every request, filled in from the environment, never
+//! over plain http to another machine, and never along a redirect.
 
-use ibexx::mcp::Server;
+use ibexx::mcp::{fill, headers_for, Server};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -15,9 +19,18 @@ use std::thread;
 struct Seen {
     requests: Vec<(String, Option<String>, Option<String>)>,
     deleted: Option<String>,
+    /// the Authorization header of each request, the last one's included
+    auth: Vec<Option<String>>,
+    /// every request line, whatever it asked for
+    lines: Vec<String>,
 }
 
 fn serve(streamed: bool) -> (String, Arc<Mutex<Seen>>) {
+    serve_at(streamed, None)
+}
+
+/// As `serve`. With `elsewhere`, every POST is answered with a redirect there.
+fn serve_at(streamed: bool, elsewhere: Option<String>) -> (String, Arc<Mutex<Seen>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Seen::default()));
@@ -42,6 +55,11 @@ fn serve(streamed: bool) -> (String, Arc<Mutex<Seen>>) {
                     headers.insert(name.trim().to_lowercase(), value.trim().to_string());
                 }
             }
+            {
+                let mut log = log.lock().unwrap();
+                log.auth.push(headers.get("authorization").cloned());
+                log.lines.push(first.trim().to_string());
+            }
             if first.starts_with("DELETE") {
                 log.lock().unwrap().deleted = headers.get("mcp-session-id").cloned();
                 let _ = stream.write_all(
@@ -55,6 +73,12 @@ fn serve(streamed: bool) -> (String, Arc<Mutex<Seen>>) {
                 .unwrap_or(0);
             let mut body = vec![0u8; length];
             reader.read_exact(&mut body).unwrap();
+            if let Some(elsewhere) = &elsewhere {
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 302 Found\r\nlocation: {elsewhere}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes(),
+                );
+                continue;
+            }
             let message: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let method = message["method"].as_str().unwrap_or("").to_string();
             let id = message["id"].clone();
@@ -179,4 +203,206 @@ fn a_tool_server_at_an_address_that_is_not_there_says_so() {
         Err(error) => format!("{error:#}"),
     };
     assert!(error.contains("gone"), "{error}");
+}
+
+fn bearer(token: &str) -> Vec<(String, String)> {
+    vec![("Authorization".to_string(), format!("Bearer {token}"))]
+}
+
+#[test]
+fn the_persons_headers_go_with_every_request_and_with_the_end_of_the_session() {
+    let (url, seen) = serve(false);
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start_with("relay", &url, dir.path(), &bearer("t0k")).unwrap();
+    server.tools().unwrap();
+    assert_eq!(
+        server.call("echo", &json!({"text": "hi"})).unwrap(),
+        "said: hi"
+    );
+    drop(server);
+    let seen = seen.lock().unwrap();
+    assert!(seen.auth.len() >= 5, "{seen:?}");
+    for (line, auth) in seen.lines.iter().zip(&seen.auth) {
+        assert_eq!(auth.as_deref(), Some("Bearer t0k"), "{line}");
+    }
+    assert!(seen.lines.last().unwrap().starts_with("DELETE"), "{seen:?}");
+}
+
+#[test]
+fn a_header_is_filled_in_from_the_environment_and_its_variable_is_kept_from_commands() {
+    let look = |name: &str| (name == "IBEXX_TEST_RELAY_TOKEN").then(|| "s3cret".to_string());
+    let mut kept = BTreeMap::new();
+    kept.insert(
+        "relay".to_string(),
+        BTreeMap::from([
+            (
+                "Authorization".to_string(),
+                "Bearer ${IBEXX_TEST_RELAY_TOKEN}".to_string(),
+            ),
+            ("X-Team".to_string(), "blue".to_string()),
+        ]),
+    );
+    let headers = headers_for("relay", &kept, &[], &look).unwrap();
+    assert_eq!(
+        headers,
+        vec![
+            ("Authorization".to_string(), "Bearer s3cret".to_string()),
+            ("X-Team".to_string(), "blue".to_string())
+        ]
+    );
+    // another server's headers are not this one's
+    assert!(headers_for("files", &kept, &[], &look).unwrap().is_empty());
+    // given this time: it replaces the kept one of the same name, whatever its case
+    let given = [
+        "relay=authorization: Bearer other".to_string(),
+        "files=X-A: b".to_string(),
+    ];
+    let headers = headers_for("relay", &kept, &given, &look).unwrap();
+    assert_eq!(
+        headers,
+        vec![
+            ("X-Team".to_string(), "blue".to_string()),
+            ("authorization".to_string(), "Bearer other".to_string())
+        ]
+    );
+    // the variable that held the token is not handed to the agent's commands
+    let mut command = Command::new("anything");
+    command.env("IBEXX_TEST_RELAY_TOKEN", "s3cret");
+    ibexx::tools::without_keys(&mut command);
+    let handed: Vec<_> = command
+        .get_envs()
+        .filter(|(name, _)| *name == "IBEXX_TEST_RELAY_TOKEN")
+        .collect();
+    assert_eq!(handed.len(), 1);
+    assert!(handed[0].1.is_none(), "the token's variable was handed on");
+}
+
+#[test]
+fn a_header_that_cannot_be_made_is_said_without_its_value() {
+    let none = |_: &str| None;
+    let kept = |header: &str, value: &str| {
+        BTreeMap::from([(
+            "relay".to_string(),
+            BTreeMap::from([(header.to_string(), value.to_string())]),
+        )])
+    };
+    let error = |header: &str, value: &str| {
+        format!(
+            "{:#}",
+            headers_for("relay", &kept(header, value), &[], &none).unwrap_err()
+        )
+    };
+    let unset = error("Authorization", "Bearer ${NOT_SET_ANYWHERE}");
+    assert!(
+        unset.contains("the environment variable NOT_SET_ANYWHERE is not set"),
+        "{unset}"
+    );
+    assert!(unset.contains("relay"), "{unset}");
+    assert!(error("Authorization", "Bearer ${OPEN").contains("not closed"));
+    assert!(error("Authorization", "Bearer ${a b}").contains("does not name"));
+    assert!(error("Mcp-Session-Id", "mine").contains("set by Ibexx itself"));
+    assert!(error("Bad Name", "x").contains("not a header's name"));
+    // a value with a line break would start a header of its own
+    let split = error("X-A", "one\r\nX-B: two");
+    assert!(split.contains("line break"), "{split}");
+    assert!(!split.contains("two"), "{split}");
+    assert_eq!(
+        fill("a ${ONE} b ${TWO}", &|name: &str| Some(name.to_lowercase())).unwrap(),
+        (
+            "a one b two".to_string(),
+            vec!["ONE".to_string(), "TWO".to_string()]
+        )
+    );
+}
+
+#[test]
+fn headers_are_not_sent_over_plain_http_to_another_machine_or_to_a_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let start =
+        |command: &str| match Server::start_with("relay", command, dir.path(), &bearer("t0k")) {
+            Ok(_) => panic!("{command} was started with headers"),
+            Err(error) => format!("{error:#}"),
+        };
+    // refused before anything is sent: the name does not even resolve
+    let far = start("http://tools.example.invalid/mcp");
+    assert!(far.contains("give an https:// address"), "{far}");
+    let command = start("echo hello");
+    assert!(command.contains("is a command"), "{command}");
+}
+
+#[test]
+fn a_redirect_is_refused_and_the_headers_go_nowhere_else() {
+    let (other, other_seen) = serve(false);
+    let (url, seen) = serve_at(false, Some(other.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    let headers = vec![("X-Api-Key".to_string(), "t0k".to_string())];
+    let error = match Server::start_with("relay", &url, dir.path(), &headers) {
+        Ok(_) => panic!("a server that only redirects was started"),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(error.contains("302"), "{error}");
+    assert!(error.contains(&other), "{error}");
+    assert!(!seen.lock().unwrap().lines.is_empty());
+    assert!(
+        other_seen.lock().unwrap().lines.is_empty(),
+        "the redirect was followed: {:?}",
+        other_seen.lock().unwrap()
+    );
+}
+
+#[test]
+fn the_command_line_sends_a_header_named_with_a_variable() {
+    let (url, seen) = serve(false);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let ws = root.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let script = root.join("script.json");
+    std::fs::write(&script, r#"[{"text": "done"}]"#).unwrap();
+    let run = |token: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+        command
+            .env("IBEXX_HOME", root.join("home"))
+            .env_remove("IBEXX_TEST_CLI_TOKEN")
+            .stdin(Stdio::null())
+            .arg("--workspace")
+            .arg(&ws)
+            .args(["run", "look", "--no-topo", "--script"])
+            .arg(&script)
+            .arg("--mcp")
+            .arg(format!("relay={url}"))
+            .args([
+                "--mcp-header",
+                "relay=Authorization: Bearer ${IBEXX_TEST_CLI_TOKEN}",
+            ]);
+        if let Some(token) = token {
+            command.env("IBEXX_TEST_CLI_TOKEN", token);
+        }
+        command.output().unwrap()
+    };
+    let without = run(None);
+    assert!(!without.status.success());
+    let said = String::from_utf8_lossy(&without.stderr);
+    assert!(
+        said.contains("the environment variable IBEXX_TEST_CLI_TOKEN is not set"),
+        "{said}"
+    );
+    assert!(
+        seen.lock().unwrap().lines.is_empty(),
+        "a request went out without its token"
+    );
+    let with = run(Some("s3cret"));
+    assert!(
+        with.status.success(),
+        "{}",
+        String::from_utf8_lossy(&with.stderr)
+    );
+    let seen = seen.lock().unwrap();
+    assert!(!seen.auth.is_empty());
+    assert!(
+        seen.auth
+            .iter()
+            .all(|auth| auth.as_deref() == Some("Bearer s3cret")),
+        "{seen:?}"
+    );
 }
