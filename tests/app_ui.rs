@@ -3239,10 +3239,11 @@ fn a_working_tab_closes_on_a_second_press_and_the_last_tab_starts_over() {
         closeOf(1).click();
         await tick();
         const afterTwo = { tabs: document.querySelectorAll("#tab-list .tab").length, closed: tabsOf("close_tab"), on: document.querySelector("#tab-list .tab.on").dataset.tab };
-        // the last tab starts over rather than going
+        // the last tab is not left empty: a new one takes its place
         closeOf(0).click();
         for (let n = 0; n < 4; n++) await tick();
-        const last = { tabs: document.querySelectorAll("#tab-list .tab").length, fresh: made("new_conversation").length };
+        const last = { tabs: document.querySelectorAll("#tab-list .tab").length, closed: tabsOf("close_tab"), on: document.querySelector("#tab-list .tab.on").dataset.tab,
+          turns: document.querySelectorAll("#transcript .tab-pane.on .turn").length };
         // and the keys: Ctrl+T a new tab, Ctrl+Tab the next
         press(document, "t", { ctrlKey: true });
         await tick();
@@ -3263,11 +3264,68 @@ fn a_working_tab_closes_on_a_second_press_and_the_last_tab_starts_over() {
     assert_eq!(result["afterTwo"]["closed"], serde_json::json!([1]));
     assert_eq!(result["afterTwo"]["on"], "0");
     assert_eq!(result["last"]["tabs"], 1, "the last tab went");
-    assert!(result["last"]["fresh"].as_u64().unwrap() >= 1);
+    assert_eq!(result["last"]["closed"], serde_json::json!([1, 0]));
+    assert_eq!(result["last"]["turns"], 0, "the new tab is not empty");
+    let started_over = result["last"]["on"].as_str().unwrap().to_string();
+    assert!(
+        started_over != "0" && started_over != "1",
+        "the tab that took the last one's place has a closed tab's number: {started_over}"
+    );
     assert_eq!(result["keys"]["tabs"], 2);
     assert_eq!(
-        result["keys"]["on"], "0",
+        result["keys"]["on"], started_over,
         "Ctrl+Tab did not go to the next tab"
+    );
+}
+
+#[test]
+fn what_a_closed_tabs_work_still_sends_does_not_land_in_the_tab_that_took_its_place() {
+    let Some(result) = page(
+        r##"
+        // the only tab is at work, and is closed: the first press warns, the second closes
+        await begin("the old tab's work");
+        const closeOf = (id) => document.querySelector(`#tab-list .tab[data-tab="${id}"] .tab-close`);
+        closeOf(0).click();
+        await tick();
+        closeOf(0).click();
+        for (let n = 0; n < 4; n++) await tick();
+        const now = document.querySelector("#tab-list .tab.on").dataset.tab;
+        // a message in the tab that took its place, while the old work is still at its last step
+        await begin("the new tab's work");
+        const sentTo = tabsOf("send");
+        // the old work ends: its reply and its end come in under the closed tab's number
+        emit("ibexx-event", { tab: 0, type: "model_response", text: "the old tab's reply", tool_calls: [], usage: { input_tokens: 50, output_tokens: 10 } });
+        emit("ibexx-finished", { tab: 0, text: "the old tab's reply", stop: "stopped", turns: 1, error: null, next: null, unread: null });
+        await frame();
+        const pane = document.querySelector("#transcript .tab-pane.on");
+        return { now, sentTo, text: pane.textContent, busy, strip: document.querySelector("#tab-list .tab.on").className,
+          stopped: made("stop").length, fresh: made("new_conversation").length };
+        "##,
+    ) else {
+        return;
+    };
+    let now = result["now"].as_str().unwrap();
+    assert_ne!(now, "0", "the new tab has the closed tab's number");
+    // the engine keeps a folder for one tab at a time by the tab's number: under a number of
+    // its own, the new tab's message waits for the old work to be over
+    assert_eq!(
+        result["sentTo"],
+        serde_json::json!([0, now.parse::<u64>().unwrap()])
+    );
+    let text = result["text"].as_str().unwrap();
+    assert!(text.contains("the new tab's work"), "{text}");
+    assert!(
+        !text.contains("the old tab's reply") && !text.contains("the old tab's work"),
+        "the closed tab's work wrote into the new conversation: {text}"
+    );
+    assert_eq!(
+        result["busy"], true,
+        "the end of the closed tab's work ended the new tab's message"
+    );
+    assert!(
+        result["strip"].as_str().unwrap().contains("working"),
+        "{}",
+        result["strip"]
     );
 }
 
