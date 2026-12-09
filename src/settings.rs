@@ -87,7 +87,7 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills_dirs: Vec<String>,
     /// The code map: the `topo` tools, and a short map at the top of the
-    /// agent's prompt. On unless this is false.
+    /// agent's prompt. Off unless this is true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topo: Option<bool>,
     /// Give the agent the `script` tool. Off unless set, until a test shows
@@ -114,6 +114,17 @@ pub const SHORTEN_AT: u64 = 100_000;
 /// file says; 0 in either means never.
 pub fn shorten_at(asked: Option<u64>, set: Option<u64>) -> Option<u64> {
     Some(asked.or(set).unwrap_or(SHORTEN_AT)).filter(|at| *at > 0)
+}
+
+/// Whether the code map is on where nothing was said. It was on for a day
+/// (PR 114) and is off again since the test of it: on 30 bug fixes run twice
+/// with it and twice without, the agent resolved 51 and 50 of 60, never
+/// called one of its tools, and every request was about 4,800 tokens larger.
+pub const TOPO: bool = false;
+
+/// Whether the code map is given to the agent: where the settings ask for it.
+pub fn topo_on(set: Option<bool>) -> bool {
+    set.unwrap_or(TOPO)
 }
 
 /// Whether edits are checked by a language server. `asked` is what was

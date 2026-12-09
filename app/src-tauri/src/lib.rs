@@ -669,7 +669,7 @@ fn turn(
     let text = expanded.as_deref().unwrap_or(text);
     ibexx::skills::register(&mut tools, &ibexx::tools::PathRules::default(), found);
     // the code map, when the person's settings turn it on
-    if set.topo != Some(false) {
+    if ibexx::settings::topo_on(set.topo) {
         ibexx::topo::register(&mut tools);
     }
     // searching the web and reading a page. the gate asks before either.
@@ -681,13 +681,15 @@ fn turn(
             &mut tools,
             small,
             Some(name.clone()),
-            set.topo != Some(false),
+            ibexx::settings::topo_on(set.topo),
         ),
-        None => ibexx::consult::register(&mut tools, &model, None, set.topo != Some(false)),
+        None => {
+            ibexx::consult::register(&mut tools, &model, None, ibexx::settings::topo_on(set.topo))
+        }
     }
     // helpers that change things, in copies of the folder, when the settings ask for them
     if set.delegate == Some(true) {
-        ibexx::delegate::register(&mut tools, &model, None, set.topo != Some(false));
+        ibexx::delegate::register(&mut tools, &model, None, ibexx::settings::topo_on(set.topo));
     }
     // the script tool, when the settings ask for it, as on the command line.
     // a script can do what a shell command can, so it is there where the shell is
@@ -1289,7 +1291,7 @@ fn climb_in(
     // their hooks, their rules, the code map, how a long try is shortened.
     // without the hooks a guard of theirs did not run in a climb at all
     let set = ibexx::settings::load(home.as_deref())?;
-    if set.topo != Some(false) {
+    if ibexx::settings::topo_on(set.topo) {
         ibexx::topo::register(&mut tools);
     }
     let shorten_by = set
@@ -1617,7 +1619,7 @@ fn open_session(
         let mut notes = ibexx::memory::opening(ibexx::home::dir().as_deref(), &workspace);
         // the code map, made anew, when the settings turn it on
         let set = ibexx::settings::load(home.as_deref()).unwrap_or_default();
-        if set.topo != Some(false) {
+        if ibexx::settings::topo_on(set.topo) {
             notes.push_str(&ibexx::topo::prompt_map(
                 &ibexx::tools::ToolCtx::new(&workspace)
                     .with_data(ibexx::home::project_data(&workspace)),
