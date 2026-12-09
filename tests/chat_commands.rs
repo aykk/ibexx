@@ -94,7 +94,30 @@ fn chat_with(ws: &Path, steps: &str, more: &[&str]) -> Chat {
 
 impl Chat {
     fn say(&mut self, line: &str) {
-        writeln!(self.stdin, "{line}").unwrap();
+        // a command is taken between turns only, and a reply is shown a
+        // moment before its turn is marked over. one sent into that moment is
+        // refused with a note, and the test then waited thirty seconds for
+        // what the command would have printed (seen twice on Windows CI). so
+        // a refused command is sent again, as a person would.
+        let command = (line.starts_with('/') || line.starts_with('!')) && line != "/exit";
+        let refused = format!("`{}` was not", line.trim());
+        loop {
+            let before = self.told.lock().unwrap().matches(&refused).count();
+            writeln!(self.stdin, "{line}").unwrap();
+            if !command {
+                return;
+            }
+            let until = Instant::now() + Duration::from_millis(250);
+            let mut again = false;
+            while Instant::now() < until && !again {
+                again = self.told.lock().unwrap().matches(&refused).count() > before;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if !again {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
     }
 
     fn end(mut self) -> (String, String) {
