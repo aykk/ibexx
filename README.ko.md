@@ -33,6 +33,8 @@
   - `ibexx update`로 새 버전을 설치합니다. 새 버전이 나오면 하루에 한 번 알려 주며, 설정에 `"update_check": false`를 넣으면 알리지 않습니다
 - 에이전트의 계획을 보여 주고, 실제로 실행된 내용과 대조합니다.
   - `ibexx log --plan`으로 터미널에서 계획을 봅니다
+- 검사가 통과하고 새 리뷰어가 끝났다고 할 때까지 계속 작업합니다.
+  - `ibexx run "<작업>" --until "cargo test" --review`
 - 작업 도중에도 방향을 바꿀 수 있고, 보낸 메시지는 에이전트의 다음 단계 전에 전달됩니다.
   - `ibexx chat`을 켜고 에이전트가 일하는 중에 입력하면 됩니다
 - git 기록은 건드리지 않고 어느 저장 지점으로든 되돌릴 수 있습니다.
@@ -47,9 +49,10 @@
   - `ibexx chat --provider anthropic --model claude-opus-5-5` (`ANTHROPIC_API_KEY` 설정 필요)
   - `ibexx login chatgpt` 후 `ibexx chat --provider chatgpt --model <목록에 나온 모델>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder` (Ollama로 로컬 모델 사용)
+  - `--fallback claude-sonnet-5-5`는 주 모델이 과부하이거나 속도 제한에 걸리면 대신 답합니다
 - Claude Code의 스킬과 슬래시 명령을 그대로 쓰고, 훅은 Claude Code 형식으로 받으며, MCP 서버도 실행합니다.
   - `ibexx skills`는 찾은 스킬을 보여 줍니다
-  - `--mcp name=command`는 MCP 서버를 시작합니다
+  - `--mcp name=command`는 MCP 서버를 시작하고, `--mcp name=https://...`는 HTTP로 연결합니다
 - Windows에서 **44 ms** 만에 시작 · Rust **18,800**줄 · 의존성 **25**개 · Windows · macOS · Linux
 
 문서: [ibexx.dev/docs](https://www.ibexx.dev/docs)

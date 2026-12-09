@@ -61,7 +61,7 @@ pub fn register(
 }
 
 /// The tools that only read, out of the built-in ones, and the code map's.
-fn reading_tools(topo: bool) -> Registry {
+pub fn reading_tools(topo: bool) -> Registry {
     let all = Registry::builtin();
     let mut reading = Registry::new();
     for name in READING {

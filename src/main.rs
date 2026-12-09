@@ -316,6 +316,28 @@ enum Cmd {
         /// and runs nothing. `ibexx run --continue "go ahead"` starts the work.
         #[arg(long)]
         plan_first: bool,
+        /// Keep going until this command exits 0. It runs in the folder each
+        /// time the agent finishes; when it fails, its output goes back to the
+        /// agent for another round. Your own command, such as `cargo test`.
+        /// Repeatable, run in order.
+        #[arg(long)]
+        until: Vec<String>,
+        /// Once the --until checks pass, a fresh reviewer that has not seen
+        /// the conversation reads the task and the changes and answers PASS or
+        /// FAIL. A FAIL goes back to the agent for another round.
+        #[arg(long)]
+        review: bool,
+        /// The most rounds for --until and --review: the first piece of work
+        /// and each try after a failure.
+        #[arg(long, default_value_t = 5)]
+        rounds: usize,
+        /// Go on with this model when the same check, or the reviewer, fails
+        /// two rounds in a row. Same provider and key as --model.
+        #[arg(long)]
+        escalate: Option<String>,
+        /// Seconds one --until check may run before it counts as failed.
+        #[arg(long, default_value_t = 600)]
+        until_timeout: u64,
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -600,6 +622,42 @@ impl Own {
     }
 }
 
+/// Another model by `name` on the provider, address and key of --model:
+/// for a helper, a fallback, a reviewer or a stronger model to go on with.
+/// `None` where no other model can be asked that way.
+fn same_endpoint(
+    args: &AgentArgs,
+    default_cache: Cache,
+    name: &str,
+    effort: Option<String>,
+) -> Option<Arc<dyn Model>> {
+    let key = |default: &str| std::env::var(args.api_key_env.as_deref().unwrap_or(default)).ok();
+    match (args.provider.as_deref(), &args.base_url) {
+        (Some("anthropic"), url) => {
+            let mut other = Anthropic::new(
+                url.as_deref().unwrap_or(Anthropic::DEFAULT_URL),
+                name,
+                key("ANTHROPIC_API_KEY"),
+                args.cache.unwrap_or(default_cache),
+            );
+            other.effort = effort;
+            Some(Arc::new(other))
+        }
+        // the plan's other models, on the same sign-in
+        (Some("chatgpt"), _) => {
+            let mut other = ChatGpt::new(name, auth::auth_file().ok()?);
+            other.effort = effort;
+            Some(Arc::new(other))
+        }
+        (_, Some(url)) => {
+            let mut other = OpenAiCompat::new(url.clone(), name, key("IBEXX_API_KEY"));
+            other.effort = effort;
+            Some(Arc::new(other))
+        }
+        _ => None,
+    }
+}
+
 fn setup(
     args: &AgentArgs,
     workspace: &Path,
@@ -690,32 +748,8 @@ fn setup(
     };
     // another model of the same endpoint, for one job: planning turns, helpers.
     // the effort is the job's: a helper reads and reports, and takes none
-    let same_endpoint = |name: &str, effort: Option<String>| -> Option<Arc<dyn Model>> {
-        match (provider, &args.base_url) {
-            (Some("anthropic"), url) => {
-                let mut other = Anthropic::new(
-                    url.as_deref().unwrap_or(Anthropic::DEFAULT_URL),
-                    name,
-                    key("ANTHROPIC_API_KEY"),
-                    args.cache.unwrap_or(default_cache),
-                );
-                other.effort = effort;
-                Some(Arc::new(other))
-            }
-            // the plan's other models, on the same sign-in
-            (Some("chatgpt"), _) => {
-                let mut other = ChatGpt::new(name, auth::auth_file().ok()?);
-                other.effort = effort;
-                Some(Arc::new(other))
-            }
-            (_, Some(url)) => {
-                let mut other = OpenAiCompat::new(url.clone(), name, key("IBEXX_API_KEY"));
-                other.effort = effort;
-                Some(Arc::new(other))
-            }
-            _ => None,
-        }
-    };
+    let same_endpoint =
+        |name: &str, effort: Option<String>| same_endpoint(args, default_cache, name, effort);
     // models to ask when this one keeps failing in a way waiting might mend
     let model: Arc<dyn Model> = if args.fallback.is_empty()
         || args.script.is_some()
@@ -1969,10 +2003,25 @@ fn real_main() -> Result<()> {
             carry_on,
             session,
             plan_first,
+            until,
+            review,
+            rounds,
+            escalate,
+            until_timeout,
             agent: args,
         } => {
             if plan_first && args.agent_cmd.is_some() {
                 bail!("--plan-first works with Ibexx's own agent, which it can hold to reading. An outside agent is not bound by it");
+            }
+            let looping = !until.is_empty() || review;
+            if looping && plan_first {
+                bail!("--until and --review keep the agent working, and --plan-first changes nothing: use one or the other");
+            }
+            if looping && args.agent_cmd.is_some() {
+                bail!("--until and --review work with Ibexx's own agent");
+            }
+            if escalate.is_some() && !looping {
+                bail!("--escalate goes with --until or --review");
             }
             if let Some(command) = &args.agent_cmd {
                 if session.is_some() {
@@ -2012,8 +2061,40 @@ fn real_main() -> Result<()> {
                     }
                 }
             });
+            let mut goal_end: Option<(bool, usize, String)> = None;
             let outcome = if plan_first {
                 agent.plan_with(&mut messages, &task, Vec::new())
+            } else if looping {
+                let named = args
+                    .model
+                    .clone()
+                    .unwrap_or_else(|| "the model".to_string());
+                let escalate = match &escalate {
+                    Some(name) => Some((
+                        name.clone(),
+                        same_endpoint(&args, Cache::FiveMinutes, name, args.effort.clone())
+                            .ok_or_else(|| anyhow!("--escalate {name}: the stronger model is asked on the same provider as --model, and none is set up"))?,
+                    )),
+                    None => None,
+                };
+                say_rounds(&agent);
+                let goal = ibexx::goal::GoalLoop {
+                    checks: until,
+                    timeout: Duration::from_secs(until_timeout),
+                    sandbox: setup.sandbox.clone(),
+                    review: review.then(|| (named, setup.model.clone())),
+                    rounds,
+                    escalate,
+                };
+                goal.run(&mut agent, &mut messages, &task, carry_on, Some(&store))
+                    .map(|reached| {
+                        goal_end = Some((reached.met, reached.rounds, reached.why));
+                        ibexx::agent::Outcome {
+                            start_point: reached.start_point,
+                            save_points: reached.save_points,
+                            ..reached.outcome
+                        }
+                    })
             } else if carry_on {
                 agent.follow_up(&mut messages, &task)
             } else {
@@ -2062,6 +2143,16 @@ fn real_main() -> Result<()> {
                 let now = store.snapshot(&workspace)?;
                 let diff = Store::diff(&store.manifest(start)?, &store.manifest(&now)?);
                 warn_guarded(&setup.rules, &workspace, &diff);
+            }
+            match goal_end {
+                Some((true, rounds, _)) => {
+                    eprintln!("ibexx: goal met in {rounds} round(s).");
+                }
+                Some((false, _, why)) => {
+                    eprintln!("ibexx: goal not met: {why}.");
+                    leave(2);
+                }
+                None => {}
             }
             if outcome.stop != Stop::Done {
                 // Stopped before the model said it was finished.
@@ -2938,6 +3029,53 @@ fn last_entry_ms(log: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+/// Say each check and verdict of the goal loop as it comes, and a stronger
+/// model taking over.
+fn say_rounds(agent: &Agent) {
+    let under_way = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    agent.log.observe(move |event| match event {
+        Event::Check {
+            round,
+            command,
+            code,
+            passed,
+            ..
+        } => {
+            under_way.store(true, Ordering::Relaxed);
+            match (passed, code) {
+                (true, _) => eprintln!("ibexx: round {round}: `{command}` passed"),
+                (false, Some(code)) => {
+                    eprintln!(
+                        "ibexx: round {round}: `{command}` failed (exit {code}), back to the agent"
+                    )
+                }
+                (false, None) => {
+                    eprintln!("ibexx: round {round}: `{command}` failed, back to the agent")
+                }
+            }
+        }
+        Event::Review {
+            round,
+            passed,
+            said,
+        } => {
+            under_way.store(true, Ordering::Relaxed);
+            if *passed {
+                eprintln!("ibexx: round {round}: the reviewer says PASS");
+            } else {
+                eprintln!(
+                    "ibexx: round {round}: the reviewer says FAIL: {}",
+                    short(said, 160)
+                );
+            }
+        }
+        Event::Model { name } if under_way.load(Ordering::Relaxed) => {
+            eprintln!("ibexx: going on with {name}");
+        }
+        _ => {}
+    });
+}
+
 fn short(text: &str, max: usize) -> String {
     let one_line = text.replace('\n', " ");
     if one_line.chars().count() <= max {
@@ -3049,6 +3187,34 @@ fn describe(event: &Event) -> String {
                 "run without asking"
             } else {
                 "ask first"
+            }
+        ),
+        Event::Check {
+            round,
+            command,
+            code,
+            passed,
+            ..
+        } => format!(
+            "check     round {round}: {} {}",
+            short(command, 70),
+            match (passed, code) {
+                (true, _) => "passed".to_string(),
+                (false, Some(code)) => format!("failed, exit {code}"),
+                (false, None) => "failed, no exit code".to_string(),
+            }
+        ),
+        Event::Review {
+            round,
+            passed,
+            said,
+        } => format!(
+            "review    round {round}: {}{}",
+            if *passed { "PASS" } else { "FAIL" },
+            if said.trim().is_empty() {
+                String::new()
+            } else {
+                format!(", {}", short(said, 80))
             }
         ),
         Event::SessionEnd { reason } => format!("end       {reason}"),

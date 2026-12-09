@@ -130,6 +130,24 @@ pub enum Event {
         /// true when calls of that kind now run without asking
         open: bool,
     },
+    /// One of the person's checks ran after a round of the goal loop.
+    Check {
+        round: usize,
+        command: String,
+        code: Option<i32>,
+        passed: bool,
+        /// the last of its output, when it failed
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        tail: String,
+    },
+    /// A fresh reviewer read the task and the changes after a round of the
+    /// goal loop.
+    Review {
+        round: usize,
+        passed: bool,
+        /// what it said after its verdict
+        said: String,
+    },
     SessionEnd {
         reason: String,
     },
