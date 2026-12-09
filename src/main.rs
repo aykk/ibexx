@@ -90,16 +90,20 @@ struct AgentArgs {
     max_tool_calls: Option<u64>,
     #[arg(long, default_value_t = 50)]
     max_turns: usize,
-    /// Put the older turns of a long conversation into a summary once a
-    /// request's prompt has passed this many tokens, such as 100000. The
-    /// latest turns stay word for word. It makes a long session much
-    /// cheaper, and in one test run of two the agent kept the person's rules
-    /// worse after it, so it is off unless asked for: 0 never shortens.
+    /// Shorten a long conversation once a request's prompt has passed this
+    /// many tokens, such as 100000: the output of older tool calls is
+    /// dropped, a line in its place says what it was for, and the latest
+    /// turns stay word for word. See --shorten-by. Off unless set: 0 never
+    /// shortens.
     #[arg(long)]
     shorten_at: Option<u64>,
-    /// How to shorten: summary, where the model writes a summary of the
-    /// older turns, or tools, where the output of older tool calls is dropped
-    /// and every message and reply stays word for word, with no model asked.
+    /// How to shorten: tools, where the output of older tool calls is
+    /// dropped, a line in its place says what it was, and every message and
+    /// reply stays word for word, with no model asked; or summary, where the
+    /// model writes a summary of the older turns. Tools unless said
+    /// otherwise: in one test run of two the agent kept the person's rules
+    /// worse after a summary. With tools, a summary is written only when no
+    /// output is left to drop and the conversation is still too long.
     #[arg(long)]
     shorten_by: Option<String>,
     /// Check edits with a language server, whatever the settings say. It is
@@ -983,7 +987,7 @@ fn setup(
         diagnostics,
         shorten_by: match &args.shorten_by {
             Some(word) => word.parse().map_err(|said: String| anyhow!(said))?,
-            None => ShortenBy::Summary,
+            None => ShortenBy::default(),
         },
         allowed,
         own: Arc::new(own),
