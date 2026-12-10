@@ -1,0 +1,6 @@
+ON first-order-theorem-proving r1 exit=0 wall=152s {"attempts": 8, "kept": 3, "verdicts": ["kept", "no_change", "kept", "no_change", "kept", "no_change", "no_change", "no_change"], "tool_calls": {"list": 1, "attempt": 3, "file": 0, "search": 3}, "attempts_that_read": 7, "repeats": 0}
+ON-first-order-theorem-proving-r1 {"dev": 61.765, "test": 60.212, "broken": false, "unit": "percent", "baseline_dev": 48.475, "baseline_test": 46.814, "gain": 13.398, "dev_gain": 13.29, "changed": true, "altered": [], "extra_files": []}
+run                                                               $  req   ok    input   output cache read cache write  of it 1h cut err models
+a-practice.ON.first-order-theorem-proving.r1                 0.0108   37   37       90     8830     189417       35996         0   0   0 claude-haiku-5-5 x37
+recorded total $49.9955, outside the recorder $0.2267
+practice over: 0.0108 dollars

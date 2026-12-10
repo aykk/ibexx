@@ -1,0 +1,54 @@
+--- pass 1 task electricity, spent so far 0.0000
+OFF electricity r1 exit=0 wall=106s {"attempts": 8, "kept": 3, "verdicts": ["kept", "kept", "kept", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+ON electricity r1 exit=0 wall=123s {"attempts": 8, "kept": 5, "verdicts": ["kept", "kept", "kept", "kept", "rejected", "no_change", "kept", "no_change"], "tool_calls": {"list": 3, "attempt": 1, "file": 0, "search": 0}, "attempts_that_read": 4, "repeats": 0}
+--- pass 1 task PhishingWebsites, spent so far 0.0148
+OFF PhishingWebsites r1 exit=0 wall=91s {"attempts": 8, "kept": 1, "verdicts": ["kept", "no_change", "no_change", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+ON PhishingWebsites r1 exit=0 wall=96s {"attempts": 8, "kept": 2, "verdicts": ["kept", "kept", "no_change", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 1, "attempt": 5, "file": 0, "search": 1}, "attempts_that_read": 7, "repeats": 0}
+--- pass 1 task satimage, spent so far 0.0340
+ON satimage r1 exit=0 wall=224s {"attempts": 8, "kept": 3, "verdicts": ["kept", "rejected", "rejected", "no_change", "rejected", "kept", "kept", "no_change"], "tool_calls": {"list": 0, "attempt": 6, "file": 0, "search": 0}, "attempts_that_read": 6, "repeats": 0}
+OFF satimage r1 exit=0 wall=265s {"attempts": 8, "kept": 4, "verdicts": ["kept", "kept", "kept", "rejected", "rejected", "rejected", "kept", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+--- pass 1 task nomao, spent so far 0.0567
+OFF nomao r1 exit=0 wall=181s {"attempts": 8, "kept": 4, "verdicts": ["kept", "kept", "kept", "kept", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+ON nomao r1 exit=0 wall=253s {"attempts": 8, "kept": 4, "verdicts": ["kept", "kept", "kept", "no_change", "no_change", "kept", "no_change", "no_change"], "tool_calls": {"list": 1, "attempt": 2, "file": 0, "search": 3}, "attempts_that_read": 6, "repeats": 0}
+--- pass 1 task phoneme, spent so far 0.0735
+ON phoneme r1 exit=0 wall=113s {"attempts": 8, "kept": 4, "verdicts": ["kept", "kept", "kept", "rejected", "kept", "rejected", "no_change", "no_change"], "tool_calls": {"list": 3, "attempt": 2, "file": 0, "search": 0}, "attempts_that_read": 5, "repeats": 0}
+OFF phoneme r1 exit=0 wall=540s {"attempts": 8, "kept": 2, "verdicts": ["kept", "kept", "rejected", "rejected", "no_change", "no_change", "no_change", "rejected"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+--- pass 1 task churn, spent so far 0.0932
+ON churn r1 exit=0 wall=76s {"attempts": 8, "kept": 2, "verdicts": ["kept", "kept", "rejected", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 2, "attempt": 6, "file": 0, "search": 0}, "attempts_that_read": 8, "repeats": 0}
+OFF churn r1 exit=0 wall=351s {"attempts": 8, "kept": 3, "verdicts": ["kept", "rejected", "rejected", "rejected", "kept", "kept", "rejected", "rejected"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+--- pass 1 task jungle_chess_2pcs_raw_endgame_complete, spent so far 0.1127
+OFF jungle_chess_2pcs_raw_endgame_complete r1 exit=0 wall=115s {"attempts": 8, "kept": 2, "verdicts": ["kept", "kept", "no_change", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+ON jungle_chess_2pcs_raw_endgame_complete r1 exit=0 wall=262s {"attempts": 8, "kept": 5, "verdicts": ["kept", "kept", "kept", "kept", "no_change", "no_change", "kept", "no_change"], "tool_calls": {"list": 2, "attempt": 3, "file": 0, "search": 0}, "attempts_that_read": 5, "repeats": 0}
+--- pass 1 task fashion-mnist, spent so far 0.1312
+ON fashion-mnist r1 exit=2 wall=648s {"attempts": 6, "kept": 5, "verdicts": ["kept", "kept", "kept", "kept", "rejected", "kept"], "tool_calls": {"list": 3, "attempt": 1, "file": 0, "search": 1}, "attempts_that_read": 5, "repeats": 0}
+OFF fashion-mnist r1 exit=2 wall=693s {"attempts": 5, "kept": 5, "verdicts": ["kept", "kept", "kept", "kept", "kept"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+--- pass 1 task adult, spent so far 0.1431
+ON adult r1 exit=0 wall=101s {"attempts": 8, "kept": 3, "verdicts": ["kept", "kept", "no_change", "kept", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 2, "attempt": 3, "file": 0, "search": 2}, "attempts_that_read": 7, "repeats": 0}
+OFF adult r1 exit=0 wall=104s {"attempts": 8, "kept": 3, "verdicts": ["kept", "rejected", "kept", "kept", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+--- pass 2 task electricity, spent so far 0.1623
+ON electricity r2 exit=0 wall=118s {"attempts": 8, "kept": 3, "verdicts": ["kept", "kept", "rejected", "no_change", "no_change", "kept", "no_change", "no_change"], "tool_calls": {"list": 1, "attempt": 5, "file": 0, "search": 0}, "attempts_that_read": 6, "repeats": 0}
+OFF electricity r2 exit=0 wall=137s {"attempts": 8, "kept": 3, "verdicts": ["kept", "no_change", "no_change", "kept", "kept", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+--- pass 2 task PhishingWebsites, spent so far 0.1835
+OFF PhishingWebsites r2 exit=0 wall=71s {"attempts": 8, "kept": 3, "verdicts": ["kept", "kept", "kept", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+ON PhishingWebsites r2 exit=0 wall=86s {"attempts": 8, "kept": 2, "verdicts": ["kept", "kept", "no_change", "no_change", "rejected", "no_change", "no_change", "no_change"], "tool_calls": {"list": 4, "attempt": 1, "file": 0, "search": 0}, "attempts_that_read": 5, "repeats": 0}
+--- pass 2 task satimage, spent so far 0.1973
+OFF satimage r2 exit=0 wall=105s {"attempts": 8, "kept": 1, "verdicts": ["kept", "no_change", "no_change", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+ON satimage r2 exit=0 wall=138s {"attempts": 8, "kept": 1, "verdicts": ["kept", "no_change", "no_change", "no_change", "no_change", "rejected", "rejected", "no_change"], "tool_calls": {"list": 1, "attempt": 6, "file": 0, "search": 0}, "attempts_that_read": 7, "repeats": 0}
+--- pass 2 task nomao, spent so far 0.2188
+OFF nomao r2 exit=0 wall=165s {"attempts": 8, "kept": 2, "verdicts": ["kept", "rejected", "no_change", "no_change", "no_change", "kept", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+ON nomao r2 exit=0 wall=209s {"attempts": 8, "kept": 4, "verdicts": ["kept", "kept", "kept", "kept", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 3, "attempt": 3, "file": 0, "search": 1}, "attempts_that_read": 7, "repeats": 0}
+--- pass 2 task phoneme, spent so far 0.2424
+ON phoneme r2 exit=0 wall=85s {"attempts": 8, "kept": 3, "verdicts": ["kept", "kept", "kept", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 5, "attempt": 1, "file": 0, "search": 1}, "attempts_that_read": 7, "repeats": 0}
+OFF phoneme r2 exit=0 wall=93s {"attempts": 8, "kept": 4, "verdicts": ["kept", "kept", "rejected", "kept", "no_change", "no_change", "rejected", "kept"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+--- pass 2 task churn, spent so far 0.2585
+ON churn r2 exit=0 wall=74s {"attempts": 8, "kept": 2, "verdicts": ["kept", "kept", "no_change", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 6, "attempt": 2, "file": 0, "search": 0}, "attempts_that_read": 8, "repeats": 0}
+OFF churn r2 exit=0 wall=75s {"attempts": 8, "kept": 3, "verdicts": ["kept", "no_change", "no_change", "kept", "no_change", "no_change", "no_change", "kept"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+--- pass 2 task jungle_chess_2pcs_raw_endgame_complete, spent so far 0.2764
+OFF jungle_chess_2pcs_raw_endgame_complete r2 exit=0 wall=94s {"attempts": 8, "kept": 3, "verdicts": ["kept", "kept", "no_change", "kept", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+ON jungle_chess_2pcs_raw_endgame_complete r2 exit=0 wall=372s {"attempts": 8, "kept": 4, "verdicts": ["kept", "kept", "no_change", "kept", "rejected", "kept", "no_change", "no_change"], "tool_calls": {"list": 1, "attempt": 6, "file": 0, "search": 0}, "attempts_that_read": 7, "repeats": 0}
+--- pass 2 task fashion-mnist, spent so far 0.2961
+ON fashion-mnist r2 exit=2 wall=635s {"attempts": 3, "kept": 3, "verdicts": ["kept", "kept", "kept"], "tool_calls": {"list": 2, "attempt": 1, "file": 0, "search": 0}, "attempts_that_read": 3, "repeats": 0}
+OFF fashion-mnist r2 exit=0 wall=667s {"attempts": 8, "kept": 3, "verdicts": ["kept", "kept", "rejected", "kept", "rejected", "rejected", "rejected", "rejected"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+--- pass 2 task adult, spent so far 0.3095
+OFF adult r2 exit=0 wall=96s {"attempts": 8, "kept": 3, "verdicts": ["kept", "kept", "kept", "rejected", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 0, "attempt": 0, "file": 0, "search": 0}, "attempts_that_read": 0, "repeats": 0}
+ON adult r2 exit=0 wall=109s {"attempts": 8, "kept": 1, "verdicts": ["kept", "no_change", "no_change", "no_change", "no_change", "no_change", "no_change", "no_change"], "tool_calls": {"list": 2, "attempt": 5, "file": 0, "search": 0}, "attempts_that_read": 7, "repeats": 0}

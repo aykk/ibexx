@@ -26,6 +26,7 @@
   - `--score`는 넘어야 할 점수를 출력하고, `--holdout`은 에이전트가 볼 수 없는 데이터로 채점합니다
   - `--hide data/heldout`은 폴더를 에이전트에게서 숨기고, `--protect score.py`는 채점 스크립트를 고치지 못하게 합니다
   - `--sandbox`는 채점 명령과 `--agent` 명령을 OS 샌드박스에서 실행합니다. Windows에서는 먼저 `ibexx sandbox setup`을 한 번 실행하세요
+  - 에이전트는 이전 시도를 통째로 읽을 수 있고, `--no-attempts`로 뺍니다. 작은 과제 9개에서 대부분의 시도에서 읽었지만 최종 점수가 더 높지는 않았습니다 ([테스트 A](benchmarks/README.md))
 - 명령줄과 데스크톱 앱이 같은 세션을 함께 씁니다.
   - 데스크톱 앱: [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
   - Mac과 Linux 명령줄: `curl -fsSL https://www.ibexx.dev/install.sh | sh`
@@ -42,6 +43,7 @@
 - 수정할 때마다 언어 서버로 확인하고, 그 파일과 그 파일을 쓰는 파일에서 무엇이 깨졌는지 에이전트에게 알려 줍니다.
   - PATH에 있는 것을 씁니다: rust-analyzer, basedpyright, pyright, ruff, TypeScript 언어 서버, vtsls, gopls, clangd
   - rust-analyzer처럼 프로젝트 코드를 실행하는 서버는 프로젝트마다 한 번 묻습니다. `--no-diagnostics`로 끕니다
+  - 도움이 된다는 결과는 아직 없습니다: Python 버그 수정 30개에서 작은 모델이 확인을 켰을 때 60번 중 33번, 껐을 때 35번 고쳤고, 이 차이는 오차 범위 안입니다 ([테스트 L](benchmarks/README.md))
   - `--lookup`을 붙이거나 설정에 `"lookup": true`를 넣으면 에이전트가 이름이 어디서 정의되고 어디서 쓰이며 무엇인지 서버에 물을 수 있습니다. 기본은 꺼져 있고 아직 측정하지 않았습니다
 - 작업 도중에도 방향을 바꿀 수 있고, 보낸 메시지는 에이전트의 다음 단계 전에 전달됩니다.
   - `ibexx chat`을 켜고 에이전트가 일하는 중에 입력하면 됩니다
