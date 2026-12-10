@@ -2315,6 +2315,10 @@ fn real_main() -> Result<()> {
                     .model
                     .clone()
                     .unwrap_or_else(|| "the model".to_string());
+                // where the flags say nothing, what the settings file says
+                let kept = settings::load(home::dir().as_deref())?;
+                let escalate = escalate.clone().or(kept.escalate);
+                let rounds = rounds.or(kept.rounds.filter(|most| *most > 0));
                 let escalate = match &escalate {
                     Some(name) => Some((
                         name.clone(),

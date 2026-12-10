@@ -391,8 +391,10 @@ fn the_edit_tools_take_the_files_that_use_a_file_from_the_code_map() {
     };
     fs::write(ws.join("a.py"), "def helper():\n    pass\n").unwrap();
     fs::write(ws.join("b.py"), "from a import helper\nhelper()\n").unwrap();
-    let ctx =
+    let mut ctx =
         ctx_with(&ws, Lsp::with(&[("py", &command)])).with_data(ws.parent().unwrap().join("data"));
+    // an agent that works with the map
+    ctx.code_map = true;
     // without a map made in this program nothing says who uses a.py
     assert!(ibexx::topo::last_users(&ws, &ws.join("a.py"), 6).is_empty());
     let map = ibexx::topo::prompt_map(&ctx);
@@ -401,6 +403,20 @@ fn the_edit_tools_take_the_files_that_use_a_file_from_the_code_map() {
         ibexx::topo::last_users(&ws, &ws.join("a.py"), 6),
         vec![ws.join("b.py")]
     );
+    // an agent that works without the map is not served by one another
+    // agent of this program made: what its edits answer does not hang on
+    // whether a consult helper was sent before them
+    let without = ibexx::tools::ToolCtx {
+        code_map: false,
+        ..ctx.clone()
+    };
+    let said = run(
+        &without,
+        "write_file",
+        json!({"path": "a.py", "content": "BREAKS = 1\n"}),
+    );
+    assert!(!said.contains("b.py"), "{said}");
+    fs::write(ws.join("a.py"), "def helper():\n    pass\n").unwrap();
     let said = run(
         &ctx,
         "write_file",

@@ -215,6 +215,11 @@ pub struct ToolCtx {
     pub gate: Option<SenderGate>,
     /// This call runs beside others of its kind made in the same reply.
     pub together: bool,
+    /// The agent that makes this call works with the code map. The last map
+    /// made of a folder is kept for the whole program, whoever made it: a
+    /// consult helper's map, made in a session that has the map turned off,
+    /// put its line into that session's edit answers from then on.
+    pub code_map: bool,
 }
 
 /// See [`ToolCtx::gate`].
@@ -235,6 +240,7 @@ impl ToolCtx {
             diagnostics: None,
             permit: None,
             gate: None,
+            code_map: false,
             together: false,
             workspace,
             rules: PathRules::default(),
@@ -277,7 +283,7 @@ impl ToolCtx {
         // where this session has the code map: the other files that use a
         // definition whose own line the change touched
         let reach = before
-            .filter(|_| !self.rules.has_hidden())
+            .filter(|_| self.code_map && !self.rules.has_hidden())
             .and_then(|before| crate::topo::reach_of_change(&self.workspace, path, before, after))
             .map(|said| format!("\n{said}"))
             .unwrap_or_default();
@@ -291,7 +297,10 @@ impl ToolCtx {
             .and_then(|lsp| {
                 // the files that use this one, by the code map when there is
                 // one: what the change breaks in them is said here too
-                let users = crate::topo::last_users(&self.workspace, path, 6);
+                let users = match self.code_map {
+                    true => crate::topo::last_users(&self.workspace, path, 6),
+                    false => Vec::new(),
+                };
                 lsp.problems_through(
                     &self.workspace,
                     path,
@@ -500,7 +509,7 @@ pub fn plain_path(path: &Path) -> PathBuf {
 
 /// Turn a path into an absolute path inside the workspace. Purely lexical:
 /// `..` is collapsed and anything that lands outside is refused.
-fn lexical(workspace: &Path, rel: &str) -> Result<PathBuf> {
+pub(crate) fn lexical(workspace: &Path, rel: &str) -> Result<PathBuf> {
     let candidate = Path::new(rel);
     let joined = if candidate.is_absolute() {
         // the model writes `C:\work\a.rs` for a workspace resolved to

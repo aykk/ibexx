@@ -843,22 +843,35 @@ fn turn(
                 "No checks were found for this kind of project. Name the command that has to pass."
             );
         }
+        // the stronger model the settings file names for work that fails
+        // the same way twice, on the provider of the model picked: as the
+        // command line's `--escalate`. the loop here had none, 5 rounds
+        // written in, and no sandbox whatever the agent's commands ran in
+        let escalate = match set.escalate.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => {
+                let named = on_the_provider_of(model_name.as_str(), name);
+                Some((named.clone(), models_for(&named, effort)?.main))
+            }
+            _ => None,
+        };
         let goal = ibexx::goal::GoalLoop {
             checks: until,
             timeout: Duration::from_secs(600),
-            sandbox: None,
+            // the checks run where the agent's own commands do
+            sandbox: agent.ctx.sandbox.clone(),
             review: checked
                 .review
                 .then(|| (model_name.clone(), reviewer.clone())),
-            rounds: 5,
-            escalate: None,
+            rounds: set.rounds.filter(|most| *most > 0).unwrap_or(5),
+            escalate,
         };
         let carried = !taken.messages.is_empty();
         let store = agent.store.clone();
-        goal.run(
+        goal.run_with(
             &mut agent,
             &mut taken.messages,
             text,
+            pictures,
             carried,
             store.as_deref(),
         )
@@ -1215,16 +1228,6 @@ fn send(
     if checked.is_some() && planning {
         return Err(
             "A plan changes nothing, so there is nothing to check: turn one of the two off."
-                .to_string(),
-        );
-    }
-    if checked.is_some()
-        && pictures
-            .as_ref()
-            .is_some_and(|pictures| !pictures.is_empty())
-    {
-        return Err(
-            "A message with pictures cannot be checked yet: send it without the checks."
                 .to_string(),
         );
     }

@@ -1836,7 +1836,8 @@ fn before_any_attempt_the_tool_says_so_and_an_agent_without_it_is_not_told_of_it
             &mut |_| {},
         )
         .unwrap();
-    assert_eq!(fs::read_dir(&kept).unwrap().count(), 2);
+    // two attempts, each its words and its change
+    assert_eq!(fs::read_dir(&kept).unwrap().count(), 4);
 }
 
 #[test]
@@ -1871,7 +1872,11 @@ fn nothing_of_the_held_out_check_is_written_where_attempts_can_read() {
         .contains("0.4242"));
     // the files an agent reads have none of it
     for n in [1, 2] {
-        let text = fs::read_to_string(kept.join(format!("{n}.txt"))).unwrap();
+        let text = format!(
+            "{}{}",
+            fs::read_to_string(kept.join(format!("{n}.txt"))).unwrap(),
+            fs::read_to_string(kept.join(format!("{n}.diff"))).unwrap()
+        );
         assert!(
             text.starts_with(&format!(
                 "attempt {n}: thrown away, it did no better on a check that is kept from you"
@@ -1918,7 +1923,10 @@ fn an_attempt_that_touched_a_guarded_path_is_kept_without_its_diff() {
         "{text}"
     );
     // a diff of it would hold the hidden file's lines as they were
-    assert!(!text.contains("Its change:"), "{text}");
+    assert!(!kept.join("1.diff").exists());
+    let shown = ask_attempts(&kept, &ws, json!({"attempt": 1})).unwrap();
+    assert!(!shown.contains("Its change:"), "{shown}");
+    assert!(!shown.contains("THE-HIDDEN-ANSWER"), "{shown}");
     assert!(!text.contains("THE-HIDDEN-ANSWER"), "{text}");
 }
 
@@ -1937,11 +1945,94 @@ fn attempts_tried_at_the_same_time_are_each_written_out_too() {
     let plan = [(1, "7\n"), (2, "9\n")];
     let report = c.run_rounds(2, &writing(&plan), &mut |_| {}).unwrap();
     assert_eq!(verdicts(&report), vec![Verdict::Rejected, Verdict::Kept]);
-    let first = fs::read_to_string(kept.join("1.txt")).unwrap();
+    let first = ask_attempts(&kept, &ws, json!({"attempt": 1})).unwrap();
     // each from the version the round began from, in a copy of its own
     assert!(first.starts_with("attempt 1: thrown away, "), "{first}");
     assert!(first.contains("-5") && first.contains("+7"), "{first}");
-    let second = fs::read_to_string(kept.join("2.txt")).unwrap();
+    let second = ask_attempts(&kept, &ws, json!({"attempt": 2})).unwrap();
     assert!(second.starts_with("attempt 2: kept, score 9"), "{second}");
     assert!(second.contains("-5") && second.contains("+9"), "{second}");
+}
+
+#[test]
+fn an_attempts_change_is_shown_however_much_it_said_and_file_by_file_when_it_is_long() {
+    let (guard, ws) = workspace();
+    let lines = |word: &str| -> String {
+        (0..300)
+            .map(|n| format!("{word} line {n:04} of this file\n"))
+            .collect()
+    };
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        write(&ws, name, &lines("old"));
+    }
+    write(&ws, "value.txt", "5\n");
+    let kept = guard.path().join("attempts");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    c.attempts = 2;
+    c.attempts_dir = Some(kept.clone());
+
+    c.run(
+        &mut |n, _| {
+            if n == 1 {
+                // one small change, and pages of closing words
+                write(&ws, "value.txt", "3\n");
+                return Ok(AttemptRun {
+                    text: Some(format!(
+                        "I tried it. {}",
+                        "And then more words. ".repeat(3000)
+                    )),
+                    ..done()
+                });
+            }
+            // a change longer than one answer of the tool has room for
+            for name in ["a.txt", "b.txt", "c.txt"] {
+                write(&ws, name, &lines("new"));
+            }
+            write(&ws, "value.txt", "4\n");
+            Ok(done())
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+
+    // the words were cut, and the change is all there: it came last, and
+    // the words before it used up the room
+    let first = ask_attempts(&kept, &ws, json!({"attempt": 1})).unwrap();
+    assert!(first.len() < 4_000, "{}", first.len());
+    assert!(first.contains(" [cut short here]\n"), "{first}");
+    assert!(
+        first.contains("Its change:\n--- a/value.txt\n+++ b/value.txt\n"),
+        "{first}"
+    );
+    assert!(first.contains("-5\n+3\n"), "{first}");
+
+    // a long change: the files there is room for, whole, and the rest by name
+    let second = ask_attempts(&kept, &ws, json!({"attempt": 2})).unwrap();
+    assert!(second.len() <= 24_400, "{}", second.len());
+    assert!(second.contains("--- a/a.txt\n+++ b/a.txt\n"), "{second}");
+    assert!(second.contains("+new line 0299 of this file\n"), "{second}");
+    assert!(!second.contains("--- a/b.txt"), "{second}");
+    assert!(
+        second.contains("[not shown for want of room, 2 more files: b.txt, c.txt. `attempts` with `attempt` 2 and `file` shows the change of one.]"),
+        "{}",
+        &second[second.len().saturating_sub(400)..]
+    );
+    // one of them for the asking, whole and alone
+    let b = ask_attempts(&kept, &ws, json!({"attempt": 2, "file": "b.txt"})).unwrap();
+    assert!(b.starts_with("--- a/b.txt\n+++ b/b.txt\n"), "{}", &b[..200]);
+    assert!(
+        b.contains("-old line 0000 of this file\n") && b.contains("+new line 0299 of this file\n")
+    );
+    assert!(!b.contains("a/a.txt") && !b.contains("a/c.txt"));
+    // and a search finds a line of a file that was not shown
+    let found = ask_attempts(&kept, &ws, json!({"search": "new line 0150"})).unwrap();
+    assert_eq!(found.lines().count(), 3, "{found}");
+    // a file it did not change is said, with the ones it did
+    let none = ask_attempts(&kept, &ws, json!({"attempt": 2, "file": "zzz"})).unwrap_err();
+    assert!(
+        none.contains("attempt 2 changed no file with `zzz` in its path; it changed a.txt, b.txt, c.txt, value.txt"),
+        "{none}"
+    );
 }

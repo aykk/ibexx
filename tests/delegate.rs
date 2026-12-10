@@ -922,3 +922,259 @@ fn a_lone_helper_names_its_own_edits_apart_from_what_its_commands_left() {
         "{said}"
     );
 }
+
+// ------------------------------------------------- a lone helper is held to its sender's gate for writes too
+
+/// An agent that may only read unasked and sends one helper. `answers`
+/// says yes or no to each thing the gate is asked; what was asked is kept.
+fn sending_gated(
+    ws: &Path,
+    data: &Path,
+    helper_steps: Value,
+    answers: fn(&str) -> bool,
+) -> (ibexx::agent::Agent, Arc<Mutex<Vec<String>>>) {
+    let mut tools = Registry::builtin();
+    ibexx::delegate::register(&mut tools, &script(helper_steps), None, false);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    let policy = ibexx::effects::Policy::allowing([ibexx::effects::Effect::Read]).with_approver(
+        Arc::new(move |tool: &str, args: &Value, _effect| {
+            let what = format!(
+                "{tool}: {}",
+                args["path"]
+                    .as_str()
+                    .or(args["command"].as_str())
+                    .or(args["task"].as_str())
+                    .unwrap_or("")
+            );
+            let answer = answers(&what);
+            kept.lock().unwrap().push(what);
+            answer
+        }),
+    );
+    let agent = ibexx::agent::Agent::new(
+        script(json!([
+            {"tool_calls": [{"name": "delegate", "args": {"task": "Change both files."}}]},
+            {"text": "Done."}
+        ])),
+        tools,
+        policy,
+        Arc::new(EventLog::open(data.join("sender").join("events.jsonl")).unwrap()),
+        ctx(ws, data),
+    );
+    (agent, asked)
+}
+
+#[test]
+fn a_lone_helpers_writes_are_asked_about_where_its_senders_would_be() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old line\n").unwrap();
+    fs::write(ws.join("b.txt"), "old line\n").unwrap();
+    // the person says yes to the helper and to a.txt, and no to b.txt
+    let (agent, asked) = sending_gated(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [{"name": "edit_file", "args": {"path": "a.txt", "old": "old line", "new": "new line"}}]},
+            {"tool_calls": [{"name": "write_file", "args": {"path": "b.txt", "content": "taken over\n"}}]},
+            {"text": "Changed a.txt. The change to b.txt was declined."}
+        ]),
+        |what| what != "write_file: b.txt",
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Change them.").unwrap();
+    // one yes to the helper was once a yes to every edit it made
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [
+            "delegate: Change both files.",
+            "edit_file: a.txt",
+            "write_file: b.txt"
+        ]
+    );
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "new line\n");
+    assert_eq!(fs::read_to_string(ws.join("b.txt")).unwrap(), "old line\n");
+    let said = helper_said(&messages);
+    assert!(said.contains("Changed in the project: a.txt."), "{said}");
+    assert!(
+        !said.contains("b.txt,") && !said.contains(", b.txt"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_lone_helper_of_an_agent_that_may_write_is_not_asked_about_its_edits() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old line\n").unwrap();
+    let (agent, asked) = sending_one(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [{"name": "edit_file", "args": {"path": "a.txt", "old": "old line", "new": "new line"}}]},
+            {"text": "Changed a.txt."}
+        ]),
+        false,
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Change it.").unwrap();
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "{:?}",
+        asked.lock().unwrap()
+    );
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "new line\n");
+}
+
+#[test]
+fn a_lone_helpers_edit_is_its_own_however_it_spelt_the_path() {
+    let (_dir, ws, data) = places();
+    fs::create_dir_all(ws.join("src")).unwrap();
+    fs::write(ws.join("src/a.txt"), "old line\n").unwrap();
+    fs::write(ws.join("src/b.txt"), "old line\n").unwrap();
+    // the whole path, as a model often writes it, and one that goes up and down again
+    let whole = ws.join("src").join("a.txt").to_string_lossy().into_owned();
+    let (agent, _asked) = sending_one(
+        &ws,
+        &data,
+        json!([
+            {"tool_calls": [{"name": "edit_file", "args": {"path": whole, "old": "old line", "new": "new line"}}]},
+            {"tool_calls": [{"name": "edit_file", "args": {"path": "src/../src/b.txt", "old": "old line", "new": "new line"}}]},
+            {"text": "Changed both."}
+        ]),
+        true,
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Change them.").unwrap();
+    let said = helper_said(&messages);
+    assert!(
+        said.contains("Changed in the project: src/a.txt, src/b.txt."),
+        "{said}"
+    );
+    // they were said to be files its commands had left behind
+    assert!(!said.contains("Its commands left"), "{said}");
+    assert!(!said.contains("Its own edits changed no file"), "{said}");
+}
+
+#[test]
+fn a_lone_helper_reads_and_keeps_the_projects_own_code_map() {
+    let (_dir, ws, data) = places();
+    fs::create_dir_all(ws.join("src")).unwrap();
+    fs::write(ws.join("src/core.rs"), "pub fn shared() {}\n").unwrap();
+    fs::write(ws.join("src/a.rs"), "pub fn a() { shared(); }\n").unwrap();
+    let mut tools = Registry::builtin();
+    let helper = script(json!([
+        {"tool_calls": [{"name": "topo", "args": {}}]},
+        {"text": "Looked at the map."}
+    ]));
+    ibexx::delegate::register(&mut tools, &helper, None, true);
+    let agent = ibexx::agent::Agent::new(
+        script(json!([
+            {"tool_calls": [{"name": "delegate", "args": {"task": "Look at the map."}}]},
+            {"text": "Done."}
+        ])),
+        tools,
+        ibexx::effects::Policy::allowing([
+            ibexx::effects::Effect::Read,
+            ibexx::effects::Effect::Write,
+        ]),
+        Arc::new(EventLog::open(data.join("sender").join("events.jsonl")).unwrap()),
+        ctx(&ws, &data),
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Look.").unwrap();
+    assert!(helper_said(&messages).starts_with("Looked at the map."));
+    // the map it made is the project's, kept where the next one reads it:
+    // it was made in the helper's own folder and thrown away with it
+    assert!(
+        fs::read_dir(data.join("topo")).is_ok_and(|mut files| files.next().is_some()),
+        "no map was kept for the project"
+    );
+    let own = fs::read_dir(data.join("helpers"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(
+        !own.join("topo").exists(),
+        "the helper kept a map of its own"
+    );
+}
+
+#[test]
+fn what_helpers_in_copies_changed_is_asked_about_file_by_file_where_writes_are() {
+    let (_dir, ws, data) = places();
+    fs::write(ws.join("a.txt"), "old a\n").unwrap();
+    fs::write(ws.join("b.txt"), "old b\n").unwrap();
+    let helpers: Arc<dyn Model> = Arc::new(ByTask::default());
+    let mut tools = Registry::builtin();
+    ibexx::delegate::register(&mut tools, &helpers, None, false);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    // the person is asked about every write, says yes to both helpers and
+    // to a.txt, and no to b.txt
+    let policy = ibexx::effects::Policy::allowing([ibexx::effects::Effect::Read]).with_approver(
+        Arc::new(move |tool: &str, args: &Value, _effect| {
+            let what = format!(
+                "{tool}: {}{}",
+                args["path"]
+                    .as_str()
+                    .or(args["task"].as_str())
+                    .unwrap_or(""),
+                args["content"]
+                    .as_str()
+                    .map(|content| format!(" <- {content}"))
+                    .unwrap_or_default()
+            );
+            let yes = !what.starts_with("write_file: b.txt");
+            kept.lock().unwrap().push(what);
+            yes
+        }),
+    );
+    let agent = ibexx::agent::Agent::new(
+        script(json!([
+            {"tool_calls": [
+                {"name": "delegate", "args": {"task": "write a.txt new-a"}},
+                {"name": "delegate", "args": {"task": "write b.txt new-b"}}
+            ]},
+            {"text": "Done."}
+        ])),
+        tools,
+        policy,
+        Arc::new(EventLog::open(data.join("sender").join("events.jsonl")).unwrap()),
+        ctx(&ws, &data),
+    );
+    let mut messages = Vec::new();
+    agent.start(&mut messages, "Change both.").unwrap();
+    let mut asked = asked.lock().unwrap().clone();
+    asked.sort();
+    // each helper, and then each file it would put into the project, with what it holds
+    assert_eq!(
+        asked,
+        [
+            "delegate: write a.txt new-a",
+            "delegate: write b.txt new-b",
+            "write_file: a.txt <- new-a",
+            "write_file: b.txt <- new-b"
+        ]
+    );
+    assert_eq!(fs::read_to_string(ws.join("a.txt")).unwrap(), "new-a");
+    assert_eq!(fs::read_to_string(ws.join("b.txt")).unwrap(), "old b\n");
+    let answers: Vec<String> = messages
+        .iter()
+        .filter(|m| m.role == ibexx::model::Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert!(
+        answers
+            .iter()
+            .any(|said| said.contains("Put into the project: a.txt.")),
+        "{answers:?}"
+    );
+    assert!(
+        answers.iter().any(|said| said.contains(
+            "Nothing was put into the project.\nNot put into the project, because the person was asked and declined: b.txt."
+        )),
+        "{answers:?}"
+    );
+}

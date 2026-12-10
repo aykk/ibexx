@@ -39,6 +39,9 @@ not do. Make only the change you were sent for.";
 
 /// How many turns a helper gets to make its change.
 const MAX_TURNS: usize = 40;
+/// The largest file whose text goes with the question, when a person is
+/// asked whether a helper's change to it may be put into the project.
+const SHOWN_WHEN_ASKED: u64 = 200 * 1024;
 /// The tools a helper has: read, list, search, write and edit.
 const HELPING: [&str; 5] = ["read_file", "list_dir", "search", "write_file", "edit_file"];
 
@@ -103,6 +106,8 @@ pub struct Merged {
     /// not put back, because a change there is one the agent itself would
     /// have to ask about, or one no save point could undo
     pub asked: Vec<String>,
+    /// not put back, because the person was asked and said no
+    pub declined: Vec<String>,
 }
 
 /// Whether a helper's change to `key` may be put into the folder unasked.
@@ -142,6 +147,19 @@ fn unasked(store: &Store, before: &crate::snapshot::Manifest, workspace: &Path, 
 /// `workspace`: each file the folder still has as it was at `start`. A file
 /// the folder changed too is left alone and named.
 pub fn merge(store: &Store, start: &str, copy: &Path, workspace: &Path) -> Result<Merged> {
+    merge_asking(store, start, copy, workspace, &|_, _| true)
+}
+
+/// As [`merge`], with every file put to `may` before it is written or
+/// removed: its key, and where the copy has it, or nothing for a file the
+/// helper removed. A file `may` says no to is left as the folder has it.
+pub fn merge_asking(
+    store: &Store,
+    start: &str,
+    copy: &Path,
+    workspace: &Path,
+    may: &dyn Fn(&str, Option<&Path>) -> bool,
+) -> Result<Merged> {
     let before = store.manifest(start)?;
     // every file in the copy, whatever its ignore rules say now: a helper
     // that wrote `*` into .gitignore made every file of the project look
@@ -160,6 +178,10 @@ pub fn merge(store: &Store, start: &str, copy: &Path, workspace: &Path) -> Resul
             merged.held.push(key.clone());
             continue;
         }
+        if !may(key, Some(&copy.join(key))) {
+            merged.declined.push(key.clone());
+            continue;
+        }
         let dest = workspace.join(key);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
@@ -174,6 +196,10 @@ pub fn merge(store: &Store, start: &str, copy: &Path, workspace: &Path) -> Resul
         }
         if !as_it_was(key) {
             merged.held.push(key.clone());
+            continue;
+        }
+        if !may(key, None) {
+            merged.declined.push(key.clone());
             continue;
         }
         let gone = workspace.join(key);
@@ -253,10 +279,39 @@ impl Tool for Delegate {
         // only what a helper finished comes back: one that failed, was
         // stopped or ran out of turns left half a change, and half a change
         // in the project is worse than none
+        // a helper in a copy writes there as it likes: the copy is its
+        // own. what it changed is written into the project here, and each
+        // file of that passes the sending agent's gate as that agent's own
+        // write of it would: at once where writes are allowed, asked about
+        // where they are asked about. one yes to the call was a yes to
+        // whatever the helper went on to change
+        let may = |key: &str, from: Option<&Path>| -> bool {
+            let Some(gate) = &ctx.gate else {
+                return true;
+            };
+            match from {
+                Some(file) => {
+                    let content = match fs::metadata(file).map(|meta| meta.len()) {
+                        Ok(size) if size <= SHOWN_WHEN_ASKED => fs::read(file)
+                            .ok()
+                            .and_then(|bytes| String::from_utf8(bytes).ok())
+                            .unwrap_or_else(|| "[not text]".to_string()),
+                        Ok(size) => format!("[{size} bytes, too long to show]"),
+                        Err(_) => String::new(),
+                    };
+                    (gate.0)(
+                        "write_file",
+                        &json!({"path": key, "content": content}),
+                        Effect::Write,
+                    )
+                }
+                None => (gate.0)("delete_file", &json!({"path": key}), Effect::Write),
+            }
+        };
         let merged = match &helped {
             Ok(helped) if helped.finished => {
                 let _one = one_at_the_folder();
-                Some(merge(&store, &start, &copy, &ctx.workspace))
+                Some(merge_asking(&store, &start, &copy, &ctx.workspace, &may))
             }
             _ => None,
         };
@@ -272,7 +327,10 @@ impl Tool for Delegate {
                         "\n\nPut into the project: {}.",
                         merged.applied.join(", ")
                     ));
-                } else if merged.held.is_empty() && merged.asked.is_empty() {
+                } else if merged.held.is_empty()
+                    && merged.asked.is_empty()
+                    && merged.declined.is_empty()
+                {
                     text.push_str("\n\nThe helper changed no file.");
                 } else {
                     text.push_str("\n\nNothing was put into the project.");
@@ -281,6 +339,12 @@ impl Tool for Delegate {
                     text.push_str(&format!(
                         "\nNot put into the project, because a change there is asked about first or is held by no save point: {}. Make that change yourself if it is wanted.",
                         merged.asked.join(", ")
+                    ));
+                }
+                if !merged.declined.is_empty() {
+                    text.push_str(&format!(
+                        "\nNot put into the project, because the person was asked and declined: {}.",
+                        merged.declined.join(", ")
                     ));
                 }
                 if !merged.held.is_empty() {
@@ -312,8 +376,35 @@ struct Helped {
     finished: bool,
     /// it ended in an error
     failed: bool,
-    /// the files its own write and edit calls changed, as it named them
+    /// the files its own write and edit calls changed, each as
+    /// [`store_key`] gives it
     edited: Vec<String>,
+}
+
+/// A path a helper named in a write or an edit, as a save point names the
+/// file: below `workspace`, slashes forward, and in the letters the file
+/// system here tells apart. As the helper spelt it, `C:/repo/src/a.rs` and
+/// `src/../src/a.rs` were not the `src/a.rs` the save point showed as
+/// changed, and the helper's own edit was said to be a file its commands
+/// had left behind.
+fn store_key(workspace: &Path, named: &str) -> String {
+    let below = crate::tools::lexical(workspace, named)
+        .ok()
+        .and_then(|path| path.strip_prefix(workspace).map(Path::to_path_buf).ok());
+    match below {
+        Some(below) => folded_key(&below.to_string_lossy()),
+        None => folded_key(named.trim_start_matches("./")),
+    }
+}
+
+/// A file's key with each part as the file system here takes it.
+fn folded_key(key: &str) -> String {
+    key.replace('\\', "/")
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(|part| crate::tools::folded(std::ffi::OsStr::new(part)))
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 impl Delegate {
@@ -346,7 +437,7 @@ impl Delegate {
             // before the one file that mattered
             let (own, left): (Vec<String>, Vec<String>) = files
                 .into_iter()
-                .partition(|file| helped.edited.contains(file));
+                .partition(|file| helped.edited.contains(&folded_key(file)));
             if own.is_empty() && left.is_empty() {
                 text.push_str("\n\nNo file of the project was changed.");
             } else {
@@ -389,11 +480,15 @@ impl Delegate {
     fn help(&self, ctx: &ToolCtx, task: &str, copy: Option<&Path>, n: u64) -> Result<Helped> {
         let record = helper_dir(ctx, n);
         let log_path = record.join("events.jsonl");
-        // in the project itself a command may be run, where the sender's gate lets it
+        // in the project itself every write and every command passes the
+        // gate of the agent that sent it: allowed where that agent's are,
+        // asked about where its own would be. with writes allowed outright,
+        // one yes to the `delegate` call was a yes to forty turns of edits
+        // to any file, for a person who had set writes to be asked about.
+        // a copy is the helper's own: the gate is asked when what it
+        // changed is put into the project
         let policy = match (copy, &ctx.gate) {
-            (None, Some(gate)) => {
-                Policy::allowing([Effect::Read, Effect::Write]).with_approver(gate.0.clone())
-            }
+            (None, Some(gate)) => Policy::allowing([Effect::Read]).with_approver(gate.0.clone()),
             _ => Policy::allowing([Effect::Read, Effect::Write]),
         };
         let agent = Agent {
@@ -414,11 +509,17 @@ impl Delegate {
                     // no language server for a copy that is gone in a moment
                     diagnostics: copy.is_none().then(|| ctx.diagnostics.clone()).flatten(),
                     together: false,
-                    // what is kept for the copy, its code map among it, is
+                    // what is kept for a copy, its code map among it, is
                     // kept apart: written beside the project's own, the map
                     // of a copy with other file times would replace it, and
-                    // the project's would be read from nothing again
-                    data: record.clone(),
+                    // the project's would be read from nothing again. a
+                    // helper in the project itself reads and keeps the
+                    // project's own: given a folder of its own too, it made
+                    // the whole map again at every call and threw it away
+                    data: match copy {
+                        Some(_) => record.clone(),
+                        None => ctx.data.clone(),
+                    },
                     ..ctx.clone()
                 },
             )
@@ -430,7 +531,9 @@ impl Delegate {
         })];
         let outcome = agent.follow_up(&mut messages, task);
         // the copy's map is of no use once the copy is gone
-        let _ = fs::remove_dir_all(record.join("topo"));
+        if copy.is_some() {
+            let _ = fs::remove_dir_all(record.join("topo"));
+        }
         let mut usage = Usage::default();
         // which file each of its write and edit calls named, and which went through
         let mut named: std::collections::HashMap<String, String> = Default::default();
@@ -451,8 +554,7 @@ impl Delegate {
                             call.name.as_str(),
                             call.args.get("path").and_then(Value::as_str),
                         ) {
-                            let path = path.replace('\\', "/");
-                            named.insert(call.id, path.trim_start_matches("./").to_string());
+                            named.insert(call.id, store_key(copy.unwrap_or(&ctx.workspace), path));
                         }
                     }
                 }

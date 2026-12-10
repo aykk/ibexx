@@ -101,6 +101,16 @@ pub struct Settings {
     /// that it helps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scripting: Option<bool>,
+    /// The most rounds of work that goes on until its checks pass, where
+    /// `--rounds` says nothing: 5 unless set. The app has no flag to say it
+    /// with, and had 5 written into it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rounds: Option<usize>,
+    /// The model such work goes on with when the same check fails two
+    /// rounds in a row, where `--escalate` says nothing. Asked on the
+    /// provider of the model in use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub escalate: Option<String>,
     /// `false`: no line saying a newer release is out, and no looking for one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_check: Option<bool>,
