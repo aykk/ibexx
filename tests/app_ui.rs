@@ -3576,7 +3576,7 @@ const PREFS: &str = r##"
 "##;
 
 #[test]
-fn the_code_maps_line_says_who_has_the_map_in_each_of_its_three_states() {
+fn the_code_maps_info_says_helpers_still_use_it_only_while_that_is_so() {
     let Some(result) = page(&format!(
         r##"{PREFS}
         // the settings file says nothing: the main agent is without it, the helpers have it
@@ -3585,8 +3585,8 @@ fn the_code_maps_line_says_who_has_the_map_in_each_of_its_three_states() {
         replies.set_pref = (asked) => ({{ ...replies.prefs, topo: asked.on, topo_helpers: asked.on }});
         document.getElementById("prefs-open").click();
         for (let n = 0; n < 4; n++) await tick();
-        const row = document.querySelector("#prefs-switches button");
-        const said = () => [row.querySelector(".what").textContent, row.querySelector(".how").textContent, row.getAttribute("aria-pressed")];
+        const row = document.querySelector("#prefs-switches .pref");
+        const said = () => [row.querySelector(".what").textContent, row.querySelector(".state").textContent, row.querySelector(".switch").getAttribute("aria-checked")];
         const unset = said();
         row.click();
         for (let n = 0; n < 4; n++) await tick();
@@ -3594,7 +3594,7 @@ fn the_code_maps_line_says_who_has_the_map_in_each_of_its_three_states() {
         row.click();
         for (let n = 0; n < 4; n++) await tick();
         const off = said();
-        const others = [...document.querySelectorAll("#prefs-switches button .how")].slice(1).map((line) => line.textContent);
+        const others = [...document.querySelectorAll("#prefs-switches .pref .state")].slice(1).map((line) => line.textContent);
         return {{ unset, on, off, others }};
         "##
     )) else {
@@ -3605,29 +3605,78 @@ fn the_code_maps_line_says_who_has_the_map_in_each_of_its_three_states() {
     // it read as plainly off while the helpers used the map
     assert_eq!(
         result["unset"],
-        serde_json::json!([
-            "Code map",
-            "Off for the main agent. Helpers that look things up use it",
-            "false"
-        ])
+        serde_json::json!(["Code map", "Off here. Helpers still use it.", "false"])
     );
+    assert_eq!(result["on"], serde_json::json!(["Code map", "", "true"]));
+    assert_eq!(result["off"], serde_json::json!(["Code map", "", "false"]));
+    // no other switch has such a state to tell
+    assert_eq!(result["others"], serde_json::json!(["", "", "", ""]));
+}
+
+#[test]
+fn a_setting_keeps_its_sentence_behind_an_i_and_shows_it_when_asked() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const rows = [...document.querySelectorAll("#prefs-switches .pref")];
+        const shown = (tip) => getComputedStyle(tip).display !== "none";
+        const tips = () => [...document.querySelectorAll("#prefs .tip")].filter(shown).length;
+        const before = tips();
+        const first = rows[0].querySelector(".info");
+        first.click();
+        await tick();
+        const open = {{ tips: tips(), expanded: first.getAttribute("aria-expanded"), named: first.getAttribute("aria-label"),
+          told: document.getElementById(first.getAttribute("aria-describedby")) === rows[0].querySelector(".tip") }};
+        // another (i) takes its place, and a click elsewhere closes it
+        rows[1].querySelector(".info").click();
+        await tick();
+        const moved = [first.getAttribute("aria-expanded"), rows[1].querySelector(".info").getAttribute("aria-expanded"), tips()];
+        document.getElementById("prefs-title").click();
+        await tick();
+        const closed = tips();
+        // the labels of the two lists carry one too
+        const lists = [...document.querySelectorAll("#prefs .prefs-label .info")].map((button) => button.getAttribute("aria-label"));
+        return {{
+          before, open, moved, closed, lists,
+          flips: made("set_pref").length,
+          lines: document.querySelectorAll("#prefs-switches .how").length,
+          says: rows.map((row) => row.querySelector(".says").textContent),
+          measured: rows.map((row) => row.querySelector(".measured")?.textContent || ""),
+        }};
+        "##
+    )) else {
+        return;
+    };
+    // nothing is explained until it is asked for, and asking flips no switch
+    assert_eq!(result["before"], 0);
+    assert_eq!(result["lines"], 0);
+    assert_eq!(result["flips"], 0);
     assert_eq!(
-        result["on"],
-        serde_json::json!([
-            "Code map",
-            "Knows where things are defined and used",
-            "true"
-        ])
+        result["open"],
+        serde_json::json!({"tips": 1, "expanded": "true", "named": "About Code map", "told": true})
     );
+    assert_eq!(result["moved"], serde_json::json!(["false", "true", 1]));
+    assert_eq!(result["closed"], 0);
     assert_eq!(
-        result["off"],
-        serde_json::json!(["Code map", "Off, for helpers too", "false"])
+        result["lists"],
+        serde_json::json!(["About Fallback models", "About Tool servers"])
     );
-    // the other switches' lines are as they were
-    assert_eq!(
-        result["others"][0],
-        "Your language server says what an edit broke"
-    );
+    // one short sentence each: the screen is not where a thing is explained at length
+    for says in result["says"].as_array().unwrap() {
+        let says = says.as_str().unwrap();
+        assert!(says.len() <= 80, "too long for an (i): {says}");
+        assert_eq!(
+            says.matches(". ").count(),
+            0,
+            "more than one sentence: {says}"
+        );
+        assert!(says.ends_with('.'), "{says}");
+    }
+    // a number is said only where a test gave one: shortening has had none
+    let measured = result["measured"].as_array().unwrap();
+    assert!(measured[0].as_str().unwrap().contains('%'));
+    assert_eq!(measured[2], "");
 }
 
 #[test]
@@ -3638,10 +3687,10 @@ fn the_settings_card_opens_from_the_keyboard_and_keeps_a_switch_the_moment_it_is
         press(document, ",", {{ ctrlKey: true, metaKey: true }});
         for (let n = 0; n < 4; n++) await tick();
         const rows = [...document.querySelectorAll("#prefs-switches .setup-row")];
-        const shown = rows.map((row) => [row.querySelector(".what").textContent, row.getAttribute("aria-pressed")]);
+        const shown = rows.map((row) => [row.querySelector(".what").textContent, row.querySelector(".switch").getAttribute("aria-checked")]);
         rows[3].click();
         for (let n = 0; n < 4; n++) await tick();
-        const flipped = rows[3].getAttribute("aria-pressed");
+        const flipped = rows[3].querySelector(".switch").getAttribute("aria-checked");
         const typed = document.getElementById("prefs-fallback").value;
         press(document, "Escape");
         await tick();
@@ -3725,7 +3774,8 @@ fn a_settings_file_that_does_not_read_is_said_and_no_switch_is_shown_as_on() {
         for (let n = 0; n < 4; n++) await tick();
         return {
           open: !document.getElementById("prefs").hidden,
-          on: [...document.querySelectorAll("#prefs-switches .setup-row")].filter((row) => row.getAttribute("aria-pressed") === "true").length,
+          switches: document.querySelectorAll("#prefs-switches .switch").length,
+          on: document.querySelectorAll('#prefs-switches .switch[aria-checked="true"]').length,
           said: document.getElementById("prefs-said").textContent,
         };
         "##,
@@ -3733,6 +3783,7 @@ fn a_settings_file_that_does_not_read_is_said_and_no_switch_is_shown_as_on() {
         return;
     };
     assert_eq!(result["open"], true);
+    assert_eq!(result["switches"], 5);
     assert_eq!(result["on"], 0);
     assert!(
         result["said"]

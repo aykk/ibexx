@@ -298,7 +298,7 @@ async function showSessions() {
     row.append(el("span", "what", session.first), when);
     if (came) {
       row.classList.add("came");
-      row.title = `Not started on this computer. What it holds was not said here, and the agent would take it for your own conversation.\n${row.title}`;
+      row.title = `Not started on this computer. The agent would take it for your own conversation.\n${row.title}`;
     }
     row.onclick = () => {
       if (came && !row.classList.contains("sure")) {
@@ -460,7 +460,7 @@ function setBusy(now, state) {
   $("go-text").textContent = now ? "Stop" : "Send";
   $("go-icon").setAttribute("href", now ? "#i-stop" : "#i-send");
   $("go").classList.toggle("stop", now);
-  $("go").title = now ? "Stop. A command that is running is ended at once. A reply being written is cut off at once with Claude and ChatGPT; with Gemini and other addresses the stop takes hold when the reply is in" : "Send (Enter)";
+  $("go").title = now ? "Stop. With Gemini and custom addresses, the reply being written comes in first" : "Send (Enter)";
   $("message").placeholder = now ? "Add a note for its next step" : "Ask anything, ! to run a command.";
   $("state").textContent = state || (now ? "Working" : "Ready");
   void any;
@@ -1595,7 +1595,7 @@ function onEvent(event) {
     // the default way a long session is shortened. said in the open: the agent no longer has them
     const line = el("li", "step noted read");
     line.append(icon("i-fold"), el("span", "verb", "Shortened"), el("span", "target", `the output of ${event.outputs} earlier tool call${event.outputs === 1 ? "" : "s"} was dropped`), el("span", "took", ""));
-    line.title = "The session had grown long. Every message and reply is kept word for word, and the full record stays on disk.";
+    line.title = "Every message and reply is kept. The full record stays on disk.";
     turn.steps.append(line);
     follow();
   }
@@ -1605,7 +1605,7 @@ function onEvent(event) {
     // a summary that was asked for and did not come is said too: it was paid for
     const words = el("span", "target", event.summarized ? `${event.summarized} earlier messages are now a summary` : "no summary came, the session goes on whole");
     line.append(icon("i-fold"), el("span", "verb", event.summarized ? "Shortened" : "Tried to shorten"), words, el("span", "took", ""));
-    line.title = "The session had grown long. The latest turns are kept word for word, and the full record stays on disk.";
+    line.title = "The latest turns are kept word for word. The full record stays on disk.";
     turn.steps.append(line);
     // writing the summary is a request like any other, and is counted like one
     const used = event.usage || {};
@@ -2335,20 +2335,44 @@ function closeSetup() {
 // what the person would otherwise open the settings file for. a switch is kept the moment it is
 // flipped; the lists are kept with Done, and a list that cannot be kept says why and stays open.
 let prefs = null;
+// a switch's name, one sentence on what it does, and what a test of it found. the sentence is
+// behind an (i), not beside the switch. a number is here only if a run in the test diary
+// (benchmarks/rig/PREREG.md) gave it: tests F and F2, L, D. nothing measured, nothing said.
 const PREFS = [
-  ["topo", "Code map", "Knows where things are defined and used"],
-  ["diagnostics", "Check edits", "Your language server says what an edit broke"],
-  ["shorten", "Shorten long conversations", "Drops old tool output past 100,000 tokens"],
-  ["delegate", "Editing helpers", "A second agent makes a change in its own copy"],
-  ["scripting", "Script tool", "Many tool calls from one Python script"],
+  ["topo", "Code map", "Shows the agent where things are defined and used.", "Small model: about 15% cheaper to find files. Large model: no change."],
+  ["diagnostics", "Check edits", "After each edit, your language server tells the agent what broke.", "No gain in tests yet: 33 of 60 bugs fixed with it, 35 without."],
+  ["shorten", "Shorten long conversations", "Past 100,000 tokens, old tool output is dropped to keep going.", ""],
+  ["delegate", "Editing helpers", "The agent can hand a change to a second agent.", "A small model never used one in 60 test runs."],
+  ["scripting", "Script tool", "The agent can make many tool calls from one Python script.", "A small model used it in 3 of 60 test runs."],
 ];
 // the code map has three states and its switch two: where the settings file says nothing, the
-// main agent works without it and the helpers that look things up have it. the line beside the
-// switch says which holds; it read plain "off" while the helpers used the map.
-function howOf(name, how, now) {
-  if (name !== "topo" || now.topo) return how;
-  return now.topo_helpers ? "Off for the main agent. Helpers that look things up use it" : "Off, for helpers too";
+// main agent works without it and the helpers that look things up have it. said in the (i),
+// and only while it is so: the switch alone read "off" while the helpers used the map.
+const stateOf = (name, now) => (name === "topo" && !now.topo && now.topo_helpers ? "Off here. Helpers still use it." : "");
+// a name that needs a sentence carries an (i): the sentence shows on hover and on focus, and a
+// click keeps it open. no line of explanation is always on the screen.
+let tips = 0;
+function info(about, says, measured) {
+  const button = el("button", "info");
+  button.type = "button";
+  button.append(icon("i-info", "small"));
+  button.setAttribute("aria-label", `About ${about}`);
+  button.setAttribute("aria-expanded", "false");
+  const tip = el("span", "tip");
+  tip.id = `tip-${++tips}`;
+  tip.setAttribute("role", "tooltip");
+  tip.append(el("span", "says", says));
+  if (measured) tip.append(el("span", "measured", measured));
+  button.setAttribute("aria-describedby", tip.id);
+  return [button, tip];
 }
+// one (i) open at a time; a click anywhere else closes it
+document.addEventListener("click", (event) => {
+  const button = event.target.closest?.(".info");
+  const open = button && button.getAttribute("aria-expanded") !== "true";
+  for (const other of document.querySelectorAll('.info[aria-expanded="true"]')) other.setAttribute("aria-expanded", "false");
+  if (button) button.setAttribute("aria-expanded", String(open));
+});
 function prefsSaid(text, kind) {
   $("prefs-said").textContent = text;
   $("prefs-said").className = kind || "";
@@ -2384,13 +2408,22 @@ function drawPrefs(now) {
   prefs = now;
   const rows = $("prefs-switches");
   rows.replaceChildren();
-  for (const [name, what, how] of PREFS) {
-    const row = el("button", "setup-row");
-    row.setAttribute("aria-pressed", String(!!now[name]));
-    row.append(el("span", "what", what), el("span", "how", howOf(name, how, now)), el("i"));
-    row.onclick = async () => {
+  for (const [name, what, says, measured] of PREFS) {
+    const row = el("div", "setup-row pref");
+    const flip = el("button", "switch");
+    flip.type = "button";
+    flip.setAttribute("role", "switch");
+    flip.setAttribute("aria-label", what);
+    flip.setAttribute("aria-checked", String(!!now[name]));
+    flip.append(el("i"));
+    const [about, tip] = info(what, says, measured);
+    tip.append(el("span", "state", stateOf(name, now)));
+    row.append(el("span", "what", what), about, tip, flip);
+    // the whole row flips the switch, as it did. the (i) and what it says do not
+    row.onclick = async (event) => {
+      if (event.target.closest(".info, .tip")) return;
       try {
-        drawSwitches(await invoke("set_pref", { name, on: row.getAttribute("aria-pressed") !== "true" }));
+        drawSwitches(await invoke("set_pref", { name, on: flip.getAttribute("aria-checked") !== "true" }));
         prefsSaid("Counts from your next message.", "ok");
       } catch (problem) {
         prefsSaid(String(problem), "problem");
@@ -2405,9 +2438,9 @@ function drawPrefs(now) {
 function drawSwitches(now) {
   prefs = now;
   [...$("prefs-switches").children].forEach((row, at) => {
-    const [name, , how] = PREFS[at];
-    row.setAttribute("aria-pressed", String(!!now[name]));
-    row.querySelector(".how").textContent = howOf(name, how, now);
+    const [name] = PREFS[at];
+    row.querySelector(".switch").setAttribute("aria-checked", String(!!now[name]));
+    row.querySelector(".state").textContent = stateOf(name, now);
   });
 }
 async function openPrefs() {
@@ -2423,7 +2456,7 @@ async function openPrefs() {
   }
   prefsSaid("");
   $("prefs").hidden = false;
-  $("prefs-switches").querySelector("button")?.focus();
+  $("prefs-switches").querySelector(".switch")?.focus();
 }
 function closePrefs() {
   $("prefs").hidden = true;
@@ -2805,18 +2838,19 @@ function showClimbForm() {
   const card = el("div", "climb-card");
   const title = el("h2");
   title.append(icon("i-chart"), el("span", "", "Climb"));
-  const field = (label, tag, value, hint) => {
+  const field = (label, tag, value, hint, says) => {
     const input = el(tag, "field");
     input.value = value;
     if (hint) input.placeholder = hint;
     const name = el("label", "", label);
+    if (says) name.append(...info(label, says));
     card.append(name, input);
     return input;
   };
   card.append(title);
   const task = field("Goal", "textarea", $("message").value.trim(), "Get the score as high as you can. One change at a time.");
-  const score = field("Score command: its last line is the score, higher is better", "input", "", "python score.py");
-  const holdout = field("Held-out check, kept from the agent (optional)", "input", "", "python ../holdout.py");
+  const score = field("Score command", "input", "", "python score.py", "Its last line is the score, higher is better.");
+  const holdout = field("Held-out check", "input", "", "python ../holdout.py", "Optional: a second score the agent never sees.");
   const row = el("div", "row");
   const tries = el("input", "field");
   tries.type = "number";

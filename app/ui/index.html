@@ -81,7 +81,7 @@
     <svg class="icon"><use href="#i-plus"/></svg>
   </button>
   <span class="spacer"></span>
-  <span class="figure" title="How full the model's memory of this session is. For a model whose memory size is not known here, the tokens of the last request">
+  <span class="figure" title="How full the model's memory is. In tokens when its size is not known">
     <span class="label">Context</span>
     <span class="meter"><span id="context-bar"></span></span>
     <span id="context">0%</span>
@@ -149,14 +149,14 @@
         <button id="browser" class="toggle" aria-pressed="false" title="Let the agent open pages, click and type in a browser">
           <svg class="icon"><use href="#i-globe"/></svg><span>Browser</span>
         </button>
-        <button id="plan-first" class="toggle" aria-pressed="false" title="Answer with a plan first: the agent reads, and changes and runs nothing until you start the work">
+        <button id="plan-first" class="toggle" aria-pressed="false" title="Plan first: the agent only reads until you start the work">
           <svg class="icon"><use href="#i-list"/></svg><span>Plan first</span>
         </button>
-        <button id="until" class="toggle" aria-pressed="false" title="Until done: the agent keeps going until the checks pass and a fresh reviewer agrees">
+        <button id="until" class="toggle" aria-pressed="false" title="Until done: keeps going until the checks pass and a reviewer agrees">
           <svg class="icon"><use href="#i-check"/></svg><span>Until done</span>
         </button>
         <input id="until-checks" class="until-field" value="auto" spellcheck="false" autocomplete="off" aria-label="Checks that must pass" title="Commands that must pass, with commas between. auto: the project's own tests" hidden>
-        <button id="climb" class="toggle" title="Climb: the agent tries changes one at a time, and keeps each only when a score goes up">
+        <button id="climb" class="toggle" title="Climb: tries one change at a time, keeps it only if the score goes up">
           <svg class="icon"><use href="#i-chart"/></svg><span>Climb</span>
         </button>
         <span id="browser-note" class="hint" hidden></span>
@@ -182,9 +182,9 @@
 
     <div class="pane" data-part="now">
     <section id="now">
-      <h2 title="The goal and the steps in the agent's own words, checked against what it actually did. The lines in small type under a step are from the record.">Now</h2>
+      <h2 title="The agent's plan, checked against what it actually did">Now</h2>
       <p id="plan-goal" class="none">No plan yet</p>
-      <p id="plan-age" hidden title="The agent keeps this plan up to date when it sees fit. The count is from the record."></p>
+      <p id="plan-age" hidden title="The agent updates this plan when it sees fit"></p>
       <ul id="plan-steps" class="tree"></ul>
     </section>
     <section>
@@ -194,8 +194,8 @@
         <dt>Tokens</dt><dd id="p-tokens">0</dd>
         <dt>From cache</dt><dd id="p-cache">0%</dd>
         <dt>Cost</dt><dd id="p-cost" title="Tokens at list price, not a bill">$0.00</dd>
-        <dt>Rules</dt><dd id="p-rules" title="The rules files read into this session: IBEXX.md, AGENTS.md or CLAUDE.md in the folder, and your own rules.md">None</dd>
-        <dt>Skills</dt><dd><button id="p-skills" class="fact-button" title="The skills the agent can load: yours, this project's, and those of your other tools. Press to choose whose are read.">None</button></dd>
+        <dt>Rules</dt><dd id="p-rules" title="Rules files read into this session: the folder's and your own">None</dd>
+        <dt>Skills</dt><dd><button id="p-skills" class="fact-button" title="Skills the agent can load. Click to choose whose">None</button></dd>
       </dl>
     </section>
     <section>
@@ -203,7 +203,7 @@
       <ul id="p-files" class="list"><li class="none">None yet</li></ul>
     </section>
     <section>
-      <h2 title="What runs without asking you first. Only you can change it: the agent has no way to.">Gate</h2>
+      <h2 title="What runs without asking. Only you can change it">Gate</h2>
       <!-- three rows are switches. reading changes nothing, so it never asks and has none. -->
       <dl class="gate">
         <dt class="read">Read</dt><dd title="Reading changes nothing, so it never asks">Auto</dd>
@@ -226,7 +226,7 @@
 
     <div class="pane" data-part="choices" hidden>
     <section>
-      <h2 title="Choices the agent says it made on its own. Reject one to tell it what to do instead.">Choices</h2>
+      <h2 title="Choices the agent made on its own. Reject one to redirect it">Choices</h2>
       <ul id="choice-list" class="choices"><li class="none">None yet</li></ul>
     </section>
     <section id="unplanned-part" hidden>
@@ -326,9 +326,9 @@
     <h1 id="prefs-title">Settings</h1>
     <div class="setup-body">
       <div id="prefs-switches" class="setup-rows"></div>
-      <label class="prefs-label" for="prefs-fallback">Fallback models</label>
+      <div class="prefs-label"><label for="prefs-fallback">Fallback models</label><button type="button" class="info" aria-label="About Fallback models" aria-expanded="false" aria-describedby="tip-fallback"><svg class="icon small"><use href="#i-info" /></svg></button><span id="tip-fallback" class="tip" role="tooltip"><span class="says">Tried in order when the chosen model fails.</span></span></div>
       <input id="prefs-fallback" class="setup-field" autocomplete="off" spellcheck="false" placeholder="claude-sonnet-5-5, claude-haiku-5-5">
-      <div class="prefs-label">Tool servers</div>
+      <div class="prefs-label">Tool servers<button type="button" class="info" aria-label="About Tool servers" aria-expanded="false" aria-describedby="tip-servers"><svg class="icon small"><use href="#i-info" /></svg></button><span id="tip-servers" class="tip" role="tooltip"><span class="says">MCP servers whose tools the agent can use.</span></span></div>
       <div id="prefs-servers" class="prefs-servers"></div>
       <button id="prefs-add" class="link">Add a server</button>
       <div class="setup-under"><span id="prefs-said"></span></div>
@@ -403,6 +403,7 @@
     <symbol id="i-model" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16" /></symbol>
     <symbol id="i-fold" viewBox="0 0 24 24"><path d="m7 20 5-5 5 5" /> <path d="m7 4 5 5 5-5" /></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /></symbol>
     <symbol id="i-warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" /></symbol>
     <symbol id="i-unsaid" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0" /> <path d="M13.9 21.818a10 10 0 0 1-3.8 0" /> <path d="M17.609 3.721a10 10 0 0 1 2.69 2.7" /> <path d="M2.182 13.9a10 10 0 0 1 0-3.8" /> <path d="M20.279 17.609a10 10 0 0 1-2.7 2.69" /> <path d="M21.818 10.1a10 10 0 0 1 0 3.8" /> <path d="M3.721 6.391a10 10 0 0 1 2.7-2.69" /> <path d="M6.391 20.279a10 10 0 0 1-2.69-2.7" /></symbol>
     <symbol id="i-todo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /></symbol>
