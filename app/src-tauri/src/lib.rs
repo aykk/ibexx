@@ -564,6 +564,9 @@ mod tests {
         let now = prefs_of(&ibexx::settings::load(Some(home)).unwrap(), home);
         assert!(now.diagnostics && now.shorten);
         assert!(!now.topo && !now.delegate && !now.scripting);
+        // the helpers that look things up have the map all the same, and the
+        // screen is told so: the switch alone read "off"
+        assert!(now.topo_helpers);
         assert!(now.fallback.is_empty() && now.servers.is_empty());
         assert!(now.file.ends_with("settings.json"), "{}", now.file);
 
@@ -578,9 +581,12 @@ mod tests {
         let now = keep_pref(home, "delegate", true).unwrap();
         assert!(now.delegate && !now.scripting);
         // the code map: on when switched on, and off again
-        assert!(keep_pref(home, "topo", true).unwrap().topo);
+        let on = keep_pref(home, "topo", true).unwrap();
+        assert!(on.topo && on.topo_helpers);
         assert_eq!(ibexx::settings::load(Some(home)).unwrap().topo, Some(true));
-        assert!(!keep_pref(home, "topo", false).unwrap().topo);
+        // switched off by the person: off for the helpers too
+        let off = keep_pref(home, "topo", false).unwrap();
+        assert!(!off.topo && !off.topo_helpers);
         // as the engine reads it: each switch by its own key, and shortening off is the mark 0
         let set = ibexx::settings::load(Some(home)).unwrap();
         assert_eq!(set.topo, Some(false));
