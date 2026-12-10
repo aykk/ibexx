@@ -255,6 +255,8 @@ struct Tab {
     /// they go in as the record begins, so it shows how the gate stood
     /// from the first call on.
     unwritten: Mutex<Vec<Event>>,
+    /// the browser this tab's agent may drive, while the switch is on
+    browser: Mutex<Helper>,
 }
 
 /// What the window is sent for one tab: the payload, with the tab's number.
@@ -299,9 +301,13 @@ const BROWSER_HELPER: &str = "npx -y @playwright/mcp@0.0.86 --isolated";
 #[derive(Default)]
 struct Browser {
     on: bool,
-    /// the helper and the folder it was started in
-    running: Option<(Arc<mcp::Server>, PathBuf)>,
 }
+
+/// A tab's own browser helper, and the folder it was started in. One for
+/// every tab: with one for the whole app, two tabs drove the same browser,
+/// a tab in another folder ended the helper under the first tab's work,
+/// and a new conversation in any tab closed the browser of all of them.
+type Helper = Option<(Arc<mcp::Server>, PathBuf)>;
 
 /// A step that needs the person's yes before it runs.
 #[derive(Clone, Serialize)]
@@ -996,25 +1002,37 @@ fn browser_for(
     shared: &Arc<Tab>,
     workspace: &Path,
 ) -> Result<Option<Arc<mcp::Server>>> {
-    let mut browser = shared.common.browser.lock().expect("browser lock");
-    if !browser.on {
+    if !shared.common.browser.lock().expect("browser lock").on {
         return Ok(None);
     }
-    if let Some((helper, folder)) = &browser.running
+    helper_in(&shared.browser, workspace, || {
+        let _ = app.emit("ibexx-browser", "starting");
+        let started = mcp::Server::start("browser", BROWSER_HELPER, &helper_dir());
+        let _ = app.emit("ibexx-browser", "ready");
+        started.context(
+            "the browser could not be started. It needs Node.js on this computer (nodejs.org)",
+        )
+    })
+    .map(Some)
+}
+
+/// A tab's helper for this folder: the one it has, or one made with `start`.
+fn helper_in(
+    slot: &Mutex<Helper>,
+    workspace: &Path,
+    start: impl FnOnce() -> Result<Arc<mcp::Server>>,
+) -> Result<Arc<mcp::Server>> {
+    let mut running = slot.lock().expect("tab browser lock");
+    if let Some((helper, folder)) = &*running
         && folder == workspace
     {
-        return Ok(Some(helper.clone()));
+        return Ok(helper.clone());
     }
     // another folder: the old helper goes, and its browser with it
-    browser.running = None;
-    let _ = app.emit("ibexx-browser", "starting");
-    let started = mcp::Server::start("browser", BROWSER_HELPER, &helper_dir());
-    let _ = app.emit("ibexx-browser", "ready");
-    let helper = started.context(
-        "the browser could not be started. It needs Node.js on this computer (nodejs.org)",
-    )?;
-    browser.running = Some((helper.clone(), workspace.to_path_buf()));
-    Ok(Some(helper))
+    *running = None;
+    let helper = start()?;
+    *running = Some((helper.clone(), workspace.to_path_buf()));
+    Ok(helper)
 }
 
 /// The tool servers of the settings file for this folder, started if they are
@@ -1052,6 +1070,7 @@ fn servers_for(
         &|said| {
             let _ = app.emit("ibexx-servers", said);
         },
+        Some(&shared.stop),
     )
 }
 
@@ -1068,6 +1087,7 @@ fn servers_in(
     specs: &[String],
     headers: &HeadersKept,
     say: &dyn Fn(String),
+    stop: Option<&AtomicBool>,
 ) -> Vec<Arc<mcp::Server>> {
     // the lock on all folders is held only to find this folder's own. a
     // start can take minutes, and another tab's message is not held up by it
@@ -1121,7 +1141,17 @@ fn servers_in(
     }
     // started side by side, in the project folder, like ones typed there, and
     // said in the order the settings list them
-    let mut started = mcp::start_all_with(&wanted_now, workspace).into_iter();
+    let started = match stop {
+        Some(stop) => mcp::start_all_until(&wanted_now, workspace, stop),
+        None => Some(mcp::start_all_with(&wanted_now, workspace)),
+    };
+    // the person pressed Stop while they were starting: the turn goes on to
+    // its end without them, and the next message starts them again
+    let Some(started) = started else {
+        say("Stopped before the tool servers had started.".to_string());
+        return in_order(&kept, specs);
+    };
+    let mut started = started.into_iter();
     let mut problems = Vec::new();
     for (spec, read) in read {
         match read {
@@ -1749,8 +1779,9 @@ fn new_conversation(state: State<'_, Arc<Shared>>, tab: Option<u32>) -> Result<(
     state.write_asks.store(false, Ordering::SeqCst);
     state.unwritten.lock().expect("unwritten lock").clear();
     *state.status.lock().expect("status lock") = Tracker::new();
-    // a new conversation gets a fresh browser, with nothing left open in it
-    state.common.browser.lock().expect("browser lock").running = None;
+    // a new conversation gets a fresh browser, with nothing left open in
+    // it. this tab's: another tab's work goes on in its own
+    *state.browser.lock().expect("tab browser lock") = None;
     Ok(())
 }
 
@@ -1810,6 +1841,63 @@ struct Opened {
     /// written as the last turn ended and never read. back to the person:
     /// left in the inbox it went along with their next message.
     unread: Option<String>,
+    /// what the person said to the agent's choices in this session
+    verdicts: Verdicts,
+}
+
+/// The person's word on the choices the agent says it made on its own: the
+/// ones they approved and the ones they rejected, each by its text. Kept in
+/// the session's folder: held by the page alone, a tick was gone when the
+/// session was opened again.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+struct Verdicts {
+    approved: Vec<String>,
+    rejected: Vec<String>,
+}
+
+fn verdicts_file(session: &Path) -> PathBuf {
+    session.join("choices.json")
+}
+
+/// A session's verdicts. None where none was kept, or the file does not read.
+fn verdicts_in(session: &Path) -> Verdicts {
+    fs::read(verdicts_file(session))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Keep a verdict on one choice. A later word on the same choice replaces
+/// the earlier one.
+fn keep_verdict(session: &Path, choice: &str, approved: bool) -> Result<Verdicts> {
+    let mut kept = verdicts_in(session);
+    kept.approved.retain(|one| one != choice);
+    kept.rejected.retain(|one| one != choice);
+    match approved {
+        true => kept.approved.push(choice.to_string()),
+        false => kept.rejected.push(choice.to_string()),
+    }
+    fs::write(verdicts_file(session), serde_json::to_vec(&kept)?)?;
+    Ok(kept)
+}
+
+/// The person approved or rejected a choice in the side panel.
+#[tauri::command]
+fn judge(
+    state: State<'_, Arc<Shared>>,
+    tab: Option<u32>,
+    choice: String,
+    approved: bool,
+) -> Result<(), String> {
+    let state = state.tab(tab);
+    let conversation = state.conversation.lock().expect("conversation lock");
+    // a choice comes from a session's plan, so there is a session by then
+    let Some(session) = conversation.session_dir.as_deref() else {
+        return Ok(());
+    };
+    keep_verdict(session, &choice, approved)
+        .map(|_| ())
+        .map_err(|error| format!("{error:#}"))
 }
 
 /// Make an earlier session the one the window works in, and hand back its
@@ -1872,11 +1960,17 @@ fn open_session(
         state.allowed.lock().expect("allowed lock").clear();
         state.write_asks.store(false, Ordering::SeqCst);
         state.unwritten.lock().expect("unwritten lock").clear();
-        state.common.browser.lock().expect("browser lock").running = None;
+        *state.browser.lock().expect("tab browser lock") = None;
+        let verdicts = conversation
+            .session_dir
+            .as_deref()
+            .map(verdicts_in)
+            .unwrap_or_default();
         Ok(Opened {
             records,
             status,
             unread,
+            verdicts,
         })
     };
     reopen().map_err(|error| format!("{error:#}"))
@@ -1900,10 +1994,12 @@ fn browser(state: State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
             return Err("The browser needs Node.js on this computer (nodejs.org).".to_string());
         }
     }
-    let mut browser = state.common.browser.lock().expect("browser lock");
-    browser.on = on;
+    state.common.browser.lock().expect("browser lock").on = on;
     if !on {
-        browser.running = None;
+        // every tab's browser closes
+        for tab in state.all() {
+            *tab.browser.lock().expect("tab browser lock") = None;
+        }
     } else {
         // a browser switched on again is asked about anew, in every tab
         for tab in state.all() {
@@ -3091,6 +3187,7 @@ pub fn run() {
             close_tab,
             send,
             note,
+            judge,
             stop,
             answer,
             new_conversation,
@@ -3885,18 +3982,18 @@ for line in sys.stdin:
         let open = vec![one.clone(), two.clone()];
         let quiet = |_: String| {};
 
-        let first = servers_in(&servers, &open, &one, &specs, &none, &quiet);
+        let first = servers_in(&servers, &open, &one, &specs, &none, &quiet, None);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].name(), "relay");
         assert!(mcp::tools_of(&first[0], Effect::Irreversible).is_ok());
         // a tab in another folder has servers of its own, started in that folder
-        let other = servers_in(&servers, &open, &two, &specs, &none, &quiet);
+        let other = servers_in(&servers, &open, &two, &specs, &none, &quiet, None);
         assert_eq!(other.len(), 1);
         assert_eq!(stand.starts("relay"), 2);
         // and the first tab's next message finds its own still there: with one
         // set for the whole app, two tabs taking turns started every server
         // again at each message
-        let again = servers_in(&servers, &open, &one, &specs, &none, &quiet);
+        let again = servers_in(&servers, &open, &one, &specs, &none, &quiet, None);
         assert!(Arc::ptr_eq(&first[0], &again[0]), "started again");
         assert_eq!(stand.starts("relay"), 2);
 
@@ -3908,10 +4005,98 @@ for line in sys.stdin:
             &specs,
             &none,
             &quiet,
+            None,
         );
         let kept = servers.lock().unwrap();
         assert_eq!(kept.by_folder.len(), 1);
         assert!(kept.by_folder.contains_key(&two));
+    }
+
+    #[test]
+    fn a_verdict_on_a_choice_is_kept_with_its_session() {
+        let dir = std::env::temp_dir().join(format!("ibexx-app-verdicts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let session = dir.as_path();
+        assert_eq!(verdicts_in(session), Verdicts::default());
+        keep_verdict(session, "Kept batch size 128", true).unwrap();
+        keep_verdict(session, "Used SQLite", false).unwrap();
+        let kept = verdicts_in(session);
+        assert_eq!(kept.approved, ["Kept batch size 128"]);
+        assert_eq!(kept.rejected, ["Used SQLite"]);
+        // a second word on a choice replaces the first
+        let kept = keep_verdict(session, "Used SQLite", true).unwrap();
+        assert_eq!(kept.approved, ["Kept batch size 128", "Used SQLite"]);
+        assert!(kept.rejected.is_empty());
+        // a file that does not read is as none
+        fs::write(verdicts_file(session), "not json").unwrap();
+        assert_eq!(verdicts_in(session), Verdicts::default());
+    }
+
+    #[test]
+    fn each_tab_has_a_browser_helper_of_its_own() {
+        let Some(stand) = Stand::new("browsers") else {
+            eprintln!("skipping: no Python 3 here");
+            return;
+        };
+        let ws = stand.folder("ws");
+        let line = stand.line("browser");
+        let command = line.split_once('=').unwrap().1.to_string();
+        let start = || mcp::Server::start("browser", &command, &ws);
+        let (one, two) = (Tab::default(), Tab::default());
+        let first = helper_in(&one.browser, &ws, start).unwrap();
+        // the same tab, the same folder: the one it has
+        let again = helper_in(&one.browser, &ws, || panic!("started twice")).unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+        // another tab in the same folder has its own: two agents drove one browser before
+        let other = helper_in(&two.browser, &ws, start).unwrap();
+        assert!(!Arc::ptr_eq(&first, &other));
+        assert_eq!(stand.starts("browser"), 2);
+        // a new conversation in one tab leaves the other tab's browser open
+        *one.browser.lock().unwrap() = None;
+        assert!(two.browser.lock().unwrap().is_some());
+        assert!(mcp::tools_of(&other, Effect::Network).is_ok());
+    }
+
+    #[test]
+    fn stop_ends_the_wait_for_a_tool_server_that_is_slow_to_start() {
+        let Some(stand) = Stand::new("stopped") else {
+            eprintln!("skipping: no Python 3 here");
+            return;
+        };
+        let ws = stand.folder("ws");
+        let servers = Mutex::new(Servers::default());
+        // a server that says nothing for a minute, as one fetching its package does
+        let specs = vec![format!(
+            "slow={} -c \"import time; time.sleep(60)\"",
+            stand.python
+        )];
+        let none = HeadersKept::new();
+        let open = vec![ws.clone()];
+        let said = Mutex::new(Vec::new());
+        let say = |line: String| said.lock().unwrap().push(line);
+        let stop = Arc::new(AtomicBool::new(false));
+        let pressed = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            pressed.store(true, Ordering::SeqCst);
+        });
+        let began = std::time::Instant::now();
+        let got = servers_in(&servers, &open, &ws, &specs, &none, &say, Some(&stop));
+        // the minute was waited out before, with Stop pressed
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(got.is_empty());
+        assert_eq!(
+            said.lock().unwrap().last().map(String::as_str),
+            Some("Stopped before the tool servers had started.")
+        );
+        // nothing is kept of it: the next message starts it again
+        let kept = servers.lock().unwrap();
+        assert!(kept.by_folder[&ws].lock().unwrap().running.is_empty());
     }
 
     #[test]
@@ -3930,7 +4115,7 @@ for line in sys.stdin:
 
         // the second server is not up when the first message is sent
         fs::write(stand.dir.join("late.down"), "").unwrap();
-        let first = servers_in(&servers, &open, &ws, &specs, &none, &say);
+        let first = servers_in(&servers, &open, &ws, &specs, &none, &say, None);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].name(), "up");
         let told = said.lock().unwrap().join("\n");
@@ -3942,7 +4127,7 @@ for line in sys.stdin:
         // it is by the next one. kept as a failure before, it stayed away
         // until the app was started again
         fs::remove_file(stand.dir.join("late.down")).unwrap();
-        let next = servers_in(&servers, &open, &ws, &specs, &none, &say);
+        let next = servers_in(&servers, &open, &ws, &specs, &none, &say, None);
         assert_eq!(
             next.iter().map(|server| server.name()).collect::<Vec<_>>(),
             ["up", "late"]
@@ -3955,7 +4140,7 @@ for line in sys.stdin:
         assert_eq!(stand.starts("late"), 2);
         // with every server running nothing is started and nothing is said
         said.lock().unwrap().clear();
-        servers_in(&servers, &open, &ws, &specs, &none, &say);
+        servers_in(&servers, &open, &ws, &specs, &none, &say, None);
         assert!(said.lock().unwrap().is_empty());
         assert_eq!(stand.starts("late"), 2);
     }
@@ -3973,11 +4158,11 @@ for line in sys.stdin:
         let open = vec![ws.clone()];
         let quiet = |_: String| {};
 
-        let first = servers_in(&servers, &open, &ws, &specs, &none, &quiet);
+        let first = servers_in(&servers, &open, &ws, &specs, &none, &quiet, None);
         assert_eq!(first.len(), 2);
         // the turn found that one gave no tools any more, and let it go
         forget_server(&servers, &ws, &first[0]);
-        let next = servers_in(&servers, &open, &ws, &specs, &none, &quiet);
+        let next = servers_in(&servers, &open, &ws, &specs, &none, &quiet, None);
         assert_eq!(next.len(), 2);
         assert_eq!(next[0].name(), "relay");
         assert!(
@@ -3992,7 +4177,7 @@ for line in sys.stdin:
 
         // another list in the settings: the old ones go, and the list is started as it now is
         let fewer = vec![stand.line("files")];
-        let last = servers_in(&servers, &open, &ws, &fewer, &none, &quiet);
+        let last = servers_in(&servers, &open, &ws, &fewer, &none, &quiet, None);
         assert_eq!(last.len(), 1);
         assert!(!Arc::ptr_eq(&next[1], &last[0]));
         assert_eq!((stand.starts("relay"), stand.starts("files")), (2, 2));

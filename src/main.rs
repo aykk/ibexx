@@ -1364,6 +1364,7 @@ fn run_outside_agent(
         text: (!said.is_empty()).then(|| said.clone()),
         tool_calls: Vec::new(),
         usage: Usage::default(),
+        model: None,
     })?;
 
     let now = store.snapshot(workspace)?;
@@ -3368,8 +3369,14 @@ fn describe(event: &Event) -> String {
             text,
             tool_calls,
             usage,
+            model,
         } => format!(
-            "model     {} call(s), {} tokens{}{}",
+            "model     {}{} call(s), {} tokens{}{}",
+            // a fallback that answered in place of the model picked
+            model
+                .as_deref()
+                .map(|name| format!("[{name}] "))
+                .unwrap_or_default(),
             tool_calls.len(),
             usage.total(),
             match usage.cache_read_tokens {

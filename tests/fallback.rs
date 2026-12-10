@@ -133,3 +133,65 @@ fn what_counts_as_a_failure_waiting_might_mend() {
         assert!(!passing(&anyhow!("{lasts}")), "{lasts}");
     }
 }
+
+#[test]
+fn a_reply_says_which_fallback_gave_it_and_the_record_keeps_that() {
+    use ibexx::agent::Agent;
+    use ibexx::effects::Policy;
+    use ibexx::eventlog::{Event, EventLog};
+    use ibexx::tools::{Registry, ToolCtx};
+    let chain = |first_fails: bool| {
+        Fallback::new(vec![
+            (
+                "opus".to_string(),
+                Fake::new(
+                    first_fails.then_some("Anthropic returned HTTP 529: overloaded_error"),
+                    "from the first",
+                ) as Arc<dyn Model>,
+            ),
+            (
+                "sonnet".to_string(),
+                Fake::new(None, "from the second") as Arc<dyn Model>,
+            ),
+        ])
+    };
+    // the model that was asked for: nothing to say
+    let done = chain(false).complete(&[Message::user("hi")], &[]).unwrap();
+    assert_eq!(
+        (done.text.as_deref(), done.model),
+        (Some("from the first"), None)
+    );
+    // the one after it: named, plain and streamed
+    let done = chain(true).complete(&[Message::user("hi")], &[]).unwrap();
+    assert_eq!(done.model.as_deref(), Some("sonnet"));
+    let done = chain(true)
+        .complete_live(&[Message::user("hi")], &[], &|_| {})
+        .unwrap();
+    assert_eq!(done.model.as_deref(), Some("sonnet"));
+
+    // and it is in the session's record, where whoever prices the session reads it
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().canonicalize().unwrap().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let log = dir.path().join("events.jsonl");
+    let agent = Agent::new(
+        Arc::new(chain(true)),
+        Registry::builtin(),
+        Policy::read_only(),
+        Arc::new(EventLog::open(&log).unwrap()),
+        ToolCtx::new(ws),
+    );
+    agent.start(&mut Vec::new(), "hi").unwrap();
+    let by: Vec<Option<String>> = EventLog::read(&log)
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record.event {
+            Event::ModelResponse { model, .. } => Some(model),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(by, [Some("sonnet".to_string())]);
+    assert!(std::fs::read_to_string(&log)
+        .unwrap()
+        .contains(r#""model":"sonnet""#));
+}

@@ -34,6 +34,10 @@ pub enum Event {
         text: Option<String>,
         tool_calls: Vec<ToolCall>,
         usage: Usage,
+        /// the model that answered, when it was a fallback and not the one
+        /// the turn runs on
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     GateDecision {
         call_id: String,

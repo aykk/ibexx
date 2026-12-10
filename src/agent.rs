@@ -1156,6 +1156,7 @@ impl Agent {
                 text: completion.text.clone(),
                 tool_calls: completion.tool_calls.clone(),
                 usage: completion.usage,
+                model: completion.model.clone(),
             })?;
             if completion.text.is_some() {
                 last_text = completion.text.clone();
@@ -1322,7 +1323,14 @@ impl Agent {
         let (mut outputs, mut chars) = (0usize, 0usize);
         for message in messages[..cut].iter_mut() {
             let long = message.content.chars().count() > KEPT_OUTPUT;
-            if message.role != Role::Tool || !long || message.content.starts_with(DROPPED) {
+            // a picture a tool gave back rides beside its words, and went
+            // with every request from then on: a session of screenshots
+            // grew by each one, and no picture was ever put aside
+            let pictured = message.role == Role::Tool && holds_picture(message);
+            if message.role != Role::Tool
+                || !(long || pictured)
+                || message.content.starts_with(DROPPED)
+            {
                 continue;
             }
             let call = message.tool_call_id.as_ref().and_then(|id| named.get(id));
@@ -1342,9 +1350,21 @@ impl Agent {
             } else {
                 "What it did still stands: do not run it again only to see this."
             };
+            if pictured {
+                chars += message.raw.take().map_or(0, |raw| raw.to_string().len());
+            }
+            if !long {
+                // its words are short and stay: only the picture goes
+                message.content.push_str(&format!(
+                    "\n\n[its picture is dropped to keep the conversation short. {again}]"
+                ));
+                outputs += 1;
+                continue;
+            }
             let line = format!(
-                "{DROPPED}: what {tool} gave back{of}, {lines} line{}. {again}]",
-                if lines == 1 { "" } else { "s" }
+                "{DROPPED}: what {tool} gave back{of}, {lines} line{}{}. {again}]",
+                if lines == 1 { "" } else { "s" },
+                if pictured { " and a picture" } else { "" }
             );
             chars += message.content.len().saturating_sub(line.len());
             message.content = line;

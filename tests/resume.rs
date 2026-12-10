@@ -9,7 +9,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tempfile::TempDir;
 
 /// Where Ibexx keeps what it writes for a folder: in the test's Ibexx folder,
@@ -23,9 +23,16 @@ fn data(ws: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// What attempt N writes: 3, 7, 6, 9, 8, 12. So attempts 1, 2, 4 and 6 are kept.
-/// The sleep is the window in which the run gets killed.
-const AGENT: &str =
-    r#"sleep 0.4; set -- 3 7 6 9 8 12; shift $((IBEXX_ATTEMPT - 1)); echo $1 > value.txt"#;
+/// The sleep is the window in which the run gets killed. Each start of it
+/// leaves a line beside the workspace, so a test can count the attempts run.
+const AGENT: &str = r#"echo $IBEXX_ATTEMPT >> ../ran.txt; sleep 0.4; set -- 3 7 6 9 8 12; shift $((IBEXX_ATTEMPT - 1)); echo $1 > value.txt"#;
+
+/// How many attempts were started in this project so far.
+fn ran(ws: &Path) -> usize {
+    fs::read_to_string(ws.parent().unwrap().join("ran.txt"))
+        .map(|log| log.lines().count())
+        .unwrap_or(0)
+}
 const ATTEMPTS: &str = "6";
 
 /// The program, with the person's own Ibexx folder pointed at one kept for tests, so
@@ -193,7 +200,7 @@ fn resuming_does_not_redo_attempts_that_are_on_record() {
     let done = outcome(&record(&ws)).0.len();
     assert!(done >= 1, "at least one attempt should be on record");
 
-    let started = Instant::now();
+    let before = ran(&ws);
     let out = resume(&ws);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let stdout = text(&out.stdout);
@@ -201,13 +208,9 @@ fn resuming_does_not_redo_attempts_that_are_on_record() {
         stdout.contains(&format!("{done} attempt(s) on record")),
         "{stdout}"
     );
-    // Each attempt sleeps 0.4 s. Redoing all six would take 2.4 s or more.
-    let left = 6 - done as u32;
-    assert!(
-        started.elapsed() < Duration::from_millis(400 * left as u64 + 1500),
-        "resuming took {:?} for {left} attempt(s)",
-        started.elapsed()
-    );
+    // counted, not timed: by the clock this failed on a slow machine with
+    // nothing redone. the attempts left are run, each once, and no other
+    assert_eq!(ran(&ws) - before, 6 - done, "{stdout}");
 }
 
 #[test]

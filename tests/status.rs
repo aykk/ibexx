@@ -29,6 +29,7 @@ fn reply(plan: Value, others: &[&str]) -> Event {
         text: None,
         tool_calls,
         usage: Usage::default(),
+        model: None,
     }
 }
 
@@ -46,6 +47,7 @@ fn calls(plan: Option<Value>, made: &[(&str, &str, &str)]) -> Event {
         text: None,
         tool_calls,
         usage: Usage::default(),
+        model: None,
     }
 }
 
@@ -774,6 +776,7 @@ fn a_plan_that_was_only_laid_out_is_not_shown_as_done_or_unreported() {
                 args: plan,
             }],
             usage: Default::default(),
+            model: None,
         },
         1000,
     );
