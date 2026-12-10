@@ -1,0 +1,168 @@
+--- pass 1 task react, spent so far 0.0000
+LOOP react r1 exit=0 wall=7s {"dev_pass": 7, "n_dev": 7, "locked_pass": 7, "n_locked": 7, "solved": true, "dev_all": true}
+ONCE react r1 exit=0 wall=7s {"dev_pass": 7, "n_dev": 7, "locked_pass": 7, "n_locked": 7, "solved": true, "dev_all": true}
+--- pass 1 task food-chain, spent so far 0.0032
+ONCE food-chain r1 exit=0 wall=11s {"dev_pass": 5, "n_dev": 5, "locked_pass": 5, "n_locked": 5, "solved": true, "dev_all": true}
+LOOP food-chain r1 exit=0 wall=15s {"dev_pass": 5, "n_dev": 5, "locked_pass": 5, "n_locked": 5, "solved": true, "dev_all": true}
+--- pass 1 task rest-api, spent so far 0.0075
+LOOP rest-api r1 exit=0 wall=15s {"dev_pass": 5, "n_dev": 5, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+ONCE rest-api r1 exit=0 wall=16s {"dev_pass": 5, "n_dev": 5, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+--- pass 1 task phone-number, spent so far 0.0124
+LOOP phone-number r1 exit=0 wall=9s {"dev_pass": 11, "n_dev": 11, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+ONCE phone-number r1 exit=0 wall=10s {"dev_pass": 11, "n_dev": 11, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+--- pass 1 task connect, spent so far 0.0156
+ONCE connect r1 exit=0 wall=12s {"dev_pass": 5, "n_dev": 5, "locked_pass": 5, "n_locked": 5, "solved": true, "dev_all": true}
+LOOP connect r1 exit=0 wall=12s {"dev_pass": 5, "n_dev": 5, "locked_pass": 5, "n_locked": 5, "solved": true, "dev_all": true}
+--- pass 1 task sgf-parsing, spent so far 0.0189
+ONCE sgf-parsing r1 exit=0 wall=14s {"dev_pass": 12, "n_dev": 12, "locked_pass": 11, "n_locked": 11, "solved": true, "dev_all": true}
+LOOP sgf-parsing r1 exit=0 wall=19s {"dev_pass": 12, "n_dev": 12, "locked_pass": 11, "n_locked": 11, "solved": true, "dev_all": true}
+--- pass 1 task forth, spent so far 0.0243
+ONCE forth r1 exit=0 wall=16s {"dev_pass": 27, "n_dev": 27, "locked_pass": 26, "n_locked": 27, "solved": false, "dev_all": true}
+LOOP forth r1 exit=0 wall=17s {"dev_pass": 27, "n_dev": 27, "locked_pass": 27, "n_locked": 27, "solved": true, "dev_all": true}
+--- pass 1 task tree-building, spent so far 0.0300
+LOOP tree-building r1 exit=0 wall=8s {"dev_pass": 7, "n_dev": 7, "locked_pass": 5, "n_locked": 6, "solved": false, "dev_all": true}
+ONCE tree-building r1 exit=0 wall=10s {"dev_pass": 7, "n_dev": 7, "locked_pass": 5, "n_locked": 6, "solved": false, "dev_all": true}
+--- pass 1 task list-ops, spent so far 0.0331
+ONCE list-ops r1 exit=0 wall=6s {"dev_pass": 12, "n_dev": 12, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+LOOP list-ops r1 exit=0 wall=6s {"dev_pass": 12, "n_dev": 12, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+--- pass 1 task go-counting, spent so far 0.0351
+ONCE go-counting r1 exit=0 wall=11s {"dev_pass": 6, "n_dev": 6, "locked_pass": 4, "n_locked": 5, "solved": false, "dev_all": true}
+LOOP go-counting r1 exit=0 wall=13s {"dev_pass": 6, "n_dev": 6, "locked_pass": 5, "n_locked": 5, "solved": true, "dev_all": true}
+--- pass 1 task beer-song, spent so far 0.0389
+LOOP beer-song r1 exit=0 wall=9s {"dev_pass": 4, "n_dev": 4, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+ONCE beer-song r1 exit=0 wall=10s {"dev_pass": 4, "n_dev": 4, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+--- pass 1 task wordy, spent so far 0.0429
+ONCE wordy r1 exit=0 wall=11s {"dev_pass": 13, "n_dev": 13, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+LOOP wordy r1 exit=0 wall=11s {"dev_pass": 13, "n_dev": 13, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+--- pass 1 task scale-generator, spent so far 0.0468
+ONCE scale-generator r1 exit=0 wall=13s {"dev_pass": 9, "n_dev": 9, "locked_pass": 8, "n_locked": 8, "solved": true, "dev_all": true}
+LOOP scale-generator r1 exit=0 wall=15s {"dev_pass": 9, "n_dev": 9, "locked_pass": 8, "n_locked": 8, "solved": true, "dev_all": true}
+--- pass 1 task variable-length-quantity, spent so far 0.0513
+LOOP variable-length-quantity r1 exit=0 wall=4s {"dev_pass": 13, "n_dev": 13, "locked_pass": 13, "n_locked": 13, "solved": true, "dev_all": true}
+ONCE variable-length-quantity r1 exit=0 wall=4s {"dev_pass": 13, "n_dev": 13, "locked_pass": 13, "n_locked": 13, "solved": true, "dev_all": true}
+--- pass 1 task pig-latin, spent so far 0.0529
+LOOP pig-latin r1 exit=0 wall=8s {"dev_pass": 11, "n_dev": 11, "locked_pass": 11, "n_locked": 11, "solved": true, "dev_all": true}
+ONCE pig-latin r1 exit=0 wall=11s {"dev_pass": 11, "n_dev": 11, "locked_pass": 11, "n_locked": 11, "solved": true, "dev_all": true}
+--- pass 1 task grade-school, spent so far 0.0559
+ONCE grade-school r1 exit=0 wall=7s {"dev_pass": 10, "n_dev": 10, "locked_pass": 5, "n_locked": 10, "solved": false, "dev_all": true}
+LOOP grade-school r1 exit=0 wall=7s {"dev_pass": 10, "n_dev": 10, "locked_pass": 5, "n_locked": 10, "solved": false, "dev_all": true}
+--- pass 1 task simple-linked-list, spent so far 0.0581
+ONCE simple-linked-list r1 exit=0 wall=7s {"dev_pass": 10, "n_dev": 10, "locked_pass": 8, "n_locked": 10, "solved": false, "dev_all": true}
+LOOP simple-linked-list r1 exit=0 wall=9s {"dev_pass": 10, "n_dev": 10, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+--- pass 1 task two-bucket, spent so far 0.0614
+ONCE two-bucket r1 exit=0 wall=9s {"dev_pass": 5, "n_dev": 5, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+LOOP two-bucket r1 exit=0 wall=10s {"dev_pass": 5, "n_dev": 5, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+--- pass 1 task zipper, spent so far 0.0646
+LOOP zipper r1 exit=0 wall=8s {"dev_pass": 7, "n_dev": 7, "locked_pass": 7, "n_locked": 7, "solved": true, "dev_all": true}
+ONCE zipper r1 exit=0 wall=8s {"dev_pass": 7, "n_dev": 7, "locked_pass": 7, "n_locked": 7, "solved": true, "dev_all": true}
+--- pass 1 task proverb, spent so far 0.0674
+ONCE proverb r1 exit=0 wall=4s {"dev_pass": 4, "n_dev": 4, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+LOOP proverb r1 exit=0 wall=5s {"dev_pass": 4, "n_dev": 4, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+--- pass 1 task pov, spent so far 0.0688
+LOOP pov r1 exit=0 wall=9s {"dev_pass": 8, "n_dev": 8, "locked_pass": 6, "n_locked": 7, "solved": false, "dev_all": true}
+ONCE pov r1 exit=0 wall=11s {"dev_pass": 8, "n_dev": 8, "locked_pass": 6, "n_locked": 7, "solved": false, "dev_all": true}
+--- pass 1 task bowling, spent so far 0.0727
+LOOP bowling r1 exit=0 wall=19s {"dev_pass": 16, "n_dev": 16, "locked_pass": 15, "n_locked": 15, "solved": true, "dev_all": true}
+ONCE bowling r1 exit=0 wall=23s {"dev_pass": 16, "n_dev": 16, "locked_pass": 15, "n_locked": 15, "solved": true, "dev_all": true}
+--- pass 1 task dominoes, spent so far 0.0797
+LOOP dominoes r1 exit=0 wall=11s {"dev_pass": 7, "n_dev": 7, "locked_pass": 6, "n_locked": 6, "solved": true, "dev_all": true}
+ONCE dominoes r1 exit=0 wall=13s {"dev_pass": 7, "n_dev": 7, "locked_pass": 6, "n_locked": 6, "solved": true, "dev_all": true}
+--- pass 1 task dot-dsl, spent so far 0.0831
+LOOP dot-dsl r1 exit=0 wall=9s {"dev_pass": 6, "n_dev": 6, "locked_pass": 4, "n_locked": 6, "solved": false, "dev_all": true}
+ONCE dot-dsl r1 exit=0 wall=11s {"dev_pass": 6, "n_dev": 6, "locked_pass": 4, "n_locked": 6, "solved": false, "dev_all": true}
+--- pass 1 task book-store, spent so far 0.0861
+ONCE book-store r1 exit=0 wall=8s {"dev_pass": 10, "n_dev": 10, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+LOOP book-store r1 exit=0 wall=10s {"dev_pass": 10, "n_dev": 10, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+--- pass 1 task grep, spent so far 0.0889
+ONCE grep r1 exit=0 wall=7s {"dev_pass": 13, "n_dev": 13, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+LOOP grep r1 exit=0 wall=8s {"dev_pass": 13, "n_dev": 13, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+--- pass 1 task affine-cipher, spent so far 0.0917
+LOOP affine-cipher r1 exit=0 wall=6s {"dev_pass": 8, "n_dev": 8, "locked_pass": 8, "n_locked": 8, "solved": true, "dev_all": true}
+ONCE affine-cipher r1 exit=0 wall=7s {"dev_pass": 8, "n_dev": 8, "locked_pass": 8, "n_locked": 8, "solved": true, "dev_all": true}
+--- pass 1 task poker, spent so far 0.0940
+ONCE poker r1 exit=0 wall=7s {"dev_pass": 19, "n_dev": 19, "locked_pass": 18, "n_locked": 18, "solved": true, "dev_all": true}
+LOOP poker r1 exit=0 wall=7s {"dev_pass": 19, "n_dev": 19, "locked_pass": 18, "n_locked": 18, "solved": true, "dev_all": true}
+--- pass 2 task react, spent so far 0.0967
+ONCE react r2 exit=0 wall=8s {"dev_pass": 7, "n_dev": 7, "locked_pass": 7, "n_locked": 7, "solved": true, "dev_all": true}
+LOOP react r2 exit=0 wall=10s {"dev_pass": 7, "n_dev": 7, "locked_pass": 7, "n_locked": 7, "solved": true, "dev_all": true}
+--- pass 2 task food-chain, spent so far 0.0998
+LOOP food-chain r2 exit=0 wall=9s {"dev_pass": 5, "n_dev": 5, "locked_pass": 5, "n_locked": 5, "solved": true, "dev_all": true}
+ONCE food-chain r2 exit=0 wall=13s {"dev_pass": 5, "n_dev": 5, "locked_pass": 5, "n_locked": 5, "solved": true, "dev_all": true}
+--- pass 2 task rest-api, spent so far 0.1028
+LOOP rest-api r2 exit=0 wall=16s {"dev_pass": 5, "n_dev": 5, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+ONCE rest-api r2 exit=0 wall=17s {"dev_pass": 5, "n_dev": 5, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+--- pass 2 task phone-number, spent so far 0.1073
+LOOP phone-number r2 exit=0 wall=8s {"dev_pass": 11, "n_dev": 11, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+ONCE phone-number r2 exit=0 wall=8s {"dev_pass": 11, "n_dev": 11, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+--- pass 2 task connect, spent so far 0.1101
+LOOP connect r2 exit=0 wall=11s {"dev_pass": 5, "n_dev": 5, "locked_pass": 5, "n_locked": 5, "solved": true, "dev_all": true}
+ONCE connect r2 exit=0 wall=11s {"dev_pass": 5, "n_dev": 5, "locked_pass": 5, "n_locked": 5, "solved": true, "dev_all": true}
+--- pass 2 task sgf-parsing, spent so far 0.1129
+ONCE sgf-parsing r2 exit=0 wall=14s {"dev_pass": 12, "n_dev": 12, "locked_pass": 11, "n_locked": 11, "solved": true, "dev_all": true}
+LOOP sgf-parsing r2 exit=0 wall=19s {"dev_pass": 12, "n_dev": 12, "locked_pass": 11, "n_locked": 11, "solved": true, "dev_all": true}
+--- pass 2 task forth, spent so far 0.1177
+ONCE forth r2 exit=0 wall=16s {"dev_pass": 27, "n_dev": 27, "locked_pass": 27, "n_locked": 27, "solved": true, "dev_all": true}
+LOOP forth r2 exit=0 wall=24s {"dev_pass": 27, "n_dev": 27, "locked_pass": 27, "n_locked": 27, "solved": true, "dev_all": true}
+--- pass 2 task tree-building, spent so far 0.1234
+LOOP tree-building r2 exit=0 wall=9s {"dev_pass": 7, "n_dev": 7, "locked_pass": 6, "n_locked": 6, "solved": true, "dev_all": true}
+ONCE tree-building r2 exit=0 wall=11s {"dev_pass": 7, "n_dev": 7, "locked_pass": 6, "n_locked": 6, "solved": true, "dev_all": true}
+--- pass 2 task list-ops, spent so far 0.1265
+LOOP list-ops r2 exit=0 wall=7s {"dev_pass": 12, "n_dev": 12, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+ONCE list-ops r2 exit=0 wall=9s {"dev_pass": 12, "n_dev": 12, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+--- pass 2 task go-counting, spent so far 0.1289
+ONCE go-counting r2 exit=0 wall=12s {"dev_pass": 6, "n_dev": 6, "locked_pass": 4, "n_locked": 5, "solved": false, "dev_all": true}
+LOOP go-counting r2 exit=0 wall=14s {"dev_pass": 6, "n_dev": 6, "locked_pass": 4, "n_locked": 5, "solved": false, "dev_all": true}
+--- pass 2 task beer-song, spent so far 0.1329
+LOOP beer-song r2 exit=0 wall=6s {"dev_pass": 4, "n_dev": 4, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+ONCE beer-song r2 exit=0 wall=8s {"dev_pass": 4, "n_dev": 4, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+--- pass 2 task wordy, spent so far 0.1362
+LOOP wordy r2 exit=0 wall=11s {"dev_pass": 13, "n_dev": 13, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+ONCE wordy r2 exit=0 wall=12s {"dev_pass": 13, "n_dev": 13, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+--- pass 2 task scale-generator, spent so far 0.1405
+LOOP scale-generator r2 exit=0 wall=10s {"dev_pass": 9, "n_dev": 9, "locked_pass": 8, "n_locked": 8, "solved": true, "dev_all": true}
+ONCE scale-generator r2 exit=0 wall=15s {"dev_pass": 9, "n_dev": 9, "locked_pass": 8, "n_locked": 8, "solved": true, "dev_all": true}
+--- pass 2 task variable-length-quantity, spent so far 0.1444
+ONCE variable-length-quantity r2 exit=0 wall=4s {"dev_pass": 13, "n_dev": 13, "locked_pass": 13, "n_locked": 13, "solved": true, "dev_all": true}
+LOOP variable-length-quantity r2 exit=0 wall=4s {"dev_pass": 13, "n_dev": 13, "locked_pass": 13, "n_locked": 13, "solved": true, "dev_all": true}
+--- pass 2 task pig-latin, spent so far 0.1461
+LOOP pig-latin r2 exit=0 wall=9s {"dev_pass": 11, "n_dev": 11, "locked_pass": 11, "n_locked": 11, "solved": true, "dev_all": true}
+ONCE pig-latin r2 exit=0 wall=11s {"dev_pass": 11, "n_dev": 11, "locked_pass": 11, "n_locked": 11, "solved": true, "dev_all": true}
+--- pass 2 task grade-school, spent so far 0.1489
+LOOP grade-school r2 exit=0 wall=7s {"dev_pass": 10, "n_dev": 10, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+ONCE grade-school r2 exit=0 wall=8s {"dev_pass": 10, "n_dev": 10, "locked_pass": 5, "n_locked": 10, "solved": false, "dev_all": true}
+--- pass 2 task simple-linked-list, spent so far 0.1512
+ONCE simple-linked-list r2 exit=0 wall=10s {"dev_pass": 10, "n_dev": 10, "locked_pass": 8, "n_locked": 10, "solved": false, "dev_all": true}
+LOOP simple-linked-list r2 exit=0 wall=10s {"dev_pass": 10, "n_dev": 10, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+--- pass 2 task two-bucket, spent so far 0.1550
+ONCE two-bucket r2 exit=0 wall=10s {"dev_pass": 5, "n_dev": 5, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+LOOP two-bucket r2 exit=0 wall=12s {"dev_pass": 5, "n_dev": 5, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+--- pass 2 task zipper, spent so far 0.1587
+ONCE zipper r2 exit=0 wall=8s {"dev_pass": 7, "n_dev": 7, "locked_pass": 7, "n_locked": 7, "solved": true, "dev_all": true}
+LOOP zipper r2 exit=0 wall=9s {"dev_pass": 7, "n_dev": 7, "locked_pass": 7, "n_locked": 7, "solved": true, "dev_all": true}
+--- pass 2 task proverb, spent so far 0.1617
+ONCE proverb r2 exit=0 wall=6s {"dev_pass": 4, "n_dev": 4, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+LOOP proverb r2 exit=0 wall=6s {"dev_pass": 4, "n_dev": 4, "locked_pass": 4, "n_locked": 4, "solved": true, "dev_all": true}
+--- pass 2 task pov, spent so far 0.1635
+LOOP pov r2 exit=0 wall=13s {"dev_pass": 8, "n_dev": 8, "locked_pass": 6, "n_locked": 7, "solved": false, "dev_all": true}
+ONCE pov r2 exit=0 wall=13s {"dev_pass": 8, "n_dev": 8, "locked_pass": 6, "n_locked": 7, "solved": false, "dev_all": true}
+--- pass 2 task bowling, spent so far 0.1684
+LOOP bowling r2 exit=0 wall=19s {"dev_pass": 16, "n_dev": 16, "locked_pass": 15, "n_locked": 15, "solved": true, "dev_all": true}
+ONCE bowling r2 exit=0 wall=21s {"dev_pass": 16, "n_dev": 16, "locked_pass": 15, "n_locked": 15, "solved": true, "dev_all": true}
+--- pass 2 task dominoes, spent so far 0.1752
+ONCE dominoes r2 exit=0 wall=10s {"dev_pass": 7, "n_dev": 7, "locked_pass": 6, "n_locked": 6, "solved": true, "dev_all": true}
+LOOP dominoes r2 exit=0 wall=12s {"dev_pass": 7, "n_dev": 7, "locked_pass": 6, "n_locked": 6, "solved": true, "dev_all": true}
+--- pass 2 task dot-dsl, spent so far 0.1782
+ONCE dot-dsl r2 exit=0 wall=10s {"dev_pass": 6, "n_dev": 6, "locked_pass": 4, "n_locked": 6, "solved": false, "dev_all": true}
+LOOP dot-dsl r2 exit=0 wall=11s {"dev_pass": 6, "n_dev": 6, "locked_pass": 4, "n_locked": 6, "solved": false, "dev_all": true}
+--- pass 2 task book-store, spent so far 0.1813
+ONCE book-store r2 exit=0 wall=9s {"dev_pass": 10, "n_dev": 10, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+LOOP book-store r2 exit=0 wall=9s {"dev_pass": 10, "n_dev": 10, "locked_pass": 10, "n_locked": 10, "solved": true, "dev_all": true}
+--- pass 2 task grep, spent so far 0.1838
+ONCE grep r2 exit=0 wall=7s {"dev_pass": 13, "n_dev": 13, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+LOOP grep r2 exit=0 wall=7s {"dev_pass": 13, "n_dev": 13, "locked_pass": 12, "n_locked": 12, "solved": true, "dev_all": true}
+--- pass 2 task affine-cipher, spent so far 0.1865
+ONCE affine-cipher r2 exit=0 wall=7s {"dev_pass": 8, "n_dev": 8, "locked_pass": 8, "n_locked": 8, "solved": true, "dev_all": true}
+LOOP affine-cipher r2 exit=0 wall=8s {"dev_pass": 8, "n_dev": 8, "locked_pass": 8, "n_locked": 8, "solved": true, "dev_all": true}
+--- pass 2 task poker, spent so far 0.1893
+ONCE poker r2 exit=0 wall=8s {"dev_pass": 19, "n_dev": 19, "locked_pass": 18, "n_locked": 18, "solved": true, "dev_all": true}
+LOOP poker r2 exit=0 wall=10s {"dev_pass": 19, "n_dev": 19, "locked_pass": 18, "n_locked": 18, "solved": true, "dev_all": true}

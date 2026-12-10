@@ -26,6 +26,7 @@
   - `--score` prints the number to beat, `--holdout` scores on data the agent never sees
   - `--hide data/heldout` keeps a folder out of the agent's sight, `--protect score.py` stops it editing the scorer
   - `--sandbox` runs the scorer and an `--agent` command in an OS sandbox; on Windows run `ibexx sandbox setup` once first
+  - the agent can read its earlier attempts whole, and `--no-attempts` leaves that out; on 9 small tasks it read them in most attempts and ended no higher ([test A](benchmarks/README.md))
 - Command line and desktop app, sharing the same sessions.
   - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
   - `curl -fsSL https://www.ibexx.dev/install.sh | sh` for the command line on Mac and Linux
@@ -42,6 +43,7 @@
 - Checks each edit with your language server and tells the agent what it broke, in that file and in the files that use it.
   - uses the one on your PATH: rust-analyzer, basedpyright, pyright, ruff, the TypeScript server, vtsls, gopls or clangd
   - a server that runs your project's code, like rust-analyzer, asks once per project; `--no-diagnostics` turns it off
+  - not shown to help yet: on 30 Python bug fixes a small model fixed 33 of 60 with the checks and 35 of 60 without, inside the noise ([test L](benchmarks/README.md))
   - `--lookup`, or `"lookup": true` in your settings, lets the agent ask the server where a name is defined, where it is used and what it is; off unless asked for, not measured yet
 - Steer it mid-task: your message reaches the agent before its next step.
   - `ibexx chat`, then type while it works

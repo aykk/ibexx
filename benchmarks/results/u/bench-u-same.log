@@ -1,0 +1,3 @@
+fields of a record: ['agent', 'beta', 'ended', 'method', 'ms', 'path', 'port', 'reply_model', 'req', 'request_bytes', 'request_id', 'run', 'status', 'stop_reason', 'streamed', 'ts', 'usage', 'version']
+first request's prompt tokens the same in both arms: 56 pairs; not the same: 0
+requests recorded: ONCE 187, LOOP 198
