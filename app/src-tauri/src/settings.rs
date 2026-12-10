@@ -112,6 +112,10 @@ pub(crate) fn keep_skills(sources: Vec<String>) -> Result<(), String> {
 pub(crate) struct Prefs {
     /// the code map and its tools
     pub(crate) topo: bool,
+    /// the map for helpers that look things up. they have it where the
+    /// file says nothing, so the switch reads off while they use it: the
+    /// window says so beside the switch
+    pub(crate) topo_helpers: bool,
     /// edits checked by a language server
     pub(crate) diagnostics: bool,
     /// long conversations shortened
@@ -140,6 +144,7 @@ pub(crate) struct ServerPref {
 pub(crate) fn prefs_of(set: &ibexx::settings::Settings, home: &Path) -> Prefs {
     Prefs {
         topo: ibexx::settings::topo_on(set.topo),
+        topo_helpers: ibexx::settings::consult_map(set.topo),
         diagnostics: ibexx::settings::diagnostics_on(None, set.diagnostics, false),
         shorten: ibexx::settings::shorten_at(None, set.shorten_at).is_some(),
         delegate: set.delegate == Some(true),

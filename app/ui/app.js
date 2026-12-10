@@ -2342,6 +2342,13 @@ const PREFS = [
   ["delegate", "Editing helpers", "A second agent makes a change in its own copy"],
   ["scripting", "Script tool", "Many tool calls from one Python script"],
 ];
+// the code map has three states and its switch two: where the settings file says nothing, the
+// main agent works without it and the helpers that look things up have it. the line beside the
+// switch says which holds; it read plain "off" while the helpers used the map.
+function howOf(name, how, now) {
+  if (name !== "topo" || now.topo) return how;
+  return now.topo_helpers ? "Off for the main agent. Helpers that look things up use it" : "Off, for helpers too";
+}
 function prefsSaid(text, kind) {
   $("prefs-said").textContent = text;
   $("prefs-said").className = kind || "";
@@ -2380,7 +2387,7 @@ function drawPrefs(now) {
   for (const [name, what, how] of PREFS) {
     const row = el("button", "setup-row");
     row.setAttribute("aria-pressed", String(!!now[name]));
-    row.append(el("span", "what", what), el("span", "how", how), el("i"));
+    row.append(el("span", "what", what), el("span", "how", howOf(name, how, now)), el("i"));
     row.onclick = async () => {
       try {
         drawSwitches(await invoke("set_pref", { name, on: row.getAttribute("aria-pressed") !== "true" }));
@@ -2397,7 +2404,11 @@ function drawPrefs(now) {
 // only the switches: a list being typed in is left as the person has it
 function drawSwitches(now) {
   prefs = now;
-  [...$("prefs-switches").children].forEach((row, at) => row.setAttribute("aria-pressed", String(!!now[PREFS[at][0]])));
+  [...$("prefs-switches").children].forEach((row, at) => {
+    const [name, , how] = PREFS[at];
+    row.setAttribute("aria-pressed", String(!!now[name]));
+    row.querySelector(".how").textContent = howOf(name, how, now);
+  });
 }
 async function openPrefs() {
   if (setup || !$("prefs").hidden) return;

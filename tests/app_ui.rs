@@ -3576,6 +3576,61 @@ const PREFS: &str = r##"
 "##;
 
 #[test]
+fn the_code_maps_line_says_who_has_the_map_in_each_of_its_three_states() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        // the settings file says nothing: the main agent is without it, the helpers have it
+        replies.prefs = {{ ...replies.prefs, topo: false, topo_helpers: true }};
+        // switched on, both have it; switched off by the person, neither
+        replies.set_pref = (asked) => ({{ ...replies.prefs, topo: asked.on, topo_helpers: asked.on }});
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const row = document.querySelector("#prefs-switches button");
+        const said = () => [row.querySelector(".what").textContent, row.querySelector(".how").textContent, row.getAttribute("aria-pressed")];
+        const unset = said();
+        row.click();
+        for (let n = 0; n < 4; n++) await tick();
+        const on = said();
+        row.click();
+        for (let n = 0; n < 4; n++) await tick();
+        const off = said();
+        const others = [...document.querySelectorAll("#prefs-switches button .how")].slice(1).map((line) => line.textContent);
+        return {{ unset, on, off, others }};
+        "##
+    )) else {
+        {
+            return;
+        }
+    };
+    // it read as plainly off while the helpers used the map
+    assert_eq!(
+        result["unset"],
+        serde_json::json!([
+            "Code map",
+            "Off for the main agent. Helpers that look things up use it",
+            "false"
+        ])
+    );
+    assert_eq!(
+        result["on"],
+        serde_json::json!([
+            "Code map",
+            "Knows where things are defined and used",
+            "true"
+        ])
+    );
+    assert_eq!(
+        result["off"],
+        serde_json::json!(["Code map", "Off, for helpers too", "false"])
+    );
+    // the other switches' lines are as they were
+    assert_eq!(
+        result["others"][0],
+        "Your language server says what an edit broke"
+    );
+}
+
+#[test]
 fn the_settings_card_opens_from_the_keyboard_and_keeps_a_switch_the_moment_it_is_flipped() {
     let Some(result) = page(&format!(
         r##"{PREFS}
