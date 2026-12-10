@@ -829,3 +829,78 @@ fn checks_that_cannot_be_meant_are_refused() {
     // `auto` twice is one set of checks, and this folder has none
     assert!(refused(&["--until", "auto", "--until", "auto"]).contains("--until auto found nothing"));
 }
+
+#[test]
+fn a_picture_sent_with_the_task_goes_with_the_first_rounds_message() {
+    let rig = rig();
+    let steps: Vec<Value> = writes("1", "Done.")
+        .into_iter()
+        .chain(writes("2", "Fixed it."))
+        .collect();
+    let mut agent = agent(&rig, script(Value::Array(steps)));
+    let mut messages = Vec::new();
+    let picture = ibexx::tools::picture_from_base64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==".to_string()).unwrap();
+    let reached = goal(&[WANTS_TWO])
+        .run_with(
+            &mut agent,
+            &mut messages,
+            "Make value.txt hold what the picture shows.",
+            vec![picture],
+            false,
+            Some(&rig.store),
+        )
+        .unwrap();
+    assert!(reached.met, "{}", reached.why);
+    // the task's own message carries it, once: the round after the failed check is words alone
+    let with_pictures: Vec<&ibexx::model::Message> = messages
+        .iter()
+        .filter(|m| m.role == ibexx::model::Role::User && m.raw.is_some())
+        .collect();
+    assert_eq!(with_pictures.len(), 1);
+    assert_eq!(
+        with_pictures[0].content,
+        "Make value.txt hold what the picture shows."
+    );
+    assert_eq!(with_pictures[0].raw.as_ref().unwrap()[0]["type"], "image");
+    let logged = events(&rig.log).into_iter().find_map(|event| match event {
+        Event::SessionStart { pictures, .. } => Some(pictures),
+        _ => None,
+    });
+    assert_eq!(logged, Some(1));
+}
+
+#[test]
+fn the_settings_file_says_the_rounds_where_the_flag_does_not() {
+    let rig = rig();
+    let home = rig.data.parent().unwrap().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("settings.json"), r#"{"rounds": 1}"#).unwrap();
+    let script_file = rig.data.parent().unwrap().join("script.json");
+    let steps: Vec<Value> = writes("1", "Done.")
+        .into_iter()
+        .chain(writes("2", "Fixed it."))
+        .collect();
+    fs::write(&script_file, Value::Array(steps).to_string()).unwrap();
+    let run = |rounds: &[&str]| {
+        fs::write(rig.ws.join("value.txt"), "0").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env("IBEXX_HOME", &home)
+            .arg("--workspace")
+            .arg(&rig.ws)
+            .args(["run", "Make value.txt hold 2.", "--script"])
+            .arg(&script_file)
+            .args(["--allow", "read,write", "--until", WANTS_TWO])
+            .args(rounds)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    // one round by the file: the check fails and nothing goes back
+    let by_file = run(&[]);
+    assert!(!by_file.contains("goal met"), "{by_file}");
+    assert!(by_file.contains("1 round"), "{by_file}");
+    // the flag says otherwise for this run
+    let by_flag = run(&["--rounds", "3"]);
+    assert!(by_flag.contains("goal met in 2 round(s)."), "{by_flag}");
+}

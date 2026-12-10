@@ -226,6 +226,22 @@ impl GoalLoop {
         carried: bool,
         store: Option<&Store>,
     ) -> Result<Reached> {
+        self.run_with(agent, messages, task, Vec::new(), carried, store)
+    }
+
+    /// As [`GoalLoop::run`], with the pictures the person sent beside the
+    /// task. They go with the first round's message, as they go with any
+    /// other: the app handed the loop the words alone, and a screenshot
+    /// pasted with "Until done" switched on never reached the model.
+    pub fn run_with(
+        &self,
+        agent: &mut Agent,
+        messages: &mut Vec<Message>,
+        task: &str,
+        pictures: Vec<crate::tools::Image>,
+        carried: bool,
+        store: Option<&Store>,
+    ) -> Result<Reached> {
         // a message that carries a conversation on is not handed a start
         // point. the folder as this message found it is taken here, so the
         // reviewer is shown what changed since, and not "nothing to show"
@@ -234,9 +250,9 @@ impl GoalLoop {
             _ => None,
         };
         let mut outcome = if carried {
-            agent.follow_up(messages, task)?
+            agent.follow_up_with(messages, task, pictures)?
         } else {
-            agent.start(messages, task)?
+            agent.start_with(messages, task, pictures)?
         };
         let start_point = outcome.start_point.clone().or(found);
         let mut save_points = outcome.save_points.clone();

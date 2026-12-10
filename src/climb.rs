@@ -283,8 +283,12 @@ impl crate::tools::Tool for ScoreTool {
     }
 }
 
-/// The most of one attempt's file that a call of the `attempts` tool gives back.
+/// The most of one attempt that a call of the `attempts` tool gives back.
 const ATTEMPT_SHOWN: usize = 24_000;
+/// The most kept of what an attempt said when it finished. Its change is
+/// what the next attempt reads it for: an attempt that closed with pages of
+/// words left no room for its own diff, which came last and was cut first.
+const SAID_KEPT: usize = 2_000;
 /// The most lines a search through the attempts gives back.
 const ATTEMPT_HITS: usize = 60;
 
@@ -296,7 +300,10 @@ const ATTEMPT_HITS: usize = 60;
 /// code and the raw output of every earlier try did far better than one
 /// that gave it scores and summaries (Meta-Harness, Lee et al. 2026: 50.0
 /// against 34.9 median accuracy). It reads only the folder the climb writes
-/// for it, where nothing of the held-out check is put.
+/// for it, where nothing of the held-out check is put: no score of it and
+/// no line it printed. What an attempt can learn of that check is what the
+/// climb's instructions already said in one line, and only with
+/// `--holdout-gate`: that an attempt was thrown away for it.
 pub struct AttemptsTool {
     pub dir: PathBuf,
 }
@@ -317,6 +324,106 @@ impl AttemptsTool {
         found.sort();
         found
     }
+
+    /// An attempt's change, a part for each file: its path, and its lines.
+    fn change_of(about: &Path) -> Vec<(String, String)> {
+        let text = fs::read_to_string(about.with_extension("diff")).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        let mut parts: Vec<(String, String)> = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            // a file's part begins with its two header lines. a removed line
+            // can read as the first of them, so the second is looked at too
+            let begins = line.strip_prefix("--- a/").filter(|path| {
+                lines
+                    .get(at + 1)
+                    .and_then(|next| next.strip_prefix("+++ b/"))
+                    == Some(*path)
+            });
+            // a file that is not text has one line, and no header
+            let alone = line
+                .strip_suffix(", not text or too long to show")
+                .and_then(|named| named.rsplit_once(": "))
+                .map(|(path, _)| path);
+            match (begins.or(alone), parts.last_mut()) {
+                (Some(path), _) => parts.push((path.to_string(), format!("{line}\n"))),
+                (None, Some((_, part))) => {
+                    part.push_str(line);
+                    part.push('\n');
+                }
+                (None, None) => parts.push((String::new(), format!("{line}\n"))),
+            }
+        }
+        parts
+    }
+
+    /// One attempt: what is said of it, then its change, file by file while
+    /// there is room. The change has the room the words leave, and a file
+    /// left out is named, so that it can be asked for by itself. With
+    /// `only`, the change of the files whose path holds that text, alone.
+    fn one(about: &Path, n: u64, only: Option<&str>) -> Result<String> {
+        let parts = Self::change_of(about);
+        let mut out = match only {
+            Some(_) => String::new(),
+            None => fs::read_to_string(about)?,
+        };
+        let wanted: Vec<&(String, String)> = match only {
+            Some(only) => {
+                let only = only.replace('\\', "/").to_lowercase();
+                parts
+                    .iter()
+                    .filter(|(path, _)| path.to_lowercase().contains(&only))
+                    .collect()
+            }
+            None => parts.iter().collect(),
+        };
+        if wanted.is_empty() {
+            if let Some(only) = only {
+                let have: Vec<&str> = parts.iter().map(|(path, _)| path.as_str()).collect();
+                bail!(
+                    "attempt {n} changed no file with `{only}` in its path; it changed {}",
+                    match have.is_empty() {
+                        true => "none that is kept".to_string(),
+                        false => have.join(", "),
+                    }
+                );
+            }
+            return Ok(out);
+        }
+        if only.is_none() {
+            out.push_str("\nIts change:\n");
+        }
+        let mut left_out: Vec<&str> = Vec::new();
+        for (at, (path, part)) in wanted.iter().enumerate() {
+            let room = ATTEMPT_SHOWN.saturating_sub(out.len());
+            if part.len() <= room {
+                out.push_str(part);
+            } else if at == 0 {
+                // the first file is shown as far as it goes: better than nothing of the change
+                let mut cut = room;
+                while !part.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                out.push_str(&part[..cut]);
+                let _ = write!(
+                    out,
+                    "\n[{path} is cut short here: {} more characters. `search` finds a line in it]\n",
+                    part.len() - cut
+                );
+            } else {
+                left_out.push(path);
+            }
+        }
+        if !left_out.is_empty() {
+            let _ = writeln!(
+                out,
+                "[not shown for want of room, {} more file{}: {}. `attempts` with `attempt` {n} and `file` shows the change of one.]",
+                left_out.len(),
+                if left_out.len() == 1 { "" } else { "s" },
+                left_out.join(", ")
+            );
+        }
+        Ok(out)
+    }
 }
 
 impl crate::tools::Tool for AttemptsTool {
@@ -324,13 +431,14 @@ impl crate::tools::Tool for AttemptsTool {
         "attempts"
     }
     fn description(&self) -> &str {
-        "Read what the earlier attempts of this climb did. With no argument: the list, one line an attempt. With `attempt`: that attempt whole, its change as a diff, what it said when it finished, and what the scoring command printed for it. With `search`: the lines of all attempts that hold that text. Before you try something, read the attempts like it, kept or thrown away: the diff and the scoring command's output say why one failed, which its one line in your instructions does not."
+        "Read what the earlier attempts of this climb did. With no argument: the list, one line an attempt. With `attempt`: that attempt whole, what it said when it finished, what the scoring command printed for it, and its change as a diff. With `attempt` and `file`: its change to the files whose path holds that text, for a change too long to show whole. With `search`: the lines of all attempts that hold that text. Before you try something, read the attempts like it, kept or thrown away: the diff and the scoring command's output say why one failed, which its one line in your instructions does not."
     }
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
             "type": "object",
             "properties": {
                 "attempt": {"type": "integer", "minimum": 1, "description": "The number of the attempt to read whole."},
+                "file": {"type": "string", "description": "With `attempt`: show its change to the files whose path holds this text, and nothing else."},
                 "search": {"type": "string", "description": "Text to look for in every attempt, letters of either case."}
             }
         })
@@ -351,16 +459,12 @@ impl crate::tools::Tool for AttemptsTool {
                     have.join(", ")
                 );
             };
-            let mut text = fs::read_to_string(path)?;
-            if text.len() > ATTEMPT_SHOWN {
-                let mut cut = ATTEMPT_SHOWN;
-                while !text.is_char_boundary(cut) {
-                    cut -= 1;
-                }
-                text.truncate(cut);
-                text.push_str("\n[the rest is cut short: `search` finds a line in it]");
-            }
-            return Ok(text);
+            let only = args
+                .get("file")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|only| !only.is_empty());
+            return Self::one(path, n, only);
         }
         if let Some(wanted) = args
             .get("search")
@@ -372,7 +476,13 @@ impl crate::tools::Tool for AttemptsTool {
             let mut hits = Vec::new();
             let mut more = 0usize;
             for (n, path) in &on_file {
-                for line in fs::read_to_string(path).unwrap_or_default().lines() {
+                // what is said of it, then its change
+                let whole = format!(
+                    "{}\n{}",
+                    fs::read_to_string(path).unwrap_or_default(),
+                    fs::read_to_string(path.with_extension("diff")).unwrap_or_default()
+                );
+                for line in whole.lines() {
                     if line.to_lowercase().contains(&wanted) {
                         if hits.len() < ATTEMPT_HITS {
                             hits.push(format!("attempt {n}: {}", one_line(line, 300)));
@@ -1576,12 +1686,13 @@ impl Climb<'_> {
         crate::goal::changes_since(self.store, began_from, folder).ok()
     }
 
-    /// Write an attempt out whole for later attempts to read. Its verdict
-    /// in the words the agent may read, what it said, what the scoring
-    /// command printed, and its change. Never the held-out check's score or
-    /// output, and no diff of an attempt that touched a guarded path: that
-    /// diff could hold a hidden file's lines. Best effort: a climb does not
-    /// end because this file could not be written.
+    /// Write an attempt out whole for later attempts to read: in
+    /// `<n>.txt` its verdict in the words the agent may read, what it said
+    /// and what the scoring command printed, and in `<n>.diff` its change.
+    /// Never the held-out check's score or output, and no diff of an
+    /// attempt that touched a guarded path: that diff could hold a hidden
+    /// file's lines. Best effort: a climb does not end because a file could
+    /// not be written.
     fn keep_for_later(&self, a: &Attempt, said: Option<&str>, change: Option<&str>) {
         let Some(dir) = &self.attempts_dir else {
             return;
@@ -1589,7 +1700,20 @@ impl Climb<'_> {
         let mut text = format!("attempt {}: {}\n", a.attempt, told(a));
         let _ = writeln!(text, "{} file(s) changed.", a.files_changed);
         if let Some(said) = said.map(str::trim).filter(|said| !said.is_empty()) {
-            let _ = write!(text, "\nWhat it said when it finished:\n{said}\n");
+            let mut cut = said.len().min(SAID_KEPT);
+            while !said.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            let _ = write!(
+                text,
+                "\nWhat it said when it finished:\n{}{}\n",
+                &said[..cut],
+                if cut < said.len() {
+                    " [cut short here]"
+                } else {
+                    ""
+                }
+            );
         }
         // the held-out measurement is another field, and is not read here
         if let Some(tail) = a
@@ -1603,13 +1727,25 @@ impl Climb<'_> {
                 "\nWhat the scoring command printed for it (last lines):\n{tail}\n"
             );
         }
-        if a.verdict != Verdict::Tampered {
-            if let Some(change) = change.filter(|change| !change.trim().is_empty()) {
-                let _ = write!(text, "\nIts change:\n{}\n", change.trim_end());
-            }
+        if fs::create_dir_all(dir).is_err() {
+            return;
         }
-        if fs::create_dir_all(dir).is_ok() {
-            let _ = fs::write(dir.join(format!("{}.txt", a.attempt)), text);
+        let _ = fs::write(dir.join(format!("{}.txt", a.attempt)), text);
+        // a file of its own: the tool gives the change what room the words
+        // leave, and one file of it for the asking
+        let change = change
+            .filter(|change| a.verdict != Verdict::Tampered && !change.trim().is_empty())
+            .map(str::trim_end);
+        let kept = dir.join(format!("{}.diff", a.attempt));
+        match change {
+            Some(change) => {
+                let _ = fs::write(kept, format!("{change}\n"));
+            }
+            // a climb that was carried on writes an attempt's number once
+            // only, but a file left by another program is not this attempt's
+            None => {
+                let _ = fs::remove_file(kept);
+            }
         }
     }
 

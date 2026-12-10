@@ -1738,6 +1738,8 @@ impl Agent {
         let started = Instant::now();
         let ctx = ToolCtx {
             together,
+            // said at each call: the switch is the agent's, set after its context is made
+            code_map: self.maps(),
             allowance: Some(self.budget.clone()),
             // a time limit on this work holds for what a tool starts too
             deadline: self.deadline.or(self.ctx.deadline),
