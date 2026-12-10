@@ -487,6 +487,11 @@ enum Cmd {
         /// --holdout.
         #[arg(long)]
         holdout_gate: bool,
+        /// Leave the `attempts` tool out: the agent then has one line on
+        /// each earlier attempt and cannot read one whole. The attempts are
+        /// still written out for you. For telling what the tool is worth.
+        #[arg(long)]
+        no_attempts: bool,
         /// Try this many changes at the same time in each round. Every one
         /// starts from the best version so far, in a copy of the folder of
         /// its own; they are then scored one at a time and the best that
@@ -2440,6 +2445,7 @@ fn real_main() -> Result<()> {
             climb_max_seconds,
             resume,
             holdout_gate,
+            no_attempts,
             parallel,
             agent: args,
         } => {
@@ -2540,11 +2546,14 @@ fn real_main() -> Result<()> {
             // the record, for later attempts and for the person. the record
             // holds the held-out numbers; that folder never does
             let attempts_dir = climb_dir.join("attempts");
+            let reads_attempts = args.agent_cmd.is_none() && !no_attempts;
             if args.agent_cmd.is_none() {
                 setup.tools.register(Arc::new(climb::ScoreTool {
                     scorer: visible.clone(),
                     goal,
                 }));
+            }
+            if reads_attempts {
                 setup.tools.register(Arc::new(climb::AttemptsTool {
                     dir: attempts_dir.clone(),
                 }));
@@ -2568,7 +2577,7 @@ fn real_main() -> Result<()> {
                 // Ctrl-C stops a climb on the command line, through the interrupt flag
                 stop: None,
                 attempts_dir: Some(attempts_dir),
-                agent_reads_attempts: args.agent_cmd.is_none(),
+                agent_reads_attempts: reads_attempts,
             };
             // from here Ctrl-C, or `kill` from another program, stops the
             // climb and puts the best version back instead of ending it mid-attempt

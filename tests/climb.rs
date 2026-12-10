@@ -2036,3 +2036,77 @@ fn an_attempts_change_is_shown_however_much_it_said_and_file_by_file_when_it_is_
         "{none}"
     );
 }
+
+#[test]
+fn the_attempts_tool_can_be_left_out_of_a_climb_and_the_attempts_are_still_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (ws, home) = (root.join("ws"), root.join("home"));
+    fs::create_dir_all(&ws).unwrap();
+    let script = root.join("script.json");
+    // attempt 1 changes the value; attempt 2 asks for attempt 1, then changes it again
+    fs::write(
+        &script,
+        json!([
+            {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "3\n"}}]},
+            {"text": "Lowered it."},
+            {"tool_calls": [{"name": "attempts", "args": {"attempt": 1}}]},
+            {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "9\n"}}]},
+            {"text": "Raised it."}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let run = |flag: Option<&str>| -> (String, PathBuf) {
+        fs::write(ws.join("value.txt"), "5\n").unwrap();
+        let _ = fs::remove_dir_all(&home);
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env("IBEXX_HOME", &home)
+            .arg("--workspace")
+            .arg(&ws)
+            .args(["climb", "Raise the number.", "--score", "cat value.txt"])
+            .args(["--attempts", "2", "--allow", "read,write", "--script"])
+            .arg(&script)
+            .args(flag)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // every record of the run, and the folder the attempts are written in
+        let (mut logs, mut kept) = (String::new(), PathBuf::new());
+        let mut dirs = vec![home.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name == "attempts") {
+                        kept = path.clone();
+                    }
+                    dirs.push(path);
+                } else if path.file_name().is_some_and(|name| name == "events.jsonl") {
+                    logs.push_str(&fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        (logs, kept)
+    };
+    // as a climb is: the second attempt reads the first
+    let (logs, kept) = run(None);
+    assert!(
+        logs.contains("attempt 1: thrown away, 3 is not better than 5"),
+        "{logs}"
+    );
+    assert!(kept.join("1.txt").exists() && kept.join("1.diff").exists());
+    // left out: the call finds no such tool, and the files are written all the same
+    let (logs, kept) = run(Some("--no-attempts"));
+    assert!(!logs.contains("attempt 1: thrown away"), "{logs}");
+    assert!(
+        logs.contains("attempts") && logs.to_lowercase().contains("no tool"),
+        "{logs}"
+    );
+    assert!(kept.join("1.txt").exists() && kept.join("1.diff").exists());
+}
