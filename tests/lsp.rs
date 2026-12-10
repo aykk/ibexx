@@ -72,12 +72,16 @@ while True:
     message = read()
     method = message.get("method")
     if method == "initialize":
+        top = message["params"].get("rootUri")
         slow = os.path.join(here, "slow")
         if os.path.exists(slow):
             time.sleep(float(open(slow).read()))
         # a request of the server's own first, which the client must answer
         send({"jsonrpc": "2.0", "id": "progress", "method": "window/workDoneProgress/create", "params": {"token": "t"}})
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"capabilities": {"textDocumentSync": 1}}})
+        if os.path.exists(os.path.join(here, "reading")):
+            # at work on the project, and never through
+            send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "reading", "value": {"kind": "begin", "title": "Reading"}}})
     elif method == "textDocument/didOpen":
         doc = message["params"]["textDocument"]
         late = os.path.join(here, "late-open")
@@ -90,6 +94,44 @@ while True:
     elif method == "textDocument/didChange":
         params = message["params"]
         told(params["textDocument"]["uri"], params["contentChanges"][0]["text"])
+    elif method in ("textDocument/definition", "textDocument/references", "textDocument/hover"):
+        import re, pathlib, urllib.parse, urllib.request
+        params = message["params"]
+        uri = params["textDocument"]["uri"]
+        at = params["position"]
+        line = docs[uri].split("\n")[at["line"]]
+        # the word the place stands in
+        word = next((m.group(0) for m in re.finditer(r"[A-Za-z_][A-Za-z_0-9]*", line)
+                     if m.start() <= at["character"] <= m.end()), "")
+        root = pathlib.Path(urllib.request.url2pathname(urllib.parse.unquote(urllib.parse.urlparse(top).path)))
+        defined, used = [], []
+        for path in sorted(root.rglob("*.py")):
+            for n, held in enumerate(path.read_text().split("\n")):
+                place = {"uri": spelled(path.as_uri()),
+                         "range": {"start": {"line": n, "character": 0}, "end": {"line": n, "character": 1}}}
+                if re.search(r"\bdef " + re.escape(word) + r"\b", held):
+                    defined.append((place, held))
+                elif re.search(r"\b" + re.escape(word) + r"\b", held):
+                    used.append(place)
+        if word == "REFUSED":
+            send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32603, "message": "not while I am reading"}})
+        elif method.endswith("definition"):
+            # as a link, the way some servers answer
+            links = [{"targetUri": place["uri"], "targetRange": place["range"],
+                      "targetSelectionRange": place["range"]} for place, _ in defined]
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "result": links if os.path.exists(os.path.join(here, "links")) else [place for place, _ in defined]})
+        elif method.endswith("references"):
+            # a server that has not found every file yet: its first answers are short
+            short = os.path.join(here, "short-first")
+            left = int(open(short).read()) if os.path.exists(short) else 0
+            if left > 0:
+                open(short, "w").write(str(left - 1))
+                used = used[:1]
+            send({"jsonrpc": "2.0", "id": message["id"], "result": used})
+        else:
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "result": {"contents": {"kind": "plaintext", "value": defined[0][1].strip()}} if defined else None})
     elif method == "shutdown":
         send({"jsonrpc": "2.0", "id": message["id"], "result": None})
     elif method == "exit":
@@ -1038,4 +1080,294 @@ fn a_yes_is_kept_when_the_start_fails_and_a_question_stop_took_away_is_asked_aga
     assert!(bad_edit(&ctx, 1).contains("bad line: BAD 1"));
     assert_eq!(gate.asked.load(Ordering::SeqCst), 2);
     assert_eq!(starts(&root), 1);
+}
+
+// ------------------------------------------------- the lookup tool
+
+fn lookup(ctx: &ToolCtx, args: Value) -> Result<String, String> {
+    use ibexx::tools::Tool;
+    ibexx::nav::Lookup
+        .run(ctx, &args)
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[test]
+fn a_name_is_looked_up_with_the_language_server_where_defined_where_used_and_what_it_is() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    fs::create_dir_all(ws.join("pkg")).unwrap();
+    fs::write(
+        ws.join("pkg/core.py"),
+        "import os\n\ndef helper(count):\n    return count + 1\n",
+    )
+    .unwrap();
+    fs::write(
+        ws.join("a.py"),
+        "from pkg.core import helper\nidle = 1; total = helper(2)\n",
+    )
+    .unwrap();
+    fs::write(
+        ws.join("b.py"),
+        "from pkg.core import helper\nprint(helper(3))\n",
+    )
+    .unwrap();
+    let ctx = ctx_with(&ws, Lsp::with(&[("py", &command)]));
+
+    // from a use of the name to where it is defined, with the line it stands on
+    let said = lookup(
+        &ctx,
+        json!({"what": "definition", "path": "a.py", "line": 2, "name": "helper"}),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "`helper` is defined at:\npkg/core.py:3: def helper(count):"
+    );
+    // a server that answers with links is read the same
+    fs::write(root.join("links"), "").unwrap();
+    let linked = lookup(
+        &ctx,
+        json!({"what": "definition", "path": "b.py", "line": 2, "name": "helper"}),
+    )
+    .unwrap();
+    assert_eq!(linked, said);
+
+    // every place that uses it, by file, the declaration left out
+    let said = lookup(
+        &ctx,
+        json!({"what": "references", "path": "pkg/core.py", "line": 3, "name": "helper"}),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "`helper` is used in 4 places in 2 files:\na.py:1: from pkg.core import helper\na.py:2: idle = 1; total = helper(2)\nb.py:1: from pkg.core import helper\nb.py:2: print(helper(3))"
+    );
+    // what it is
+    let said = lookup(
+        &ctx,
+        json!({"what": "hover", "path": "a.py", "line": 2, "name": "helper"}),
+    )
+    .unwrap();
+    assert_eq!(said, "def helper(count):");
+    // one server served all of it
+    assert_eq!(starts(&root), 1);
+
+    // the name is found as a word of its own: `id` is not the one inside `idle`
+    let said = lookup(
+        &ctx,
+        json!({"what": "hover", "path": "a.py", "line": 2, "name": "total"}),
+    )
+    .unwrap();
+    assert!(
+        said.starts_with("The language server named nothing for `total` there."),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_lookup_says_plainly_what_it_could_not_do() {
+    let Some((_dir, ws, _root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    fs::write(ws.join("a.py"), "def helper():\n    pass\nREFUSED = 1\n").unwrap();
+    fs::write(ws.join("notes.txt"), "helper\n").unwrap();
+    let ctx = ctx_with(&ws, Lsp::with(&[("py", &command)]));
+    let no = |args: Value| lookup(&ctx, args).unwrap_err();
+    // a name that is not on the line: the line is given back, so the next call is right
+    assert_eq!(
+        no(json!({"what": "definition", "path": "a.py", "line": 2, "name": "helper"})),
+        "line 2 of `a.py` does not hold `helper`. It reads: pass"
+    );
+    assert_eq!(
+        no(json!({"what": "definition", "path": "a.py", "line": 9, "name": "helper"})),
+        "`a.py` has 3 lines, and no line 9"
+    );
+    assert_eq!(
+        no(json!({"what": "sideways", "path": "a.py", "line": 1, "name": "helper"})),
+        "`what` is one of definition, references and hover"
+    );
+    assert_eq!(
+        no(json!({"what": "hover", "path": "notes.txt", "line": 1, "name": "helper"})),
+        "no language server for `.txt` files was found on this machine"
+    );
+    // the server's own refusal, in its words
+    assert_eq!(
+        no(json!({"what": "hover", "path": "a.py", "line": 3, "name": "REFUSED"})),
+        "the language server would not answer: not while I am reading"
+    );
+    // a name nothing uses
+    let said = lookup(
+        &ctx,
+        json!({"what": "references", "path": "a.py", "line": 1, "name": "helper"}),
+    )
+    .unwrap();
+    assert!(
+        said.starts_with("The language server named nothing for `helper` there."),
+        "{said}"
+    );
+    // outside the folder, as for any read
+    assert!(
+        no(json!({"what": "hover", "path": "../a.py", "line": 1, "name": "helper"}))
+            .contains("outside the workspace")
+    );
+}
+
+#[test]
+fn a_lookup_names_no_file_the_agent_may_not_read_and_is_refused_while_one_is_hidden() {
+    let Some((_dir, ws, _root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    fs::write(ws.join("a.py"), "def helper():\n    pass\n").unwrap();
+    fs::write(ws.join("b.py"), "helper()\n").unwrap();
+    let mut ctx = ctx_with(&ws, Lsp::with(&[("py", &command)]));
+    ctx.rules = ibexx::tools::PathRules::new(&ws, &["b.py".to_string()], &[]).unwrap();
+    assert_eq!(
+        lookup(
+            &ctx,
+            json!({"what": "references", "path": "a.py", "line": 1, "name": "helper"})
+        )
+        .unwrap_err(),
+        "the language server is not asked while paths are hidden from the agent"
+    );
+}
+
+#[test]
+fn a_server_that_runs_the_projects_code_is_asked_about_before_a_lookup_starts_it() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    fs::write(ws.join("a.py"), "def helper():\n    pass\n").unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let allow = Arc::new(AtomicBool::new(false));
+    let mut ctx = ctx_with(
+        &ws,
+        Lsp::with(&[("py", &command)]).asked_about(&command, "the-server"),
+    );
+    let (count, yes) = (asked.clone(), allow.clone());
+    ctx.permit = Some(Permit(Arc::new(move |_program: &str, ask: bool| {
+        if ask {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        ask && yes.load(Ordering::SeqCst)
+    })));
+    let args = json!({"what": "hover", "path": "a.py", "line": 1, "name": "helper"});
+    // a no: nothing starts, and the tool says the server is not there
+    let said = lookup(&ctx, args.clone()).unwrap_err();
+    assert!(said.contains("is not there to ask"), "{said}");
+    assert_eq!((asked.load(Ordering::SeqCst), starts(&root)), (1, 0));
+}
+
+#[test]
+fn the_lookup_tool_is_given_only_where_it_is_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (ws, home) = (root.join("ws"), root.join("home"));
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    fs::write(ws.join("notes.txt"), "helper\n").unwrap();
+    let script = root.join("script.json");
+    fs::write(
+        &script,
+        json!([
+            {"tool_calls": [{"name": "lookup", "args": {"what": "hover", "path": "notes.txt", "line": 1, "name": "helper"}}]},
+            {"text": "Done."}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let program = || {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_ibexx"));
+        command
+            .env("IBEXX_HOME", &home)
+            .stdin(std::process::Stdio::null())
+            .arg("--workspace")
+            .arg(&ws);
+        command
+    };
+    let offered = |flag: Option<&str>| -> bool {
+        let out = program()
+            .args(["run", "Look it up.", "--script"])
+            .arg(&script)
+            .args(flag)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let log = program().arg("log").output().unwrap();
+        String::from_utf8_lossy(&log.stdout).contains("gate      lookup [read] -> AutoAllowed")
+    };
+    assert!(!offered(None));
+    assert!(offered(Some("--lookup")));
+    fs::write(home.join("settings.json"), r#"{"lookup": true}"#).unwrap();
+    assert!(offered(None));
+}
+
+#[test]
+fn a_server_still_finding_the_projects_files_is_asked_again_until_its_list_stops_changing() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    fs::write(
+        ws.join("core.py"),
+        "def helper(count):\n    return count + 1\n",
+    )
+    .unwrap();
+    fs::write(ws.join("a.py"), "from core import helper\nhelper(2)\n").unwrap();
+    fs::write(ws.join("b.py"), "from core import helper\nhelper(3)\n").unwrap();
+    let args = json!({"what": "references", "path": "core.py", "line": 1, "name": "helper"});
+    // its first two answers name one place, as a real server's first did
+    fs::write(root.join("short-first"), "2").unwrap();
+    let ctx = ctx_with(&ws, Lsp::with(&[("py", &command)]));
+    let said = lookup(&ctx, args.clone()).unwrap();
+    assert!(
+        said.starts_with("`helper` is used in 4 places in 2 files:"),
+        "{said}"
+    );
+    assert!(!said.contains("still reading"), "{said}");
+}
+
+#[test]
+fn a_list_from_a_server_that_is_still_reading_the_project_is_said_to_be_short() {
+    let Some((_dir, ws, root, command)) = places() else {
+        eprintln!("skipping: no Python 3 here");
+        return;
+    };
+    fs::write(
+        ws.join("core.py"),
+        "def helper(count):\n    return count + 1\n",
+    )
+    .unwrap();
+    fs::write(ws.join("a.py"), "from core import helper\nhelper(2)\n").unwrap();
+    // it says it is at work on the project and never says it is through
+    fs::write(root.join("reading"), "").unwrap();
+    let ctx = ctx_with(&ws, Lsp::with(&[("py", &command)]));
+    let said = lookup(
+        &ctx,
+        json!({"what": "references", "path": "core.py", "line": 1, "name": "helper"}),
+    )
+    .unwrap();
+    assert!(
+        said.starts_with("`helper` is used in 2 places in 1 file:"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("[The language server was still reading the project as it answered: places in files it had not reached are missing. Ask again in a little while, or check with `search`.]"),
+        "{said}"
+    );
+    // what a name is does not wait on that
+    let said = lookup(
+        &ctx,
+        json!({"what": "hover", "path": "a.py", "line": 2, "name": "helper"}),
+    )
+    .unwrap();
+    assert_eq!(said, "def helper(count):");
 }

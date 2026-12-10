@@ -31,6 +31,7 @@ pub mod lsp;
 pub mod mcp;
 pub mod memory;
 pub mod model;
+pub mod nav;
 pub mod providers;
 pub mod sandbox;
 pub mod script;

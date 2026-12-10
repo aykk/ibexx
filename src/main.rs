@@ -213,6 +213,14 @@ struct AgentArgs {
     /// `"topo_tools": true` in your settings does the same.
     #[arg(long, conflicts_with = "no_topo")]
     topo_tools: bool,
+    /// Give the agent the `lookup` tool: it asks the project's language
+    /// server where a name is defined, every place that uses it, or its
+    /// type and documentation. Needs a server for the language on this
+    /// machine (rust-analyzer, pyright, typescript-language-server, gopls
+    /// and the like). Not measured yet, so off unless asked for.
+    /// `"lookup": true` in your settings does the same.
+    #[arg(long)]
+    lookup: bool,
     /// Leave out the code map and its tools, whatever the settings say,
     /// for one run: the agent's, and the one consult agents have unless
     /// `"topo": false` is in your settings.
@@ -295,6 +303,7 @@ impl AgentArgs {
         // the tools come with the map
         self.topo = !self.no_topo && (self.topo || self.topo_tools || settings::topo_on(set.topo));
         self.scripting |= set.scripting.unwrap_or(false);
+        self.lookup |= set.lookup.unwrap_or(false);
         let asked = match (self.diagnostics, self.no_diagnostics) {
             (true, _) => Some(true),
             (_, true) => Some(false),
@@ -1006,6 +1015,10 @@ fn setup(
     if args.topo_tools {
         ibexx::topo::register(&mut tools);
     }
+    // a language server reads every file: the tool refuses while one is hidden
+    if args.lookup {
+        ibexx::nav::register(&mut tools);
+    }
     // searching the web and reading a page, where the model's provider can
     web::register(&mut tools, &model);
     // consult agents: helpers that read and report. on Anthropic's own
@@ -1246,7 +1259,7 @@ fn with_writable(sandbox: Option<Sandbox>, args: &AgentArgs) -> Result<Option<Sa
 /// The flags that shape Ibexx's own agent: its model, its tools, what it may
 /// do unasked, how long it may go on. Another agent's command line has its
 /// own for all of these.
-const OWN_AGENT_ONLY: [&str; 25] = [
+const OWN_AGENT_ONLY: [&str; 26] = [
     "--model",
     "--provider",
     "--base-url",
@@ -1269,6 +1282,7 @@ const OWN_AGENT_ONLY: [&str; 25] = [
     "--topo",
     "--topo-tools",
     "--no-topo",
+    "--lookup",
     "--no-skills",
     "--mcp-header",
     "--script",

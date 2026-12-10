@@ -695,6 +695,10 @@ fn turn(
     if ibexx::settings::topo_tools_on(set.topo_tools) {
         ibexx::topo::register(&mut tools);
     }
+    // asking the project's language server about a name, where the settings ask for it
+    if set.lookup.unwrap_or(false) {
+        ibexx::nav::register(&mut tools);
+    }
     // searching the web and reading a page. the gate asks before either.
     ibexx::web::register(&mut tools, &model);
     // consult agents: helpers that read and report. on the small model, like
@@ -1544,6 +1548,10 @@ fn climb_in(
     let set = ibexx::settings::load(home.as_deref())?;
     if ibexx::settings::topo_tools_on(set.topo_tools) {
         ibexx::topo::register(&mut tools);
+    }
+    // asking the project's language server about a name, where the settings ask for it
+    if set.lookup.unwrap_or(false) {
+        ibexx::nav::register(&mut tools);
     }
     let shorten_by = set
         .shorten_by

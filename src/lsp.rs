@@ -56,6 +56,21 @@ const SHOWN: usize = 8;
 const OTHERS: usize = 6;
 /// The most one message from a server may hold.
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
+/// How long a lookup waits for a server that is still starting. An edit
+/// goes on without a server's word; a lookup was asked for.
+const LOOKUP_START: Duration = Duration::from_secs(20);
+/// How long a lookup waits for its answer.
+const LOOKUP_ANSWER: Duration = Duration::from_secs(15);
+/// A server this new may not have found every file of the project yet. A
+/// real one, asked where a name is used in its first second, answered
+/// "nowhere", and a second later named four places.
+const YOUNG: Duration = Duration::from_secs(30);
+/// From such a server a list of places is asked for again until it comes
+/// back the same this many times in a row, each this long after the last,
+/// and for no longer than this in all.
+const SAME_TIMES: usize = 3;
+const AGAIN: Duration = Duration::from_millis(400);
+const SETTLE: Duration = Duration::from_secs(6);
 /// A larger file is not shown to the server on another file's account.
 const OPEN_BYTES: u64 = 512 * 1024;
 
@@ -94,6 +109,37 @@ impl std::fmt::Debug for Permit {
 pub struct Gate<'a> {
     pub permit: Option<&'a Permit>,
     pub stop: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+/// What a lookup asks about the name at a place in a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    Definition,
+    References,
+    Hover,
+}
+
+/// A place a server named: a file, and a line counted from 1.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    pub path: PathBuf,
+    pub line: usize,
+}
+
+/// What a server answered to a lookup.
+#[derive(Debug, PartialEq)]
+pub enum Found {
+    Places(Vec<Place>),
+    Text(String),
+}
+
+/// A lookup's answer, and whether the server can be taken at its word.
+#[derive(Debug, PartialEq)]
+pub struct Looked {
+    pub found: Found,
+    /// false when the server was still reading the project as it
+    /// answered: a list of places may then be short
+    pub whole: bool,
 }
 
 /// The servers of one kind of project.
@@ -528,6 +574,37 @@ impl Lsp {
         let brought = server.brought(path, &ext, before, after, &users).ok()?;
         say(workspace, &brought)
     }
+
+    /// Ask the server for `path`'s kind of file about the name at `line`
+    /// and `character` of it, both counted from 0, the second in UTF-16
+    /// units as servers count. The file is shown to the server as it is on
+    /// disk first. A server that runs the project's code passes the gate
+    /// before it starts, as for an edit.
+    pub fn look_up(
+        &self,
+        workspace: &Path,
+        path: &Path,
+        line: usize,
+        character: usize,
+        ask: Ask,
+        Gate { permit, stop }: Gate<'_>,
+    ) -> Result<Looked> {
+        let ext = path
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let Some(command) = self.commands.get(&ext) else {
+            bail!("no language server for `.{ext}` files was found on this machine");
+        };
+        if fs::metadata(path).is_ok_and(|meta| meta.len() > OPEN_BYTES) {
+            bail!("the file is too large to show to a language server");
+        }
+        let text = fs::read_to_string(path)?;
+        let Some(server) = self.server(workspace, command, LOOKUP_START, permit, true, stop) else {
+            bail!("the language server for `.{ext}` files is not there to ask: it is still starting, did not start, or was not allowed to. `search` finds a name by its spelling meanwhile");
+        };
+        server.asked(path, &ext, &text, line, character, ask)
+    }
 }
 
 /// The lines for an edit's answer: errors and warnings the edit brought in
@@ -608,6 +685,8 @@ struct Heard {
     open: HashMap<String, Doc>,
     /// when it last reported on any file
     last: Option<Instant>,
+    /// the work it has said it is in the middle of, by its own names for it
+    busy: std::collections::HashSet<String>,
     gone: bool,
 }
 
@@ -619,6 +698,7 @@ struct Server {
     input: Mutex<ChildStdin>,
     heard: Arc<(Mutex<Heard>, Condvar)>,
     next: AtomicU64,
+    started: Instant,
 }
 
 fn send(input: &mut ChildStdin, message: &Value) -> Result<()> {
@@ -722,6 +802,7 @@ impl Server {
             input: Mutex::new(input),
             heard: heard.clone(),
             next: AtomicU64::new(1),
+            started: Instant::now(),
         });
         // what the server says is read on a thread of its own, and a request
         // it makes of the client is answered at once: one left unanswered can
@@ -755,6 +836,18 @@ impl Server {
                     entry.problems = problems;
                     entry.path = path_of(uri);
                     state.last = Some(Instant::now());
+                } else if message.get("method").and_then(Value::as_str) == Some("$/progress") {
+                    // work the server says it has begun, until it says it ended
+                    let token = message["params"]["token"].to_string();
+                    match message["params"]["value"]["kind"].as_str() {
+                        Some("begin") => {
+                            state.busy.insert(token);
+                        }
+                        Some("end") => {
+                            state.busy.remove(&token);
+                        }
+                        _ => {}
+                    }
                 }
                 ready.notify_all();
             }
@@ -770,7 +863,16 @@ impl Server {
                     "processId": std::process::id(),
                     "rootUri": root,
                     "workspaceFolders": [{"uri": root, "name": "workspace"}],
-                    "capabilities": {"textDocument": {"publishDiagnostics": {}}},
+                    "capabilities": {
+                        // it says when it is reading the project, and when it is through
+                        "window": {"workDoneProgress": true},
+                        "textDocument": {
+                            "publishDiagnostics": {},
+                            "definition": {"linkSupport": true},
+                            "references": {},
+                            "hover": {"contentFormat": ["plaintext", "markdown"]},
+                        },
+                    },
                 }),
             )?;
             server.answer(id, START)?;
@@ -996,12 +1098,132 @@ impl Server {
         Ok(Brought { here, elsewhere })
     }
 
+    /// One lookup: the file as it is on disk, then the question.
+    fn asked(
+        &self,
+        path: &Path,
+        ext: &str,
+        text: &str,
+        line: usize,
+        character: usize,
+        ask: Ask,
+    ) -> Result<Looked> {
+        // not in the middle of an edit being judged: that shows the server
+        // the file as it was and as it is, and counts its reports between
+        let _one = self.judging.lock().unwrap_or_else(|held| held.into_inner());
+        let uri = uri_of(path)?;
+        self.show(&uri, &key_of(&uri), ext, text)?;
+        let mut params = json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": character},
+        });
+        let method = match ask {
+            Ask::Definition => "textDocument/definition",
+            Ask::References => {
+                params["context"] = json!({"includeDeclaration": false});
+                "textDocument/references"
+            }
+            Ask::Hover => "textDocument/hover",
+        };
+        let once = || -> Result<Found> {
+            let id = self.request(method, params.clone())?;
+            let answer = self.answer(id, LOOKUP_ANSWER)?;
+            if let Some(error) = answer.get("error").filter(|error| !error.is_null()) {
+                bail!(
+                    "the language server would not answer: {}",
+                    error["message"].as_str().unwrap_or("it gave no reason")
+                );
+            }
+            let result = &answer["result"];
+            Ok(match ask {
+                Ask::Hover => Found::Text(hover_text(&result["contents"])),
+                _ => {
+                    let mut places = places_of(result);
+                    places.sort();
+                    places.dedup();
+                    Found::Places(places)
+                }
+            })
+        };
+        let reading = || !self.heard.0.lock().expect("heard lock").busy.is_empty();
+        let mut found = once()?;
+        let mut whole = true;
+        // a server that has only just started, or says it is at work, may
+        // not have found every file: a list of places is asked for again
+        // until it stops changing, and said to be short when it does not
+        if ask != Ask::Hover && (self.started.elapsed() < YOUNG || reading()) {
+            let until = Instant::now() + SETTLE;
+            let mut same = 1;
+            while same < SAME_TIMES {
+                if Instant::now() >= until {
+                    whole = false;
+                    break;
+                }
+                thread::sleep(AGAIN);
+                let next = once()?;
+                if next == found {
+                    same += 1;
+                } else {
+                    same = 1;
+                    found = next;
+                }
+            }
+            // a request's own progress has ended by now: what is left is the project being read
+            whole &= !reading();
+        }
+        Ok(Looked { found, whole })
+    }
+
     fn end(&self) {
         let _ = self.request("shutdown", Value::Null);
         let _ = self.notify("exit", Value::Null);
         let mut child = self.child.lock().expect("child lock");
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+/// The places of an answer: one, a list, or links, as servers send them.
+fn places_of(result: &Value) -> Vec<Place> {
+    let one = |place: &Value| -> Option<Place> {
+        // a location, or a link to one
+        let (uri, range) = match place.get("uri") {
+            Some(uri) => (uri, &place["range"]),
+            None => (
+                place.get("targetUri")?,
+                place
+                    .get("targetSelectionRange")
+                    .unwrap_or(&place["targetRange"]),
+            ),
+        };
+        Some(Place {
+            path: path_of(uri.as_str()?)?,
+            line: range["start"]["line"].as_u64()? as usize + 1,
+        })
+    };
+    match result {
+        Value::Array(places) => places.iter().filter_map(one).collect(),
+        Value::Object(_) => one(result).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A hover's text: a string, a marked one, or a list of either.
+fn hover_text(contents: &Value) -> String {
+    match contents {
+        Value::String(text) => text.clone(),
+        Value::Object(marked) => marked
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        Value::Array(parts) => parts
+            .iter()
+            .map(hover_text)
+            .filter(|part| !part.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        _ => String::new(),
     }
 }
 

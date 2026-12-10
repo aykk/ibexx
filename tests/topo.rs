@@ -762,7 +762,10 @@ fn a_note_says_where_what_a_message_names_is_defined_used_and_what_changes_with_
     );
     write(&ws, "src/render.rs", "pub fn new() {}\npub fn draw() {}\n");
     let ctx = ctx(&ws);
-    let note = |text: &str| note_for(&ctx, text, PROMPT_WAIT);
+    // what the note says is tested here, not how soon: maps are made one at
+    // a time in this program, and with the other tests making theirs the
+    // three seconds a real message waits ran out once
+    let note = |text: &str| note_for(&ctx, text, PROMPT_WAIT * 20);
 
     // a name written as code, a name that looks like one, and a path
     let said = note("`refresh_token` breaks; SessionManager too. See src/api/login.rs:1.").unwrap();
