@@ -40,6 +40,7 @@ In the order of the diary. The letters D and F were each used twice; the date te
 | A | the climb's attempts tool | `run_a.sh`, `chain_a.sh`, `collect_a.py` | `a`, `a-practice` |
 | U | the goal loop on the first test's exercises | `run_u.sh`, `chain_u.sh`, `collect_u.py`, `same_u.py` | `u` |
 | L2 | the lookup tool on test L's bug fixes, small model | `run_l.sh`, `chain_l.sh`, `collect_l.py`, `offered_l2.py` | `l2` |
+| F2s | test F2's map arm against itself: how far apart one setting's runs are | `run_f2s.sh`, `chain_f2s.sh`, `same_f2s.py` | left out |
 
 Smaller checks, each with its plan and result in its own folder of `results/`: `memory-live`, `paste-picture-live`, `plan-first-live`, `plan-first-small-live`, `pong-cost`, `save-point-speed`, `session-list-speed`, `skills-live`.
 
@@ -47,7 +48,7 @@ Smaller checks, each with its plan and result in its own folder of `results/`: `
 
 - The record of each single run: transcripts, request logs, the folders the agents worked in (57 MB).
 - `logs/`, the console output of the batch scripts.
-- The result files of tests F and F2. They ran on private projects. Their plans and tables are in the diary, with the projects called project-b, project-c and project-d.
+- The result files of tests F, F2 and F2s. They ran on private projects. Their plans and tables are in the diary, with the projects called project-b, project-c and project-d.
 - `secret/`: task lists and held-out answers.
 - Copies of other projects' code and data. The setup scripts fetch them.
 - Scripts that belong to no test: copying files between the two sides of the machine, waiting on a batch, one-off looks.
