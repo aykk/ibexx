@@ -1,0 +1,312 @@
+//! A climb started from the window, and its record.
+
+use super::*;
+
+/// Start a climb in a tab: the agent tries a change at a time, a change is
+/// kept only when the score goes up, and the folder ends at the best version.
+/// Answers at once; each try arrives as `ibexx-climb`, the end as
+/// `ibexx-finished` with what the command line says at the end.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)] // the climb form names each one
+pub(crate) fn start_climb(
+    app: AppHandle,
+    state: State<'_, Arc<Shared>>,
+    tab: Option<u32>,
+    workspace: String,
+    task: String,
+    score: String,
+    holdout: Option<String>,
+    attempts: Option<usize>,
+    minutes: Option<u64>,
+    model: String,
+    effort: Option<String>,
+) -> Result<(), String> {
+    let (task, score) = (task.trim().to_string(), score.trim().to_string());
+    if task.is_empty() {
+        return Err("Say what the climb is for.".to_string());
+    }
+    if score.is_empty() {
+        return Err("A climb needs a command that prints the score.".to_string());
+    }
+    let holdout = holdout
+        .map(|command| command.trim().to_string())
+        .filter(|command| !command.is_empty());
+    // as for a message: what the menu picked, else what the settings file says
+    let effort = effort.or_else(|| {
+        ibexx::settings::load(ibexx::home::dir().as_deref())
+            .ok()
+            .and_then(|set| set.effort)
+    });
+    if let Some(word) = effort.as_deref().filter(|word| !EFFORTS.contains(word)) {
+        return Err(format!(
+            "Effort is one of {}, not {word}.",
+            EFFORTS.join(", ")
+        ));
+    }
+    let attempts = attempts.unwrap_or(8).clamp(1, 200);
+    let shared = state.tab(tab);
+    if shared.busy.swap(true, Ordering::SeqCst) {
+        return Err("Still working on the last message.".to_string());
+    }
+    shared.stop.store(false, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let held = wait_for_folder(&app, &shared, &workspace);
+        let finished = match held {
+            None => Finished {
+                text: None,
+                stop: "stopped".to_string(),
+                turns: 0,
+                error: None,
+                next: None,
+                unread: None,
+            },
+            Some(_) => guarded(|| {
+                climb_in(
+                    &app,
+                    &shared,
+                    &workspace,
+                    Climbing {
+                        task,
+                        score,
+                        holdout,
+                        attempts,
+                        minutes,
+                    },
+                    &model,
+                    effort.as_deref(),
+                )
+            }),
+        };
+        drop(held);
+        {
+            let _order = shared.ending.lock().expect("ending lock");
+            shared.busy.store(false, Ordering::SeqCst);
+        }
+        nudge(&app, false);
+        let _ = app.emit("ibexx-finished", on_tab(shared.id, finished));
+    });
+    Ok(())
+}
+
+/// What the climb form asked for.
+pub(crate) struct Climbing {
+    pub(crate) task: String,
+    pub(crate) score: String,
+    pub(crate) holdout: Option<String>,
+    pub(crate) attempts: usize,
+    pub(crate) minutes: Option<u64>,
+}
+
+/// Run a climb in a tab's folder to its end, as `ibexx climb` does: the same
+/// loop, the same scoring and the same words at the end. Each try is the
+/// tab's agent, which asks the person in the tab as a message does, and
+/// Stop ends the climb as Ctrl-C ends it on the command line. A try has the
+/// built-in tools, the score, the code map, and the person's hooks and
+/// rules. It does not have what a try on the command line also has: skills,
+/// helpers, web lookups and tool servers.
+pub(crate) fn climb_in(
+    app: &AppHandle,
+    shared: &Arc<Tab>,
+    workspace: &str,
+    asked: Climbing,
+    model: &str,
+    effort: Option<&str>,
+) -> Result<Finished> {
+    let workspace = PathBuf::from(workspace)
+        .canonicalize()
+        .with_context(|| format!("the folder {workspace} was not found"))?;
+    let Models { main: engine, .. } = models_for(model, effort)?;
+    let engine = with_fallbacks(app, shared.id, engine, model, effort)?;
+    let home = ibexx::home::dir();
+    let kept = Arc::new(Allowed::for_workspace(home.as_deref(), &workspace)?);
+    let policy = policy_for(app, shared, kept);
+    // a climb keeps every file, so a try cannot leave a poisoned grader where a restore would not look
+    let store = store_of(&workspace)?.tracking_ignored(true);
+    let data = ibexx::home::project_data(&workspace);
+    let record = stamped(&data.join("climbs"))?.join("climb.jsonl");
+    // only the score that decides is measured for its noise, as on the command line
+    let visible = ibexx::climb::Scorer {
+        noise_runs: 3,
+        ..ibexx::climb::Scorer::new(asked.score)
+    };
+    let mut tools = Registry::builtin();
+    // the agent can run the scoring command itself: a try that cannot check its change works blind
+    tools.register(Arc::new(ibexx::climb::ScoreTool {
+        scorer: visible.clone(),
+        goal: ibexx::climb::Goal::Max,
+    }));
+    // and read what the tries before it did, each whole, from a folder beside
+    // the record that holds nothing of the held-out check
+    let attempts_dir = record
+        .parent()
+        .map(|dir| dir.join("attempts"))
+        .context("the climb's record has no folder")?;
+    tools.register(Arc::new(ibexx::climb::AttemptsTool {
+        dir: attempts_dir.clone(),
+    }));
+    // what the person set once holds for a climb's tries as for a message:
+    // their hooks, their rules, the code map, how a long try is shortened.
+    // without the hooks a guard of theirs did not run in a climb at all
+    let set = ibexx::settings::load(home.as_deref())?;
+    if ibexx::settings::topo_tools_on(set.topo_tools) {
+        ibexx::topo::register(&mut tools);
+    }
+    // asking the project's language server about a name, where the settings ask for it
+    if set.lookup.unwrap_or(false) {
+        ibexx::nav::register(&mut tools);
+    }
+    let shorten_by = set
+        .shorten_by
+        .as_deref()
+        .map(str::parse)
+        .transpose()
+        .map_err(|said: String| anyhow!("in your settings file: {said}"))?
+        .unwrap_or_default();
+    let rules = ibexx::tools::PathRules::default();
+    let deadline = asked
+        .minutes
+        .map(|minutes| std::time::Instant::now() + Duration::from_secs(minutes * 60));
+    let climb = ibexx::climb::Climb {
+        workspace: &workspace,
+        store: &store,
+        rules: &rules,
+        task: asked.task,
+        score: visible,
+        holdout: asked.holdout.map(ibexx::climb::Scorer::new),
+        goal: ibexx::climb::Goal::Max,
+        attempts: asked.attempts,
+        min_delta: 0.0,
+        patience: None,
+        target: None,
+        deadline,
+        log: Some(record.clone()),
+        resume: Vec::new(),
+        holdout_gate: false,
+        stop: Some(shared.stop.clone()),
+        attempts_dir: Some(attempts_dir),
+        agent_reads_attempts: true,
+    };
+    let mut runner = |_attempt: usize, prompt: &str| -> Result<ibexx::climb::AttemptRun> {
+        let session_dir = stamped(&data.join("sessions"))?;
+        ibexx::sessions::claim(home.as_deref(), &workspace, &session_dir)?;
+        let log = Arc::new(EventLog::open(session_dir.join("events.jsonl"))?);
+        // what the window needs of a try: a question answered, so its box
+        // goes, and each request, so the session's tokens and cost are
+        // counted. a try's steps stay in its own record
+        log.observe({
+            let (app, tab) = (app.clone(), shared.id);
+            move |event| {
+                if matches!(
+                    event,
+                    Event::GateDecision { .. } | Event::ModelResponse { .. }
+                ) {
+                    let _ = app.emit("ibexx-event", on_tab(tab, event));
+                }
+            }
+        });
+        log.append(Event::Model {
+            name: model.to_string(),
+        })?;
+        let budget = ibexx::budget::Budget::unlimited();
+        let agent = Agent {
+            budget: budget.clone(),
+            max_turns: 200,
+            deadline,
+            code_map: ibexx::settings::maps(&set),
+            stop: Some(shared.stop.clone()),
+            shorten_at: ibexx::settings::shorten_at(None, set.shorten_at),
+            shorten_by,
+            hooks: ibexx::hooks::Hooks::new(
+                &set.hooks,
+                &workspace,
+                &session_dir
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            )
+            .context("in the hooks of your settings file")?
+            .map(Arc::new),
+            standing: Some(ibexx::standing::load(&workspace, home.as_deref())),
+            ..Agent::new(
+                engine.clone(),
+                tools.clone(),
+                policy.clone(),
+                log,
+                ToolCtx::new(&workspace)
+                    .with_data(data.clone())
+                    .with_stop(shared.stop.clone()),
+            )
+        };
+        let outcome = agent.run(prompt);
+        // a job the try left running is its work, and ends with it
+        ibexx::jobs::end_in(&workspace);
+        let outcome = outcome?;
+        Ok(ibexx::climb::AttemptRun {
+            text: outcome.text,
+            stop: outcome.stop,
+            tokens: budget.tokens_used(),
+            tool_calls: budget.tool_calls_used(),
+            session: session_dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned()),
+            climb_allowance_used_up: false,
+        })
+    };
+    let report = climb.run(&mut runner, &mut |event| {
+        let _ = app.emit("ibexx-climb", on_tab(shared.id, event));
+    })?;
+    Ok(Finished {
+        text: Some(
+            ibexx::climb::closing_lines(&report, ibexx::climb::Goal::Max, &record).join("\n"),
+        ),
+        stop: if report.ended == ibexx::climb::Ended::Stopped {
+            "stopped".to_string()
+        } else {
+            "done".to_string()
+        },
+        turns: report.attempts.len(),
+        error: None,
+        next: None,
+        unread: None,
+    })
+}
+
+/// The files that are not as they were at a save point: changed, new or
+/// gone. Asked for when a turn ends and after a restore, because the list
+/// the window keeps while the agent works holds only what the file tools
+/// touched: a file a command made was missing from it, and after a restore
+/// it still named files that were back as they began.
+/// The record of the latest climb in a folder, one event a line, for the
+/// climb dashboard: `ibexx climb` writes it as it goes, so the app can show a
+/// climb run on the command line while it runs. None when there is no climb.
+/// A torn last line, from a climb still writing, is left out.
+#[tauri::command(async)]
+pub(crate) fn climb_record(workspace: String) -> Result<Option<Vec<serde_json::Value>>, String> {
+    // named as the command line names it, which is by the folder's real path
+    let folder = PathBuf::from(&workspace);
+    let folder = folder.canonicalize().unwrap_or(folder);
+    let climbs = ibexx::home::project_data(&folder).join("climbs");
+    let Ok(entries) = std::fs::read_dir(&climbs) else {
+        return Ok(None);
+    };
+    // named by the time they began, so the last name is the latest
+    let latest = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.path())
+        .max();
+    let Some(dir) = latest else {
+        return Ok(None);
+    };
+    // read as it is, a line still being written cut in the middle of a
+    // letter among them: refused whole, the dashboard went blank
+    let Ok(bytes) = std::fs::read(dir.join("climb.jsonl")) else {
+        return Ok(None);
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(Some(
+        text.lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect(),
+    ))
+}
