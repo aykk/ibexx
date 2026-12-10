@@ -3970,6 +3970,69 @@ fn outputs_are_not_dropped_again_until_the_conversation_is_half_as_long_again() 
 }
 
 #[test]
+fn a_picture_a_tool_gave_back_is_put_aside_with_the_old_outputs() {
+    let (_guard, ws) = workspace();
+    // the smallest PNG there is, read as a picture
+    let png = [
+        0x89u8, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0,
+        0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44,
+        0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0, 5, 0, 1, 0xff, 0x89, 0x99,
+        0x3d, 0x1d, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    fs::write(ws.join("shot.png"), png).unwrap();
+    let big = json!({"input_tokens": 1000, "output_tokens": 0});
+    let mut steps = vec![
+        json!({"tool_calls": [{"name": "read_file", "args": {"path": "shot.png"}}], "usage": big}),
+    ];
+    steps.extend(
+        (0..8).map(|_| json!({"tool_calls": [{"name": "list_dir", "args": {}}], "usage": big})),
+    );
+    steps.push(json!({"text": "Done.", "usage": big}));
+    let mut rig = rig(
+        &ws,
+        script(Value::Array(steps)),
+        Policy::allowing([Effect::Read]),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.shorten_at = Some(500);
+    let mut messages = Vec::new();
+    rig.agent
+        .start(&mut messages, "Look at the picture.")
+        .unwrap();
+    // it went with every request before: no picture was ever dropped
+    let with_pictures = messages.iter().filter(|m| m.raw.is_some()).count();
+    assert_eq!(
+        with_pictures, 0,
+        "a picture from before the cut is still sent"
+    );
+    let said = &messages
+        .iter()
+        .find(|m| m.role == ibexx::model::Role::Tool)
+        .unwrap()
+        .content;
+    assert!(
+        said.ends_with(
+            "[its picture is dropped to keep the conversation short. Run it again if you need it.]"
+        ),
+        "{said}"
+    );
+    // what the tool said of it stays
+    assert!(
+        said.contains("shot.png") || said.to_lowercase().contains("picture"),
+        "{said}"
+    );
+    let pruned = events(&rig.log_path)
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Pruned { outputs, chars } => Some((outputs, chars)),
+            _ => None,
+        })
+        .expect("nothing was put aside");
+    assert!(pruned.0 >= 1 && pruned.1 > 80, "{pruned:?}");
+}
+
+#[test]
 fn the_line_for_a_dropped_output_names_the_command_or_pattern_it_was_for() {
     let (_guard, ws) = workspace();
     write(&ws, "a.txt", &"needle here\n".repeat(60));

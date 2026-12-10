@@ -302,6 +302,29 @@ fn closing_words_sent_with_the_final_plan_are_shown_as_the_reply() {
 }
 
 #[test]
+fn a_reply_a_fallback_model_gave_is_priced_as_that_model() {
+    // a million prompt tokens: 4 dollars on the model picked, 2 on the fallback that answered
+    let Some(result) = page(
+        r#"
+        document.getElementById("model").value = "claude-opus-5-5";
+        await begin("do it");
+        emit("ibexx-event", { type: "model_response", text: null, tool_calls: [], model: "claude-sonnet-5-5",
+          usage: { input_tokens: 1000000, output_tokens: 0 } });
+        await tick();
+        const fallback = document.getElementById("p-cost").textContent;
+        emit("ibexx-event", { type: "model_response", text: "Done.", tool_calls: [],
+          usage: { input_tokens: 1000000, output_tokens: 0 } });
+        await tick();
+        return { fallback, both: document.getElementById("p-cost").textContent };
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(result["fallback"], "$2.00");
+    assert_eq!(result["both"], "$6.00");
+}
+
+#[test]
 fn a_helpers_many_small_requests_are_not_priced_as_one_long_one() {
     // a consult agent made ten requests of 20,000 tokens. each is far under the size at which
     // the price goes up five times, and their sum is over it.
@@ -2207,6 +2230,53 @@ fn a_finished_request_leaves_a_card_that_is_unread_until_opened() {
 }
 
 #[test]
+fn an_approved_choice_is_kept_with_the_session_and_is_there_when_it_is_opened_again() {
+    let Some(result) = page(
+        r##"
+        const plan = { goal: "Train faster", steps: [
+          { text: "Tune the batch", state: "done", ms: 0, decided: "Kept batch size 128" },
+          { text: "Pick a store", state: "done", ms: 0, decided: "Used SQLite" },
+          { text: "Write it up", state: "done", ms: 0, decided: "Left the docs for later" },
+        ], behind: 0, finished: true };
+        await begin("speed up training");
+        emit("ibexx-status", plan);
+        await tick();
+        document.querySelector('#parts [data-part="choices"]').click();
+        document.querySelector('#choice-list li [aria-label="Approve"]').click();
+        await tick();
+        const told = made("judge");
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        // the session opened again, as after the app was closed: the engine hands back what was said
+        replies.sessions = [{ name: "s1", first: "speed up training", last: null, ago: "3 h ago", current: false }];
+        replies.open_session = { status: plan, unread: null,
+          verdicts: { approved: ["Kept batch size 128"], rejected: ["Used SQLite"] },
+          records: [{ seq: 1, ts_ms: 1000, type: "session_start", task: "speed up training", snapshot: null }] };
+        await showSessions();
+        document.querySelector("#p-sessions li").click();
+        for (let n = 0; n < 8; n++) await tick();
+        const rows = [...document.querySelectorAll("#choice-list li")].map((row) => [row.querySelector(".what").textContent, row.className]);
+        return { told, rows };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["told"],
+        serde_json::json!([{ "choice": "Kept batch size 128", "approved": true }])
+    );
+    // the tick was gone before: the page alone held it
+    assert_eq!(
+        result["rows"],
+        serde_json::json!([
+            ["Kept batch size 128", "approved"],
+            ["Used SQLite", "rejected"],
+            ["Left the docs for later", ""]
+        ])
+    );
+}
+
+#[test]
 fn a_rejected_choice_tells_the_agent_what_to_do_instead() {
     let Some(result) = page(
         r##"
@@ -2221,7 +2291,7 @@ fn a_rejected_choice_tells_the_agent_what_to_do_instead() {
         box.value = "use 256";
         press(box, "Enter");
         for (let n = 0; n < 4; n++) await tick();
-        return { notes: made("note"), rejected: document.querySelector("#choice-list li").className };
+        return { notes: made("note"), told: made("judge"), rejected: document.querySelector("#choice-list li").className };
         "##,
     ) else {
         return;
@@ -2229,6 +2299,10 @@ fn a_rejected_choice_tells_the_agent_what_to_do_instead() {
     assert_eq!(
         result["notes"],
         serde_json::json!([{ "text": "Do not keep this choice: \"Kept batch size 128\". Instead: use 256" }])
+    );
+    assert_eq!(
+        result["told"],
+        serde_json::json!([{ "choice": "Kept batch size 128", "approved": false }])
     );
     assert_eq!(result["rejected"], "rejected");
 }

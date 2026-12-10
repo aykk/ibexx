@@ -164,6 +164,10 @@ pub struct Completion {
     pub usage: Usage,
     /// See [`Message::raw`].
     pub raw: Option<Value>,
+    /// The model that gave this reply, when it is not the one that was
+    /// asked for: a fallback that answered in its place. Its tokens are
+    /// that model's, at that model's price.
+    pub model: Option<String>,
 }
 
 /// A tool as the model sees it.
@@ -371,6 +375,7 @@ impl ScriptedModel {
                     .collect(),
                 usage: step.usage,
                 raw: None,
+                model: None,
             })
             .collect();
         Ok(Self::new(steps))
@@ -391,6 +396,7 @@ impl Model for ScriptedModel {
             tool_calls: Vec::new(),
             usage: Usage::default(),
             raw: None,
+            model: None,
         }))
     }
 }
@@ -533,6 +539,7 @@ impl OpenAiCompat {
             tool_calls,
             usage,
             raw,
+            model: None,
         })
     }
 }
@@ -1455,6 +1462,7 @@ impl Anthropic {
                 cache_write_tokens: written,
             },
             raw: Some(Value::Array(blocks.clone())),
+            model: None,
         })
     }
 }
@@ -2128,6 +2136,7 @@ impl ChatGpt {
             tool_calls,
             usage,
             raw: Some(json!({ RESPONSES_RAW: items })),
+            model: None,
         })
     }
 }
@@ -2311,11 +2320,16 @@ impl Fallback {
         self
     }
 
-    fn each<T>(&self, mut ask: impl FnMut(&dyn Model, bool) -> Result<T>) -> Result<T> {
+    /// Ask each model in turn. With the answer, the name of the model that
+    /// gave it when that is not the first.
+    fn each<T>(
+        &self,
+        mut ask: impl FnMut(&dyn Model, bool) -> Result<T>,
+    ) -> Result<(T, Option<&str>)> {
         let mut failed: Option<anyhow::Error> = None;
         for (at, (name, model)) in self.models.iter().enumerate() {
             match ask(model.as_ref(), at > 0) {
-                Ok(answer) => return Ok(answer),
+                Ok(answer) => return Ok((answer, (at > 0).then_some(name.as_str()))),
                 Err(error) if passing(&error) && at + 1 < self.models.len() => {
                     if let Some(tell) = &self.on_switch {
                         let why = format!("{error:#}");
@@ -2337,9 +2351,19 @@ impl Fallback {
     }
 }
 
+/// A reply with the name of the fallback that gave it: priced as the model
+/// that was picked, a cheaper or dearer model's tokens read as that one's.
+fn by_whom((mut reply, by): (Completion, Option<&str>)) -> Completion {
+    if let Some(name) = by {
+        reply.model = Some(name.to_string());
+    }
+    reply
+}
+
 impl Model for Fallback {
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> Result<Completion> {
         self.each(|model, _| model.complete(messages, tools))
+            .map(by_whom)
     }
 
     fn complete_live(
@@ -2355,6 +2379,7 @@ impl Model for Fallback {
             }
             model.complete_live(messages, tools, on)
         })
+        .map(by_whom)
     }
 
     fn look_up(&self, lookup: Lookup<'_>) -> Result<Option<Found>> {
@@ -2377,6 +2402,7 @@ impl Model for Fallback {
         instructions: &str,
     ) -> Result<Option<Compaction>> {
         self.each(|model, _| model.compact(older, tools, instructions))
+            .map(|(compacted, _)| compacted)
     }
 
     fn watch(&self, stop: Arc<AtomicBool>) {

@@ -564,6 +564,50 @@ pub fn start_all_with(servers: &[(&str, &str, Headers)], dir: &Path) -> Vec<Resu
     })
 }
 
+/// As [`start_all_with`], given up when `stop` is set: nothing then. A
+/// start can take minutes, a package fetched first, and the person's Stop
+/// was not looked at until every server was up. A start left behind ends
+/// by itself: a server that comes up with nobody waiting for it is closed.
+pub fn start_all_until(
+    servers: &[(&str, &str, Headers)],
+    dir: &Path,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Option<Vec<Result<Arc<Server>>>> {
+    let (done, waiting) = std::sync::mpsc::channel();
+    for (at, (name, command, headers)) in servers.iter().enumerate() {
+        let (name, command, headers, dir, done) = (
+            name.to_string(),
+            command.to_string(),
+            headers.clone(),
+            dir.to_path_buf(),
+            done.clone(),
+        );
+        thread::spawn(move || {
+            let _ = done.send((at, Server::start_with(&name, &command, &dir, &headers)));
+        });
+    }
+    drop(done);
+    let mut started: Vec<Option<Result<Arc<Server>>>> = servers.iter().map(|_| None).collect();
+    while started.iter().any(Option::is_none) {
+        match waiting.recv_timeout(Duration::from_millis(100)) {
+            Ok((at, server)) => started[at] = Some(server),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return None;
+                }
+            }
+            // a start that panicked sent nothing
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    Some(
+        started
+            .into_iter()
+            .map(|one| one.unwrap_or_else(|| Err(anyhow!("the tool server's start panicked"))))
+            .collect(),
+    )
+}
+
 /// A running tool server.
 pub struct Server {
     name: String,

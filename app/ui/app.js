@@ -404,6 +404,9 @@ async function reopen(name) {
   replaying = false;
   // where the work stood when it was left. set after the page was cleared: sent ahead of the
   // log it was wiped with everything else.
+  // the person's word on its choices, before the plan that lists them is drawn
+  camp.approved = new Set(opened.verdicts?.approved || []);
+  camp.rejected = new Set(opened.verdicts?.rejected || []);
   if (opened.status) onStatus(opened.status);
   // a note written as the last turn ended, which nobody read: back to the person
   if (opened.unread && !$("message").value.trim()) $("message").value = opened.unread;
@@ -763,6 +766,7 @@ function showCards() {
 // works that is a note it reads at its next step; between turns it waits in the message box.
 function rejectChoice(choice, instead) {
   camp.rejected.add(choice);
+  invoke("judge", { tab: TAB, choice, approved: false }).catch(() => {});
   camp.rejecting = null;
   const words = `Do not keep this choice: "${choice}". Instead: ${instead}`;
   if (busy && turn) steer(words);
@@ -792,6 +796,8 @@ function showChoices() {
       yes.setAttribute("aria-label", "Approve");
       yes.onclick = () => {
         camp.approved.add(choice);
+        // kept with the session: held here alone, the tick was gone when the session was opened again
+        invoke("judge", { tab: TAB, choice, approved: true }).catch(() => {});
         showChoices();
       };
       const no = el("button", "judge");
@@ -1626,7 +1632,8 @@ function onEvent(event) {
   if (event.type === "model_response") {
     turn.replyStart = turn.facts.length;
     const usage = event.usage;
-    spend(usage, cost(turn.model, usage));
+    // a fallback that answered in place of the model picked is paid at its own price
+    spend(usage, cost(event.model || turn.model, usage));
     // only Anthropic's models are known to hold a million tokens. for another provider's, or a
     // local one, a share of a million would be a number about nothing: the count is shown instead
     if (/^(chatgpt|gemini|other):/.test(turn.model || "")) {
