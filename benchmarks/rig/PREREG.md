@@ -2016,3 +2016,73 @@ Limits: one small model; Python only; a checkout without its packages; small fix
 ### Tests owed: the money, all four over (2026-12-10, 04:08)
 
 Under the ceiling of 3.00 dollars the chain spent 1.90: L 0.6735, A's practice climb 0.0108, A 0.3287, U 0.1925, L2 0.6936. All four ran whole. None of the four showed a gain: L, A and L2 no difference; U no claim.
+
+## Test F2s: test F2's saving against the same arm run against itself (2026-12-10, afternoon; the owner's yes the same day, by multiple choice: "Double-check one saving", told about 0.50 dollars and my guess that it holds; no run of it has been made)
+
+Why: test U showed that the claim rule can call a difference between two arms that are the same. Test F2's result (with the code map a small model named the same files for 0.833 times the requests and 0.846 times the cold cost) is the one win reported so far, and the default it led to (the map for consult helpers, PR 137) rests on it alone. The rule written after test U: before a claim of a difference, the same arm is run against itself on that test's tasks and the difference has to be larger than what that shows.
+
+Question: on test F2's 32 tasks, how far from 1 is the ratio of requests and of cold cost between two arms that are the same, and are F2's ratios farther from 1 than that?
+
+Arms: A and B, both test F2's ON arm word for word (`--topo`), so nothing differs between them. Everything else as F2: the binary of F2 (b6d7c33, sha256 8b3bcecd…2f9d7e, still on the WSL side), claude-haiku-5-5, flags, message, checkouts, a fresh Ibexx home a run, a 10-minute cap, tasks in turn by project, A and B of a task side by side, pass 1 of every task before pass 2. 32 tasks x 2 arms x 2 passes = 128 runs. Phase `f2s`. Scripts: `rig/run_f2s.sh` (test F's `run_f.sh` with the two arms' names and flag, nothing else changed), `rig/chain_f2s.sh`, rows by `rig/collect_f.py`, the comparison by `rig/same_f2s.py`; all written before the first run. Seed of the bootstraps: 20261216.
+
+Why the ON arm and not OFF: an arm's own two passes were about as far apart in either (F2's rows, read again today with no new run: requests, pass 1 over pass 2, OFF 0.927 and ON 0.998; root mean square of a task's log ratio, requests OFF 0.26 and ON 0.33, cold cost OFF 0.30 and ON 0.25), ON is the setting that became the default, and it costs a little less.
+
+What is measured: the four new passes (A1, A2, B1, B2) are split into two halves of two passes in the three ways there are: A1 A2 against B1 B2 (the arms as run), A1 B1 against A2 B2, A1 B2 against A2 B1. For each split, as F2 measured ON against OFF: requests a task and cold cost a task as a ratio (geometric mean over tasks, each task the mean of its 2 runs), with a 95 percent bootstrap interval over tasks (10,000 resamples); and found share as a difference. F2's own ratios are computed again by the same script from F2's rows and have to come out as its result says (0.833 and 0.846).
+
+Outcome, fixed now:
+- F2's saving holds if, for requests and for cold cost both, F2's ratio is farther from 1 (by the size of its logarithm) than every one of the three same-against-same ratios.
+- It is not shown if, for either measure, any of the three is as far from 1 as F2's or farther.
+Also reported, with no verdict resting on it: in how many of the six looks (three splits, two measures) the earlier rule calls a difference (the interval leaves out 1); found share in each split; the map in the prompt, run by run (two runs of one task now build the map at the same moment, where in F2 one did).
+
+What follows:
+- Holds: the diary says F2's saving is checked against same-against-same. Nothing else changes.
+- Not shown: the map for consult helpers goes back to off where nothing is said (PR 137 undone, with its test), since that default rests on this result alone, and the diary says so.
+- A run that ends without an answer the rule reads, or with an exit other than 0, is reported and stays in. If the money stop is hit before the last run, the test is not completed and no verdict is given.
+
+Prediction, said to the owner before the runs: the three same-against-same ratios all lie between 0.91 and 1.10, for both measures; the earlier rule calls a difference in at most 1 of the 6 looks; found share differs by under 0.04 in every split; the map is in the prompt in at least 120 of 128 runs. Predicted outcome: holds. From F2's own rows: its two arms' passes mixed into two halves (so that no arm is in the comparison) stand at 1.054 for requests and 1.057 for cold cost, a third of F2's distance from 1.
+
+Limits: one same-against-same run of three splits that share their runs, so it shows a size and not how often the rule errs; runs a day after F2's, and whether the model behind the name is the same is not known; as F2, finding and not fixing, four projects of one team, one small model. It says nothing of test M2's "a tenth fewer requests", which was on other tasks.
+
+Money: 128 runs at F2's ON price (0.0043 dollars a run as recorded) is 0.55 dollars. The test's own total in the recorder's log is read before every task and nothing new starts at 0.65. About 1.40 is left.
+
+### Test F2s result (2026-12-10, runs 13:32 to 13:59)
+
+F2's saving holds against same-against-same. Two arms that are the same came out within 4 per 100 of each other in requests and in cold cost, in all three splits; F2's map arm was 17 and 15 per 100 under its no-map arm. The earlier rule called no difference in any of the six looks.
+
+Runs: 128 of 128 started. Exit 0 and an answer the rule reads in 127. One hit the 600 s cap with no answer (arm A, project-b-472a1ce3d7, pass 2, exit 124): its last request got no reply; its other three runs took 10 to 29 s. It stays in, as the entry says. No checkout left changed. Binary b6d7c33 (sha256 8b3bcecd…2f9d7e), claude-haiku-5-5 in every request. Spent: 0.58 dollars (projected 0.55, the stop was 0.65). Every run: `bench/results/f2s/bench-f2s-table.log`; rows: `bench/results/f2s/results.jsonl`; the comparison: `bench/results/f2s/bench-f2s-same.log`. Analysis: `rig/collect_f.py runs/f2s secret/f/tasks.json 20261216`, then `rig/same_f2s.py runs/f2s/results.jsonl runs/f2/results.jsonl 20261216`.
+
+| | A | B |
+|---|---|---|
+| found share, 64 runs | 0.878 (0.896, 0.859) | 0.904 (0.917, 0.891) |
+| all files named | 49 of 64 | 52 of 64 |
+| hit the time cap | 1 | 0 |
+| cold cost a run, mean | $0.0047 | $0.0049 |
+| requests, all runs | 337 (5.3 a run) | 349 (5.5 a run) |
+| wall time a run, mean | 23 s (14 s without the capped run) | 14 s |
+| the map in the prompt | 64 of 64 | 64 of 64 |
+| a note beside the message | 48 of 64 | 48 of 64 |
+
+The same arm against itself (32 tasks, each half two passes; ratio of the first half over the second, 95% interval):
+
+| split | requests a task | cold cost a task | found share, difference |
+|---|---|---|---|
+| A1 A2 over B1 B2 (the arms as run) | 0.968 (0.902 to 1.041) | 0.964 (0.908 to 1.027) | −0.026 (−0.068 to 0.000) |
+| A1 B1 over A2 B2 | 0.966 (0.901 to 1.038) | 0.964 (0.909 to 1.021) | +0.031 (−0.005 to +0.083) |
+| A1 B2 over A2 B1 | 0.979 (0.899 to 1.067) | 0.984 (0.909 to 1.061) | +0.005 (−0.031 to +0.047) |
+
+F2 itself, computed again by the same script from its rows: requests 0.833, cold cost 0.846, as its result says (intervals 0.746 to 0.930 and 0.764 to 0.928 with this test's seed).
+
+By the entry:
+- Requests: F2's ratio 0.833 (logarithm 0.182 from 1) against the farthest same-against-same ratio 0.966 (0.034). Farther, about five times.
+- Cold cost: F2's 0.846 (0.168) against 0.964 (0.037). Farther, about four and a half times.
+- Verdict: holds. Looks in which the earlier rule calls a difference between the same arm and itself: 0 of 6.
+
+Prediction against result: the three ratios between 0.91 and 1.10 for both measures: held (0.964 to 0.984). A difference by the earlier rule in at most 1 of 6 looks: held, 0. Found share differs by under 0.04 in every split: held (0.026, 0.031, 0.005). The map in the prompt in at least 120 of 128 runs: held, 128. Predicted outcome "holds": held.
+
+With no claim, a day apart: F2's ON passes of 12-09 over today's passes of the same arm stand at 0.984 and 0.953 in requests and 0.985 and 0.950 in cold cost, each interval holding 1. Nothing here says the model behaved differently on the second day.
+
+What follows, as fixed before the runs: the diary now says F2's saving is checked against same-against-same. The map for consult helpers stays as PR 137 left it. Nothing else changes.
+
+What this does and does not say: on these 32 finding tasks a small model with the map costs about a sixth less than without, and that gap is several times what two runs of one setting differ by. It is one same-against-same run, so it shows a size and not how often the rule errs; test U's false alarm was on other tasks, with few requests a run and an answer that is right or wrong, and stands as it was. It does not touch test M2's "a tenth fewer requests", which stays "maybe". Finding, not fixing; four projects of one team; one small model.
+
+Money: 0.58 dollars. With the four tests owed (1.90), 2.48 of the about 3.30 that were left on 12-09 is spent; about 0.82 is left.
