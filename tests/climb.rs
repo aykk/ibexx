@@ -2096,17 +2096,13 @@ fn the_attempts_tool_can_be_left_out_of_a_climb_and_the_attempts_are_still_writt
     };
     // as a climb is: the second attempt reads the first
     let (logs, kept) = run(None);
-    assert!(
-        logs.contains("attempt 1: thrown away, 3 is not better than 5"),
-        "{logs}"
-    );
+    assert!(logs.contains(r#""tool":"attempts","ok":true"#), "{logs}");
+    assert!(logs.contains("The `attempts` tool shows any earlier attempt whole"));
     assert!(kept.join("1.txt").exists() && kept.join("1.diff").exists());
     // left out: the call finds no such tool, and the files are written all the same
     let (logs, kept) = run(Some("--no-attempts"));
-    assert!(!logs.contains("attempt 1: thrown away"), "{logs}");
-    assert!(
-        logs.contains("attempts") && logs.to_lowercase().contains("no tool"),
-        "{logs}"
-    );
+    assert!(logs.contains("Unknown tool `attempts`."), "{logs}");
+    // and the agent is not told of a tool it does not have
+    assert!(!logs.contains("The `attempts` tool shows"), "{logs}");
     assert!(kept.join("1.txt").exists() && kept.join("1.diff").exists());
 }
