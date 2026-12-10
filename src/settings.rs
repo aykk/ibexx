@@ -97,6 +97,11 @@ pub struct Settings {
     /// no agent called one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topo_tools: Option<bool>,
+    /// Give the agent the `lookup` tool, which asks the project's language
+    /// server where a name is defined, where it is used, and what it is.
+    /// Off unless set, until a test shows what it is worth.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lookup: Option<bool>,
     /// Give the agent the `script` tool. Off unless set, until a test shows
     /// that it helps.
     #[serde(skip_serializing_if = "Option::is_none")]
