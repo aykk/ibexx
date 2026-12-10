@@ -1784,3 +1784,67 @@ What the four tests of the code map say together (M and F on the large model, F2
 So what the map is for, as measured: fewer round trips for a small model, at no extra cost. Not better answers.
 
 Limits: one small model, Python projects only, small bug fixes on famous projects, 30 tasks.
+
+## Tests owed for what is on by default or newly built (PROPOSED 2026-12-09, late evening; wait for the owner's OK and for credits; no run of any of them has been made)
+
+Why: an outside review of 2026-12-09 said what is true: checking edits with a language server is on by default (PR 117) with no test of it, shortening is on by default (PR 121) with test H7 never run, the climb's `attempts` tool (PR 139) and the goal loop (PR 113, 119) have no test, the new `lookup` tool (PR 143) has none, and no run has been made against OMP or Empryo. The standard held for the code map (tests M, F, F2, M2) was not held for these. Each entry below is fixed now. About 3.30 dollars are left; what each costs is said, and none starts before the owner has read the prediction and said yes.
+
+Shared, unless an entry says otherwise: claude-haiku-5-5; one binary built on the WSL side from origin/main, commit and sha256 in the run folder's `_versions.txt`; a fresh Ibexx home a run; both arms of a task side by side, pass 1 of every task before pass 2; the recorder of test R counts every request; cold cost as in test F. Claim rules as test M2: a difference in tasks solved counts only if it is larger than the largest gap between an arm's own two passes and the 95 percent bootstrap interval over tasks (10,000 resamples) leaves out 0; cost and requests "lower" or "higher" only if the interval of the ratio leaves out 1. A small model's result is not carried to a large one.
+
+### Test L: does checking edits with a language server fix more bugs
+
+Question: with the server's report in every edit's answer, does the agent resolve more of test M2's 30 bug-fix tasks, or as many for less?
+Arms: OFF `--no-diagnostics`; ON `--diagnostics`. Both `--no-topo`. basedpyright put on the PATH of both arms (it is only started in ON), and the gate let through with `--allow read,write,irreversible` as in M2.
+Runs: 30 tasks x 2 arms x 2 passes = 120. Graded by the benchmark's own tool, as M2.
+Main metric: tasks resolved of 60. Also every run: cold cost, requests, wall time, how many edits got a report and how many lines of it, whether the server was up by the first edit.
+Outcome: ON wins if it resolves more by the rule, or as many with lower cold cost by the rule. ON fails if it resolves fewer by the rule, or costs more by the rule with no gain. Otherwise no difference.
+What follows: a fail turns the checks off by default. No difference leaves them on and says so in the README's line: not shown to help. A win is said with its numbers.
+Prediction: no difference in resolved (within 3 of 60). ON costs more, ratio 1.02 to 1.15, from the lines added to edit answers and the wait for the server. The project's packages are not installed in the folder the agent works in, so most of what the server could say is about imports it cannot find, which the "new since the edit" rule drops: a report in under a third of edits. Predicted outcome: no difference, or a fail on cost.
+Limits: one small model; Python only; a checkout without its packages, where a server sees less than on a developer's machine; 30 tasks.
+Money: about 0.80 dollars by M2's price. Nothing new starts at 1.20.
+
+### Test L2: the lookup tool
+
+As test L, with arms OFF (no flag) and ON (`--lookup`), both `--no-diagnostics --no-topo`.
+Also every ON run: calls of `lookup` by kind, how many came back with places, how many with the caution that the server was still reading.
+Outcome and what follows: a win makes `lookup` on by default where a server is found. No difference or a fail leaves it off, and no more work goes into it until a test on tasks of several files.
+Prediction: the agent calls `lookup` in under 1 run in 5, as it called the code map's tools in none of 240. Resolved: no difference. Cost: no difference (ratio 0.97 to 1.05, the tool's description in every request). Predicted outcome: no difference.
+Money: about 0.80 dollars. Nothing new starts at 1.20.
+
+### Test A: the climb's attempts tool
+
+Question: does a climb whose agent can read earlier attempts whole end higher on data it never saw than one that has a line for each?
+Needs first: a flag that leaves the tool out (`--no-attempts`), built and tested before any run.
+Tasks: test S's nine (eight tuning tasks and the Fashion-MNIST project), its splits and its grader. Arms: OFF `--no-attempts`; ON as the climb is now. Both 8 attempts, `--holdout` and `--holdout-gate` as S, a 10-minute cap.
+Runs: 9 tasks x 2 arms x 2 passes = 36 climbs.
+Main metric: gain on the test part over the starting program, mean over tasks, as S. Also: attempts kept, attempts that repeat a change already thrown away (judged by a script that compares diffs, written before the runs), calls of `attempts` by kind, cold cost.
+Claim rule: the difference in mean gain counts only if the bootstrap interval over tasks leaves out 0 and it is larger than the largest gap between an arm's own passes.
+Outcome: ON wins if the gain is higher by the rule, or the same with fewer repeated changes by the rule (interval of the difference in repeats leaves out 0). ON fails if the gain is lower by the rule. Otherwise no difference.
+What follows: a fail takes the tool out. Otherwise it stays, and the README says what was and was not shown.
+Prediction: gain, no difference: in tests C, D and S a climb ended level with a single session on these tasks, so there is little for memory to add in 8 attempts. The agent reads an earlier attempt in 30 to 60 percent of attempts after the first. Repeats: fewer with the tool, and too few in either arm for the rule. Predicted outcome: no difference. The paper the tool rests on searched for dozens of rounds over a program's own code; this is 8 attempts on a small task, and its result is not expected to carry.
+Limits: one small model; 9 small tasks; 8 attempts.
+Money: by S's headroom check a climb of 8 attempts cost 0.45 dollars on Opus; on Haiku about a twentieth by list price, 0.03, so about 1.10 for 36. Priced first by one practice climb that is not counted. Nothing new starts at 1.80.
+
+### Test U: the goal loop
+
+Question: does `--until` with the visible tests get more exercises right on the hidden half than one run without it?
+Tasks: the first test's 28 Aider polyglot Python exercises, tests split into a visible and a locked half as there (`rig/prep.py`, seed 20261204).
+Arms: ONCE `ibexx run` with the task; LOOP the same with `--until "python3 score.py"` on the visible half and `--rounds 5`. Both `--allow read,write,irreversible`, the same message, a 10-minute cap.
+Runs: 28 x 2 x 2 = 112. Graded on the locked half by `rig/grade.py`.
+Main metric: exercises whose locked half passes whole, of 56. Also: locked tests passed, rounds used, cold cost.
+Outcome: LOOP wins if it gets more right by the rule. LOOP fails if it gets fewer by the rule, or no more at a cold cost higher by the rule. Otherwise no difference.
+Prediction: this model gets most of these right at once (the first test: Pi alone passed the locked half in most), so the loop has work in under a quarter of runs. LOOP +1 to +4 of 56, inside the rule's noise. Cost ratio 1.05 to 1.30. Predicted outcome: no difference, or a fail on cost. A loop earns its keep on work that fails its checks the first time; these tasks mostly do not, and a harder set is what should be tested next if this shows nothing.
+Limits: small exercises; one small model; the visible and locked halves come from one test file.
+Money: about 1 cent a run, 1.10 dollars. Nothing new starts at 1.60.
+
+### Test Z: Ibexx beside OMP and Empryo on the same bug fixes
+
+Question: on test M2's 30 tasks, how many does each tool resolve, and at what cost counted from the API side?
+Tools: Ibexx (`ibexx run`, defaults), OMP (oh-my-pi, a fork of Pi) and Empryo, each at its newest release on the day, each headless with the same message and the same key, through the recorder. Before any counted run, with no claim: each tool's own help is read for its headless flag and its way to take a key and a model; one practice task (position 31) each; a tool that cannot be run headless with an API key on this model is left out and said so.
+Runs: 30 x 3 x 2 = 180, graded by the benchmark's own tool.
+Reported: resolved of 60 each, cold cost, requests, wall time, every run. No winner is named unless a difference passes the rule; "level" is a result.
+Prediction: all three within 4 of 60 of each other on this model: test R found Ibexx, Claude Code and Pi level on Opus, and OMP is Pi with more around it. Ibexx's cost a run is the lowest or within a tenth of the lowest. Predicted outcome: level.
+Limits: one small model, so nothing is said of the large ones; one kind of task; defaults of the day.
+Money: Ibexx 0.40 dollars by M2; the others unknown until the practice task, taken as 2 to 4 times that. 2.50 to 4.00 in all. Nothing new starts at 4.50. The same test on Opus 5.5 would be about twenty times that.
+
+### Test H7 stands as written above: 12 to 15 dollars, not started.
