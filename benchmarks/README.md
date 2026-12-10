@@ -36,6 +36,9 @@ In the order of the diary. The letters D and F were each used twice; the date te
 | F (2026-12-09), F2 | the rebuilt code map at finding the place, in private projects | `pick_f.py`, `setup_f.sh`, `run_f.sh`, `chain_f.sh`, `chain_f2.sh`, `launch_f2.sh`, `collect_f.py`, `explore_f.py` | left out |
 | M2 | the rebuilt code map on bug fixes, end to end, small model | `setup_m2.sh`, `run_m2.sh`, `chain_m2.sh`, `collect_m2.py` | `m2` |
 | Live check, 2026-12-09 | the newest features with a real model driving them | `smoke_dec9.sh` | left out |
+| L | checking each edit with a language server, on bug fixes, small model | `setup_l.sh`, `run_l.sh`, `chain_l.sh`, `collect_l.py`, `chain_owed.sh` (ran L, A and U in order under one spending ceiling) | `l` |
+| A | the climb's attempts tool | `run_a.sh`, `chain_a.sh`, `collect_a.py` | `a`, `a-practice` |
+| U | the goal loop on the first test's exercises | `run_u.sh`, `chain_u.sh`, `collect_u.py`, `same_u.py` | `u` |
 
 Smaller checks, each with its plan and result in its own folder of `results/`: `memory-live`, `paste-picture-live`, `plan-first-live`, `plan-first-small-live`, `pong-cost`, `save-point-speed`, `session-list-speed`, `skills-live`.
 

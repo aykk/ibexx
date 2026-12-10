@@ -26,6 +26,7 @@
   - `--score` 输出要超过的分数，`--holdout` 用智能体看不到的数据打分
   - `--hide data/heldout` 让智能体看不到这个文件夹，`--protect score.py` 不让它改评分脚本
   - `--sandbox` 让评分命令和 `--agent` 命令在系统沙箱里运行；Windows 上先运行一次 `ibexx sandbox setup`
+  - 智能体可以完整读取之前的尝试，`--no-attempts` 去掉这一项；在 9 个小任务上，它在大多数尝试里都读了，最终分数并没有更高（[测试 A](benchmarks/README.md)）
 - 命令行和桌面应用，共用同一批会话。
   - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
   - Mac 和 Linux 命令行：`curl -fsSL https://www.ibexx.dev/install.sh | sh`
@@ -42,6 +43,7 @@
 - 每次修改后用你的语言服务器检查，并告诉智能体这次修改弄坏了什么，包括这个文件和用到它的文件。
   - 使用 PATH 上已有的：rust-analyzer、basedpyright、pyright、ruff、TypeScript 语言服务器、vtsls、gopls 或 clangd
   - 会运行项目代码的服务器（如 rust-analyzer）每个项目只问一次；`--no-diagnostics` 关掉它
+  - 尚未显示有帮助：在 30 个 Python 缺陷修复上，小模型开着检查时 60 次里修好 33 次，关掉时 35 次，差别在噪声之内（[测试 L](benchmarks/README.md)）
   - 加上 `--lookup`，或在设置里写 `"lookup": true`，智能体就能向服务器询问一个名字在哪里定义、在哪里被使用、是什么；默认关闭，尚未测量
 - 任务进行中随时转向：你的消息会在智能体下一步之前送达。
   - `ibexx chat`，在它工作时直接输入

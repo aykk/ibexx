@@ -1848,3 +1848,130 @@ Limits: one small model, so nothing is said of the large ones; one kind of task;
 Money: Ibexx 0.40 dollars by M2; the others unknown until the practice task, taken as 2 to 4 times that. 2.50 to 4.00 in all. Nothing new starts at 4.50. The same test on Opus 5.5 would be about twenty times that.
 
 ### Test H7 stands as written above: 12 to 15 dollars, not started.
+
+### Tests owed: the owner's yes, and what was set before any run (2026-12-09, late night)
+
+The owner was shown each test's cost and that every prediction is "no difference", and chose three: the language server (L and L2), the attempts tool (A), the goal loop (U). Not chosen: Z. H7 waits for a top-up.
+
+The four cost 3.80 dollars by their entries and about 3.30 are left, so not all can run. Fixed now, before any run:
+- Order, by what is owed most: L (on by default, never tested), A (in every climb), U (asked for by a flag), L2 (off by default).
+- One ceiling for all of them: 3.00 dollars by the recorder's count, to leave a margin under what is left.
+- A test starts only if what is left under the ceiling covers its projected cost (L 0.80, A 1.10, U 1.10, L2 0.80). One that does not fit is not started: half a test supports no claim. Its own stop line is the lower of the one in its entry and what is left under the ceiling.
+- A test that hits a stop before its last run is reported as not completed, with what ran, and no claim is made from it.
+- Binary for all: origin/main at 4d43acd, built on the WSL side with `cargo +stable build --release`; commit and sha256 in each run folder's `_versions.txt`.
+- Test L, the server: basedpyright from PyPI in a folder of its own on the WSL side, on the PATH of both arms; its version goes in `_versions.txt`.
+
+### Tests owed: what the setup showed, and three things set right before their runs (2026-12-09, 22:50; test L's counted runs began at 22:48, tests A and U have not begun)
+
+Setup (`rig/setup_l.sh`, no money): binary 4d43acd, sha256 72039262…7622a0d; basedpyright 1.40.2. Inside the jail of the counted runs, with replies written out: without `--diagnostics` no edit got a report; with it the first edit got none (the server was not up) and the second did; `--lookup` named a definition. Seen there and written before any counted result was looked at: basedpyright in its own default mode warns about ordinary code ("Return type is unknown"), so a report can be warnings the edit did not cause in any useful sense. That is what a person with this server on their PATH gets, and it is what test L measures.
+
+Set right, each before its own test's first run:
+- Test A: test S's command has `--holdout` and no `--holdout-gate`; the entry said both "as S". It runs as S ran: `--holdout`, no gate, with `--attempts 8` and `--climb-max-seconds 600`. Recorder: test R's (`rig/rec.sh`), the address given with `--base-url`, as in M2; the model's machine-learning packages from `mlenv` as in S.
+- Test U: the visible tests' scorer exits 0 whatever passes, so `--until "python3 score.py"` would pass at once. The check is the scorer's output, then that its last line is the number of visible tests. Tasks: the 28 of the first test (`secret/tasks/order.json` without the spare, `transpose`). In the first test Pi alone had the locked half whole in 45 of 56 runs on this model, so there is room: the entry's guess of "most" stands, and the prediction is unchanged.
+- Test U's flags beyond the entry: none. What the command line does by default is what runs.
+
+### Tests owed: how the rest is started (2026-12-09, 22:53 by the clock of the machine the runs are on; no table of test L has been made, tests A and U have not begun)
+
+One script runs the rest unattended (`rig/chain_owed.sh`): it waits for L, then goes through A, U and L2 by the rule above. Fixed here because it decides what runs:
+- Test A's projected cost is 36 times what its one practice climb costs (ON, on the first task of test S's headroom pair, not counted), as its entry says it is priced. A starts if that fits under what is left, and not at all if the practice climb did not run whole and get graded.
+- Test U stops after its first pair if either run did not end as a run ends or was not graded, or the loop said nothing of its rounds: a rig that does not work gets no more money.
+- Seeds of the bootstraps: L 20261212, A 20261213, U 20261214, L2 20261215.
+- Tables: `rig/collect_l.py` (L, L2), `rig/collect_a.py`, `rig/collect_u.py`, each written before its test's first run.
+
+### Test L result (2026-12-09 into 12-10, runs 22:48 to 00:00, graded by 00:34)
+
+No difference by the rule, and the point estimate leans the wrong way: with the language server's report in edit answers the small model resolved 33 of 60 bug fixes, without it 35 of 60. No gain was shown. By what was fixed before the runs, the checks stay on and the README's line says they are not shown to help.
+
+Runs: 120 of 120 started. Exit 0 in 119. One hit the 900 s cap (ON, psf__requests-2317, pass 1, exit 124): the agent was running the project's own tests, which wait on the network; the task was unresolved in all four of its runs. None ungraded; 1 answer was empty (OFF, sphinx-9229, pass 1). No API errors. Binary 4d43acd, sha256 72039262…7622a0d; basedpyright 1.40.2; claude-haiku-5-5 in every request. Spent: 0.67 dollars (projected 0.80). Every run: `bench/results/l/bench-l-table.log`; rows: `bench/results/l/results.jsonl`. Analysis: `rig/collect_l.py runs/l secret/m/tasks.json 20261212`.
+
+| | OFF (`--no-diagnostics`) | ON (`--diagnostics`) |
+|---|---|---|
+| resolved of 60 | 35 (17, 18) | 33 (16, 17) |
+| empty answers | 1 | 0 |
+| hit the time cap | 0 | 1 |
+| cold cost a run, mean | $0.0063 | $0.0056 |
+| cost as recorded a run, mean | $0.0060 | $0.0052 |
+| runs that began warm | 59 of 60 | 59 of 60 |
+| requests | 788 (13.1 a run) | 701 (11.7 a run) |
+| wall time a run, mean | 48 s | 61 s (47 s without the capped run) |
+| edits | 123 | 120 |
+| edits whose answer had a report | 0 | 71, in 40 of 60 runs, 351 lines in all |
+| first edit of the run had a report | 0 of 58 runs that edited | 38 of 59 runs that edited |
+
+By the rules (30 tasks, both passes whole; the largest gap between an arm's own passes is 0.033):
+- Resolved, ON minus OFF: −0.033, 95% interval −0.100 to +0.033. No difference found. Four tasks differ (pytest-10356 ON 0.5 OFF 0; scikit-learn-25102 ON 0.5 OFF 1; sphinx-8548 ON 0 OFF 0.5; sympy-21612 ON 0 OFF 0.5).
+- Cold cost a task, ON over OFF: 0.912, 95% interval 0.818 to 1.015. No difference found.
+- Requests a task, ON over OFF: 0.909, 95% interval 0.815 to 1.008. No difference found.
+- Cost as recorded 0.901 (0.797 to 1.015) and wall time 1.085 (0.953 to 1.248): no difference found.
+
+Prediction against result: resolved no difference, within 3 of 60: held (2 apart). ON costs more, 1.02 to 1.15: wrong, the ratio is 0.91 and no difference by the rule. A report in under a third of edits: wrong, 71 of 120 (59 percent): the server had more to say about a checkout without its packages than was guessed, and the note written before the runs says part of why (basedpyright's default mode warns about ordinary code). Predicted outcome "no difference, or a fail on cost": no difference held.
+
+Looked at after the fact, no claim: of the ON runs, the 40 that got a report resolved 19, the 20 that got none resolved 14. That split is by what the task made the agent do, not by chance, so it says nothing of the reports' effect.
+
+What this does and does not say: on small Python bug fixes with one small model, telling the agent what the server found after an edit did not make it fix more, and did not cost more. It was not shown to hurt by the rule either; the interval reaches 6 of 60 fewer. Whether the reports help where a server sees the whole project (packages installed, or a compiled language, or a change across several files) is not measured.
+
+Limits: one small model; Python only; a checkout without its packages; small fixes on famous projects; 30 tasks.
+
+### Test A result (2026-12-10, runs 00:37 to 01:53, graded by 02:05)
+
+No difference by the rule: a climb whose agent could read its earlier attempts whole ended where a climb without the tool ended, +9.94 against +9.99 points on the test part. The agent used the tool in nearly every attempt, and it changed nothing that was measured. By what was fixed before the runs, the tool stays, and the README says what was and was not shown.
+
+Runs: 36 of 36 climbs started, 36 graded, no program that could not be scored. Exit 0 in 33. Three ended at the climb's own 600 s limit (exit 2), all on Fashion-MNIST, whose training is slow: OFF pass 1 after 5 attempts, ON pass 1 after 6, ON pass 2 after 3; each handed back a version and it was graded. One number is missing: the grader's dev score for ON Fashion-MNIST pass 2 came back 0 with no reason kept; its test part, which the claim rests on, was scored (0.8946). No API errors. Binary 4d43acd, sha256 72039262…7622a0d; claude-haiku-5-5 in every request. Spent: 0.33 dollars, and 0.01 on the practice climb that priced it (not counted; first-order-theorem-proving, ON, 8 attempts, graded). Every climb: `bench/results/a/bench-a-table.log`; rows: `bench/results/a/results.jsonl`. Analysis: `rig/collect_a.py runs/a 20261213`.
+
+| | OFF (`--no-attempts`) | ON (the climb as it is) |
+|---|---|---|
+| gain on the test part, mean of 18 climbs | +9.988 (pass 1 +10.672, pass 2 +9.304) | +9.943 (+9.766, +10.120) |
+| attempts made, kept | 141, 52 | 137, 56 |
+| attempts after the first that read an earlier one | 0 of 123 | 110 of 119 |
+| calls of the tool | 0 | 110: one attempt whole 59, the list 42, search 9, one file of a change 0 |
+| attempts that made a thrown-away change again | 0 | 0 |
+| cold cost a climb, mean | $0.0096 | $0.0093 |
+| cost as recorded a climb, mean | $0.0093 | $0.0090 |
+| requests a climb, mean | 33.6 | 31.9 |
+| wall time a climb, mean | 219 s | 207 s |
+
+By the rules (9 tasks, both passes whole; the largest gap between an arm's own passes is 1.368 points, OFF's):
+- Gain, ON minus OFF: −0.046 points, 95% interval −0.590 to +0.424. No difference found. By task (OFF, ON): PhishingWebsites 3.64, 3.64; adult 5.62, 5.80; churn 9.50, 10.80; electricity 17.51, 17.40; Fashion-MNIST 5.45, 5.71; jungle chess 24.91, 23.07; nomao 2.81, 2.73; phoneme 14.94, 14.57; satimage 5.52, 5.76.
+- Repeated changes a climb, ON minus OFF: 0, no difference found: the script found none in either arm.
+- Cold cost a task, ON over OFF: 0.957, 95% interval 0.888 to 1.036. Requests 0.938 (0.863 to 1.012). Wall time 0.922 (0.608 to 1.377). No difference found in any.
+
+Prediction against result: gain no difference: held. The agent reads an earlier attempt in 30 to 60 percent of attempts after the first: wrong, 92 percent (110 of 119). Repeats fewer with the tool and too few for the rule: there were none to be fewer than. Predicted outcome "no difference": held.
+
+What this does and does not say: the thing the tool is for, not doing again what was already thrown away, did not happen without the tool either, by a script that compares the changes themselves (it would miss the same idea written differently). So in 8 attempts on these small tasks there was nothing for the memory to prevent, and reading it cost nothing by the rule. Whether it helps over dozens of attempts on a larger program, which is where the paper it rests on used it, is not measured.
+
+Limits: one small model; 9 small tasks; 8 attempts; three of four Fashion-MNIST climbs cut short by the time limit.
+
+### Test U result (2026-12-10, runs 02:05 to 02:16)
+
+The test did not test the loop, and the rule called a difference that the loop cannot have made. No claim is made from it either way.
+
+What the rule says, as fixed before the runs: LOOP got 49 of 56 right on the locked half, ONCE 44 of 56; the difference, +0.089 of the tasks, has a 95% interval of +0.018 to +0.179 and is larger than the largest gap between an arm's own passes (0.071). By the entry's words that is "LOOP wins". It is not taken as one, and this is a change from the outcome rule after seeing the data, for this reason, which is a fact of the runs and not a reading of them:
+- In all 56 LOOP runs the check passed after the first round ("goal met in 1 round(s)"). The loop never sent the agent back to work.
+- In all 56 ONCE runs the visible half passed whole too, so the check would have passed there as well.
+- The first request of each pair of runs is the same size to the token in both arms, 56 of 56 pairs (`rig/same_u.py`, written after the result): `--until` puts no words of its own in front of the model before its first reply, as `src/goal.rs` reads (the first round is the same call as a plain run).
+So from the model's side the two arms were one and the same thing run twice. What differs between them is what the model happened to write.
+
+Runs: 112 of 112 started, exit 0 in all, none capped, all graded, no API errors. Binary 4d43acd, sha256 72039262…7622a0d; claude-haiku-5-5 in every request. Spent: 0.19 dollars (projected 1.10). Every run: `bench/results/u/bench-u-table.log`; rows: `bench/results/u/results.jsonl`; the check of the first requests: `bench/results/u/bench-u-same.log`. Analysis: `rig/collect_u.py runs/u 20261214`.
+
+| | ONCE | LOOP (`--until`, `--rounds 5`) |
+|---|---|---|
+| right on the locked half, of 56 | 44 (21, 23) | 49 (24, 25) |
+| locked tests passed, of 514 | 490 | 501 |
+| visible half passed whole | 56 of 56 | 56 of 56 |
+| rounds used | none to use | 1 in 56 of 56 |
+| requests | 187 (3.3 a run) | 198 (3.5 a run) |
+| cold cost a run, mean | $0.0020 | $0.0021 |
+| wall time a run, mean | 10 s | 11 s |
+
+By the rules (28 tasks, both passes whole):
+- Right, LOOP minus ONCE: +0.089, 95% interval +0.018 to +0.179, largest gap between an arm's own passes 0.071. A difference by the rule. Four tasks differ (ONCE, LOOP): forth 0.5, 1.0; go-counting 0, 0.5; grade-school 0, 0.5; simple-linked-list 0, 1.0.
+- Requests a task, LOOP over ONCE: 1.056, 95% interval 1.015 to 1.100. Higher with the loop, by the rule.
+- Cold cost 1.005 (0.967 to 1.048), cost as recorded 1.004 (0.957 to 1.055), wall time 1.007 (0.960 to 1.058): no difference found.
+
+Prediction against result: the loop has work in under a quarter of runs: held in the emptiest way, it had work in none. LOOP +1 to +4 of 56, inside the rule's noise: wrong on both counts, +5 and outside it. Cost ratio 1.05 to 1.30: wrong, 1.005. Predicted outcome "no difference, or a fail on cost": wrong by the rule, and the rule's answer is not one the loop can have caused.
+
+What this shows about the rule itself, and it is not welcome: without meaning to, this was the same thing run against itself, and the rule fixed for these tests (interval over tasks leaves out 0, and the difference is larger than the gap between an arm's own two passes) called a difference twice, in tasks right and in requests. So at about 30 tasks and 2 passes the rule raises a false alarm more easily than it was taken to. Results that only just clear it should be read as "maybe": among those reported so far, test M2's "a tenth fewer requests with the map" (0.827 to 0.981) is one. Test F2's saving (requests 0.833, 0.743 to 0.929; cold cost 0.846, 0.761 to 0.927) is about three times the size of this false alarm in requests (1.056) and came by the same rule; it stands, and the default it led to (the map for consult helpers) is not changed on this, but it has not been checked against a same-against-same run. The five runs that differ here all lean one way, which by a coin's odds happens 1 time in 16 (to one side or the other). Nothing reported as "no difference" is touched by this. Before the next claim of a difference, the same arm is run against itself on that test's tasks and the difference has to be larger than what that shows.
+
+What should be tested next: the loop on work that fails its checks the first time, which these exercises do not for this model. Not started, and not priced.
+
+Limits: one small model; small exercises; the visible and locked halves come from one test file; no run in which the loop did anything.

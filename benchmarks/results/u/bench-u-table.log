@@ -1,0 +1,128 @@
+arm  task                       rep right locked  dev     met   rounds exit wall   cost$   cold$   req 
+LOOP affine-cipher              1   True  8/8     8/8     True  1      0    6.3    0.0011  0.0014  3   
+LOOP affine-cipher              2   True  8/8     8/8     True  1      0    7.8    0.0014  0.0017  4   
+LOOP beer-song                  1   True  4/4     4/4     True  1      0    8.9    0.0020  0.0023  4   
+LOOP beer-song                  2   True  4/4     4/4     True  1      0    6.4    0.0015  0.0019  3   
+LOOP book-store                 1   True  10/10    10/10    True  1      0    10.3   0.0016  0.0019  4   
+LOOP book-store                 2   True  10/10    10/10    True  1      0    9.3    0.0013  0.0017  4   
+LOOP bowling                    1   True  15/15    16/16    True  1      0    19.2   0.0032  0.0035  3   
+LOOP bowling                    2   True  15/15    16/16    True  1      0    19.3   0.0033  0.0037  4   
+LOOP connect                    1   True  5/5     5/5     True  1      0    12.5   0.0016  0.0019  3   
+LOOP connect                    2   True  5/5     5/5     True  1      0    10.6   0.0014  0.0018  3   
+LOOP dominoes                   1   True  6/6     7/7     True  1      0    10.9   0.0016  0.0019  3   
+LOOP dominoes                   2   True  6/6     7/7     True  1      0    11.8   0.0014  0.0018  4   
+LOOP dot-dsl                    1   False 4/6     6/6     True  1      0    8.8    0.0014  0.0017  3   
+LOOP dot-dsl                    2   False 4/6     6/6     True  1      0    10.5   0.0016  0.0019  4   
+LOOP food-chain                 1   True  5/5     5/5     True  1      0    14.8   0.0026  0.0029  5   
+LOOP food-chain                 2   True  5/5     5/5     True  1      0    9.0    0.0012  0.0016  3   
+LOOP forth                      1   True  27/27    27/27    True  1      0    17.4   0.0028  0.0031  4   
+LOOP forth                      2   True  27/27    27/27    True  1      0    23.9   0.0035  0.0039  6   
+LOOP go-counting                1   True  5/5     6/6     True  1      0    12.9   0.0020  0.0023  4   
+LOOP go-counting                2   False 4/5     6/6     True  1      0    14.3   0.0022  0.0025  4   
+LOOP grade-school               1   False 5/10    10/10    True  1      0    7.2    0.0011  0.0014  3   
+LOOP grade-school               2   True  10/10    10/10    True  1      0    7.4    0.0011  0.0014  3   
+LOOP grep                       1   True  12/12    13/13    True  1      0    8.5    0.0015  0.0018  4   
+LOOP grep                       2   True  12/12    13/13    True  1      0    7.5    0.0014  0.0017  3   
+LOOP list-ops                   1   True  12/12    12/12    True  1      0    6.4    0.0010  0.0014  3   
+LOOP list-ops                   2   True  12/12    12/12    True  1      0    6.6    0.0010  0.0013  3   
+LOOP phone-number               1   True  10/10    11/11    True  1      0    9.1    0.0014  0.0018  3   
+LOOP phone-number               2   True  10/10    11/11    True  1      0    8.0    0.0014  0.0017  3   
+LOOP pig-latin                  1   True  11/11    11/11    True  1      0    8.2    0.0013  0.0016  3   
+LOOP pig-latin                  2   True  11/11    11/11    True  1      0    8.8    0.0013  0.0016  3   
+LOOP poker                      1   True  18/18    19/19    True  1      0    7.4    0.0014  0.0017  3   
+LOOP poker                      2   True  18/18    19/19    True  1      0    9.9    0.0018  0.0021  4   
+LOOP pov                        1   False 6/7     8/8     True  1      0    9.2    0.0018  0.0021  4   
+LOOP pov                        2   False 6/7     8/8     True  1      0    12.9   0.0024  0.0028  5   
+LOOP proverb                    1   True  4/4     4/4     True  1      0    4.6    0.0006  0.0010  3   
+LOOP proverb                    2   True  4/4     4/4     True  1      0    6.2    0.0009  0.0012  4   
+LOOP react                      1   True  7/7     7/7     True  1      0    6.7    0.0016  0.0016  3   
+LOOP react                      2   True  7/7     7/7     True  1      0    9.5    0.0017  0.0021  4   
+LOOP rest-api                   1   True  4/4     5/5     True  1      0    15.1   0.0024  0.0027  3   
+LOOP rest-api                   2   True  4/4     5/5     True  1      0    15.6   0.0021  0.0025  4   
+LOOP scale-generator            1   True  8/8     9/9     True  1      0    14.9   0.0025  0.0028  4   
+LOOP scale-generator            2   True  8/8     9/9     True  1      0    10.3   0.0016  0.0020  3   
+LOOP sgf-parsing                1   True  11/11    12/12    True  1      0    19.2   0.0031  0.0034  3   
+LOOP sgf-parsing                2   True  11/11    12/12    True  1      0    19.2   0.0028  0.0031  4   
+LOOP simple-linked-list         1   True  10/10    10/10    True  1      0    9.3    0.0019  0.0022  4   
+LOOP simple-linked-list         2   True  10/10    10/10    True  1      0    10.5   0.0020  0.0023  4   
+LOOP tree-building              1   False 5/6     7/7     True  1      0    8.4    0.0015  0.0018  3   
+LOOP tree-building              2   True  6/6     7/7     True  1      0    8.9    0.0014  0.0018  3   
+LOOP two-bucket                 1   True  4/4     5/5     True  1      0    9.8    0.0016  0.0019  3   
+LOOP two-bucket                 2   True  4/4     5/5     True  1      0    11.6   0.0020  0.0023  4   
+LOOP variable-length-quantity   1   True  13/13    13/13    True  1      0    3.8    0.0008  0.0011  3   
+LOOP variable-length-quantity   2   True  13/13    13/13    True  1      0    3.9    0.0008  0.0012  3   
+LOOP wordy                      1   True  12/12    13/13    True  1      0    11.1   0.0020  0.0024  4   
+LOOP wordy                      2   True  12/12    13/13    True  1      0    11.2   0.0021  0.0024  4   
+LOOP zipper                     1   True  7/7     7/7     True  1      0    8.3    0.0014  0.0017  3   
+LOOP zipper                     2   True  7/7     7/7     True  1      0    8.9    0.0016  0.0019  3   
+ONCE affine-cipher              1   True  8/8     8/8     False 0      0    6.5    0.0012  0.0015  3   
+ONCE affine-cipher              2   True  8/8     8/8     False 0      0    7.5    0.0014  0.0017  4   
+ONCE beer-song                  1   True  4/4     4/4     False 0      0    9.7    0.0021  0.0024  4   
+ONCE beer-song                  2   True  4/4     4/4     False 0      0    7.8    0.0017  0.0020  3   
+ONCE book-store                 1   True  10/10    10/10    False 0      0    7.6    0.0012  0.0015  3   
+ONCE book-store                 2   True  10/10    10/10    False 0      0    8.6    0.0012  0.0015  3   
+ONCE bowling                    1   True  15/15    16/16    False 0      0    23.4   0.0038  0.0041  3   
+ONCE bowling                    2   True  15/15    16/16    False 0      0    20.8   0.0034  0.0038  3   
+ONCE connect                    1   True  5/5     5/5     False 0      0    12.3   0.0018  0.0022  4   
+ONCE connect                    2   True  5/5     5/5     False 0      0    10.9   0.0014  0.0018  3   
+ONCE dominoes                   1   True  6/6     7/7     False 0      0    12.9   0.0019  0.0022  3   
+ONCE dominoes                   2   True  6/6     7/7     False 0      0    9.7    0.0016  0.0019  3   
+ONCE dot-dsl                    1   False 4/6     6/6     False 0      0    10.7   0.0016  0.0020  4   
+ONCE dot-dsl                    2   False 4/6     6/6     False 0      0    9.8    0.0016  0.0019  4   
+ONCE food-chain                 1   True  5/5     5/5     False 0      0    11.3   0.0018  0.0021  4   
+ONCE food-chain                 2   True  5/5     5/5     False 0      0    12.5   0.0018  0.0021  3   
+ONCE forth                      1   False 26/27    27/27    False 0      0    16.2   0.0029  0.0032  4   
+ONCE forth                      2   True  27/27    27/27    False 0      0    16.5   0.0022  0.0025  4   
+ONCE go-counting                1   False 4/5     6/6     False 0      0    11.2   0.0018  0.0021  3   
+ONCE go-counting                2   False 4/5     6/6     False 0      0    11.8   0.0018  0.0022  4   
+ONCE grade-school               1   False 5/10    10/10    False 0      0    7.0    0.0011  0.0014  3   
+ONCE grade-school               2   False 5/10    10/10    False 0      0    8.2    0.0012  0.0015  3   
+ONCE grep                       1   True  12/12    13/13    False 0      0    7.3    0.0013  0.0017  3   
+ONCE grep                       2   True  12/12    13/13    False 0      0    6.9    0.0013  0.0017  3   
+ONCE list-ops                   1   True  12/12    12/12    False 0      0    6.3    0.0010  0.0014  3   
+ONCE list-ops                   2   True  12/12    12/12    False 0      0    9.2    0.0014  0.0017  3   
+ONCE phone-number               1   True  10/10    11/11    False 0      0    10.1   0.0017  0.0020  4   
+ONCE phone-number               2   True  10/10    11/11    False 0      0    8.2    0.0013  0.0017  3   
+ONCE pig-latin                  1   True  11/11    11/11    False 0      0    11.3   0.0017  0.0020  3   
+ONCE pig-latin                  2   True  11/11    11/11    False 0      0    10.7   0.0015  0.0019  3   
+ONCE poker                      1   True  18/18    19/19    False 0      0    7.2    0.0014  0.0017  3   
+ONCE poker                      2   True  18/18    19/19    False 0      0    8.5    0.0015  0.0018  3   
+ONCE pov                        1   False 6/7     8/8     False 0      0    10.9   0.0022  0.0025  4   
+ONCE pov                        2   False 6/7     8/8     False 0      0    12.9   0.0025  0.0028  5   
+ONCE proverb                    1   True  4/4     4/4     False 0      0    4.5    0.0007  0.0010  3   
+ONCE proverb                    2   True  4/4     4/4     False 0      0    5.9    0.0009  0.0012  4   
+ONCE react                      1   True  7/7     7/7     False 0      0    7.3    0.0016  0.0016  3   
+ONCE react                      2   True  7/7     7/7     False 0      0    7.9    0.0014  0.0017  3   
+ONCE rest-api                   1   True  4/4     5/5     False 0      0    16.0   0.0025  0.0028  3   
+ONCE rest-api                   2   True  4/4     5/5     False 0      0    16.7   0.0024  0.0028  4   
+ONCE scale-generator            1   True  8/8     9/9     False 0      0    12.5   0.0020  0.0024  3   
+ONCE scale-generator            2   True  8/8     9/9     False 0      0    14.7   0.0023  0.0027  4   
+ONCE sgf-parsing                1   True  11/11    12/12    False 0      0    13.6   0.0023  0.0026  3   
+ONCE sgf-parsing                2   True  11/11    12/12    False 0      0    14.1   0.0020  0.0024  4   
+ONCE simple-linked-list         1   False 8/10    10/10    False 0      0    6.7    0.0015  0.0018  3   
+ONCE simple-linked-list         2   False 8/10    10/10    False 0      0    9.8    0.0018  0.0022  4   
+ONCE tree-building              1   False 5/6     7/7     False 0      0    10.3   0.0017  0.0020  3   
+ONCE tree-building              2   True  6/6     7/7     False 0      0    10.6   0.0017  0.0020  3   
+ONCE two-bucket                 1   True  4/4     5/5     False 0      0    9.4    0.0016  0.0020  3   
+ONCE two-bucket                 2   True  4/4     5/5     False 0      0    10.3   0.0017  0.0020  3   
+ONCE variable-length-quantity   1   True  13/13    13/13    False 0      0    4.2    0.0008  0.0012  3   
+ONCE variable-length-quantity   2   True  13/13    13/13    False 0      0    3.8    0.0008  0.0011  3   
+ONCE wordy                      1   True  12/12    13/13    False 0      0    10.6   0.0018  0.0022  3   
+ONCE wordy                      2   True  12/12    13/13    False 0      0    12.3   0.0023  0.0026  4   
+ONCE zipper                     1   True  7/7     7/7     False 0      0    8.4    0.0014  0.0018  3   
+ONCE zipper                     2   True  7/7     7/7     False 0      0    8.5    0.0014  0.0018  3   
+
+arm LOOP: right 49 of 56 | per pass: 24 of 28, 25 of 28 | locked tests passed 501 of 514 | hit the time cap 0 | exit other than 0, 2 or the cap 0 | no successful reply 0
+        cost as recorded $0.10, mean $0.0017 a run | cold cost mean $0.0021 | requests mean 3.5 | wall mean 11s
+        goal met in 56 of 56 runs | runs by rounds used (0: not met or not said): {1: 56}
+arm ONCE: right 44 of 56 | per pass: 21 of 28, 23 of 28 | locked tests passed 490 of 514 | hit the time cap 0 | exit other than 0, 2 or the cap 0 | no successful reply 0
+        cost as recorded $0.10, mean $0.0017 a run | cold cost mean $0.0020 | requests mean 3.3 | wall mean 10s
+
+whole passes: [1, 2] over 28 tasks
+right, LOOP minus ONCE, share of tasks: +0.089, 95% interval +0.018 to +0.179; largest gap between an arm's own passes 0.071
+  -> a difference by the rule
+  tasks where the arms differ: [('forth', 0.5, 1.0), ('go-counting', 0.0, 0.5), ('grade-school', 0.0, 0.5), ('simple-linked-list', 0.0, 1.0)]
+cold cost a task, LOOP over ONCE: 1.005, 95% interval 0.967 to 1.048 -> no difference found
+requests a task, LOOP over ONCE: 1.056, 95% interval 1.015 to 1.100 -> higher with the loop
+cost as recorded a task, LOOP over ONCE: 1.004, 95% interval 0.957 to 1.055 -> no difference found
+wall time a task, LOOP over ONCE: 1.007, 95% interval 0.960 to 1.058 -> no difference found
