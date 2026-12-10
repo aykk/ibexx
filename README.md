@@ -42,6 +42,7 @@
 - Checks each edit with your language server and tells the agent what it broke, in that file and in the files that use it.
   - uses the one on your PATH: rust-analyzer, basedpyright, pyright, ruff, the TypeScript server, vtsls, gopls or clangd
   - a server that runs your project's code, like rust-analyzer, asks once per project; `--no-diagnostics` turns it off
+  - `--lookup`, or `"lookup": true` in your settings, lets the agent ask the server where a name is defined, where it is used and what it is; off unless asked for, not measured yet
 - Steer it mid-task: your message reaches the agent before its next step.
   - `ibexx chat`, then type while it works
 - Revert to any save point, without touching your git history.
