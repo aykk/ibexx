@@ -44,7 +44,7 @@
   - uses the one on your PATH: rust-analyzer, basedpyright, pyright, ruff, the TypeScript server, vtsls, gopls or clangd
   - a server that runs your project's code, like rust-analyzer, asks once per project; `--no-diagnostics` turns it off
   - not shown to help yet: on 30 Python bug fixes a small model fixed 33 of 60 with the checks and 35 of 60 without, inside the noise ([test L](benchmarks/README.md))
-  - `--lookup`, or `"lookup": true` in your settings, lets the agent ask the server where a name is defined, where it is used and what it is; off unless asked for, not measured yet
+  - `--lookup`, or `"lookup": true` in your settings, lets the agent ask the server where a name is defined, where it is used and what it is; off unless asked for: offered to a small model in 60 bug-fix runs, it was never called ([test L2](benchmarks/README.md))
 - Steer it mid-task: your message reaches the agent before its next step.
   - `ibexx chat`, then type while it works
 - Revert to any save point, without touching your git history.

@@ -44,7 +44,7 @@
   - 使用 PATH 上已有的：rust-analyzer、basedpyright、pyright、ruff、TypeScript 语言服务器、vtsls、gopls 或 clangd
   - 会运行项目代码的服务器（如 rust-analyzer）每个项目只问一次；`--no-diagnostics` 关掉它
   - 尚未显示有帮助：在 30 个 Python 缺陷修复上，小模型开着检查时 60 次里修好 33 次，关掉时 35 次，差别在噪声之内（[测试 L](benchmarks/README.md)）
-  - 加上 `--lookup`，或在设置里写 `"lookup": true`，智能体就能向服务器询问一个名字在哪里定义、在哪里被使用、是什么；默认关闭，尚未测量
+  - 加上 `--lookup`，或在设置里写 `"lookup": true`，智能体就能向服务器询问一个名字在哪里定义、在哪里被使用、是什么；默认关闭：在 60 次缺陷修复运行里把它提供给小模型，它一次也没有被调用（[测试 L2](benchmarks/README.md)）
 - 任务进行中随时转向：你的消息会在智能体下一步之前送达。
   - `ibexx chat`，在它工作时直接输入
 - 可回退到任意保存点，不动你的 git 历史。

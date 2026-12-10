@@ -1975,3 +1975,44 @@ What this shows about the rule itself, and it is not welcome: without meaning to
 What should be tested next: the loop on work that fails its checks the first time, which these exercises do not for this model. Not started, and not priced.
 
 Limits: one small model; small exercises; the visible and locked halves come from one test file; no run in which the loop did anything.
+
+### Test L2 result (2026-12-10, runs 02:16 to 03:34, graded by 04:08)
+
+The agent never called the tool: `lookup` was among the tools it was sent in every request of all 60 ON runs and was asked for in none. So the test says nothing about what `lookup` does when it is used. It says that this small model, on these bug fixes, does not reach for it. Resolved: 34 of 60 with the tool offered, 35 of 60 without; no difference by the rule. By what was fixed before the runs, `lookup` stays off by default and no more work goes into it until a test on tasks of several files.
+
+Runs: 120 of 120 started, exit 0 in all, none capped, all graded. Four answers were empty (OFF: django-14034 pass 2, sphinx-9229 pass 1; ON: django-14034 pass 1, sympy-16597 pass 1). Two requests got no reply and cost nothing: in ON psf__requests-2317 pass 2 the server closed the connection after 30 ms; in OFF sphinx-9229 pass 2 a request hung for 600 s until the client gave it up (that run took 724 s). Both runs went on and ended as a run ends. Binary 4d43acd, sha256 72039262…7622a0d; basedpyright 1.40.2; claude-haiku-5-5 in every request. Spent: 0.69 dollars (projected 0.80). Every run: `bench/results/l2/bench-l2-table.log`; rows: `bench/results/l2/results.jsonl`. Analysis: `rig/collect_l.py runs/l2 secret/m/tasks.json 20261215`.
+
+Was the tool there to be called: yes. The recorder keeps the names of the tools in each request (`rig/offered_l2.py`, written after the result): `lookup` is named in all 713 requests of the 60 ON runs and in none of the 721 requests of the 60 OFF runs (`bench/results/l2/bench-l2-offered.log`). The setup of 12-09 had shown, in the same jail, that `--lookup` names a definition when it is called.
+
+| | OFF (no flag) | ON (`--lookup`) |
+|---|---|---|
+| resolved of 60 | 35 (18, 17) | 34 (17, 17) |
+| empty answers | 2 | 2 |
+| hit the time cap | 0 | 0 |
+| runs that called `lookup` | the tool is not there | 0 of 60 |
+| cold cost a run, mean | $0.0059 | $0.0064 |
+| cost as recorded a run, mean | $0.0056 | $0.0060 |
+| runs that began warm | 60 of 60 | 58 of 60 |
+| requests | 721 (12.0 a run) | 713 (11.9 a run) |
+| wall time a run, mean | 56 s | 56 s |
+| edits | 109 | 131 |
+
+By the rules (30 tasks, both passes whole; the largest gap between an arm's own passes is 0.033):
+- Resolved, ON minus OFF: −0.017, 95% interval −0.083 to +0.050. No difference found. Five tasks differ (django-14170 ON 0 OFF 0.5; xarray-3993 ON 0 OFF 0.5; pytest-10356 ON 0 OFF 0.5; sphinx-10449 ON 1 OFF 0.5; sympy-21612 ON 1 OFF 0.5).
+- Cold cost a task, ON over OFF: 1.001, 95% interval 0.891 to 1.115. No difference found.
+- Requests a task, ON over OFF: 0.947, 95% interval 0.873 to 1.028. No difference found.
+- Cost as recorded 0.991 (0.876 to 1.111) and wall time 0.963 (0.835 to 1.106): no difference found.
+
+Prediction against result: `lookup` called in under 1 run in 5: held, and lower than guessed, 0 of 60. Resolved, no difference: held (1 apart). Cost ratio 0.97 to 1.05: the estimate, 1.001, is inside it; the interval is wider than the guessed range. Predicted outcome "no difference": held.
+
+What this does and does not say: with the tool never called, the two arms differed only by its description in each request (14 tools against 13). That makes this close to one arm run against itself, and here the rule found no difference in any of the five measures. It is one more case of a tool that is offered and left alone: the code map's tools were called in none of 240 runs, `lookup` in none of 60. Whether `lookup` helps an agent that uses it is not measured, and neither is whether a larger model would use it.
+
+Looked at after the fact, no claim: by the benchmark's difficulty label, under 15 minutes OFF 17 of 20 and ON 18 of 20; 15 minutes to an hour 12 of 20 each; one to four hours OFF 6 of 20 and ON 4 of 20.
+
+What should be tested next, if `lookup` is taken up again: tasks whose fix needs the uses of a name across several files, and a larger model. Not started, and not priced.
+
+Limits: one small model; Python only; a checkout without its packages; small fixes on famous projects; 30 tasks; no run in which the tool was used.
+
+### Tests owed: the money, all four over (2026-12-10, 04:08)
+
+Under the ceiling of 3.00 dollars the chain spent 1.90: L 0.6735, A's practice climb 0.0108, A 0.3287, U 0.1925, L2 0.6936. All four ran whole. None of the four showed a gain: L, A and L2 no difference; U no claim.
