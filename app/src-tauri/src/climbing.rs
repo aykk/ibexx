@@ -7,7 +7,7 @@ use super::*;
 /// Answers at once; each try arrives as `ibexx-climb`, the end as
 /// `ibexx-finished` with what the command line says at the end.
 #[tauri::command(async)]
-#[allow(clippy::too_many_arguments)] // the climb form names each one
+#[allow(clippy::too_many_arguments)] // the window names each one
 pub(crate) fn start_climb(
     app: AppHandle,
     state: State<'_, Arc<Shared>>,
@@ -15,7 +15,6 @@ pub(crate) fn start_climb(
     workspace: String,
     task: String,
     score: String,
-    goal: Option<String>,
     holdout: Option<String>,
     protect: Option<Vec<String>>,
     attempts: Option<usize>,
@@ -30,7 +29,6 @@ pub(crate) fn start_climb(
     if score.is_empty() {
         return Err("A climb needs a command that prints the score.".to_string());
     }
-    let goal = goal_of(goal.as_deref())?;
     let holdout = holdout
         .map(|command| command.trim().to_string())
         .filter(|command| !command.is_empty());
@@ -71,7 +69,6 @@ pub(crate) fn start_climb(
                     Climbing {
                         task,
                         score,
-                        goal,
                         holdout,
                         protect: protect.unwrap_or_default(),
                         attempts,
@@ -93,15 +90,8 @@ pub(crate) fn start_climb(
     Ok(())
 }
 
-/// Which way the form said is better: higher where it said nothing, as on
-/// the command line. A word that is neither is refused, not read as higher:
-/// a climb the wrong way round keeps every change that makes things worse.
-pub(crate) fn goal_of(word: Option<&str>) -> Result<ibexx::climb::Goal, String> {
-    word.map_or(Ok(ibexx::climb::Goal::Max), str::parse)
-}
-
 /// The files of a folder a climb's tries may read but not change, from what
-/// the form gave: the scoring script above all, which a try could otherwise
+/// the window gave: the scoring script above all, which a try could otherwise
 /// rewrite to print a better number. A name that is not in the folder is
 /// refused, so that a misspelt one does not guard nothing.
 pub(crate) fn guard_of(workspace: &Path, protect: &[String]) -> Result<ibexx::tools::PathRules> {
@@ -110,7 +100,7 @@ pub(crate) fn guard_of(workspace: &Path, protect: &[String]) -> Result<ibexx::to
         .map(|path| path.trim().to_string())
         .filter(|path| !path.is_empty())
         .collect();
-    // said as the form names them, before the engine's own words for the rest
+    // said as the window names them, before the engine's own words for the rest
     if let Some(missing) = named.iter().find(|path| !workspace.join(path).exists()) {
         bail!("Read-only file {missing} is not in this folder.");
     }
@@ -132,8 +122,9 @@ pub(crate) fn ctx_of_try(
         .with_rules(rules.clone())
 }
 
-/// Asked by the form before it closes: do the read-only files it names
-/// exist in the folder. Refused here, the form stays with what was typed.
+/// Asked before a climb starts from the window: do the read-only files it
+/// names exist in the folder. Refused here, nothing starts and what was
+/// typed stays as it is.
 #[tauri::command(async)]
 pub(crate) fn climb_guard(workspace: String, protect: Vec<String>) -> Result<(), String> {
     let folder = PathBuf::from(&workspace);
@@ -145,13 +136,12 @@ pub(crate) fn climb_guard(workspace: String, protect: Vec<String>) -> Result<(),
         .map_err(|problem| format!("{problem:#}"))
 }
 
-/// What the climb form asked for.
+/// What a climb started from the window asked for.
 pub(crate) struct Climbing {
     pub(crate) task: String,
     pub(crate) score: String,
-    pub(crate) goal: ibexx::climb::Goal,
     pub(crate) holdout: Option<String>,
-    /// Paths a try may read but not change, as the form gave them.
+    /// Paths a try may read but not change, as the window gave them.
     pub(crate) protect: Vec<String>,
     pub(crate) attempts: usize,
     pub(crate) minutes: Option<u64>,
@@ -193,7 +183,7 @@ pub(crate) fn climb_in(
     // the agent can run the scoring command itself: a try that cannot check its change works blind
     tools.register(Arc::new(ibexx::climb::ScoreTool {
         scorer: visible.clone(),
-        goal: asked.goal,
+        goal: ibexx::climb::Goal::Max,
     }));
     // and read what the tries before it did, each whole, from a folder beside
     // the record that holds nothing of the held-out check
@@ -223,7 +213,6 @@ pub(crate) fn climb_in(
         .map_err(|said: String| anyhow!("in your settings file: {said}"))?
         .unwrap_or_default();
     let rules = guard_of(&workspace, &asked.protect)?;
-    let goal = asked.goal;
     let deadline = asked
         .minutes
         .map(|minutes| std::time::Instant::now() + Duration::from_secs(minutes * 60));
@@ -234,7 +223,7 @@ pub(crate) fn climb_in(
         task: asked.task,
         score: visible,
         holdout: asked.holdout.map(ibexx::climb::Scorer::new),
-        goal: asked.goal,
+        goal: ibexx::climb::Goal::Max,
         attempts: asked.attempts,
         min_delta: 0.0,
         patience: None,
@@ -315,7 +304,9 @@ pub(crate) fn climb_in(
         let _ = app.emit("ibexx-climb", on_tab(shared.id, event));
     })?;
     Ok(Finished {
-        text: Some(ibexx::climb::closing_lines(&report, goal, &record).join("\n")),
+        text: Some(
+            ibexx::climb::closing_lines(&report, ibexx::climb::Goal::Max, &record).join("\n"),
+        ),
         stop: if report.ended == ibexx::climb::Ended::Stopped {
             "stopped".to_string()
         } else {

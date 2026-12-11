@@ -50,6 +50,8 @@ const valueOf = (payload) => (payload !== null && typeof payload === "object" &&
 // the setup card while it is open: { step, only, provider, models, signing, page }
 let setup = null;
 let busy = false;
+// how the next message is worked on: chat, plan, until or climb
+let mode = "chat";
 let turn = null; // the reply now being filled
 let asked = null; // the question now on screen
 let chosen = null; // the save point picked in the side panel
@@ -454,14 +456,19 @@ function showRules(from) {
   invoke("rules", { workspace: folder }).then(say, () => say([]));
 }
 
+// what a press of the button starts, and what the box asks for
+function showGo() {
+  $("go-text").textContent = busy ? "Stop" : mode === "climb" ? "Start climb" : "Send";
+  $("message").placeholder = busy ? "Add a note for its next step" : mode === "climb" ? "What should score better?" : "Ask anything, ! to run a command.";
+}
+
 function setBusy(now, state) {
   busy = now;
   const any = transcript.querySelector(".turn") !== null;
-  $("go-text").textContent = now ? "Stop" : "Send";
   $("go-icon").setAttribute("href", now ? "#i-stop" : "#i-send");
   $("go").classList.toggle("stop", now);
   $("go").title = now ? "Stop. With Gemini and custom addresses, the reply being written comes in first" : "Send (Enter)";
-  $("message").placeholder = now ? "Add a note for its next step" : "Ask anything, ! to run a command.";
+  showGo();
   $("state").textContent = state || (now ? "Working" : "Ready");
   void any;
   showTabs();
@@ -1279,6 +1286,8 @@ async function send() {
   if (!text || starting) return;
   // a line that begins with ! is a command of the person's own, not a message
   if (text.startsWith("!")) return runOwn(text.slice(1).trim());
+  // in the climb mode what is typed is the goal of a climb
+  if (mode === "climb") return climbFromBox(text);
   starting = true;
   try {
     await begin(text);
@@ -1341,11 +1350,11 @@ async function begin(text) {
   showPasted();
   // a button from an earlier plan would start work on a plan that is no longer the last word
   transcript.querySelectorAll(".go-ahead").forEach((button) => button.remove());
-  const planFirst = $("plan-first").getAttribute("aria-pressed") === "true";
+  const planFirst = mode === "plan";
   // until done: the checks typed, and a fresh reviewer. for this message, not the ones after it
-  const checked = $("until").getAttribute("aria-pressed") === "true";
+  const checked = mode === "until";
   const until = checked ? $("until-checks").value.split(",").map((check) => check.trim()).filter(Boolean) : null;
-  if (checked) setUntil(false);
+  if (checked) setMode("chat");
   const { box, model } = open(text, pictures);
   turn.planned = planFirst;
   try {
@@ -1868,7 +1877,8 @@ function onFinished(finished) {
       if (busy || starting) return;
       starting = true;
       try {
-        $("plan-first").setAttribute("aria-pressed", "false");
+        // the plan is made: what follows is the work
+        if (mode === "plan") setMode("chat");
         await begin("Go ahead with the plan.");
       } finally {
         starting = false;
@@ -2205,30 +2215,66 @@ async function setBrowser(on) {
   if (on) showGate("network", false);
 }
 $("browser").onclick = () => setBrowser($("browser").getAttribute("aria-pressed") !== "true");
-// plan first: while it is on, a message is answered with a plan and nothing is changed
-$("plan-first").onclick = () => {
-  const button = $("plan-first");
-  const on = button.getAttribute("aria-pressed") !== "true";
-  button.setAttribute("aria-pressed", String(on));
+// ------------------------------------------------------------ modes
+// how the next message is worked on. one at a time, picked from one button under the message
+// box: four buttons in a row there, and a form for a climb, were more than the row could hold.
+// what a mode needs is on one line under the message: the checks for until done, the command
+// that scores a climb.
+const MODES = {
+  chat: { name: "Chat", glyph: "i-say", sub: "", title: "The agent answers and does what you ask" },
   // a plan changes nothing, so there is nothing to check
-  if (on) setUntil(false);
+  plan: { name: "Plan", glyph: "i-map", sub: "reads first", title: "The agent only reads until you start the work" },
+  until: { name: "Until done", glyph: "i-summit", sub: "until the checks pass", title: "Keeps going until the checks pass and a reviewer agrees" },
+  climb: { name: "Climb", glyph: "i-climb", sub: "keeps what scores better", title: "Tries one change at a time and keeps it only if the score improves" },
 };
-function setUntil(on) {
-  $("until").setAttribute("aria-pressed", String(on));
-  $("until-checks").hidden = !on;
+function setMode(next) {
+  mode = MODES[next] ? next : "chat";
+  $("mode-name").textContent = MODES[mode].name;
+  $("mode-icon").setAttribute("href", `#${MODES[mode].glyph}`);
+  // any mode but chat is marked on the button, so a message is not sent into it unnoticed
+  $("mode-button").classList.toggle("on", mode !== "chat");
+  $("until-line").hidden = mode !== "until";
+  $("climb-line").hidden = mode !== "climb";
+  showClimbExtra($("climb-more").getAttribute("aria-expanded") === "true");
+  $("climb-problem").textContent = "";
+  showGo();
 }
-$("until").onclick = () => {
-  const on = $("until").getAttribute("aria-pressed") !== "true";
-  setUntil(on);
-  if (on) $("plan-first").setAttribute("aria-pressed", "false");
-};
-// Enter in the checks goes back to the message, where the next Enter sends
-$("until-checks").onkeydown = (event) => {
-  if (event.key !== "Enter" && event.key !== "Escape") return;
-  event.preventDefault();
-  if (event.key === "Escape") setUntil(false);
-  $("message").focus();
-};
+// the rest of what a climb can be given: behind the arrow until it is wanted
+function showClimbExtra(open) {
+  $("climb-more").setAttribute("aria-expanded", String(open));
+  $("climb-extra").hidden = mode !== "climb" || !open;
+}
+function modeMenu() {
+  showMenu(
+    $("mode-button"),
+    $("mode-menu"),
+    Object.entries(MODES).map(([key, one]) => ({
+      glyph: one.glyph,
+      words: one.name,
+      sub: one.sub,
+      title: one.title,
+      current: key === mode,
+      act: () => {
+        setMode(key);
+        // a climb is scored by a command: that is asked for first
+        (key === "climb" && !$("climb-score").value.trim() ? $("climb-score") : $("message")).focus();
+      },
+    })),
+  );
+}
+$("mode-button").onclick = modeMenu;
+$("climb-more").onclick = () => showClimbExtra($("climb-more").getAttribute("aria-expanded") !== "true");
+// Enter on a mode's line goes back to the message, where the next Enter sends. Esc leaves the
+// mode, and what was typed on the line is there when it is picked again
+for (const line of ["until-line", "climb-line", "climb-extra"]) {
+  $(line).onkeydown = (event) => {
+    if (event.key !== "Enter" && event.key !== "Escape") return;
+    if (!(event.target instanceof HTMLInputElement)) return;
+    event.preventDefault();
+    if (event.key === "Escape") setMode("chat");
+    $("message").focus();
+  };
+}
 if (localStorage.getItem("browser") === "on") setBrowser(true);
 // the tool servers of the settings file: one starting, or what went wrong. empty when all is well.
 listen("ibexx-servers", (message) => {
@@ -2349,13 +2395,16 @@ const PREFS = [
 // main agent works without it and the helpers that look things up have it. said in the (i),
 // and only while it is so: the switch alone read "off" while the helpers used the map.
 const stateOf = (name, now) => (name === "topo" && !now.topo && now.topo_helpers ? "Off here. Helpers still use it." : "");
+// where the marker of a switch stands: the third state has a place of its own, between the two
+const placeOf = (name, now) => (now[name] ? "on" : stateOf(name, now) ? "part" : "off");
 // a name that needs a sentence carries an (i): the sentence shows on hover and on focus, and a
 // click keeps it open. no line of explanation is always on the screen.
 let tips = 0;
 function info(about, says, measured) {
   const button = el("button", "info");
   button.type = "button";
-  button.append(icon("i-info", "small"));
+  // the i of the name, in the face the name is set in: no ring round it
+  button.textContent = "i";
   button.setAttribute("aria-label", `About ${about}`);
   button.setAttribute("aria-expanded", "false");
   const tip = el("span", "tip");
@@ -2385,6 +2434,8 @@ function placeTip(button) {
   const [top, bottom] = [Math.max(edge.top, 0), Math.min(edge.bottom, innerHeight)];
   const at = tip.getBoundingClientRect();
   if (at.bottom > bottom && button.getBoundingClientRect().top - top > at.height + 8) tip.classList.add("up");
+  // the peak on the note's edge stands under the i it belongs to
+  tip.style.setProperty("--at", `${Math.round(button.getBoundingClientRect().left + button.offsetWidth / 2 - tip.getBoundingClientRect().left)}px`);
 }
 // one (i) open at a time; a click anywhere else closes it
 document.addEventListener("click", (event) => {
@@ -2469,7 +2520,7 @@ function drawPrefs(now) {
     flip.setAttribute("role", "switch");
     flip.setAttribute("aria-label", what);
     flip.setAttribute("aria-checked", String(!!now[name]));
-    flip.append(el("i"));
+    flip.dataset.at = placeOf(name, now);
     const [about, tip] = info(what, says, measured);
     tip.append(el("span", "state", stateOf(name, now)));
     row.append(el("span", "what", what), about, tip, flip);
@@ -2494,6 +2545,7 @@ function drawSwitches(now) {
   [...$("prefs-switches").children].forEach((row, at) => {
     const [name] = PREFS[at];
     row.querySelector(".switch").setAttribute("aria-checked", String(!!now[name]));
+    row.querySelector(".switch").dataset.at = placeOf(name, now);
     row.querySelector(".state").textContent = stateOf(name, now);
   });
 }
@@ -2881,144 +2933,62 @@ window.__TAURI__.app
 
 // ------------------------------------------------------------ climbs
 
-// a climb from the app: the form, set up in a tab of its own, and its tries as they come. the climb
-// itself runs in the engine, as `ibexx climb` runs it.
+// a climb from the app: asked for in the message box, and its tries as they come. the climb itself
+// runs in the engine, as `ibexx climb` runs it.
 const VERDICTS = { kept: "kept", rejected: "not better", no_change: "no change", no_score: "no score", tampered: "touched a guarded file" };
-let climbFields = 0;
-
-function showClimbForm() {
-  if (busy || starting || !folder) return;
-  // a tab with a conversation in it keeps it: the climb gets a tab of its own
-  if (transcript.querySelector(".turn")) newTab();
-  if (transcript.querySelector(".climb-card")) return transcript.querySelector(".climb-card textarea").focus();
-  transcript.querySelector("#empty")?.remove();
-  const card = el("div", "climb-card");
-  const title = el("h2");
-  title.append(icon("i-chart"), el("span", "", "Climb"));
-  // a field's name is its label, and the (i) sits beside the label, not in it: in it, a click on
-  // the name pressed the (i), and the field itself had no name
-  const named = (label, input, says) => {
-    input.id = `climb-field-${++climbFields}`;
-    const name = el("div", "field-name");
-    const text = el("label", "", label);
-    text.htmlFor = input.id;
-    name.append(text);
-    if (says) name.append(...info(label, says));
-    return name;
+// a climb from the message box: what is typed there is the goal, and the line under it says how
+// it is scored. it runs in a tab of its own when this one holds a conversation.
+async function climbFromBox(task) {
+  if (starting) return;
+  const said = (problem, field) => {
+    $("climb-problem").textContent = problem;
+    field.focus();
   };
-  const field = (label, tag, value, hint, says, into = card) => {
-    const input = el(tag, "field");
-    input.value = value;
-    if (hint) input.placeholder = hint;
-    into.append(named(label, input, says), input);
-    return input;
+  if (!folder) {
+    await chooseFolder();
+    if (!folder) return;
+  }
+  const asked = {
+    task,
+    score: $("climb-score").value.trim(),
+    holdout: $("climb-holdout").value.trim() || null,
+    protect: $("climb-protect")
+      .value.split(",")
+      .map((path) => path.trim())
+      .filter(Boolean),
+    attempts: Number($("climb-tries").value) || 8,
+    minutes: Number($("climb-minutes").value) || null,
   };
-  const cell = (row) => row.appendChild(el("div"));
-  card.append(title);
-  const task = field("Goal", "textarea", $("message").value.trim(), "");
-  const score = field("Score command", "input", "", "python score.py", "Its last line is the score.");
-  // the two that keep a score honest, side by side: the form is no taller for the second
-  const guards = card.appendChild(el("div", "row"));
-  const holdout = field("Held-out check", "input", "", "python ../holdout.py", "Optional: a second score the agent never sees.", cell(guards));
-  // the scoring script above all: a try could rewrite it to print a better number
-  const guarded = field("Read-only files", "input", "", "score.py, tests/", "The agent can read these, and a try that changes one is thrown away.", cell(guards));
-  // which way is better, as --goal says it on the command line. beside the score it is about
-  let goal = "max";
-  const ways = el("span", "ways");
-  ways.setAttribute("role", "radiogroup");
-  ways.setAttribute("aria-label", "Better score");
-  const way = (word) => {
-    const button = el("button", "", word);
-    button.type = "button";
-    button.setAttribute("role", "radio");
-    ways.append(button);
-    return button;
-  };
-  const both = { max: way("Maximize"), min: way("Minimize") };
-  const choose = (value) => {
-    goal = value;
-    for (const [name, button] of Object.entries(both)) {
-      button.setAttribute("aria-checked", String(name === value));
-      // one stop for the Tab key, and the arrows move between the two, as radios do
-      button.tabIndex = name === value ? 0 : -1;
+  if (!asked.score) return said("A climb needs a command that prints the score.", $("climb-score"));
+  // one start for two quick presses, as for a message
+  starting = true;
+  try {
+    // a read-only file that is not in the folder is said on the line, and nothing starts
+    if (asked.protect.length) {
+      try {
+        await invoke("climb_guard", { workspace: folder, protect: asked.protect });
+      } catch (problem) {
+        showClimbExtra(true);
+        return said(String(problem), $("climb-protect"));
+      }
     }
-    task.placeholder = `Get the score as ${value === "min" ? "low" : "high"} as you can. One change at a time.`;
-  };
-  both.max.onclick = () => choose("max");
-  both.min.onclick = () => choose("min");
-  ways.onkeydown = (event) => {
-    if (!event.key.startsWith("Arrow")) return;
-    event.preventDefault();
-    choose(goal === "max" ? "min" : "max");
-    both[goal].focus();
-  };
-  choose("max");
-  score.previousElementSibling.append(ways);
-  const row = el("div", "row");
-  const tries = el("input", "field");
-  tries.type = "number";
-  tries.min = "1";
-  tries.value = "8";
-  const minutes = el("input", "field");
-  minutes.type = "number";
-  minutes.min = "1";
-  minutes.placeholder = "none";
-  cell(row).append(named("Tries", tries), tries);
-  cell(row).append(named("Time limit, minutes", minutes), minutes);
-  const problem = el("p", "problem", "");
-  const foot = el("div", "foot");
-  const cancel = el("button", "text-button", "Cancel");
-  const go = el("button", "send", "Start climb");
-  foot.append(el("span", "spacer"), cancel, go);
-  card.append(row, problem, foot);
-  transcript.append(card);
-  $("message").value = "";
-  task.focus();
-  cancel.onclick = () => {
-    card.remove();
-    transcript.append(emptyState());
-  };
-  go.onclick = () =>
-    startClimb(card, problem, {
-      task: task.value.trim(),
-      score: score.value.trim(),
-      goal,
-      holdout: holdout.value.trim() || null,
-      protect: guarded.value
-        .split(",")
-        .map((path) => path.trim())
-        .filter(Boolean),
-      attempts: Number(tries.value) || 8,
-      minutes: Number(minutes.value) || null,
-    });
-  card.onkeydown = (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) go.click();
-    if (event.key === "Escape") cancel.click();
-  };
+    // the goal goes with the climb, not into the draft of the tab left behind
+    $("message").value = "";
+    // a tab with a conversation in it keeps it: the climb gets a tab of its own
+    if (transcript.querySelector(".turn")) newTab();
+    // a climb is asked for once: the next message is a message again
+    setMode("chat");
+    await startClimb(asked);
+  } finally {
+    starting = false;
+  }
 }
 
-async function startClimb(card, problem, asked) {
-  if (!asked.task) return (problem.textContent = "Say what the climb is for.");
-  if (!asked.score) return (problem.textContent = "A climb needs a command that prints the score.");
-  // a read-only file that is not in the folder is said in the form, which stays as it was typed.
-  // a second press while that is asked starts nothing, and a form closed meanwhile stays closed
-  if (card.dataset.asking) return;
-  if (asked.protect.length) {
-    card.dataset.asking = "1";
-    try {
-      await invoke("climb_guard", { workspace: folder, protect: asked.protect });
-    } catch (error) {
-      return (problem.textContent = String(error));
-    } finally {
-      delete card.dataset.asking;
-    }
-    if (!card.isConnected) return;
-  }
-  card.remove();
+async function startClimb(asked) {
   open(asked.task);
   turn.climb = true;
   nameTab(`Climb: ${asked.task.split("\n")[0].slice(0, 50)}`);
-  const meta = [`score: ${asked.score}`, asked.goal === "min" ? "minimize" : "", asked.holdout ? `held out: ${asked.holdout}` : "", asked.protect.length ? `read-only: ${asked.protect.join(", ")}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
+  const meta = [`score: ${asked.score}`, asked.holdout ? `held out: ${asked.holdout}` : "", asked.protect.length ? `read-only: ${asked.protect.join(", ")}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
     .filter(Boolean)
     .join(" · ");
   turn.box.append(el("div", "climb-meta", meta));
@@ -3052,7 +3022,6 @@ function onClimb(event) {
 }
 // a score as the command line shows it: no digits that are only noise
 const fmtNum = (value) => (typeof value === "number" ? String(Number(value.toPrecision(6))) : "");
-$("climb").onclick = () => showClimbForm();
 listen("ibexx-climb", (message) => route(message, onClimb));
 // a model failed in a way waiting might mend, and the next one in the settings answers
 listen("ibexx-fallback", (message) =>

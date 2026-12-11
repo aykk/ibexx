@@ -558,23 +558,12 @@ mod tests {
     }
 
     #[test]
-    fn a_climb_goes_the_way_the_form_says_and_a_word_that_is_neither_is_refused() {
-        use ibexx::climb::Goal;
-        assert_eq!(climbing::goal_of(None), Ok(Goal::Max));
-        assert_eq!(climbing::goal_of(Some("max")), Ok(Goal::Max));
-        assert_eq!(climbing::goal_of(Some("min")), Ok(Goal::Min));
-        // read as higher, a lower-is-better climb would keep what made the score worse
-        assert!(climbing::goal_of(Some("smaller")).is_err());
-        assert!(climbing::goal_of(Some("")).is_err());
-    }
-
-    #[test]
     fn a_read_only_file_of_a_climb_is_kept_from_the_tools_of_its_tries() {
         let dir = Scratch::new("guard");
         let folder = dir.path().canonicalize().unwrap();
         fs::write(folder.join("score.py"), "print(1)\n").unwrap();
         fs::write(folder.join("model.py"), "x = 1\n").unwrap();
-        // as typed in the form: spaces and an empty name between commas are not names
+        // as typed: spaces and an empty name between commas are not names
         let named = [" score.py ".to_string(), String::new()];
         let rules = climbing::guard_of(&folder, &named).unwrap();
         assert!(rules.has_protected() && !rules.has_hidden());
