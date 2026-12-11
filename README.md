@@ -26,7 +26,7 @@
 </p>
 
 - A coding agent harness, like Claude Code or Pi: it works in your project folder with the model you pick. The desktop app and the command line share the same sessions.
-  - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-macos.dmg)
+  - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
   - `curl -fsSL https://www.ibexx.dev/install.sh | sh` for the command line on Mac and Linux
   - `irm https://www.ibexx.dev/install.ps1 | iex` in PowerShell for the command line on Windows
   - `ibexx update` installs a newer release; it says once a day when one is out, unless `"update_check": false` is in your settings
@@ -85,6 +85,6 @@
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` sends a token, read from that environment variable
 - Benchmarks, every run counted: on 30 real bug fixes run twice on Opus 5.5, Ibexx fixed 49 of 60, Pi 48 and Claude Code 52, too close to call; one fix cost $0.12 with Ibexx, $0.11 with Pi and $0.18 with Claude Code.
   - the tests, their scripts and every result, the ones Ibexx lost included: [benchmarks](benchmarks/README.md)
-- Starts in **47 ms** on Windows · **22,800** lines of Rust · **26** dependencies · Windows · macOS · Linux
+- Starts in **47 ms** on Windows · **25,200** lines of Rust · **26** dependencies · Windows · macOS · Linux
 
 Docs: [ibexx.dev/docs](https://www.ibexx.dev/docs)
