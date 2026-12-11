@@ -26,6 +26,7 @@
   - `--score` 输出要超过的分数，`--holdout` 用智能体看不到的数据打分
   - `--hide data/heldout` 让智能体看不到这个文件夹，`--protect score.py` 不让它改评分脚本
   - `--sandbox` 让评分命令和 `--agent` 命令在系统沙箱里运行；Windows 上先运行一次 `ibexx sandbox setup`
+  - 没有数字的目标用 `--judge` 代替 `--score`：一个全新的评审把每次尝试和目前最好的版本比较，交换两个版本的位置问两次，两次都选中这次尝试才保留；是否比一轮完成的工作更好，尚未测量
   - 智能体可以完整读取之前的尝试，`--no-attempts` 去掉这一项；在 9 个小任务上，它在大多数尝试里都读了，最终分数并没有更高（[测试 A](benchmarks/README.md)）
 - 命令行和桌面应用，共用同一批会话。
   - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)

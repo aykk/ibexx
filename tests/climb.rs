@@ -63,6 +63,7 @@ fn climb<'a>(ws: &'a Path, store: &'a Store, rules: &'a PathRules, score: &str) 
         stop: None,
         attempts_dir: None,
         agent_reads_attempts: false,
+        judge: None,
     }
 }
 

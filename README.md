@@ -26,6 +26,7 @@
   - `--score` prints the number to beat, `--holdout` scores on data the agent never sees
   - `--hide data/heldout` keeps a folder out of the agent's sight, `--protect score.py` stops it editing the scorer
   - `--sandbox` runs the scorer and an `--agent` command in an OS sandbox; on Windows run `ibexx sandbox setup` once first
+  - `--judge` in place of `--score`, for a goal with no number: a fresh reviewer compares each attempt with the best so far, asked twice with the two swapped, and it is kept only when both answers name it; not yet measured against one round of work
   - the agent can read its earlier attempts whole, and `--no-attempts` leaves that out; on 9 small tasks it read them in most attempts and ended no higher ([test A](benchmarks/README.md))
 - Command line and desktop app, sharing the same sessions.
   - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
