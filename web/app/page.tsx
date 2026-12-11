@@ -57,7 +57,11 @@ export default function Page() {
             <h2>A map of your code</h2>
             <p>Ibexx reads your code into a graph: every file is a point, joined to the files whose names it uses and ranked by how much of the rest leans on it. The agent reads it to find where things are defined and used. The app draws it as ground, the most used files highest.</p>
           </div>
-          <img className="shot" src="/codemap.png" alt="The code map of Ibexx's own code: each file a peak, the most used highest, with dashed trails from src/climb.rs to the files it uses and the files that use it" width={2360} height={1416} />
+          <picture>
+            {/* on a phone, the middle of the map at a size its names can be read */}
+            <source media="(max-width: 760px)" srcSet="/codemap-close.png" />
+            <img className="shot" src="/codemap.png" alt="The code map of Ibexx's own code: each file a peak, the most used highest, with dashed trails from src/climb.rs to the files it uses and the files that use it" width={2360} height={1416} />
+          </picture>
           <p className="how">
             Ibexx&apos;s own code, 201 files. A <code>.ibexxignore</code> file keeps files out of the map and away from the agent&apos;s file tools.
           </p>
