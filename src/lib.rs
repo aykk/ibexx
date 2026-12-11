@@ -9,7 +9,8 @@
 //!
 //! The agent loop in [`agent`] is one policy built on those parts. It can be
 //! replaced without touching the kernel. [`climb`] is a second one: a
-//! hill-climbing loop that keeps an attempt only if a score improves.
+//! hill-climbing loop that keeps an attempt only if a score improves, or,
+//! where the goal has no number, only if a [`judge`] finds it closer to the task.
 
 pub mod agent;
 pub mod allowed;
@@ -27,6 +28,7 @@ pub mod home;
 pub mod hooks;
 pub mod interrupt;
 pub mod jobs;
+pub mod judge;
 pub mod lsp;
 pub mod mcp;
 pub mod memory;
