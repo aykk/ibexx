@@ -275,6 +275,8 @@ struct Tab {
     unwritten: Mutex<Vec<Event>>,
     /// the browser this tab's agent may drive, while the switch is on
     browser: Mutex<Helper>,
+    /// while a climb runs in this tab: what the person said to it meanwhile
+    climb: Mutex<Option<climbing::Notes>>,
 }
 
 /// What the window is sent for one tab: the payload, with the tab's number.
@@ -598,6 +600,59 @@ mod tests {
         let missing = climbing::guard_of(&folder, &[], &["scor.py".to_string()]).unwrap_err();
         assert!(format!("{missing:#}").contains("scor.py"), "{missing:#}");
         assert!(climbing::guard_of(&folder, &[], &[".".to_string()]).is_err());
+    }
+
+    #[test]
+    fn a_note_left_during_a_climb_reaches_the_try_running_and_every_try_after_it() {
+        let dir = Scratch::new("climb-notes");
+        let inbox = |n: usize| dir.path().join(format!("inbox-{n}"));
+        let mut notes = climbing::Notes::default();
+        // nothing said: a try is told the climb's own words and no more
+        assert_eq!(notes.begin("The task.", inbox(0)), "The task.");
+        notes.end();
+        // said between two tries, while the score is taken: the next try is told it
+        notes.take("keep the run under 15 seconds").unwrap();
+        assert_eq!(
+            notes.unread().as_deref(),
+            Some("keep the run under 15 seconds")
+        );
+        let told = notes.begin("The task.", inbox(1));
+        assert!(told.starts_with("The task.\n\n"), "{told}");
+        assert!(
+            told.contains("The person said this while the climb ran")
+                && told.contains("- keep the run under 15 seconds\n"),
+            "{told}"
+        );
+        assert_eq!(notes.unread(), None);
+        // said while a try runs: left where its agent looks at its next step
+        notes.take("drop the caching, try batching").unwrap();
+        assert_eq!(
+            fs::read_to_string(inbox(1)).unwrap(),
+            "drop the caching, try batching\n"
+        );
+        // the agent takes it in, and the try ends
+        assert!(ibexx::agent::take_note(&inbox(1)).unwrap().is_some());
+        notes.end();
+        assert_eq!(notes.unread(), None);
+        // a try is a new agent that knows nothing of the one before: it is told both, in order
+        let told = notes.begin("The task.", inbox(2));
+        let (first, second) = (
+            told.find("- keep the run under 15 seconds").unwrap(),
+            told.find("- drop the caching, try batching").unwrap(),
+        );
+        assert!(first < second, "{told}");
+        // one that came as the last try was ending was read by nobody, and
+        // goes back to the person when the climb is over
+        notes.take("and add a test").unwrap();
+        notes.end();
+        assert_eq!(notes.unread().as_deref(), Some("and add a test"));
+        // unless a try comes after it: then that one is told
+        let told = notes.begin("The task.", inbox(3));
+        assert!(told.contains("- and add a test\n"), "{told}");
+        assert_eq!(notes.unread(), None);
+        // an empty note is no note
+        notes.take("").unwrap();
+        assert_eq!(notes.unread(), None);
     }
 
     #[test]

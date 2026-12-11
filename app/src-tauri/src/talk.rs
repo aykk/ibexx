@@ -237,6 +237,11 @@ pub(crate) fn note(
     if !state.busy.load(Ordering::SeqCst) {
         return Err("Nothing is running to take a note.".to_string());
     }
+    // a climb keeps its notes itself: each of its tries is a session of its
+    // own, and the tab's has no part in it
+    if let Some(notes) = state.climb.lock().expect("climb lock").as_mut() {
+        return notes.take(text.trim()).map_err(|e| e.to_string());
+    }
     let inbox = inbox_of(&state).ok_or("The session has not started yet.")?;
     leave_note(&inbox, text.trim()).map_err(|e| e.to_string())
 }

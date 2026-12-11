@@ -142,6 +142,12 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 .attempts .verdict.kept { color: var(--peach); }
 .attempts .score { text-align: right; font: 12.5px var(--mono); color: var(--bright); }
 .attempts .start { color: var(--label); }
+/* the try running now: its row is there before the engine has a verdict for it */
+.attempts .now .n { color: var(--blue); }
+.attempts .now .note { color: var(--label); animation: pulse 1.6s ease-in-out infinite; }
+/* what the person said while it climbed, above the tries */
+.steps.said { margin-top: 2px; }
+.steps.said:empty { display: none; }
 
 /* each tab's conversation in a pane of its own; the one on screen shown */
 .tab-pane:not(.on) { display: none; }

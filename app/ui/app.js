@@ -459,7 +459,8 @@ function showRules(from) {
 // what a press of the button starts, and what the box asks for
 function showGo() {
   $("go-text").textContent = busy ? "Stop" : mode === "climb" ? "Start climb" : "Send";
-  $("message").placeholder = busy ? "Add a note for its next step" : mode === "climb" ? "What should score better?" : "Ask anything, ! to run a command.";
+  // a note in a climb holds for every try from here on, not for one step
+  $("message").placeholder = busy ? (turn?.climb ? "Add a note for this climb" : "Add a note for its next step") : mode === "climb" ? "What should score better?" : "Ask anything, ! to run a command.";
 }
 
 function setBusy(now, state) {
@@ -1188,8 +1189,9 @@ async function steer(text) {
   const words = el("span", "target", text);
   words.title = text;
   line.append(icon("i-note"), el("span", "verb", "Note"), words, el("span", "took", "Queued"));
-  line.title = "Sent while it works. It reads this at its next step.";
-  turn.steps.append(line);
+  // a climb's notes stay in view above its tries: each holds until the climb is over
+  line.title = turn.climb ? "Sent while it climbs. The try running reads it at its next step, and every try after it is told it." : "Sent while it works. It reads this at its next step.";
+  (turn.noted || turn.steps).append(line);
   queued.set(text, line);
   $("message").value = "";
   follow();
@@ -3005,8 +3007,10 @@ async function startClimb(asked, shellOff) {
     line.append(" · ", off);
   }
   turn.box.append(line);
+  // what the person says while it climbs, then the tries, then the steps of the try running now
+  turn.noted = el("ul", "steps said");
   turn.climbList = el("ul", "attempts");
-  turn.box.append(turn.climbList);
+  turn.box.append(turn.noted, turn.climbList, turn.steps);
   setBusy(true, "Climbing");
   try {
     await invoke("start_climb", { tab: TAB, workspace: folder, ...asked, model: $("model").value, effort: effort() || null });
@@ -3020,7 +3024,11 @@ async function startClimb(asked, shellOff) {
 function onClimb(event) {
   if (!turn?.climb) return;
   const row = el("li");
-  if (event.type === "start") {
+  if (event.type === "trying") {
+    // a try has begun: its row is there while it works, and its steps show under the list
+    row.classList.add("now");
+    row.append(el("span", "n", `try ${event.attempt}`), el("span", "note", "working"), el("span", "verdict", ""), el("span", "score", ""));
+  } else if (event.type === "start") {
     row.classList.add("start");
     row.append(el("span", "n", "start"), el("span", "note", "as the folder is now"), el("span", "verdict", ""), el("span", "score", fmtNum(event.score?.value)));
   } else if (event.type === "attempt") {
@@ -3028,7 +3036,20 @@ function onClimb(event) {
     const note = el("span", "note", event.note || event.reason || "");
     note.title = note.textContent;
     row.append(el("span", "n", `try ${event.attempt}`), note, el("span", `verdict ${event.verdict}`, word), el("span", "score", event.score ? fmtNum(event.score.value) : ""));
+    // the try is over and its row says what became of it: its steps make way for the next try's
+    closeAsk();
+    turn.steps.replaceChildren();
+    turn.lines.clear();
+    turn.tools = 0;
+    turn.count.textContent = "";
+    turn.reply?.remove();
+    turn.reply = null;
+    turn.live?.remove();
+    turn.live = null;
   } else return;
+  // the row of a try that was running gives way to the next row, its own or a newer try's
+  turn.trying?.remove();
+  turn.trying = event.type === "trying" ? row : null;
   turn.climbList.append(row);
   follow();
   if (camp.part === "dashboard") refreshClimb();
