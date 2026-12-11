@@ -17,6 +17,7 @@ pub(crate) fn start_climb(
     score: String,
     goal: Option<String>,
     holdout: Option<String>,
+    protect: Option<Vec<String>>,
     attempts: Option<usize>,
     minutes: Option<u64>,
     model: String,
@@ -72,6 +73,7 @@ pub(crate) fn start_climb(
                         score,
                         goal,
                         holdout,
+                        protect: protect.unwrap_or_default(),
                         attempts,
                         minutes,
                     },
@@ -98,12 +100,59 @@ pub(crate) fn goal_of(word: Option<&str>) -> Result<ibexx::climb::Goal, String> 
     word.map_or(Ok(ibexx::climb::Goal::Max), str::parse)
 }
 
+/// The files of a folder a climb's tries may read but not change, from what
+/// the form gave: the scoring script above all, which a try could otherwise
+/// rewrite to print a better number. A name that is not in the folder is
+/// refused, so that a misspelt one does not guard nothing.
+pub(crate) fn guard_of(workspace: &Path, protect: &[String]) -> Result<ibexx::tools::PathRules> {
+    let named: Vec<String> = protect
+        .iter()
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty())
+        .collect();
+    // said as the form names them, before the engine's own words for the rest
+    if let Some(missing) = named.iter().find(|path| !workspace.join(path).exists()) {
+        bail!("Read-only file {missing} is not in this folder.");
+    }
+    ibexx::tools::PathRules::new(workspace, &[], &named).context("Read-only files")
+}
+
+/// What a try's tools work in: the folder, and the files of it they may not
+/// change. The file tools refuse those; a command that changes one anyway is
+/// found when the try is over, and the try is thrown away.
+pub(crate) fn ctx_of_try(
+    workspace: &Path,
+    data: &Path,
+    stop: &Arc<AtomicBool>,
+    rules: &ibexx::tools::PathRules,
+) -> ToolCtx {
+    ToolCtx::new(workspace)
+        .with_data(data.to_path_buf())
+        .with_stop(stop.clone())
+        .with_rules(rules.clone())
+}
+
+/// Asked by the form before it closes: do the read-only files it names
+/// exist in the folder. Refused here, the form stays with what was typed.
+#[tauri::command(async)]
+pub(crate) fn climb_guard(workspace: String, protect: Vec<String>) -> Result<(), String> {
+    let folder = PathBuf::from(&workspace);
+    let folder = folder
+        .canonicalize()
+        .map_err(|_| format!("The folder {workspace} was not found."))?;
+    guard_of(&folder, &protect)
+        .map(|_| ())
+        .map_err(|problem| format!("{problem:#}"))
+}
+
 /// What the climb form asked for.
 pub(crate) struct Climbing {
     pub(crate) task: String,
     pub(crate) score: String,
     pub(crate) goal: ibexx::climb::Goal,
     pub(crate) holdout: Option<String>,
+    /// Paths a try may read but not change, as the form gave them.
+    pub(crate) protect: Vec<String>,
     pub(crate) attempts: usize,
     pub(crate) minutes: Option<u64>,
 }
@@ -173,7 +222,7 @@ pub(crate) fn climb_in(
         .transpose()
         .map_err(|said: String| anyhow!("in your settings file: {said}"))?
         .unwrap_or_default();
-    let rules = ibexx::tools::PathRules::default();
+    let rules = guard_of(&workspace, &asked.protect)?;
     let goal = asked.goal;
     let deadline = asked
         .minutes
@@ -244,9 +293,7 @@ pub(crate) fn climb_in(
                 tools.clone(),
                 policy.clone(),
                 log,
-                ToolCtx::new(&workspace)
-                    .with_data(data.clone())
-                    .with_stop(shared.stop.clone()),
+                ctx_of_try(&workspace, &data, &shared.stop, &rules),
             )
         };
         let outcome = agent.run(prompt);

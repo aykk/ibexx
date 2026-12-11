@@ -2906,17 +2906,22 @@ function showClimbForm() {
     if (says) name.append(...info(label, says));
     return name;
   };
-  const field = (label, tag, value, hint, says) => {
+  const field = (label, tag, value, hint, says, into = card) => {
     const input = el(tag, "field");
     input.value = value;
     if (hint) input.placeholder = hint;
-    card.append(named(label, input, says), input);
+    into.append(named(label, input, says), input);
     return input;
   };
+  const cell = (row) => row.appendChild(el("div"));
   card.append(title);
   const task = field("Goal", "textarea", $("message").value.trim(), "");
   const score = field("Score command", "input", "", "python score.py", "Its last line is the score.");
-  const holdout = field("Held-out check", "input", "", "python ../holdout.py", "Optional: a second score the agent never sees.");
+  // the two that keep a score honest, side by side: the form is no taller for the second
+  const guards = card.appendChild(el("div", "row"));
+  const holdout = field("Held-out check", "input", "", "python ../holdout.py", "Optional: a second score the agent never sees.", cell(guards));
+  // the scoring script above all: a try could rewrite it to print a better number
+  const guarded = field("Read-only files", "input", "", "score.py, tests/", "The agent can read these, and a try that changes one is thrown away.", cell(guards));
   // which way is better, as --goal says it on the command line. beside the score it is about
   let goal = "max";
   const ways = el("span", "ways");
@@ -2958,11 +2963,8 @@ function showClimbForm() {
   minutes.type = "number";
   minutes.min = "1";
   minutes.placeholder = "none";
-  const one = el("div");
-  one.append(named("Tries", tries), tries);
-  const two = el("div");
-  two.append(named("Time limit, minutes", minutes), minutes);
-  row.append(one, two);
+  cell(row).append(named("Tries", tries), tries);
+  cell(row).append(named("Time limit, minutes", minutes), minutes);
   const problem = el("p", "problem", "");
   const foot = el("div", "foot");
   const cancel = el("button", "text-button", "Cancel");
@@ -2982,6 +2984,10 @@ function showClimbForm() {
       score: score.value.trim(),
       goal,
       holdout: holdout.value.trim() || null,
+      protect: guarded.value
+        .split(",")
+        .map((path) => path.trim())
+        .filter(Boolean),
       attempts: Number(tries.value) || 8,
       minutes: Number(minutes.value) || null,
     });
@@ -2994,11 +3000,25 @@ function showClimbForm() {
 async function startClimb(card, problem, asked) {
   if (!asked.task) return (problem.textContent = "Say what the climb is for.");
   if (!asked.score) return (problem.textContent = "A climb needs a command that prints the score.");
+  // a read-only file that is not in the folder is said in the form, which stays as it was typed.
+  // a second press while that is asked starts nothing, and a form closed meanwhile stays closed
+  if (card.dataset.asking) return;
+  if (asked.protect.length) {
+    card.dataset.asking = "1";
+    try {
+      await invoke("climb_guard", { workspace: folder, protect: asked.protect });
+    } catch (error) {
+      return (problem.textContent = String(error));
+    } finally {
+      delete card.dataset.asking;
+    }
+    if (!card.isConnected) return;
+  }
   card.remove();
   open(asked.task);
   turn.climb = true;
   nameTab(`Climb: ${asked.task.split("\n")[0].slice(0, 50)}`);
-  const meta = [`score: ${asked.score}`, asked.goal === "min" ? "minimize" : "", asked.holdout ? `held out: ${asked.holdout}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
+  const meta = [`score: ${asked.score}`, asked.goal === "min" ? "minimize" : "", asked.holdout ? `held out: ${asked.holdout}` : "", asked.protect.length ? `read-only: ${asked.protect.join(", ")}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
     .filter(Boolean)
     .join(" · ");
   turn.box.append(el("div", "climb-meta", meta));

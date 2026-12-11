@@ -491,6 +491,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             start_climb,
+            climb_guard,
             close_anyway,
             close_tab,
             send,
@@ -565,6 +566,49 @@ mod tests {
         // read as higher, a lower-is-better climb would keep what made the score worse
         assert!(climbing::goal_of(Some("smaller")).is_err());
         assert!(climbing::goal_of(Some("")).is_err());
+    }
+
+    #[test]
+    fn a_read_only_file_of_a_climb_is_kept_from_the_tools_of_its_tries() {
+        let dir = Scratch::new("guard");
+        let folder = dir.path().canonicalize().unwrap();
+        fs::write(folder.join("score.py"), "print(1)\n").unwrap();
+        fs::write(folder.join("model.py"), "x = 1\n").unwrap();
+        // as typed in the form: spaces and an empty name between commas are not names
+        let named = [" score.py ".to_string(), String::new()];
+        let rules = climbing::guard_of(&folder, &named).unwrap();
+        assert!(rules.has_protected() && !rules.has_hidden());
+        // what a try's tools are handed holds the rule: without it the file
+        // tools would write the scoring script like any other file
+        let stop = Arc::new(AtomicBool::new(false));
+        let ctx = climbing::ctx_of_try(&folder, &folder.join("data"), &stop, &rules);
+        let write = Registry::builtin().get("write_file").unwrap();
+        let refused = write.run(
+            &ctx,
+            &serde_json::json!({"path": "score.py", "content": "print(100)\n"}),
+        );
+        assert!(refused.is_err(), "the scoring script was written");
+        assert_eq!(
+            fs::read_to_string(folder.join("score.py")).unwrap(),
+            "print(1)\n"
+        );
+        // every other file is the try's to change
+        write
+            .run(
+                &ctx,
+                &serde_json::json!({"path": "model.py", "content": "x = 2\n"}),
+            )
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(folder.join("model.py")).unwrap(),
+            "x = 2\n"
+        );
+        // nothing named: nothing guarded, as before
+        assert!(climbing::guard_of(&folder, &[]).unwrap().is_empty());
+        // a name that is not there is said, not taken as guarding nothing
+        let missing = climbing::guard_of(&folder, &["scor.py".to_string()]).unwrap_err();
+        assert!(format!("{missing:#}").contains("scor.py"), "{missing:#}");
+        assert!(climbing::guard_of(&folder, &[".".to_string()]).is_err());
     }
 
     #[test]

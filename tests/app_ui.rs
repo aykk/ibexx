@@ -3449,6 +3449,8 @@ fn a_climb_is_set_up_in_a_tab_runs_in_the_engine_and_its_tries_come_in_as_they_a
     assert_eq!(result["asked"][0]["score"], "cat value.txt");
     assert_eq!(result["asked"][0]["goal"], "max");
     assert_eq!(result["asked"][0]["holdout"], serde_json::Value::Null);
+    // nothing named read-only: nothing guarded, and nothing asked about it
+    assert_eq!(result["asked"][0]["protect"], serde_json::json!([]));
     assert_eq!(result["asked"][0]["attempts"], 8);
     assert_eq!(result["asked"][0]["workspace"], "C:/work");
     assert_eq!(result["tab"], serde_json::json!([0]));
@@ -3616,6 +3618,65 @@ fn a_climb_can_be_for_a_lower_score_and_says_so_to_the_engine() {
 }
 
 #[test]
+fn a_climb_names_files_its_tries_may_not_change_and_a_name_not_in_the_folder_keeps_the_form() {
+    let Some(result) = page(
+        r##"
+        // the engine looks for each name in the folder
+        replies.climb_guard = (asked) => {
+          const missing = asked.protect.find((path) => path !== "score.py" && path !== "tests/");
+          if (missing) throw `Read-only file ${missing} is not in this folder.`;
+        };
+        document.getElementById("climb").click();
+        await tick();
+        const card = document.querySelector("#transcript .climb-card");
+        const [task, score, , guarded] = [...card.querySelectorAll(".field")];
+        task.value = "Raise the number";
+        score.value = "python score.py";
+        guarded.value = "scor.py";
+        card.querySelector(".send").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const refused = {
+          said: card.querySelector(".problem").textContent,
+          kept: card.isConnected && task.value === "Raise the number" && guarded.value === "scor.py",
+          started: made("start_climb").length,
+        };
+        // as typed: spaces, and nothing between two commas
+        guarded.value = " score.py , tests/ ,, ";
+        card.querySelector(".send").click();
+        // a second press while the engine is asked starts nothing more
+        card.querySelector(".send").click();
+        for (let n = 0; n < 6; n++) await tick();
+        return { refused, checked: made("climb_guard"), asked: made("start_climb"), meta: document.querySelector("#transcript .climb-meta")?.textContent || "", climbs: document.querySelectorAll("#transcript .climb-meta").length };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["refused"],
+        serde_json::json!({"said": "Read-only file scor.py is not in this folder.", "kept": true, "started": 0})
+    );
+    assert_eq!(
+        result["checked"][1],
+        serde_json::json!({"workspace": "C:/work", "protect": ["score.py", "tests/"]})
+    );
+    assert_eq!(result["checked"].as_array().unwrap().len(), 2, "{result}");
+    assert_eq!(result["asked"].as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(
+        result["asked"][0]["protect"],
+        serde_json::json!(["score.py", "tests/"])
+    );
+    assert_eq!(result["climbs"], 1);
+    assert!(
+        result["meta"]
+            .as_str()
+            .unwrap()
+            .contains("read-only: score.py, tests/"),
+        "{}",
+        result["meta"]
+    );
+}
+
+#[test]
 fn a_field_of_the_climb_form_is_named_by_its_label_and_the_i_is_not_inside_it() {
     let Some(result) = page(
         r##"
@@ -3647,17 +3708,22 @@ fn a_field_of_the_climb_form_is_named_by_its_label_and_the_i_is_not_inside_it() 
             "Goal",
             "Score command",
             "Held-out check",
+            "Read-only files",
             "Tries",
             "Time limit, minutes"
         ])
     );
-    assert_eq!(result["ids"], 5);
+    assert_eq!(result["ids"], 6);
     assert_eq!(result["inside"], 0);
     assert_eq!(result["at"], true);
     assert_eq!(result["shown"], 0);
     assert_eq!(
         result["told"],
-        serde_json::json!(["About Score command", "About Held-out check"])
+        serde_json::json!([
+            "About Score command",
+            "About Held-out check",
+            "About Read-only files"
+        ])
     );
     // which way is better is the choice beside it, not a clause of the sentence
     for says in result["says"].as_array().unwrap() {
