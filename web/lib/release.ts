@@ -68,6 +68,41 @@ export const benchmarks = [
   },
 ];
 
+// the code map, measured with it and without it. tests F, F2, F2s and M2 in the diary
+// (benchmarks/rig/PREREG.md), 9 and 10 Dec 2026. finding: real commits of four private
+// projects as tasks, the agent only reads and names the files to change; cost is a cold
+// session's, with the map over without it. Haiku 5.5: 32 tasks, 128 runs, 0.846 (0.761 to
+// 0.927), and the same setting run against itself came out at 0.96 to 0.98. Opus 5.5: 14
+// tasks, 56 runs, 0.96, no difference by the rule. files found: no difference in either.
+// fixing (M2): 30 SWE-bench Verified tasks twice, Haiku 5.5, 35 of 60 with the map, 36 without.
+export const codemap = [
+  {
+    id: "find",
+    point: "Cost to find the right files",
+    title: "With the code map, against without it",
+    unit: "times the cost without the map",
+    top: 1,
+    rows: [
+      { name: "Haiku 5.5", value: 0.85, show: "0.85×", ours: true },
+      { name: "Opus 5.5", value: 0.96, show: "0.96×", ours: true },
+      { name: "No map", value: 1, show: "1×", ours: false },
+    ],
+    how: "Real commits in four private projects: the agent names the files to change. Haiku 5.5, 128 runs: 15% cheaper. Opus 5.5, 56 runs: too close to call. It found the same files either way. 9 Dec 2026.",
+  },
+  {
+    id: "fix",
+    point: "Bugs fixed, of 60",
+    title: "30 real bug fixes, twice each, Haiku 5.5",
+    unit: "of 60",
+    top: 60,
+    rows: [
+      { name: "With the map", value: 35, ours: true },
+      { name: "Without", value: 36, ours: false },
+    ],
+    how: "SWE-bench Verified. No difference: the map saves a small model some searching, and does not make it fix more. 9 Dec 2026.",
+  },
+];
+
 // a real climb, run on 6 Dec 2026 with Opus 5.5: a numpy model for Fashion-MNIST, eight tries.
 // the score is accuracy on images the agent may measure against (0.8573 to 0.9030); the hidden
 // test is the official test set, never in the folder (0.8468 to 0.8990). 7 tries kept, 1 thrown

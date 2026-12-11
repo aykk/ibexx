@@ -101,6 +101,8 @@ export default function Docs() {
           <a href="#asks">What it asks about</a>
           <a href="#undo">Undo</a>
           <a href="#climb">Climb</a>
+          <a href="#map">Code map</a>
+          <a href="#ignore">Ignore file</a>
           <a href="#settings">Settings</a>
         </nav>
         <article className="docs-body">
@@ -150,6 +152,29 @@ ibexx undo --all    # back to where the whole conversation began`}</pre>
           <pre>{climb.command.replace(/ --/g, " \\\n  --")}</pre>
           <Table head={["Flag", "What it does"]} rows={climbing} />
 
+          <h2 id="map">Code map</h2>
+          <p>
+            Ibexx reads your code into a graph: every file is a point, joined to the files whose names it uses and ranked by how much of the rest leans on it. <code>ibexx topo</code> prints it. In the app it is a part of Basecamp, drawn as ground with the most used files highest.
+          </p>
+          <pre>{`ibexx topo           # print the map
+ibexx chat --topo    # put it at the top of the agent's prompt`}</pre>
+          <p>
+            In a large project, <code>&quot;topo_files&quot;</code> in your settings is the most files the map keeps, 20,000 unless you say. The best ranked stay, and the map says how many were cut.
+          </p>
+
+          <h2 id="ignore">Ignore file</h2>
+          <p>
+            List paths in a <code>.ibexxignore</code> file at the top of the project, written like a <code>.gitignore</code>. The agent&apos;s file tools cannot read, list, search or change them, and they stay out of the code map. The agent cannot edit the file itself.
+          </p>
+          <pre>{`# .ibexxignore
+secrets/
+*.pem
+data/heldout/
+!data/heldout/README.md`}</pre>
+          <p>
+            A shell command can still reach those files. In a climb, <code>--hide</code> keeps the shell out too.
+          </p>
+
           <h2 id="settings">Settings</h2>
           <p>
             What you would otherwise pass as flags can go in a settings file. <code>ibexx settings</code> prints where it is. A flag on the command line wins over the file.
@@ -157,8 +182,15 @@ ibexx undo --all    # back to where the whole conversation began`}</pre>
           <pre>{`{
   "provider": "anthropic",
   "model": "claude-opus-5-5",
-  "allow": ["read", "write"]
+  "allow": ["read", "write"],
+  "fallback": ["claude-sonnet-5-5"],
+  "shorten_at": 100000,
+  "topo": true,
+  "topo_files": 20000
 }`}</pre>
+          <p>
+            <code>fallback</code>: the models asked in turn when the one picked is overloaded. <code>shorten_at</code>: past this many tokens the output of old tool calls is dropped; 0 never shortens. <code>topo</code>: the agent gets the code map. In the app these are in Settings.
+          </p>
         </article>
       </div>
       <Foot />

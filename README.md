@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>A coding agent harness built for hill-climbing.</strong>
+  <strong>A coding agent harness for long sessions and for climbing to a goal.</strong>
 </p>
 
 <p align="center">
@@ -21,31 +21,17 @@
   <a href="https://www.ibexx.dev">ibexx.dev</a> · built by <a href="https://x.com/4aykk">@4aykk</a>
 </p>
 
-- Only keeps code that beats your benchmark (accuracy, speed, tests passed), checked on tests the agent never sees.
-  - `ibexx climb "raise the accuracy of train.py" --score "python score.py dev" --holdout "python score.py heldout"`
-  - `--score` prints the number to beat, `--holdout` scores on data the agent never sees
-  - `--hide data/heldout` keeps a folder out of the agent's sight, `--protect score.py` stops it editing the scorer
-  - `--sandbox` runs the scorer and an `--agent` command in an OS sandbox; on Windows run `ibexx sandbox setup` once first
-  - `--judge` in place of `--score`, for a goal with no number: a fresh reviewer compares each attempt with the best so far, asked twice with the two swapped, and it is kept only when both answers name it; not yet measured against one round of work
-  - the agent can read its earlier attempts whole, and `--no-attempts` leaves that out; on 9 small tasks it read them in most attempts and ended no higher ([test A](benchmarks/README.md))
-- Command line and desktop app, sharing the same sessions.
-  - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
+<p align="center">
+  <img src="assets/app.png" alt="The Ibexx app: a session on the left, and Basecamp on the right with the plan, each step ticked, and the session's time, tokens and cost">
+</p>
+
+- A coding agent harness, like Claude Code or Pi: it works in your project folder with the model you pick. The desktop app and the command line share the same sessions.
+  - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-macos.dmg)
   - `curl -fsSL https://www.ibexx.dev/install.sh | sh` for the command line on Mac and Linux
   - `irm https://www.ibexx.dev/install.ps1 | iex` in PowerShell for the command line on Windows
   - `ibexx update` installs a newer release; it says once a day when one is out, unless `"update_check": false` is in your settings
-- Shows the agent's plan, checked against what actually ran.
-  - `ibexx log --plan` prints it in the terminal
-- Keeps working until your checks pass and a fresh reviewer agrees it is done.
-  - `ibexx run "<task>" --until "cargo test" --review`
-  - `--until auto` uses the project's own tests; a round that breaks a passing check is undone
-- Maps your code: the files the rest of the code uses most sit at the top of the prompt, and whatever your message or a search names comes with where it is defined, which files use it and what changes with it.
-  - `ibexx topo` prints the map; `--topo`, or `"topo": true` in your settings, gives it to the agent
-  - `--topo-tools` adds four look-up tools: what a change reaches, unused code, several look-ups in one call
-- Checks each edit with your language server and tells the agent what it broke, in that file and in the files that use it.
-  - uses the one on your PATH: rust-analyzer, basedpyright, pyright, ruff, the TypeScript server, vtsls, gopls or clangd
-  - a server that runs your project's code, like rust-analyzer, asks once per project; `--no-diagnostics` turns it off
-  - not shown to help yet: on 30 Python bug fixes a small model fixed 33 of 60 with the checks and 35 of 60 without, inside the noise ([test L](benchmarks/README.md))
-  - `--lookup`, or `"lookup": true` in your settings, lets the agent ask the server where a name is defined, where it is used and what it is; off unless asked for: offered to a small model in 60 bug-fix runs, it was never called ([test L2](benchmarks/README.md))
+- Basecamp, the panel beside the chat, checks the agent's plan against what actually ran, and shows the choices it made on its own, the files it changed, and the session's tokens, cache hits, cost and time.
+  - `ibexx log --plan` prints the plan in the terminal
 - Steer it mid-task: your message reaches the agent before its next step.
   - `ibexx chat`, then type while it works
 - Revert to any save point, without touching your git history.
@@ -55,18 +41,50 @@
   - `ibexx fork <id> <dir>` writes a save point out as a new folder
 - You decide what runs without asking: file edits, network, shell commands.
   - `--allow read,write` reads and edits without asking, and still asks before commands and the network
-- Agent telemetry in the app: context used, tokens, cache hits, cost and time.
-- Shortens a long session by dropping the output of old tool calls past 100,000 tokens; your messages and its replies stay word for word.
-  - a summary is written only when nothing is left to drop; `--shorten-at 0` never shortens
+- Keeps a long session going: past 100,000 tokens it drops the output of old tool calls, and your messages and its replies stay word for word.
+  - `--shorten-at 60000` moves the mark and `--shorten-at 0` never shortens; in the app, Settings has a box for it
+  - a summary is written only when nothing is left to drop
+- Climbs to a goal: it only keeps code that beats your benchmark (accuracy, speed, tests passed), checked on tests the agent never sees.
+  - `ibexx climb "raise the accuracy of train.py" --score "python score.py dev" --holdout "python score.py heldout"`
+  - `--score` prints the number to beat, `--holdout` scores on data the agent never sees
+  - `--hide data/heldout` keeps a folder out of the agent's sight, `--protect score.py` stops it editing the scorer
+  - `--sandbox` runs the scorer and an `--agent` command in an OS sandbox; on Windows run `ibexx sandbox setup` once first
+  - `--judge` in place of `--score`, for a goal with no number: a fresh reviewer compares each attempt with the best so far, asked twice with the two swapped, and it is kept only when both answers name it; not yet measured against one round of work
+  - the agent can read its earlier attempts whole, and `--no-attempts` leaves that out; on 9 small tasks it read them in most attempts and ended no higher ([test A](benchmarks/README.md))
+  - in the app, Climb is a mode under the message box: a note typed while it climbs reaches the try that is running and every try after it
+- Keeps working until your checks pass and a fresh reviewer agrees it is done.
+  - `ibexx run "<task>" --until "cargo test" --review`
+  - `--until auto` uses the project's own tests; a round that breaks a passing check is undone
+- Maps your code as a graph: every file is a point, joined to the files whose names it uses and ranked by how much of the rest leans on it. The agent reads it to find where things are defined and used.
+  - the app draws it as ground, the most used files highest; `ibexx topo` prints it
+  - `--topo`, or `"topo": true` in your settings, puts the map at the top of the agent's prompt; the helpers it sends to look things up have it unless you set `"topo": false`
+  - `"topo_files": 5000` in your settings keeps the 5,000 best ranked files of a large project, and the map says how many were cut
+  - `--topo-tools` adds four look-up tools: what a change reaches, unused code, several look-ups in one call
+  - measured: with the map a small model found the same files for 15% less (128 runs) and a large model for no less (56 runs); a small model fixed 35 of 60 bugs with it and 36 without ([tests F, F2 and M2](benchmarks/README.md))
+
+<p align="center">
+  <img src="assets/codemap.png" alt="The code map of Ibexx's own code: each file a peak, the most used highest, and dashed trails from src/climb.rs to the files it uses and the files that use it">
+</p>
+
+- A `.ibexxignore` file at the top of your project keeps files away from the agent: its file tools cannot read, list, search or change them, and they stay out of the code map.
+  - written like a `.gitignore`, `!` lines included; the agent cannot edit it
+  - a shell command can still reach those files; `--hide` in a climb covers the shell too
+- Checks each edit with your language server and tells the agent what it broke, in that file and in the files that use it.
+  - uses the one on your PATH: rust-analyzer, basedpyright, pyright, ruff, the TypeScript server, vtsls, gopls or clangd
+  - a server that runs your project's code, like rust-analyzer, asks once per project; `--no-diagnostics` turns it off
+  - not shown to help yet: on 30 Python bug fixes a small model fixed 33 of 60 with the checks and 35 of 60 without, inside the noise ([test L](benchmarks/README.md))
+  - `--lookup`, or `"lookup": true` in your settings, lets the agent ask the server where a name is defined, where it is used and what it is; off unless asked for: offered to a small model in 60 bug-fix runs, it was never called ([test L2](benchmarks/README.md))
 - Runs on Claude, your ChatGPT plan, or any OpenAI-style endpoint, local models included.
   - `ibexx chat --provider anthropic --model claude-opus-5-5` with `ANTHROPIC_API_KEY` set
   - `ibexx login chatgpt`, then `ibexx chat --provider chatgpt --model <one it lists>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder` for a local model through Ollama
-  - `--fallback claude-sonnet-5-5` answers when the main model is overloaded or rate limited
+  - `--fallback claude-sonnet-5-5` answers when the main model is overloaded or rate limited; in the app, Settings has a list to pick it from
 - Uses your Claude Code skills and slash commands, takes hooks in Claude Code's format, and runs MCP servers.
   - `ibexx skills` lists the skills it found
   - `--mcp name=command` starts an MCP server; `--mcp name=https://...` reaches one over HTTP
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` sends a token, read from that environment variable
+- Benchmarks, every run counted: on 30 real bug fixes run twice on Opus 5.5, Ibexx fixed 49 of 60, Pi 48 and Claude Code 52, too close to call; one fix cost $0.12 with Ibexx, $0.11 with Pi and $0.18 with Claude Code.
+  - the tests, their scripts and every result, the ones Ibexx lost included: [benchmarks](benchmarks/README.md)
 - Starts in **47 ms** on Windows · **22,800** lines of Rust · **26** dependencies · Windows · macOS · Linux
 
 Docs: [ibexx.dev/docs](https://www.ibexx.dev/docs)
