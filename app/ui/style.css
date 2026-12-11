@@ -298,6 +298,8 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 .mode-line[hidden] { display: none; }
 /* four fields: side by side where there is room, in rows of fewer where the window is small */
 .mode-line.extra { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px 12px; margin-top: 0; padding-top: 6px; border-top: 0; }
+/* as specific as the rule above, and after it: without this the row showed in every mode */
+.mode-line.extra[hidden] { display: none; }
 .mode-line .pair { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mode-line label { flex: none; font-size: 12.5px; color: var(--label); }
 .mode-line input { flex: 1 1 0; min-width: 0; height: 22px; padding: 0; border: 0; outline: 0; background: none; font: 13px var(--mono); color: var(--bright); }
