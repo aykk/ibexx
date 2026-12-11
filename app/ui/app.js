@@ -602,12 +602,14 @@ function showPanel() {
   $("restore").disabled = !chosen || busy;
   showChoices();
   showAgents();
+  // the files the agent has been in are lit on the map, as it goes
+  if (camp.part === "map") lightMaps();
 }
 
 // ------------------------------------------------------------ basecamp's parts
 
 // the parts of the side panel, one shown at a time, in the order the person keeps
-const CAMP_PARTS = { now: "Now", done: "Done", choices: "Choices", agents: "Agents", history: "History", dashboard: "Dashboard" };
+const CAMP_PARTS = { now: "Now", done: "Done", choices: "Choices", agents: "Agents", history: "History", dashboard: "Dashboard", map: "Code map" };
 const layout = (() => {
   const all = Object.keys(CAMP_PARTS);
   try {
@@ -622,7 +624,8 @@ const layout = (() => {
 })();
 // what basecamp knows of this conversation beyond the plan: finished requests, the person's verdicts
 // on the agent's choices, what the person said, and the helpers sent
-let camp = { part: "now", cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map() };
+// lit: the files the agent read or changed in this conversation, for the code map; at: the last of them
+let camp = { part: "now", cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map(), lit: new Set(), at: "" };
 
 const fileName = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 
@@ -640,6 +643,7 @@ function showPart(name) {
   }
   for (const pane of document.querySelectorAll("#panel .pane")) pane.hidden = pane.dataset.part !== name;
   if (name === "dashboard") refreshClimb();
+  if (name === "map") loadMap();
 }
 
 function placeParts() {
@@ -935,6 +939,407 @@ setInterval(() => {
   if (camp.part === "dashboard" && !document.hidden) refreshClimb();
 }, 3000);
 
+// ------------------------------------------------------------ the code map, drawn
+// topo as ground. a file is a summit, as high as the rest of the code leans on it, and the lines
+// round it are lines of equal height, as on a walker's map. files that use each other stand
+// near each other, and a folder's files share a range. the same code gives the same ground:
+// where a file stands comes from its path and its links, and nothing is left to chance.
+const MAP_PEAKS = 300;
+// the tools that put the agent in a file
+const MAP_TOOLS = ["read_file", "edit_file", "write_file"];
+const SVG_NS = "http://www.w3.org/2000/svg";
+function shape(tag, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+// a path as the map writes it
+const mapPath = (path) => String(path || "").replace(/\\/g, "/").replace(/^\.\//, "");
+const thousands = (n) => Number(n || 0).toLocaleString("en-US");
+// the folder's map as last asked for: its graph, where each file stands on a square of side 1,
+// and the file picked, which stays picked when the map is made again
+let ground = { folder: "", graph: null, at: [], picked: "", loading: false };
+// the map is drawn twice: small in basecamp, and large over the window
+const MAP_VIEWS = {
+  // `most`: how many of the highest are named. `peaks_drawn`: how many are drawn as peaks; the rest
+  // are spots, as a map marks the lesser tops. `lines`: how many lines of height
+  small: { svg: "map-chart", count: "map-count", file: "map-file", rows: "map-rows", most: 4, peaks_drawn: 48, lines: 7, wide: 260, high: 236 },
+  large: { svg: "map-large-chart", count: "map-large-count", file: "map-large-file", rows: "map-large-rows", most: 40, peaks_drawn: MAP_PEAKS, lines: 11, ranges: true, wide: 1100, high: 640 },
+};
+
+// where each file stands. a folder's files are one range: its best ranked file in the middle
+// and the rest wound out round it by rank. the ranges are set out with the heaviest in the
+// middle, pushed apart where they would overlap and drawn together where their files use each
+// other. nothing is left to chance, so the same code gives the same ground
+function placePeaks(graph) {
+  const nodes = graph.nodes;
+  const range = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+  const seed = (text) => {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    return ((h >>> 0) % 100003) / 100003;
+  };
+  // the files of each range, the best ranked first, as the graph has them
+  const ranges = new Map();
+  nodes.forEach((node, i) => ranges.set(range(node.path), [...(ranges.get(range(node.path)) || []), i]));
+  const names = [...ranges.keys()];
+  const of = new Map();
+  names.forEach((name, k) => ranges.get(name).forEach((i) => of.set(i, k)));
+  // how far a range reaches, counted in steps from one file to the next
+  const girth = names.map((name) => 0.7 + Math.sqrt(ranges.get(name).length));
+  const weight = names.map((name) => ranges.get(name).reduce((sum, i) => sum + nodes[i].rank, 0));
+  const ties = new Map();
+  for (const [a, b] of graph.edges) {
+    const [p, q] = [Math.min(of.get(a), of.get(b)), Math.max(of.get(a), of.get(b))];
+    if (p !== q) ties.set(`${p},${q}`, (ties.get(`${p},${q}`) || 0) + 1);
+  }
+  const whole = Math.sqrt(girth.reduce((sum, r) => sum + r * r, 0));
+  const centre = names.map(() => [0, 0]);
+  names
+    .map((_, k) => k)
+    .sort((a, b) => weight[b] - weight[a] || names[a].localeCompare(names[b]))
+    .forEach((k, order) => {
+      const [far, turn] = [1.5 * whole * Math.sqrt(order / names.length), order * 2.39996];
+      centre[k] = [far * Math.cos(turn), far * Math.sin(turn)];
+    });
+  for (let round = 0; round < 260; round++) {
+    const move = centre.map(() => [0, 0]);
+    for (let a = 0; a < names.length; a++) {
+      for (let b = a + 1; b < names.length; b++) {
+        const [dx, dy] = [centre[b][0] - centre[a][0], centre[b][1] - centre[a][1]];
+        const far = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+        // a valley's width is kept between two ranges
+        const room = girth[a] + girth[b] + 1.6;
+        const pull = far < room ? -(room - far) * 0.5 : Math.min(far - room, 2) * 0.015 * Math.min(ties.get(`${a},${b}`) || 0, 8);
+        move[a][0] += (pull * dx) / far;
+        move[a][1] += (pull * dy) / far;
+        move[b][0] -= (pull * dx) / far;
+        move[b][1] -= (pull * dy) / far;
+      }
+    }
+    centre.forEach((spot, k) => {
+      spot[0] += move[k][0] - 0.012 * spot[0];
+      spot[1] += move[k][1] - 0.012 * spot[1];
+    });
+  }
+  const at = [];
+  names.forEach((name, k) => {
+    const phase = seed(name) * 6.2832;
+    ranges.get(name).forEach((i, order) => {
+      const [far, turn] = [Math.sqrt(order), phase + order * 2.39996];
+      at[i] = { x: centre[k][0] + far * Math.cos(turn), y: centre[k][1] + far * Math.sin(turn) };
+    });
+  });
+  // into the frame, whatever shape the ground took
+  const [xs, ys] = [at.map((spot) => spot.x), at.map((spot) => spot.y)];
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return at.map((spot) => ({ x: x1 > x0 ? (spot.x - x0) / (x1 - x0) : 0.5, y: y1 > y0 ? (spot.y - y0) / (y1 - y0) : 0.5 }));
+}
+
+// the lines of equal height: every file is a hill as wide and as high as its rank, the hills
+// are summed, and a line is drawn where the sum crosses each level. low levels stand closer
+// together than high ones, so a small file still has a ring of its own
+function contourPaths(spot, tall, wide, high, most) {
+  const cell = wide > 600 ? 5 : 4;
+  const [cols, rows] = [Math.ceil(wide / cell) + 1, Math.ceil(high / cell) + 1];
+  const field = new Float32Array(cols * rows);
+  // a hill is as wide as the room a file has on this ground, and wider the higher it stands
+  const room = Math.sqrt((wide * high) / Math.max(spot.length, 16)) * 0.42;
+  spot.forEach(([x, y], i) => {
+    const spread = room * (0.8 + 1.5 * tall[i]);
+    const reach = spread * 3;
+    const [c0, c1] = [Math.max(0, Math.floor((x - reach) / cell)), Math.min(cols - 1, Math.ceil((x + reach) / cell))];
+    const [r0, r1] = [Math.max(0, Math.floor((y - reach) / cell)), Math.min(rows - 1, Math.ceil((y + reach) / cell))];
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const [dx, dy] = [c * cell - x, r * cell - y];
+        field[r * cols + c] += (0.25 + tall[i]) * Math.exp(-(dx * dx + dy * dy) / (2 * spread * spread));
+      }
+    }
+  });
+  let top = 0;
+  for (const value of field) if (value > top) top = value;
+  if (!top) return [];
+  const lines = [];
+  // from a twentieth of the top to nine tenths of it, each level the same times the last
+  const rise = 18 ** (1 / Math.max(most - 1, 1));
+  for (let k = 0; k < most; k++) {
+    const level = top * 0.05 * rise ** k;
+    if (level >= top) break;
+    let d = "";
+    const line = (p, q) => (d += `M${p[0].toFixed(1)} ${p[1].toFixed(1)}L${q[0].toFixed(1)} ${q[1].toFixed(1)}`);
+    for (let r = 0; r < rows - 1; r++) {
+      for (let c = 0; c < cols - 1; c++) {
+        // the four corners of the cell, from the top left round by the right
+        const [a, b, e, f] = [field[r * cols + c], field[r * cols + c + 1], field[(r + 1) * cols + c + 1], field[(r + 1) * cols + c]];
+        const code = (a >= level ? 8 : 0) | (b >= level ? 4 : 0) | (e >= level ? 2 : 0) | (f >= level ? 1 : 0);
+        if (code === 0 || code === 15) continue;
+        const [x, y] = [c * cell, r * cell];
+        const cross = (from, to) => (level - from) / (to - from);
+        const up = () => [x + cell * cross(a, b), y];
+        const right = () => [x + cell, y + cell * cross(b, e)];
+        const down = () => [x + cell * cross(f, e), y + cell];
+        const left = () => [x, y + cell * cross(a, f)];
+        if (code === 1 || code === 14) line(left(), down());
+        else if (code === 2 || code === 13) line(down(), right());
+        else if (code === 3 || code === 12) line(left(), right());
+        else if (code === 4 || code === 11) line(up(), right());
+        else if (code === 6 || code === 9) line(up(), down());
+        else if (code === 7 || code === 8) line(left(), up());
+        else if (code === 5) (line(left(), up()), line(down(), right()));
+        else (line(left(), down()), line(up(), right()));
+      }
+    }
+    // every fourth line is drawn heavier, as a map's index lines are
+    if (d) lines.push([d, k % 4 === 3]);
+  }
+  return lines;
+}
+
+// on the large map each range carries its folder's name under it, as a map names its ranges
+function nameRanges(view, svg) {
+  const ranges = new Map();
+  ground.graph.nodes.forEach((node, i) => {
+    const name = node.path.includes("/") ? node.path.slice(0, node.path.lastIndexOf("/")) : "";
+    ranges.set(name, [...(ranges.get(name) || []), i]);
+  });
+  for (const [name, files] of ranges) {
+    // a range of a file or two is named by its files
+    if (!name || files.length < 3) continue;
+    const x = files.reduce((sum, i) => sum + view.spot[i][0], 0) / files.length;
+    const low = Math.max(...files.map((i) => view.spot[i][1]));
+    const text = shape("text", { class: "range", x: x.toFixed(1), y: Math.min(low + 22, view.high - 6).toFixed(1), "text-anchor": "middle" });
+    text.textContent = name;
+    svg.append(text);
+  }
+}
+
+const pickedPeak = () => (ground.graph ? ground.graph.nodes.findIndex((node) => node.path === ground.picked) : -1);
+const mapShown = (view) => !!$(view.svg).getClientRects().length;
+
+function drawMap(view) {
+  const svg = $(view.svg);
+  svg.replaceChildren();
+  const graph = ground.graph;
+  if (!graph) return;
+  const [wide, high] = [view.wide, view.high];
+  svg.setAttribute("viewBox", `0 0 ${wide} ${high}`);
+  const nodes = graph.nodes;
+  const top = nodes[0]?.rank || 1;
+  view.tall = nodes.map((node) => Math.sqrt(node.rank / top));
+  // room at the edges for a peak's own size and for a name beside it
+  const [side, above] = [wide > 600 ? 70 : 22, wide > 600 ? 34 : 20];
+  view.spot = ground.at.map((p) => [side + p.x * (wide - 2 * side), above + p.y * (high - 2 * above)]);
+  for (const [d, index] of contourPaths(view.spot, view.tall, wide, high, view.lines)) svg.append(shape("path", { class: index ? "contour index" : "contour", d }));
+  view.trails = shape("g");
+  svg.append(view.trails);
+  view.peaks = [];
+  if (view.ranges) nameRanges(view, svg);
+  // the lowest first, so that a high peak is drawn over its foothills
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const [x, y] = view.spot[i];
+    if (i >= view.peaks_drawn) {
+      svg.append(shape("circle", { class: "spot", cx: x.toFixed(1), cy: y.toFixed(1), r: 0.9 }));
+      continue;
+    }
+    const size = (wide > 600 ? 4 : 3) + (wide > 600 ? 7 : 5) * view.tall[i];
+    const peak = shape("g", { class: "peak", tabindex: "0", role: "button", "data-path": nodes[i].path, "aria-label": `${nodes[i].path}, used by ${nodes[i].used_by}` });
+    const foot = `${(y + 0.6 * size).toFixed(1)}`;
+    peak.append(
+      shape("circle", { class: "hit", cx: x.toFixed(1), cy: y.toFixed(1), r: Math.max(8, size + 3).toFixed(1) }),
+      shape("path", { class: "face", d: `M${x.toFixed(1)} ${(y - size).toFixed(1)}L${(x - 0.9 * size).toFixed(1)} ${foot}H${(x + 0.25 * size).toFixed(1)}Z` }),
+      shape("path", { class: "face shade", d: `M${x.toFixed(1)} ${(y - size).toFixed(1)}L${(x + 0.9 * size).toFixed(1)} ${foot}H${(x + 0.25 * size).toFixed(1)}Z` }),
+    );
+    peak.onmouseenter = () => showPeak(view, i);
+    peak.onmouseleave = () => showPeak(view, pickedPeak());
+    peak.onfocus = () => showPeak(view, i);
+    peak.onblur = () => showPeak(view, pickedPeak());
+    const pick = () => {
+      ground.picked = ground.picked === nodes[i].path ? "" : nodes[i].path;
+      showPeaks();
+    };
+    peak.onclick = pick;
+    peak.onkeydown = (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      pick();
+    };
+    svg.append(peak);
+    view.peaks[i] = peak;
+  }
+  view.here = shape("g");
+  view.names = shape("g");
+  svg.append(view.here, view.names);
+  const dropped = graph.cut + graph.left_out;
+  const count = [nodes.length < graph.files ? `${thousands(nodes.length)} highest of ${thousands(graph.files)}` : "", dropped ? `${thousands(dropped)} cut` : ""].filter(Boolean).join(" · ");
+  $(view.count).textContent = count;
+  $(view.count).title = dropped ? `The map keeps the ${thousands(graph.limit)} best ranked files. ${thousands(dropped)} below them were cut.` : count ? "The highest ranked files are drawn" : "";
+  svg.setAttribute("aria-label", `Code map: ${thousands(graph.files)} files, the most used drawn highest`);
+  lightMap(view);
+  showPeak(view, pickedPeak());
+}
+
+// the names on the map: of the peak shown and the files it is joined to, then of the highest
+// peaks, each only where it does not run over one already written
+function nameMap(view, shown, near) {
+  const nodes = ground.graph.nodes;
+  view.names.replaceChildren();
+  const taken = [];
+  const write = (i, on) => {
+    const [x, y] = view.spot[i];
+    const name = fileName(nodes[i].path);
+    const [size, width] = [3 + 5 * view.tall[i], name.length * 6.1 + 2];
+    const right = x + size + 4 + width < view.wide - 2;
+    const box = [right ? x + size + 3 : x - size - 3 - width, y - 8, right ? x + size + 3 + width : x - size - 3, y + 5];
+    if (taken.some((other) => box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3])) return;
+    taken.push(box);
+    const text = shape("text", { x: (right ? box[0] : box[2]).toFixed(1), y: (y + 3).toFixed(1), "text-anchor": right ? "start" : "end" });
+    if (on) text.setAttribute("class", "on");
+    text.textContent = name;
+    view.names.append(text);
+  };
+  if (shown >= 0) {
+    write(shown, true);
+    for (const i of [...near].filter((i) => view.peaks[i]).sort((a, b) => a - b).slice(0, view.most > 10 ? 14 : 3)) write(i, true);
+  }
+  for (let i = 0; i < Math.min(view.most ?? 0, nodes.length); i++) if (i !== shown && !near.has(i)) write(i, false);
+}
+
+// one peak shown: trails to the files it uses and the files that use it, and its facts in words
+function showPeak(view, i) {
+  const graph = ground.graph;
+  if (!graph || !view.peaks) return;
+  view.trails.replaceChildren();
+  const near = new Set();
+  if (i >= 0) {
+    for (const [a, b] of graph.edges) {
+      if (a === i) near.add(b);
+      else if (b === i) near.add(a);
+    }
+    const [x, y] = view.spot[i];
+    for (const j of near) if (view.peaks[j]) view.trails.append(shape("path", { class: "trail", d: `M${x.toFixed(1)} ${y.toFixed(1)}L${view.spot[j][0].toFixed(1)} ${view.spot[j][1].toFixed(1)}` }));
+  }
+  view.peaks.forEach((peak, at) => {
+    if (!peak) return;
+    peak.classList.toggle("on", at === i);
+    peak.classList.toggle("near", near.has(at));
+    peak.classList.toggle("off", i >= 0 && at !== i && !near.has(at));
+    peak.classList.toggle("high", i < 0 && at < view.most);
+  });
+  nameMap(view, i, near);
+  const rows = $(view.rows);
+  rows.replaceChildren();
+  const row = (name, value) => rows.append(el("dt", "", name), el("dd", "", value));
+  if (i >= 0) {
+    const node = graph.nodes[i];
+    $(view.file).textContent = node.path;
+    row("Used by", thousands(node.used_by));
+    row("Uses", thousands(node.uses));
+    row("Defines", thousands(node.defs));
+  } else {
+    $(view.file).textContent = "";
+    row("Files", thousands(graph.files));
+    row("Links", thousands(graph.edges.length));
+  }
+}
+function showPeaks() {
+  for (const view of Object.values(MAP_VIEWS)) if (mapShown(view)) showPeak(view, pickedPeak());
+}
+
+// the files the agent read or changed are lit, and a flag stands on the one it is in
+function lightMap(view) {
+  if (!ground.graph || !view.peaks) return;
+  view.here.replaceChildren();
+  view.peaks.forEach((peak, i) => {
+    if (!peak) return;
+    const path = ground.graph.nodes[i].path;
+    peak.classList.toggle("lit", camp.lit.has(path));
+    if (path !== camp.at) return;
+    const [x, y] = view.spot[i];
+    const size = 3 + 5 * view.tall[i];
+    view.here.append(shape("use", { class: "here", href: "#i-flag", x: (x - 2.4).toFixed(1), y: (y - size - 11).toFixed(1), width: 12, height: 12 }));
+  });
+}
+function lightMaps() {
+  for (const view of Object.values(MAP_VIEWS)) if (mapShown(view)) lightMap(view);
+}
+
+function mapNone(words) {
+  $("map-none").textContent = words;
+  $("map-none").hidden = false;
+  $("map-shown").hidden = true;
+}
+
+// the map of the folder on screen, asked of the engine. `again` asks anew for a folder already
+// drawn, after work that may have moved the ground
+async function loadMap(again = false) {
+  if (!folder) return mapNone("Open a folder to map it");
+  if (ground.folder === folder && ground.graph && !again) {
+    $("map-none").hidden = true;
+    $("map-shown").hidden = false;
+    return drawMap(MAP_VIEWS.small);
+  }
+  if (ground.loading) return;
+  ground.loading = true;
+  const asked = folder;
+  if (ground.folder !== asked) {
+    ground = { folder: asked, graph: null, at: [], picked: "", loading: true };
+    mapNone("Mapping");
+  }
+  try {
+    const graph = await invoke("code_map", { workspace: asked });
+    // an answer that came after the window moved on belongs to the folder it left
+    if (folder !== asked) return;
+    if (!graph?.nodes?.length) {
+      ground.graph = null;
+      return mapNone("No source files here that the map reads");
+    }
+    ground.graph = graph;
+    ground.at = placePeaks(graph);
+    $("map-none").hidden = true;
+    $("map-shown").hidden = false;
+    for (const view of Object.values(MAP_VIEWS)) if (mapShown(view)) drawMap(view);
+  } catch (problem) {
+    if (folder === asked) mapNone(String(problem));
+  } finally {
+    ground.loading = false;
+  }
+}
+
+function openMapLarge() {
+  if (!ground.graph) return;
+  $("map-large").hidden = false;
+  const view = MAP_VIEWS.large;
+  // drawn to the size it is given, so a name is as large here as anywhere in the window
+  const box = $(view.svg).getBoundingClientRect();
+  if (box.width > 200 && box.height > 200) [view.wide, view.high] = [Math.round(box.width), Math.round(box.height)];
+  drawMap(view);
+  $("map-find").value = "";
+  $("map-find").focus();
+}
+function closeMapLarge() {
+  $("map-large").hidden = true;
+  if (mapShown(MAP_VIEWS.small)) showPeak(MAP_VIEWS.small, pickedPeak());
+}
+$("map-grow").onclick = openMapLarge;
+$("map-shrink").onclick = closeMapLarge;
+// a file found by a part of its path: the best ranked one that holds what was typed
+$("map-find").oninput = () => {
+  const typed = $("map-find").value.trim().toLowerCase();
+  ground.picked = (typed && ground.graph.nodes.find((node) => node.path.toLowerCase().includes(typed))?.path) || "";
+  showPeaks();
+};
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if ($("map-large").hidden || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeMapLarge();
+  },
+  true,
+);
+
 const modelName = (model) => [...$("model").options].find((option) => option.value === model)?.textContent || model || "";
 // the model on a new session's card: none named while none is connected
 const glanceModel = () => ($("model").value ? "· " + modelName($("model").value) : "");
@@ -1119,6 +1524,8 @@ function resetConversation() {
   camp.rejecting = null;
   camp.said = [];
   camp.helpers.clear();
+  camp.lit.clear();
+  camp.at = "";
   showCards();
   chosen = null;
   disarm();
@@ -1413,6 +1820,7 @@ async function useFolder(picked) {
   localStorage.setItem("folder", folder);
   showFolder();
   if (camp.part === "dashboard") refreshClimb();
+  if (camp.part === "map") loadMap();
   // another folder is another conversation
   await invoke("new_conversation", { tab: TAB });
   resetConversation();
@@ -1695,6 +2103,11 @@ function onEvent(event) {
       turn.lines.set(call.id, line);
       turn.tools += 1;
       turn.facts.push({ verb, glyph, target: target.textContent });
+      // where the agent is, for the code map: the file it reads or changes
+      if (args.path && MAP_TOOLS.includes(call.name)) {
+        camp.at = mapPath(args.path);
+        camp.lit.add(camp.at);
+      }
       // a helper sent to read and report, for basecamp's agents
       if (call.name === "consult" || call.name === "delegate") camp.helpers.set(call.id, { task: String(args.task || "").split("\n")[0], state: "working", model: null, dollars: 0 });
     }
@@ -1925,6 +2338,8 @@ function onFinished(finished) {
   // the session just worked in now heads the list
   if (!replaying) showSessions();
   refreshFiles();
+  // the work may have moved the ground: files made, links changed
+  if (camp.part === "map" && !replaying) loadMap(true);
 }
 
 // the reply while it is being written, a piece at a time
@@ -2387,13 +2802,21 @@ let prefs = null;
 // behind an (i), not beside the switch. a number is here only if a run in the test diary
 // (benchmarks/rig/PREREG.md) gave it: tests F and F2, L, L2, D. nothing measured, nothing said.
 const PREFS = [
-  ["topo", "Code map", "Shows the agent where things are defined and used.", "Small model: about 15% cheaper to find files. Large model: no change."],
+  [
+    "topo",
+    "Code map",
+    "A graph of your code: every file is a point, joined to the files whose names it uses and ranked by how much of the rest leans on it. The agent reads it to find where things are defined and used.",
+    "Small model: about 15% cheaper to find files. Large model: no change.",
+    { key: "topo_files", unit: "files", command: "set_topo_files", arg: "files", always: true },
+  ],
   ["diagnostics", "Check edits", "After each edit, your language server tells the agent what broke.", "Small model, Python: 33 of 60 bugs fixed with it, 35 without. No gain shown."],
-  ["shorten", "Shorten long conversations", "Past 100,000 tokens, old tool output is dropped to keep going.", ""],
+  ["shorten", "Shorten long conversations", "Past this many tokens, old tool output is dropped to keep going.", "", { key: "shorten_at", unit: "tokens", command: "set_shorten_at", arg: "tokens" }],
   ["delegate", "Editing helpers", "The agent can hand a change to a second agent.", "A small model never used one in 60 test runs."],
   ["scripting", "Script tool", "The agent can make many tool calls from one Python script.", "A small model used it in 3 of 60 test runs."],
   ["lookup", "Name lookup", "The agent can ask your language server where a name is defined and used.", "A small model never called it in 60 test runs."],
 ];
+// the fifth of a row is a figure the switch goes by, kept the moment it is typed: `always` where
+// it counts whichever way the switch stands, as the map's size does for the helpers and the picture
 // the code map has three states and its switch two: where the settings file says nothing, the
 // main agent works without it and the helpers that look things up have it. said in the (i),
 // and only while it is so: the switch alone read "off" while the helpers used the map.
@@ -2516,7 +2939,7 @@ function drawPrefs(now) {
   prefs = now;
   const rows = $("prefs-switches");
   rows.replaceChildren();
-  for (const [name, what, says, measured] of PREFS) {
+  for (const [name, what, says, measured, amount] of PREFS) {
     const row = el("div", "setup-row pref");
     const flip = el("button", "switch");
     flip.type = "button";
@@ -2526,10 +2949,38 @@ function drawPrefs(now) {
     flip.dataset.at = placeOf(name, now);
     const [about, tip] = info(what, says, measured);
     tip.append(el("span", "state", stateOf(name, now)));
-    row.append(el("span", "what", what), about, tip, flip);
-    // the whole row flips the switch, as it did. the (i) and what it says do not
+    row.append(el("span", "what", what), about, tip);
+    if (amount) {
+      const holder = el("label", "amount");
+      const field = el("input");
+      field.type = "text";
+      field.inputMode = "numeric";
+      field.autocomplete = "off";
+      field.setAttribute("aria-label", `${what}: ${amount.unit}`);
+      field.value = thousands(now[amount.key]);
+      field.onchange = async () => {
+        const typed = Number(field.value.replace(/\D/g, ""));
+        try {
+          if (typed && typed !== prefs[amount.key]) {
+            drawSwitches(await invoke(amount.command, { [amount.arg]: typed }));
+            prefsSaid("Counts from your next message.", "ok");
+          }
+        } catch (problem) {
+          prefsSaid(String(problem), "problem");
+        }
+        field.value = thousands(prefs[amount.key]);
+      };
+      field.onkeydown = (event) => {
+        if (event.key === "Enter") field.blur();
+      };
+      holder.append(field, el("span", "", amount.unit));
+      holder.hidden = !(amount.always || now[name]);
+      row.append(holder);
+    }
+    row.append(flip);
+    // the whole row flips the switch, as it did. the (i), what it says and a figure do not
     row.onclick = async (event) => {
-      if (event.target.closest(".info, .tip")) return;
+      if (event.target.closest(".info, .tip, .amount")) return;
       try {
         drawSwitches(await invoke("set_pref", { name, on: flip.getAttribute("aria-checked") !== "true" }));
         prefsSaid("Counts from your next message.", "ok");
@@ -2539,17 +2990,55 @@ function drawPrefs(now) {
     };
     rows.append(row);
   }
-  $("prefs-fallback").value = now.fallback.join(", ");
+  showFallback(now);
   $("prefs-servers").replaceChildren(...now.servers.map(serverRow));
+}
+// the fallback models: picked from the models of what is connected, tried in the order picked.
+// kept the moment one is picked, as a switch is
+function showFallback(now) {
+  $("prefs-fallback-name").textContent = now.fallback.length ? now.fallback.map(modelName).join(", ") : "None";
+}
+async function keepFallback(models) {
+  try {
+    prefs = await invoke("set_fallback", { models });
+    showFallback(prefs);
+    prefsSaid("Counts from your next message.", "ok");
+  } catch (problem) {
+    prefsSaid(String(problem), "problem");
+  }
+}
+function fallbackMenu() {
+  const chosen = prefs?.fallback || [];
+  const known = [...$("model").options].map((option) => option.value);
+  // one kept by hand that no connected provider lists stays on the list, so it can be taken off
+  const ids = [...known, ...chosen.filter((id) => !known.includes(id))];
+  const items = [{ glyph: chosen.length ? "i-cross" : "i-check", words: "None", current: !chosen.length, act: () => keepFallback([]) }, null];
+  for (const id of ids) {
+    const at = chosen.indexOf(id);
+    items.push({
+      glyph: at >= 0 ? "i-check" : "i-model",
+      words: modelName(id),
+      // which is tried first, where more than one is picked
+      sub: at >= 0 && chosen.length > 1 ? String(at + 1) : "",
+      current: at >= 0,
+      act: () => keepFallback(at >= 0 ? chosen.filter((one) => one !== id) : [...chosen, id]),
+    });
+  }
+  showMenu($("prefs-fallback"), $("prefs-fallback-menu"), items);
 }
 // only the switches: a list being typed in is left as the person has it
 function drawSwitches(now) {
   prefs = now;
   [...$("prefs-switches").children].forEach((row, at) => {
-    const [name] = PREFS[at];
+    const [name, , , , amount] = PREFS[at];
     row.querySelector(".switch").setAttribute("aria-checked", String(!!now[name]));
     row.querySelector(".switch").dataset.at = placeOf(name, now);
     row.querySelector(".state").textContent = stateOf(name, now);
+    if (!amount) return;
+    const holder = row.querySelector(".amount");
+    holder.hidden = !(amount.always || now[name]);
+    // a figure being typed is left as the person has it
+    if (document.activeElement !== holder.querySelector("input")) holder.querySelector("input").value = thousands(now[amount.key]);
   });
 }
 async function openPrefs() {
@@ -2558,7 +3047,7 @@ async function openPrefs() {
     drawPrefs(await invoke("prefs"));
   } catch (problem) {
     // a settings file that does not read: said, with the way to it, and nothing shown as if it did
-    drawPrefs({ topo: false, diagnostics: false, shorten: false, delegate: false, scripting: false, lookup: false, fallback: [], servers: [], file: "" });
+    drawPrefs({ topo: false, diagnostics: false, shorten: false, delegate: false, scripting: false, lookup: false, shorten_at: 100000, topo_files: 20000, fallback: [], servers: [], file: "" });
     prefsSaid(String(problem), "problem");
     $("prefs").hidden = false;
     return;
@@ -2586,6 +3075,7 @@ function typedServers() {
     .filter((server) => server.name || server.target || server.headers.length);
 }
 $("prefs-open").onclick = openPrefs;
+$("prefs-fallback").onclick = fallbackMenu;
 $("prefs-add").onclick = () => {
   const row = serverRow({ name: "", target: "", headers: [] });
   $("prefs-servers").append(row);
@@ -2595,7 +3085,6 @@ $("prefs-file").onclick = () =>
   prefs?.file && invoke("show_folder", { path: prefs.file.replace(/[\\/][^\\/]*$/, "") }).catch((problem) => prefsSaid(String(problem), "problem"));
 $("prefs-done").onclick = async () => {
   try {
-    await invoke("set_fallback", { models: $("prefs-fallback").value.split(",") });
     await invoke("set_servers", { servers: typedServers() });
     closePrefs();
   } catch (problem) {
@@ -3091,7 +3580,7 @@ function makeTab(id, folderOf, pane = el("div", "tab-pane")) {
     queued: new Map(),
     plan: { goal: "", steps: [], behind: 0, finished: false, from: new Map(), clocks: [] },
     all: { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] },
-    camp: { part: camp.part, cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map() },
+    camp: { part: camp.part, cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map(), lit: new Set(), at: "" },
     pinned: true,
     replaying: false,
     armed: null,
@@ -3215,6 +3704,7 @@ function switchTo(id) {
   showPanel();
   showCards();
   showAgents();
+  if (camp.part === "map") loadMap();
   setBusy(busy, tab.text.state);
   scroller.scrollTop = tab.scroll;
   showTabs();

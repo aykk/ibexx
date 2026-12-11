@@ -343,7 +343,9 @@ body.no-panel #panel { display: none; }
 #panel h2.warn { color: var(--yellow); }
 
 /* basecamp's parts: a row of icons, named when hovered, one part shown at a time */
-#parts { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; gap: 2px; margin: -6px -20px 0; padding: 6px 12px; border-bottom: 1px solid var(--line); background: #0c0d11; }
+#parts { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 2px; margin: -6px -20px 0; padding: 6px 12px; border-bottom: 1px solid var(--line); background: #0c0d11; }
+/* the parts stand evenly across the row: a spacer at its end pushed them all to one side */
+#parts .spacer { display: none; }
 .part { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 36px; height: 32px; border-bottom: 2px solid transparent; color: var(--label); }
 .part:hover, .part:focus-visible { color: var(--bright); outline: none; }
 .part.on { color: var(--bright); border-bottom-color: var(--peach); }
@@ -404,6 +406,43 @@ body.no-panel #panel { display: none; }
 .climb-rows dt { font-size: 14px; color: var(--body); }
 .climb-rows dd { margin: 0; font: 13px var(--mono); color: var(--bright); text-align: right; }
 .climb-rows dt.held::before { content: ""; display: inline-block; width: 12px; margin: 0 6px 3px 0; border-top: 1.5px dashed var(--blue); }
+
+/* the code map, drawn as ground: a file is a summit, as high as the rest of the code leans on it.
+   the lines are lines of equal height, in the ink of the map on the frame */
+.map-frame { position: relative; margin: 2px 0 12px; border-radius: 8px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.map-chart { display: block; width: 100%; height: auto; }
+.map-chart .contour { fill: none; stroke: #a9a4c8; stroke-opacity: 0.15; stroke-width: 1; stroke-linecap: round; }
+.map-chart .contour.index { stroke-opacity: 0.3; }
+.map-chart .peak { cursor: pointer; outline: none; }
+.map-chart .peak .hit { fill: transparent; }
+.map-chart .peak .face { fill: #5f5f6a; }
+.map-chart .peak.high .face { fill: var(--body); }
+.map-chart .peak.lit .face { fill: var(--peach); }
+.map-chart .peak:hover .face, .map-chart .peak:focus-visible .face, .map-chart .peak.on .face { fill: var(--bright); }
+.map-chart .peak.near .face { fill: var(--bright); }
+.map-chart .peak.off { opacity: 0.35; }
+.map-chart .peak .shade { opacity: 0.5; }
+/* a name is written over the lines, in the ground's own colour round it, so it reads */
+.map-chart text { font: 10px var(--mono); fill: var(--label); pointer-events: none; paint-order: stroke; stroke: var(--well); stroke-width: 3px; stroke-linejoin: round; }
+.map-chart text.on { fill: var(--bright); }
+.map-chart text.range { font: 10px var(--sans); letter-spacing: 0.14em; text-transform: uppercase; fill: #5f5f6a; }
+.map-chart .spot { fill: #5f5f6a; pointer-events: none; }
+.map-chart .trail { fill: none; stroke: var(--peach); stroke-opacity: 0.75; stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+.map-chart .here { color: var(--peach); pointer-events: none; }
+.map-count { font: 11px var(--mono); color: var(--label); white-space: nowrap; }
+.map-frame .map-count { position: absolute; left: 10px; top: 8px; }
+.map-count:empty { display: none; }
+#map-grow { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; }
+.map-file { margin: 0 0 8px; font: 13px var(--mono); color: var(--bright); overflow-wrap: anywhere; }
+.map-file:empty { display: none; }
+.setup-card.map-card { display: flex; flex-direction: column; width: min(1180px, calc(100vw - 48px)); height: min(760px, calc(100vh - 92px)); padding: 14px 16px 16px; }
+.map-head { display: flex; align-items: center; gap: 14px; min-height: 36px; margin-bottom: 10px; }
+.map-head .setup-field { width: 220px; margin: 0; }
+.map-head .map-file { margin: 0; }
+.map-facts { display: flex; gap: 14px; margin: 0; }
+.map-facts dt { font-size: 13px; color: var(--label); }
+.map-facts dd { margin: 0 0 0 -8px; font: 13px var(--mono); color: var(--bright); }
+.map-card .map-chart { flex: 1; min-height: 0; border-radius: 8px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* agents: the session's own, and the helpers it sent */
 .agents li { display: flex; gap: 10px; padding: 4px 0; font-size: 13px; }
@@ -549,14 +588,20 @@ p.none { margin: 8px 0 0; min-height: 18px; }
 .prefs-card { width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 76px); overflow-y: auto; }
 .prefs-card .setup-row { width: 100%; }
 .pref { position: relative; gap: 6px; cursor: pointer; }
-.pref .switch { position: relative; flex: none; width: 52px; height: 22px; margin-left: auto; border-radius: 6px; }
-.pref .switch::before { content: ""; position: absolute; left: 0; right: 0; bottom: 5px; height: 2px; background: var(--line-strong); }
-.pref .switch::after { content: ""; position: absolute; bottom: 7px; left: 0; width: 16px; height: 12px; background: #6c6c76; clip-path: polygon(50% 0, 100% 100%, 0 100%); transition: left 0.12s, background 0.12s; }
-.pref .switch[data-at="on"]::after { left: 36px; background: var(--peach); }
-.pref .switch[data-at="on"]::before { background: linear-gradient(90deg, var(--peach) 0 44px, var(--line-strong) 44px); }
-.pref .switch[data-at="part"]::after { left: 18px; background: var(--body); }
-.pref .switch[data-at="part"]::before { background: linear-gradient(90deg, var(--body) 0 26px, var(--line-strong) 26px); }
-.pref .switch:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--line-strong); }
+.pref .switch { position: relative; flex: none; width: 40px; height: 20px; margin-left: auto; border-radius: 6px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line-strong); transition: box-shadow 0.12s; }
+.pref .switch::after { content: ""; position: absolute; top: 5px; left: 5px; width: 12px; height: 10px; background: #6c6c76; clip-path: polygon(50% 0, 100% 100%, 0 100%); transition: left 0.12s, background 0.12s; }
+.pref .switch[data-at="on"] { box-shadow: inset 0 0 0 1px rgba(238, 157, 104, 0.6); }
+.pref .switch[data-at="on"]::after { left: 23px; background: var(--peach); }
+.pref .switch[data-at="part"]::after { left: 14px; background: var(--body); }
+.pref .switch:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--label); }
+/* a figure a switch goes by, in the row with it: how many tokens, how many files */
+.pref .amount { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; color: var(--label); cursor: default; }
+.pref .amount[hidden] { display: none; }
+.pref .amount input { width: 78px; height: 26px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--well); outline: 0; font: 12px var(--mono); color: var(--bright); text-align: right; }
+.pref .amount input:focus { border-color: var(--label); }
+.pref .amount + .switch { margin-left: 8px; }
+.prefs-pick { display: inline-flex; margin-bottom: 6px; }
+.prefs-pick .select { justify-content: space-between; min-width: 220px; font-weight: 400; }
 .prefs-label { position: relative; display: flex; align-items: center; gap: 6px; margin: 12px 2px 6px; font-size: 12px; color: var(--label); }
 /* a name that needs a sentence carries an (i). the sentence shows on hover and on focus, and stays after a click */
 .info { display: grid; place-items: center; flex: none; width: 18px; height: 20px; font: 600 14px/1 "Monaspace Xenon", var(--mono); color: #74747f; }

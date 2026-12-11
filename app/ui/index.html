@@ -194,6 +194,7 @@
       <button class="part" data-part="agents" title="Agents" aria-label="Agents" aria-pressed="false"><svg class="icon"><use href="#i-agents"/></svg></button>
       <button class="part" data-part="history" title="Save points and sessions" aria-label="History" aria-pressed="false"><svg class="icon"><use href="#i-history"/></svg></button>
       <button class="part" data-part="dashboard" title="Dashboard" aria-label="Dashboard" aria-pressed="false"><svg class="icon"><use href="#i-chart"/></svg></button>
+      <button class="part" data-part="map" title="Code map" aria-label="Code map" aria-pressed="false"><svg class="icon"><use href="#i-topo"/></svg></button>
       <span class="spacer"></span>
     </nav>
 
@@ -270,6 +271,23 @@
     </section>
     </div>
 
+    <!-- the code map as ground: a file is a summit, as high as the rest of the code leans on it -->
+    <div class="pane" data-part="map" hidden>
+    <section id="map-part">
+      <h2>Code map</h2>
+      <p id="map-none" class="none">Open a folder to map it</p>
+      <div id="map-shown" hidden>
+        <div class="map-frame">
+          <svg id="map-chart" class="map-chart" role="img"></svg>
+          <span id="map-count" class="map-count"></span>
+          <button id="map-grow" class="icon-button" title="Open large" aria-label="Open the code map large"><svg class="icon"><use href="#i-grow"/></svg></button>
+        </div>
+        <p id="map-file" class="map-file"></p>
+        <dl id="map-rows" class="climb-rows"></dl>
+      </div>
+    </section>
+    </div>
+
     <div class="pane" data-part="history" hidden>
     <section>
       <h2>Save points</h2>
@@ -337,14 +355,32 @@
   </div>
 </div>
 
+<!-- the code map, large: the same ground with room for more names, and a box to find a file in -->
+<div id="map-large" class="setup" role="dialog" aria-modal="true" aria-label="Code map" hidden>
+  <div class="setup-card map-card">
+    <div class="map-head">
+      <input id="map-find" class="setup-field" autocomplete="off" spellcheck="false" placeholder="Find a file" aria-label="Find a file">
+      <span id="map-large-count" class="map-count"></span>
+      <span class="spacer"></span>
+      <span id="map-large-file" class="map-file"></span>
+      <dl id="map-large-rows" class="map-facts"></dl>
+      <button id="map-shrink" class="icon-button" title="Close (Esc)" aria-label="Close the code map"><svg class="icon"><use href="#i-cross"/></svg></button>
+    </div>
+    <svg id="map-large-chart" class="map-chart" role="img"></svg>
+  </div>
+</div>
+
 <!-- settings: the switches and lists a person would otherwise open a file for -->
 <div id="prefs" class="setup" role="dialog" aria-modal="true" aria-labelledby="prefs-title" hidden>
   <div class="setup-card prefs-card">
     <h1 id="prefs-title">Settings</h1>
     <div class="setup-body">
       <div id="prefs-switches" class="setup-rows"></div>
-      <div class="prefs-label"><label for="prefs-fallback">Fallback models</label><button type="button" class="info" aria-label="About Fallback models" aria-expanded="false" aria-describedby="tip-fallback">i</button><span id="tip-fallback" class="tip" role="tooltip"><span class="says">Tried in order when the chosen model fails.</span></span></div>
-      <input id="prefs-fallback" class="setup-field" autocomplete="off" spellcheck="false" placeholder="claude-sonnet-5-5, claude-haiku-5-5">
+      <div class="prefs-label">Fallback models<button type="button" class="info" aria-label="About Fallback models" aria-expanded="false" aria-describedby="tip-fallback">i</button><span id="tip-fallback" class="tip" role="tooltip"><span class="says">Tried in order when the chosen model fails.</span></span></div>
+      <span class="menu-holder prefs-pick">
+        <button id="prefs-fallback" class="select" type="button" aria-haspopup="menu" aria-expanded="false"><span id="prefs-fallback-name">None</span><svg class="icon small dim"><use href="#i-down"/></svg></button>
+        <div id="prefs-fallback-menu" class="menu" role="menu" hidden></div>
+      </span>
       <div class="prefs-label">Tool servers<button type="button" class="info" aria-label="About Tool servers" aria-expanded="false" aria-describedby="tip-servers">i</button><span id="tip-servers" class="tip" role="tooltip"><span class="says">MCP servers whose tools the agent can use.</span></span></div>
       <div id="prefs-servers" class="prefs-servers"></div>
       <button id="prefs-add" class="link">Add a server</button>
@@ -428,6 +464,8 @@
     <symbol id="i-climb" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" opacity="0.42" d="M1.5 20 L7.5 10.5 L10 20Z"/><path fill="currentColor" stroke="none" opacity="0.22" d="M7.5 10.5 L12.5 20 L10 20Z"/><path fill="currentColor" stroke="none" d="M8 20 L14.5 4 L17.5 20Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M14.5 4 L22.5 20 L17.5 20Z"/></symbol>
     <symbol id="i-summit" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 21 L11 9 L13.5 21Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M11 9 L21 21 L13.5 21Z"/><path fill="currentColor" stroke="none" d="M10.5 2.5h1.3v7h-1.3z"/><path fill="currentColor" stroke="none" d="M12.6 2.8 L19 5.2 L12.6 7.6Z"/></symbol>
     <symbol id="i-map" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2.5 6.5 L9 4 L9 17.5 L2.5 20Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M9 4 L15 6.5 L15 20 L9 17.5Z"/><path fill="currentColor" stroke="none" d="M15 6.5 L21.5 4 L21.5 17.5 L15 20Z"/></symbol>
+    <symbol id="i-topo" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 3 L15.1 8.5 H8.9Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M8.1 10 H15.9 L18.4 14.5 H5.6Z"/><path fill="currentColor" stroke="none" opacity="0.32" d="M4.7 16 H19.3 L21.8 20.5 H2.2Z"/></symbol>
+    <symbol id="i-grow" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12.5 3.5 H20.5 V11.5Z"/><path fill="currentColor" stroke="none" opacity="0.5" d="M11.5 20.5 H3.5 V12.5Z"/></symbol>
     <symbol id="i-say" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 4.5 H21 V10.5 H3Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M3 10.5 H21 V16.5 H11.5 L6.5 21 V16.5 H3Z"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M7.5 6.5 L13 12 L7.5 17.5 L2 12Z M7.5 9.8 L5.3 12 L7.5 14.2 L9.7 12Z"/><path fill="currentColor" stroke="none" opacity="0.7" d="M12 11.1 H21.5 V12.9 H12Z"/><path fill="currentColor" stroke="none" d="M16.2 12.9h1.8v3.4h-1.8z"/><path fill="currentColor" stroke="none" d="M19.7 12.9h1.8v2.4h-1.8z"/></symbol>
   </defs>
