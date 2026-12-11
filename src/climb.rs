@@ -9,9 +9,15 @@
 //! held-out command. It is measured on the starting version and on every kept
 //! attempt, it never decides whether an attempt is kept, and neither its
 //! number nor its output is ever shown to the agent.
+//!
+//! A goal that has no number is climbed with a [`Judge`] in place of the
+//! scoring command: an attempt is kept only when the judge finds it closer to
+//! the task than the best version so far, asked twice with the two versions
+//! the other way round. The loop, the save points and the record are the same.
 
 use crate::agent::Stop;
 use crate::interrupt;
+use crate::judge::{Asked, Closer, Judge};
 use crate::sandbox::Sandbox;
 use crate::snapshot::{Manifest, Store};
 use crate::tools::{run_agent_sh, PathRules};
@@ -620,6 +626,10 @@ pub enum ClimbEvent {
         /// measurements. absent when it was measured once.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         noise: Option<f64>,
+        /// a judge decided what was kept, and no scoring command ran: the
+        /// scores of this record then only count the changes kept.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        judged: bool,
     },
     Attempt(Attempt),
     End {
@@ -635,6 +645,9 @@ pub enum ClimbEvent {
         /// `None` when that version is the starting one.
         #[serde(default)]
         sound_attempt: Option<usize>,
+        /// as at the start: a judge decided, and `best_score` counts kept changes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        judged: bool,
     },
 }
 
@@ -672,29 +685,52 @@ pub fn closing_lines(report: &Report, goal: Goal, record: &Path) -> Vec<String> 
     };
     let mut lines = Vec::new();
     match report.best_attempt {
+        // a judged climb has no score to show: how many changes were kept says how far it got
+        Some(n) if report.judged => {
+            let kept = report
+                .attempts
+                .iter()
+                .filter(|a| a.verdict == Verdict::Kept)
+                .count();
+            lines.push(format!(
+                "Best: attempt {n}, the last of {kept} change{} a reviewer found closer to the goal.",
+                if kept == 1 { "" } else { "s" }
+            ));
+        }
         Some(n) => lines.push(format!(
             "Best: attempt {n}, score {} (started at {}).",
             fmt_num(report.best_score),
             fmt_num(report.start_score.value)
         )),
         None => {
-            lines.push(format!(
-                "No attempt beat the starting score of {}. The workspace is as it was.",
-                fmt_num(report.start_score.value)
-            ));
+            lines.push(if report.judged {
+                "A reviewer found no attempt closer to the goal than the starting version. The workspace is as it was.".to_string()
+            } else {
+                format!(
+                    "No attempt beat the starting score of {}. The workspace is as it was.",
+                    fmt_num(report.start_score.value)
+                )
+            });
             // what the agent made and said still reaches the person: when the
             // scoring itself is wrong, that is the useful part
             if let Some(closest) = report.closest_try(goal) {
-                let scored = closest
-                    .score
-                    .as_ref()
-                    .map(|s| format!("score {}", fmt_num(s.value)))
-                    .unwrap_or_else(|| "no score".to_string());
-                lines.push(format!(
-                    "The attempt that came closest, {} ({scored}), is kept as a save point: ibexx restore {}",
-                    closest.attempt,
-                    short(closest.snapshot.as_deref().unwrap_or_default())
-                ));
+                let id = short(closest.snapshot.as_deref().unwrap_or_default());
+                lines.push(if report.judged {
+                    format!(
+                        "The last attempt, {}, is kept as a save point: ibexx restore {id}",
+                        closest.attempt
+                    )
+                } else {
+                    let scored = closest
+                        .score
+                        .as_ref()
+                        .map(|s| format!("score {}", fmt_num(s.value)))
+                        .unwrap_or_else(|| "no score".to_string());
+                    format!(
+                        "The attempt that came closest, {} ({scored}), is kept as a save point: ibexx restore {id}",
+                        closest.attempt
+                    )
+                });
             }
             if let Some(said) = report.attempts.iter().rev().find_map(|a| a.note.as_deref()) {
                 lines.push(format!("The agent's last words: {said}"));
@@ -745,6 +781,14 @@ pub fn closing_lines(report: &Report, goal: Goal, record: &Path) -> Vec<String> 
 
 pub fn describe(event: &ClimbEvent) -> String {
     match event {
+        ClimbEvent::Start {
+            snapshot,
+            judged: true,
+            ..
+        } => format!(
+            "start  {}  no score: a reviewer decides what is kept",
+            &snapshot[..12.min(snapshot.len())]
+        ),
         ClimbEvent::Start {
             snapshot,
             score,
@@ -798,9 +842,17 @@ pub fn describe(event: &ClimbEvent) -> String {
             best_score,
             sound_snapshot,
             sound_attempt,
+            judged,
             ..
         } => {
             let mut line = match best_attempt {
+                Some(n) if *judged => {
+                    format!("end    {}; best is attempt {n}", ended.words())
+                }
+                None if *judged => format!(
+                    "end    {}; a reviewer found no attempt closer to the goal",
+                    ended.words()
+                ),
                 Some(n) => format!(
                     "end    {}; best is attempt {n} with score {}",
                     ended.words(),
@@ -900,6 +952,9 @@ pub struct Report {
     pub sound_holdout: Option<f64>,
     pub attempts: Vec<Attempt>,
     pub ended: Ended,
+    /// A judge decided what was kept. The scores here then only count the
+    /// changes kept, and are not shown as scores.
+    pub judged: bool,
 }
 
 impl Report {
@@ -983,7 +1038,15 @@ pub struct Climb<'a> {
     pub attempts_dir: Option<PathBuf>,
     /// The agent has the `attempts` tool, and is told so.
     pub agent_reads_attempts: bool,
+    /// For a goal with no number: who says whether an attempt is closer to
+    /// the task than the best version so far. With one set, `score` is never
+    /// run, and a held-out command, a target and a smallest gain have nothing
+    /// to work on and are refused. None climbs by the scoring command.
+    pub judge: Option<&'a dyn Judge>,
 }
+
+/// How the reason of an attempt a judge kept begins, before the judge's own words.
+const CLOSER: &str = "a reviewer found it closer to the goal: ";
 
 /// the best version so far that the held-out check confirms: the last kept
 /// one whose held-out score improved too.
@@ -1023,13 +1086,16 @@ struct Standing {
 /// held-back attempt gets fixed words, and a kept one its score alone.
 fn told(a: &Attempt) -> String {
     match a.verdict {
-        Verdict::Kept => format!(
-            "kept, score {}",
-            a.score
-                .as_ref()
-                .map(|m| fmt_num(m.value))
-                .unwrap_or_default()
-        ),
+        Verdict::Kept => match &a.score {
+            Some(score) => format!("kept, score {}", fmt_num(score.value)),
+            // kept by a judge: there is no score, and what it said is the reason
+            None => format!(
+                "kept, {}",
+                a.reason
+                    .as_deref()
+                    .unwrap_or("a reviewer found it closer to the goal")
+            ),
+        },
         Verdict::Rejected => format!(
             "thrown away, {}",
             a.reason.as_deref().unwrap_or("the score did not improve")
@@ -1224,11 +1290,18 @@ impl Climb<'_> {
                     attempt.verdict = Verdict::NoChange;
                     attempt.snapshot = None;
                 } else {
-                    match self.score.measure(ws) {
+                    let measured = self.measure_try(&best, &after, best_score, &mut attempt)?;
+                    if self.judge.is_some() && self.asked_to_stop() {
+                        // stopped while the reviewer read: as an attempt cut
+                        // off part way, it is left unjudged
+                        self.store.restore(&best, ws)?;
+                        ended = Ended::Stopped;
+                        break;
+                    }
+                    match measured {
                         Err(why) => {
                             attempt.verdict = Verdict::NoScore;
-                            attempt.reason =
-                                Some(format!("the scoring command gave no score: {why}"));
+                            attempt.reason = Some(why);
                             self.store.restore(&best, ws)?;
                         }
                         Ok(measured) => {
@@ -1266,6 +1339,9 @@ impl Climb<'_> {
                                     self.store.restore(&best, ws)?;
                                 } else {
                                     attempt.verdict = Verdict::Kept;
+                                    if self.judge.is_some() {
+                                        attempt.reason = Some(format!("{CLOSER}{}", measured.tail));
+                                    }
                                     best_holdout = held_value;
                                     if holds_up {
                                         sound = Sound {
@@ -1282,11 +1358,19 @@ impl Climb<'_> {
                                     best_attempt = Some(n);
                                 }
                             } else {
-                                attempt.reason =
-                                    Some(self.not_better(measured.value, best_score, noise));
+                                attempt.reason = Some(if self.judge.is_some() {
+                                    format!(
+                                        "a reviewer did not find it closer to the goal: {}",
+                                        measured.tail
+                                    )
+                                } else {
+                                    self.not_better(measured.value, best_score, noise)
+                                });
                                 self.store.restore(&best, ws)?;
                             }
-                            attempt.score = Some(measured);
+                            // a judged attempt has no score: the count of
+                            // kept changes is the climb's own bookkeeping
+                            attempt.score = self.judge.is_none().then_some(measured);
                         }
                     }
                 }
@@ -1356,6 +1440,10 @@ impl Climb<'_> {
     ) -> Result<Report> {
         if width < 2 {
             bail!("a round needs at least two attempts");
+        }
+        if self.judge.is_some() {
+            // the winners of a round would have to be judged against each other too
+            bail!("a climb a reviewer judges tries one attempt at a time");
         }
         let ws = self.workspace;
         let mut standing = self.begin(on_event, width)?;
@@ -1755,6 +1843,95 @@ impl Climb<'_> {
         self.min_delta.max(noise)
     }
 
+    /// What an attempt measured at, with the folder holding it. By the
+    /// scoring command, or in a climb a judge decides, by the judge: the
+    /// score of a version is then how many changes were kept on the way to
+    /// it, so an attempt the judge names is one above the best and any other
+    /// is level with it, and the words the judge gave are in the place of
+    /// what a scoring command printed. What the judge used is added to the
+    /// attempt's own. `Err` says why nothing was measured.
+    fn measure_try(
+        &self,
+        best: &str,
+        after: &str,
+        best_score: f64,
+        attempt: &mut Attempt,
+    ) -> Result<Result<Measured, String>> {
+        let ws = self.workspace;
+        let Some(judge) = self.judge else {
+            return Ok(self
+                .score
+                .measure(ws)
+                .map_err(|why| format!("the scoring command gave no score: {why}")));
+        };
+        let started = Instant::now();
+        let at = |value: f64, said: String| Measured {
+            value,
+            runs: vec![value],
+            ms: started.elapsed().as_millis() as u64,
+            tail: said,
+        };
+        // the folder holds the attempt: it is version A, and the best so far is B
+        let change = crate::goal::changes_since(self.store, best, ws)?;
+        let first = match judge.compare(&Asked {
+            task: &self.task,
+            folder: ws,
+            change: &change,
+        }) {
+            Ok(answer) => answer,
+            Err(why) => return Ok(Err(format!("the reviewer gave no answer: {why}"))),
+        };
+        attempt.tokens += first.tokens;
+        match first.closer {
+            Closer::A => {}
+            Closer::B => {
+                return Ok(Ok(at(
+                    best_score,
+                    format!("it found the version before it closer. {}", first.why),
+                )))
+            }
+            Closer::Same => {
+                return Ok(Ok(at(
+                    best_score,
+                    format!("it found neither version closer. {}", first.why),
+                )))
+            }
+        }
+        // and the other way round, with the best so far in the folder as
+        // version A and the attempt as B. a judge that leans towards the
+        // version in front of it named the attempt the first time and names
+        // the best version now, and that keeps nothing
+        self.store.restore(best, ws)?;
+        let back = crate::goal::changes_since(self.store, after, ws)?;
+        let second = judge.compare(&Asked {
+            task: &self.task,
+            folder: ws,
+            change: &back,
+        });
+        // the attempt goes back into the folder, as after a scoring command
+        self.store.restore(after, ws)?;
+        let second = match second {
+            Ok(answer) => answer,
+            Err(why) => {
+                return Ok(Err(format!(
+                    "the reviewer gave no answer the second time: {why}"
+                )))
+            }
+        };
+        attempt.tokens += second.tokens;
+        Ok(Ok(if second.closer == Closer::B {
+            at(best_score + 1.0, first.why)
+        } else {
+            at(
+                best_score,
+                format!(
+                    "it named this attempt with the two versions one way round and not the other. First: {} Then: {}",
+                    first.why, second.why
+                ),
+            )
+        }))
+    }
+
     fn not_better(&self, value: f64, best: f64, noise: f64) -> String {
         let bar = self.bar(noise);
         if bar > 0.0 {
@@ -1782,6 +1959,18 @@ impl Climb<'_> {
         if self.attempts == 0 {
             bail!("a climb needs at least one attempt");
         }
+        if self.judge.is_some() {
+            // each of these works on a number, and a judged climb has none
+            let no_use = [
+                ("a held-out command", self.holdout.is_some()),
+                ("a target score", self.target.is_some()),
+                ("a smallest gain", self.min_delta != 0.0),
+                ("a score to lower", self.goal != Goal::Max),
+            ];
+            if let Some((what, _)) = no_use.iter().find(|(_, given)| *given) {
+                bail!("a climb a reviewer judges has no score, so {what} cannot be used with it");
+            }
+        }
         let ws = self.workspace;
         let earlier = self.earlier()?;
         let resumed = earlier.is_some();
@@ -1808,18 +1997,31 @@ impl Climb<'_> {
         };
         let mut misses = 0usize;
         for a in &history {
-            match (a.verdict, &a.snapshot, &a.score) {
-                (Verdict::Kept, Some(snapshot), Some(score)) => {
+            // a change a judge kept has no score on record: it is one step
+            // up, and what the judge said of it is its reason
+            let kept = match (a.verdict, &a.score) {
+                (Verdict::Kept, Some(score)) => Some((score.value, score.tail.clone())),
+                (Verdict::Kept, None) if self.judge.is_some() => {
+                    let reason = a.reason.as_deref().unwrap_or_default();
+                    Some((
+                        best_score + 1.0,
+                        reason.strip_prefix(CLOSER).unwrap_or(reason).to_string(),
+                    ))
+                }
+                _ => None,
+            };
+            match (kept, &a.snapshot) {
+                (Some((score, tail)), Some(snapshot)) => {
                     best = snapshot.clone();
-                    best_score = score.value;
-                    best_tail = score.tail.clone();
+                    best_score = score;
+                    best_tail = tail;
                     best_attempt = Some(a.attempt);
                     best_holdout = a.holdout.as_ref().map(|m| m.value);
                     if self.holds_up(sound.holdout, best_holdout) {
                         sound = Sound {
                             snapshot: snapshot.clone(),
                             attempt: Some(a.attempt),
-                            score: score.value,
+                            score,
                             holdout: best_holdout,
                         };
                     }
@@ -1911,6 +2113,7 @@ impl Climb<'_> {
                 best_holdout,
                 sound_snapshot: Some(sound.snapshot.clone()),
                 sound_attempt: sound.attempt,
+                judged: self.judge.is_some(),
             },
             on_event,
         )?;
@@ -1928,6 +2131,7 @@ impl Climb<'_> {
             sound_holdout: sound.holdout,
             attempts: history,
             ended,
+            judged: self.judge.is_some(),
         })
     }
 
@@ -1956,6 +2160,29 @@ impl Climb<'_> {
     ) -> Result<(String, Measured, Option<Measured>, f64)> {
         let ws = self.workspace;
         let start = self.store.snapshot(ws)?;
+        if let Some(judge) = self.judge {
+            let start_score = self.judge_start(judge, &start)?;
+            let (hidden, protected) = self.rules.labels();
+            self.emit(
+                ClimbEvent::Start {
+                    task: self.task.clone(),
+                    score_command: String::new(),
+                    holdout_command: None,
+                    goal: self.goal,
+                    attempts: self.attempts,
+                    min_delta: self.min_delta,
+                    hidden,
+                    protected,
+                    snapshot: start.clone(),
+                    score: start_score.clone(),
+                    holdout: None,
+                    noise: None,
+                    judged: true,
+                },
+                on_event,
+            )?;
+            return Ok((start, start_score, None, 0.0));
+        }
         let mut start_score = self.score.measure(ws).map_err(|why| {
             anyhow!("the scoring command gave no score for the starting version: {why}")
         })?;
@@ -2013,10 +2240,45 @@ impl Climb<'_> {
                 score: start_score.clone(),
                 holdout: start_holdout.clone(),
                 noise,
+                judged: false,
             },
             on_event,
         )?;
         Ok((start, start_score, start_holdout, noise.unwrap_or(0.0)))
+    }
+
+    /// Before a judged climb begins, the judge is shown the starting version
+    /// against itself. One that calls either of two identical versions
+    /// closer answers without reading them, and its word would keep changes
+    /// that are no better: such a climb does not start. The starting version
+    /// then stands at no changes kept.
+    fn judge_start(&self, judge: &dyn Judge, start: &str) -> Result<Measured> {
+        let ws = self.workspace;
+        let started = Instant::now();
+        let nothing = crate::goal::changes_since(self.store, start, ws)?;
+        let answer = judge
+            .compare(&Asked {
+                task: &self.task,
+                folder: ws,
+                change: &nothing,
+            })
+            .map_err(|why| {
+                anyhow!("the reviewer gave no answer when shown the starting version against itself: {why}")
+            })?;
+        // it only reads, but the folder is put back as after any measurement
+        self.store.restore(start, ws)?;
+        if answer.closer != Closer::Same {
+            bail!(
+                "the reviewer was shown the starting version against itself and called one of the two closer to the goal, so its word cannot decide this climb. What it said: {}",
+                answer.why
+            );
+        }
+        Ok(Measured {
+            value: 0.0,
+            runs: vec![0.0],
+            ms: started.elapsed().as_millis() as u64,
+            tail: String::new(),
+        })
     }
 
     /// Read `self.resume`. Refuses a record of a different climb: carrying on
@@ -2039,6 +2301,7 @@ impl Climb<'_> {
             score,
             holdout,
             noise,
+            judged,
             ..
         } = first
         else {
@@ -2048,7 +2311,12 @@ impl Climb<'_> {
         let now_holdout = self.holdout.as_ref().map(|h| h.command.clone());
         let differs = [
             ("the task", task.trim() != self.task.trim()),
-            ("--score", *score_command != self.score.command),
+            ("--judge", *judged != self.judge.is_some()),
+            // a judged climb runs no scoring command, whatever one is named
+            (
+                "--score",
+                self.judge.is_none() && *score_command != self.score.command,
+            ),
             ("--holdout", *holdout_command != now_holdout),
             ("--goal", *goal != self.goal),
             ("--min-delta", *min_delta != self.min_delta),
@@ -2120,6 +2388,9 @@ impl Climb<'_> {
         history: &[Attempt],
         noise: f64,
     ) -> String {
+        if self.judge.is_some() {
+            return self.prompt_judged(attempt, best_score, best_tail, history);
+        }
         let mut text = String::new();
         text.push_str(self.task.trim());
         text.push_str("\n\n");
@@ -2149,31 +2420,7 @@ impl Climb<'_> {
             fmt_num(start_score)
         );
 
-        let (_, protected) = self.rules.labels();
-        if !protected.is_empty() {
-            // Saves the agent from finding out by being refused.
-            let _ = writeln!(
-                text,
-                "These paths are read-only in this run: {}.",
-                protected.join(", ")
-            );
-        }
-
-        if !history.is_empty() {
-            text.push_str("\nEarlier attempts:\n");
-            let from = history.len().saturating_sub(HISTORY_SHOWN);
-            for a in &history[from..] {
-                let what = told(a);
-                let _ = write!(text, "- attempt {}: {what}", a.attempt);
-                // An attempt that edited nothing only described a change. Quoting that
-                // back makes a weak model describe it again instead of making it.
-                let said = a.note.as_deref().filter(|n| !n.is_empty());
-                if let Some(note) = said.filter(|_| a.verdict != Verdict::NoChange) {
-                    let _ = write!(text, ". It said: {note}");
-                }
-                text.push('\n');
-            }
-        }
+        self.tell_of_earlier(&mut text, history);
 
         if self.agent_reads_attempts && !history.is_empty() {
             text.push_str(
@@ -2200,6 +2447,88 @@ impl Climb<'_> {
              counts as nothing. Do not repeat a change that was already thrown away. When you \
              are done, reply with one or two sentences saying what you changed and why.",
             self.goal.verb()
+        );
+        text
+    }
+
+    /// Which paths are read-only, and what became of the attempts before
+    /// this one, a line each.
+    fn tell_of_earlier(&self, text: &mut String, history: &[Attempt]) {
+        let (_, protected) = self.rules.labels();
+        if !protected.is_empty() {
+            // Saves the agent from finding out by being refused.
+            let _ = writeln!(
+                text,
+                "These paths are read-only in this run: {}.",
+                protected.join(", ")
+            );
+        }
+
+        if !history.is_empty() {
+            text.push_str("\nEarlier attempts:\n");
+            let from = history.len().saturating_sub(HISTORY_SHOWN);
+            for a in &history[from..] {
+                let what = told(a);
+                let _ = write!(text, "- attempt {}: {what}", a.attempt);
+                // An attempt that edited nothing only described a change. Quoting that
+                // back makes a weak model describe it again instead of making it.
+                let said = a.note.as_deref().filter(|n| !n.is_empty());
+                if let Some(note) = said.filter(|_| a.verdict != Verdict::NoChange) {
+                    let _ = write!(text, ". It said: {note}");
+                }
+                text.push('\n');
+            }
+        }
+    }
+
+    /// What the agent is told at the start of an attempt of a climb a judge
+    /// decides: there is no score to raise and no command to run for one.
+    /// `kept` is how many changes were kept so far, and `said` what the
+    /// judge said of the last of them.
+    fn prompt_judged(&self, attempt: usize, kept: f64, said: &str, history: &[Attempt]) -> String {
+        let mut text = String::new();
+        text.push_str(self.task.trim());
+        text.push_str("\n\n");
+        let _ = writeln!(
+            text,
+            "This is attempt {attempt} of {} in a hill-climbing run with no scoring command. When \
+             you finish, a reviewer who has not seen your work compares the version you leave with \
+             the version in front of you now. Your changes are kept only if it finds your version \
+             closer to what the task asks for; otherwise they are thrown away and the next attempt \
+             starts again from the best version so far. It judges by reading the files, and is not \
+             shown what you say about them.",
+            self.attempts
+        );
+        if kept > 0.0 {
+            let _ = writeln!(
+                text,
+                "Changes kept so far: {}. The version in front of you holds them.",
+                fmt_num(kept)
+            );
+        }
+
+        self.tell_of_earlier(&mut text, history);
+
+        if self.agent_reads_attempts && !history.is_empty() {
+            text.push_str(
+                "\nThe `attempts` tool shows any earlier attempt whole: its change as a diff, what it \
+                 said, and what became of it. Read the ones like what you mean to try before you \
+                 edit.\n",
+            );
+        }
+
+        if !said.trim().is_empty() {
+            text.push_str("\nWhat the reviewer said of the version in front of you:\n");
+            text.push_str(said.trim_end());
+            text.push('\n');
+        }
+
+        text.push_str(
+            "\nNow edit the files with your tools to bring the project as close to what the task \
+             asks for as you can in this attempt. A change you only describe is not made: an \
+             attempt that edits no file counts as nothing. Do not repeat a change that was already \
+             thrown away. When you are done, reply with one or two sentences saying what you \
+             changed and why.",
         );
         text
     }

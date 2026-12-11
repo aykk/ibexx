@@ -278,6 +278,7 @@ pub(crate) fn climb_in(
         stop: Some(shared.stop.clone()),
         attempts_dir: Some(attempts_dir),
         agent_reads_attempts: true,
+        judge: None,
     };
     let mut runner = |_attempt: usize, prompt: &str| -> Result<ibexx::climb::AttemptRun> {
         let session_dir = stamped(&data.join("sessions"))?;

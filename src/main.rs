@@ -428,8 +428,20 @@ enum Cmd {
     Climb {
         task: String,
         /// Command that prints the score as a number on its last line of output.
-        #[arg(long)]
-        score: String,
+        #[arg(long, required_unless_present = "judge")]
+        score: Option<String>,
+        /// For a goal that has no number, in place of --score: after each
+        /// attempt a fresh reviewer, which has not seen the attempt's work
+        /// and can only read, compares it with the best version so far. It
+        /// is asked twice, with the two versions the other way round, and
+        /// the attempt is kept only when both answers name it. Before the
+        /// first attempt it is shown the starting version against itself,
+        /// and the climb does not start if it calls one of the two better.
+        /// The reviewer runs on the model of the attempts and what it uses
+        /// counts against the same limits. Whether a climb judged this way
+        /// ends better than one round of work has not been measured.
+        #[arg(long, conflicts_with_all = ["score", "holdout", "holdout_gate", "goal", "min_delta", "repeat", "noise_runs", "target", "score_timeout", "parallel"])]
+        judge: bool,
         /// A second scoring command the agent never sees. It is measured at
         /// the start and for each kept attempt, and reported at the end. The
         /// version you are handed is the best one whose held-out score
@@ -2423,6 +2435,7 @@ fn real_main() -> Result<()> {
         Cmd::Climb {
             task,
             score,
+            judge,
             holdout,
             goal,
             attempts,
@@ -2443,6 +2456,12 @@ fn real_main() -> Result<()> {
         } => {
             if holdout_gate && holdout.is_none() {
                 bail!("--holdout-gate needs --holdout");
+            }
+            if judge && args.agent_cmd.is_some() {
+                bail!("--judge works with Ibexx's own agent: the reviewer runs on its model, and another agent's command (--agent) brings none");
+            }
+            if judge && args.sandbox {
+                bail!("--sandbox would do nothing here: it holds the scoring command, and a climb with --judge has none. To keep paths away from the agent and the reviewer use --hide and --protect");
             }
             if parallel == 0 {
                 bail!("--parallel needs at least 1");
@@ -2526,10 +2545,11 @@ fn real_main() -> Result<()> {
                 sandbox,
                 noise_runs: 1,
             };
-            // only the score that decides is measured for its noise
+            // only the score that decides is measured for its noise. with
+            // --judge there is no command, and this one is never run
             let visible = Scorer {
                 noise_runs: noise_runs.max(1),
-                ..scorer(score, sandbox.clone())
+                ..scorer(score.unwrap_or_default(), sandbox.clone())
             };
             // the agent can run the scoring command itself. an attempt that
             // cannot check its own change works blind. an outside agent
@@ -2539,7 +2559,7 @@ fn real_main() -> Result<()> {
             // holds the held-out numbers; that folder never does
             let attempts_dir = climb_dir.join("attempts");
             let reads_attempts = args.agent_cmd.is_none() && !no_attempts;
-            if args.agent_cmd.is_none() {
+            if args.agent_cmd.is_none() && !judge {
                 setup.tools.register(Arc::new(climb::ScoreTool {
                     scorer: visible.clone(),
                     goal,
@@ -2550,6 +2570,20 @@ fn real_main() -> Result<()> {
                     dir: attempts_dir.clone(),
                 }));
             }
+            let total = Budget::new(climb_max_tokens, climb_max_tool_calls);
+            // the reviewer of a climb with no scoring command: it reads the
+            // folder as the agent does, under the same rules, and its
+            // records go beside the folder's sessions
+            let reviewer = judge.then(|| ibexx::judge::Reviewer {
+                model: setup.model.clone(),
+                ctx: ToolCtx::new(&workspace)
+                    .with_data(store_dir.clone())
+                    .with_rules(setup.rules.clone()),
+                with_map: setup.tools.get("topo").is_some(),
+                budget: total.clone(),
+                deadline,
+                stop: Some(ibexx::interrupt::flag()),
+            });
             let climb = Climb {
                 workspace: &workspace,
                 store: &store,
@@ -2570,12 +2604,14 @@ fn real_main() -> Result<()> {
                 stop: None,
                 attempts_dir: Some(attempts_dir),
                 agent_reads_attempts: reads_attempts,
+                judge: reviewer
+                    .as_ref()
+                    .map(|reviewer| reviewer as &dyn ibexx::judge::Judge),
             };
             // from here Ctrl-C, or `kill` from another program, stops the
             // climb and puts the best version back instead of ending it mid-attempt
             ibexx::interrupt::install();
 
-            let total = Budget::new(climb_max_tokens, climb_max_tool_calls);
             type Runner<'a> = Box<dyn FnMut(usize, &str) -> Result<AttemptRun> + 'a>;
             let mut runner: Runner<'_> = match &args.agent_cmd {
                 // Another agent does the attempt. Ibexx gives it the prompt,
