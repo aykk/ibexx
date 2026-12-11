@@ -164,7 +164,7 @@ ibexx chat --topo    # put it at the top of the agent's prompt`}</pre>
 
           <h2 id="ignore">Ignore file</h2>
           <p>
-            List paths in a <code>.ibexxignore</code> file at the top of the project, written like a <code>.gitignore</code>. The agent&apos;s file tools cannot read, list, search or change them, and they stay out of the code map. The agent cannot edit the file itself.
+            List paths in a <code>.ibexxignore</code> file at the top of the project, written like a <code>.gitignore</code>. The agent&apos;s file tools cannot read, list, search or change them, and they stay out of the code map. The file tools cannot change the file itself.
           </p>
           <pre>{`# .ibexxignore
 secrets/

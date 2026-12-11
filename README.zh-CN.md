@@ -67,7 +67,7 @@
 </p>
 
 - 项目顶层的 `.ibexxignore` 文件让智能体碰不到指定的文件：文件工具不能读取、列出、搜索或修改它们，它们也不进入代码地图。
-  - 写法和 `.gitignore` 一样，支持 `!` 行；智能体不能修改这个文件
+  - 写法和 `.gitignore` 一样，支持 `!` 行；文件工具不能修改这个文件
   - shell 命令仍然能碰到这些文件；climb 的 `--hide` 连 shell 也挡住
 - 每次修改后用你的语言服务器检查，并告诉智能体这次修改弄坏了什么，包括这个文件和用到它的文件。
   - 使用 PATH 上已有的：rust-analyzer、basedpyright、pyright、ruff、TypeScript 语言服务器、vtsls、gopls 或 clangd

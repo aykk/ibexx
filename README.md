@@ -67,7 +67,7 @@
 </p>
 
 - A `.ibexxignore` file at the top of your project keeps files away from the agent: its file tools cannot read, list, search or change them, and they stay out of the code map.
-  - written like a `.gitignore`, `!` lines included; the agent cannot edit it
+  - written like a `.gitignore`, `!` lines included; the file tools cannot change it
   - a shell command can still reach those files; `--hide` in a climb covers the shell too
 - Checks each edit with your language server and tells the agent what it broke, in that file and in the files that use it.
   - uses the one on your PATH: rust-analyzer, basedpyright, pyright, ruff, the TypeScript server, vtsls, gopls or clangd
