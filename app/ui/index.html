@@ -129,6 +129,26 @@
     <footer class="composer">
       <div id="pasted" class="pasted" hidden></div>
       <textarea id="message" rows="2" placeholder="Ask anything, ! to run a command." aria-label="Message"></textarea>
+      <!-- what the mode needs, on one line. nothing for a chat or a plan -->
+      <div id="until-line" class="mode-line" hidden>
+        <label for="until-checks">Checks</label>
+        <input id="until-checks" value="auto" spellcheck="false" autocomplete="off" title="Commands that must pass, with commas between. auto: the project's own tests">
+      </div>
+      <div id="climb-line" class="mode-line" hidden>
+        <label for="climb-score">Score</label>
+        <input id="climb-score" placeholder="python score.py" spellcheck="false" autocomplete="off" title="A command whose last line is the score. A change is kept only if the score improves">
+        <span id="climb-problem" class="problem"></span>
+        <label class="tries"><input id="climb-tries" type="number" min="1" value="8" aria-label="Tries"> tries</label>
+        <button id="climb-more" class="more" title="Held-out check, read-only files, time limit" aria-label="More for this climb" aria-expanded="false" aria-controls="climb-extra"><svg class="icon small"><use href="#i-fold"/></svg></button>
+      </div>
+      <div id="climb-extra" class="mode-line extra" hidden>
+        <label for="climb-holdout">Held-out</label>
+        <input id="climb-holdout" placeholder="python ../holdout.py" spellcheck="false" autocomplete="off" title="Optional: a second score the agent never sees">
+        <label for="climb-protect">Read-only</label>
+        <input id="climb-protect" placeholder="score.py, tests/" spellcheck="false" autocomplete="off" title="The agent can read these, and a try that changes one is thrown away">
+        <label for="climb-minutes">Minutes</label>
+        <input id="climb-minutes" class="short" type="number" min="1" placeholder="none" title="Time limit for the whole climb">
+      </div>
       <div class="row">
         <span class="menu-holder up">
           <button id="model-button" class="select" title="Model" aria-haspopup="menu" aria-expanded="false">
@@ -146,18 +166,17 @@
             <option value="claude-fable-5-2">Fable 5.2</option>
           </select>
         </span>
-        <button id="browser" class="toggle" aria-pressed="false" title="Let the agent open pages, click and type in a browser">
-          <svg class="icon"><use href="#i-globe"/></svg><span>Browser</span>
-        </button>
-        <button id="plan-first" class="toggle" aria-pressed="false" title="Plan first: the agent only reads until you start the work">
-          <svg class="icon"><use href="#i-list"/></svg><span>Plan first</span>
-        </button>
-        <button id="until" class="toggle" aria-pressed="false" title="Until done: keeps going until the checks pass and a reviewer agrees">
-          <svg class="icon"><use href="#i-check"/></svg><span>Until done</span>
-        </button>
-        <input id="until-checks" class="until-field" value="auto" spellcheck="false" autocomplete="off" aria-label="Checks that must pass" title="Commands that must pass, with commas between. auto: the project's own tests" hidden>
-        <button id="climb" class="toggle" title="Climb: tries one change at a time, keeps it only if the score goes up">
-          <svg class="icon"><use href="#i-chart"/></svg><span>Climb</span>
+        <!-- how the next message is worked on: one button, and the list it opens -->
+        <span class="menu-holder up">
+          <button id="mode-button" class="select" title="Mode" aria-haspopup="menu" aria-expanded="false">
+            <svg class="icon dim"><use id="mode-icon" href="#i-say"/></svg>
+            <span id="mode-name">Chat</span>
+            <svg class="icon small dim"><use href="#i-down"/></svg>
+          </button>
+          <div id="mode-menu" class="menu" role="menu" hidden></div>
+        </span>
+        <button id="browser" class="toggle" aria-pressed="false" aria-label="Browser" title="Browser: the agent can open pages, click and type">
+          <svg class="icon"><use href="#i-globe"/></svg>
         </button>
         <span id="browser-note" class="hint" hidden></span>
         <span class="spacer"></span>
@@ -326,9 +345,9 @@
     <h1 id="prefs-title">Settings</h1>
     <div class="setup-body">
       <div id="prefs-switches" class="setup-rows"></div>
-      <div class="prefs-label"><label for="prefs-fallback">Fallback models</label><button type="button" class="info" aria-label="About Fallback models" aria-expanded="false" aria-describedby="tip-fallback"><svg class="icon small"><use href="#i-info" /></svg></button><span id="tip-fallback" class="tip" role="tooltip"><span class="says">Tried in order when the chosen model fails.</span></span></div>
+      <div class="prefs-label"><label for="prefs-fallback">Fallback models</label><button type="button" class="info" aria-label="About Fallback models" aria-expanded="false" aria-describedby="tip-fallback">i</button><span id="tip-fallback" class="tip" role="tooltip"><span class="says">Tried in order when the chosen model fails.</span></span></div>
       <input id="prefs-fallback" class="setup-field" autocomplete="off" spellcheck="false" placeholder="claude-sonnet-5-5, claude-haiku-5-5">
-      <div class="prefs-label">Tool servers<button type="button" class="info" aria-label="About Tool servers" aria-expanded="false" aria-describedby="tip-servers"><svg class="icon small"><use href="#i-info" /></svg></button><span id="tip-servers" class="tip" role="tooltip"><span class="says">MCP servers whose tools the agent can use.</span></span></div>
+      <div class="prefs-label">Tool servers<button type="button" class="info" aria-label="About Tool servers" aria-expanded="false" aria-describedby="tip-servers">i</button><span id="tip-servers" class="tip" role="tooltip"><span class="says">MCP servers whose tools the agent can use.</span></span></div>
       <div id="prefs-servers" class="prefs-servers"></div>
       <button id="prefs-add" class="link">Add a server</button>
       <div class="setup-under"><span id="prefs-said"></span></div>
@@ -354,9 +373,9 @@
   </div>
 </div>
 
-<!-- the icons are Lucide's (lucide.dev), under the ISC license, some derived from Feather under MIT:
-     both notices are in icons-license.txt. the mark and the window's three buttons are the app's own.
-     every icon is drawn once here. 16 pixels, one stroke weight, round ends. -->
+<!-- the icons are the app's own, cut as the mark is: a few flat faces with sharp corners, one lit
+     and one in shade, as a ridge is lit from one side. each face carries its own fill. the window's
+     three buttons, the dot and the arc that turns are lines. every icon is drawn once here. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <symbol id="mark" viewBox="0 0 24 24">
@@ -366,50 +385,53 @@
       <path d="M8.7 12.5L5.4 12.3L7.9 14.7Z"/>
       <path d="M15.3 12.5L18.6 12.3L16.1 14.7Z"/>
     </symbol>
-    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></symbol>
-    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
-    <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M15 3v18" /></symbol>
-    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" /></symbol>
-    <symbol id="i-done" viewBox="0 0 24 24"><path d="M13 5h8" /> <path d="M13 12h8" /> <path d="M13 19h8" /> <path d="m3 17 2 2 4-4" /> <path d="m3 7 2 2 4-4" /></symbol>
-    <symbol id="i-choice" viewBox="0 0 24 24"><path d="M16 3h5v5" /> <path d="M8 3H3v5" /> <path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" /> <path d="m15 9 6-6" /></symbol>
-    <symbol id="i-agents" viewBox="0 0 24 24"><rect x="16" y="16" width="6" height="6" rx="1" /> <rect x="2" y="16" width="6" height="6" rx="1" /> <rect x="9" y="2" width="6" height="6" rx="1" /> <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" /> <path d="M12 12V8" /></symbol>
-    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /> <path d="M12 7v5l4 2" /></symbol>
-    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="M18 17V9" /> <path d="M13 17V5" /> <path d="M8 17v-3" /></symbol>
-    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></symbol>
-    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /> <circle cx="12" cy="12" r="3" /></symbol>
-    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="M12 5v14" /></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" opacity="0.42" d="M2.5 4.5 H9 L11.2 7.6 H2.5Z"/><path fill="currentColor" stroke="none" d="M2.5 8.8 H21.5 V19.5 H2.5Z"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6.5 9 H17.5 L12 16Z"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" opacity="0.3" d="M2.5 4.5 H13.5 V19.5 H2.5Z"/><path fill="currentColor" stroke="none" d="M15 4.5 H21.5 V19.5 H15Z"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M4.5 2.5h1.6v19h-1.6z"/><path fill="currentColor" stroke="none" d="M7.4 3.5 L20.5 8 L7.4 8Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M7.4 8 L20.5 8 L7.4 12.5Z"/></symbol>
+    <symbol id="i-done" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 4.5 L5.2 7 L9 3 L10 4 L5.2 9 L2 5.5Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M12.5 5.2h9v1.8h-9z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M3 11.1h18.5v1.8H3z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M3 17h12v1.8H3z"/></symbol>
+    <symbol id="i-choice" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10.9 21.5 V13.2 L4.5 3.5 H7.8 L13.1 11.6 V21.5Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M13.1 11.6 L16.4 3.5 H19.7 L14.2 13.4Z"/></symbol>
+    <symbol id="i-agents" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7.2 3.5 L11 8.5 L7.2 13.5 L3.4 8.5Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M16.8 10.5 L20.6 15.5 L16.8 20.5 L13 15.5Z"/><path fill="currentColor" stroke="none" opacity="0.7" d="M9.6 10.2 L14.6 12.9 L14 14 L9 11.3Z"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2.5 L21.5 7.2 L12 12 L2.5 7.2Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M2.5 11 L12 15.8 L21.5 11 V13.2 L12 18 L2.5 13.2Z"/><path fill="currentColor" stroke="none" opacity="0.3" d="M2.5 15.3 L12 20.1 L21.5 15.3 V17.5 L12 22.3 L2.5 17.5Z"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2.5 20.5 V15.5 H7.5 V11.5 H12.5 V7.5 H17.5 V3.5 H21.5 V20.5Z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" opacity="0.4" d="M5.1 2.5h1.8v19h-1.8z"/><path fill="currentColor" stroke="none" d="M6 5.5 L9 8.7 L6 11.9 L3 8.7Z"/><path fill="currentColor" stroke="none" opacity="0.4" d="M11.1 2.5h1.8v19h-1.8z"/><path fill="currentColor" stroke="none" d="M12 12.2 L15 15.4 L12 18.6 L9 15.4Z"/><path fill="currentColor" stroke="none" opacity="0.4" d="M17.1 2.5h1.8v19h-1.8z"/><path fill="currentColor" stroke="none" d="M18 4.2 L21 7.4 L18 10.6 L15 7.4Z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" opacity="0.42" d="M2.5 8.4h19v1.5h-19z"/><path fill="currentColor" stroke="none" d="M8 3.2 L11.6 9.9 L4.4 9.9Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M2.5 17.9h19v1.5h-19z"/><path fill="currentColor" stroke="none" d="M16 12.7 L19.6 19.4 L12.4 19.4Z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M11.2 4.5h1.6v15h-1.6z"/><path fill="currentColor" stroke="none" d="M4.5 11.2h15v1.6h-15z"/></symbol>
     <symbol id="i-win-min" viewBox="0 0 16 16"><path d="M3.5 8h9"/></symbol>
     <symbol id="i-win-max" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></symbol>
     <symbol id="i-win-restore" viewBox="0 0 16 16"><rect x="3.5" y="5.5" width="7" height="7" rx="1"/><path d="M5.5 5.5v-2h7v7h-2"/></symbol>
     <symbol id="i-win-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
-    <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7" /> <path d="M12 19V5" /></symbol>
-    <symbol id="i-downarrow" viewBox="0 0 24 24"><path d="M12 5v14" /> <path d="m19 12-7 7-7-7" /></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2.5 L19 11 H13.7 V21.5 H10.3 V11 H5Z"/></symbol>
+    <symbol id="i-downarrow" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 21.5 L19 13 H13.7 V2.5 H10.3 V13 H5Z"/></symbol>
     <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/></symbol>
-    <symbol id="i-working" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
-    <symbol id="i-cross" viewBox="0 0 24 24"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></symbol>
-    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /></symbol>
-    <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h.01" /> <path d="M3 12h.01" /> <path d="M3 19h.01" /> <path d="M8 5h13" /> <path d="M8 12h13" /> <path d="M8 19h13" /></symbol>
-    <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol>
-    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></symbol>
-    <symbol id="i-shell" viewBox="0 0 24 24"><path d="M12 19h8" /> <path d="m4 17 6-6-6-6" /></symbol>
-    <symbol id="i-tool" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" /></symbol>
-    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 6v6l4 2" /></symbol>
-    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
-    <symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="m12 5 7 7-7 7" /></symbol>
-    <symbol id="i-stop" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /></symbol>
-    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /></symbol>
-    <symbol id="i-branch" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3" /> <circle cx="18" cy="6" r="3" /> <circle cx="6" cy="18" r="3" /></symbol>
-    <symbol id="i-model" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16" /></symbol>
-    <symbol id="i-fold" viewBox="0 0 24 24"><path d="m7 20 5-5 5 5" /> <path d="m7 4 5 5 5-5" /></symbol>
-    <symbol id="i-note" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /></symbol>
-    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /></symbol>
-    <symbol id="i-warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" /></symbol>
-    <symbol id="i-unsaid" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0" /> <path d="M13.9 21.818a10 10 0 0 1-3.8 0" /> <path d="M17.609 3.721a10 10 0 0 1 2.69 2.7" /> <path d="M2.182 13.9a10 10 0 0 1 0-3.8" /> <path d="M20.279 17.609a10 10 0 0 1-2.7 2.69" /> <path d="M21.818 10.1a10 10 0 0 1 0 3.8" /> <path d="M3.721 6.391a10 10 0 0 1 2.7-2.69" /> <path d="M6.391 20.279a10 10 0 0 1-2.69-2.7" /></symbol>
-    <symbol id="i-todo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /></symbol>
-    <symbol id="i-decided" viewBox="0 0 24 24"><path d="m15 10 5 5-5 5" /> <path d="M4 4v7a4 4 0 0 0 4 4h12" /></symbol>
-    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /> <path d="M2 12h20" /></symbol>
-    <symbol id="i-key" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /> <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
+    <symbol id="i-working" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9" /></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3.5 12.6 L5.6 10.4 L9.6 14.4 L18.6 5 L20.7 7.1 L9.6 18.7Z"/></symbol>
+    <symbol id="i-cross" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5.3 6.7 L6.7 5.3 L12 10.6 L17.3 5.3 L18.7 6.7 L13.4 12 L18.7 17.3 L17.3 18.7 L12 13.4 L6.7 18.7 L5.3 17.3 L10.6 12Z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 2.5 H13.5 V8 H19 V21.5 H5Z"/><path fill="currentColor" stroke="none" opacity="0.5" d="M13.5 2.5 L19 8 H13.5Z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M4.6 3.9 L6.8 6 L4.6 8.1 L2.4 6Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M9.5 5.1h12v1.8h-12z"/><path fill="currentColor" stroke="none" d="M4.6 9.9 L6.8 12 L4.6 14.1 L2.4 12Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M9.5 11.1h12v1.8h-12z"/><path fill="currentColor" stroke="none" d="M4.6 15.9 L6.8 18 L4.6 20.1 L2.4 18Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M9.5 17.1h8v1.8h-8z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M10.3 3 L17.6 10.3 L10.3 17.6 L3 10.3Z M10.3 6.3 L6.3 10.3 L10.3 14.3 L14.3 10.3Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M14.6 16 L16 14.6 L21.6 20.2 L20.2 21.6Z"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 15 L15.6 5.4 L18.6 8.4 L9 18Z"/><path fill="currentColor" stroke="none" opacity="0.5" d="M3.6 20.4 L6 15 L9 18Z"/><path fill="currentColor" stroke="none" opacity="0.5" d="M16.6 4.4 L18 3 L21 6 L19.6 7.4Z"/></symbol>
+    <symbol id="i-shell" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3.5 5.5 L11.5 12 L3.5 18.5 V15.4 L7.6 12 L3.5 8.6Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M12.5 16.6h8.5v1.9h-8.5z"/></symbol>
+    <symbol id="i-tool" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M11.1 5.5 h1.8 L13.6 21.5 H10.4Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M3 9.2 L12 3 L21 5.8 V7.9 L12.3 6.3 L4.4 10.6Z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M4.5 3.5 H19.5 L12 12Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M12 12 L19.5 20.5 H4.5Z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" opacity="0.42" d="M8.5 2.5 H20.5 V15.5 H8.5Z"/><path fill="currentColor" stroke="none" d="M3.5 8 H15.5 V21.5 H3.5Z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2.5 11 L21.5 2.5 L11 13Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M21.5 2.5 L13 21.5 L11 13Z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5.5 5.5 H18.5 V18.5 H5.5Z"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2.5 8.5 L9 3 V6.8 H14.2 C18.6 6.8 21.5 9.8 21.5 13.6 C21.5 17.4 18.6 20.4 14.2 20.4 H7 V17.6 H14.2 C17 17.6 18.7 15.9 18.7 13.6 C18.7 11.3 17 9.6 14.2 9.6 H9 V14Z"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2.5 L15.2 6.5 L12 10.5 L8.8 6.5Z"/><path fill="currentColor" stroke="none" opacity="0.7" d="M11.3 10h1.4v4h-1.4z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M12 13.5 L15.2 17.5 L12 21.5 L8.8 17.5Z"/></symbol>
+    <symbol id="i-model" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2.5 L20.5 7.2 L12 12 L3.5 7.2Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M3.5 7.2 L12 12 V21.5 L3.5 16.8Z"/><path fill="currentColor" stroke="none" opacity="0.68" d="M20.5 7.2 L12 12 V21.5 L20.5 16.8Z"/></symbol>
+    <symbol id="i-fold" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5.6 9.6 L7 8.2 L12 13.2 L17 8.2 L18.4 9.6 L12 16Z"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3.5 4 H20.5 V14.5 H15 V20 H3.5Z"/><path fill="currentColor" stroke="none" opacity="0.5" d="M15 20 V14.5 H20.5Z"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 2.5 L22.5 21 H1.5Z M11 9.5 H13 V15.2 H11Z M11 16.8 H13 V18.8 H11Z"/></symbol>
+    <symbol id="i-unsaid" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" fill-rule="evenodd" opacity="0.7" d="M12 2.5 L21.5 12 L12 21.5 L2.5 12Z M12 6 L6 12 L12 18 L18 12Z"/><path fill="currentColor" stroke="none" d="M10.9 10.9h2.2v2.2h-2.2z"/></symbol>
+    <symbol id="i-todo" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M12 2.5 L21.5 12 L12 21.5 L2.5 12Z M12 5.6 L5.6 12 L12 18.4 L18.4 12Z"/></symbol>
+    <symbol id="i-decided" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M11.1 3h1.8v18.5h-1.8z"/><path fill="currentColor" stroke="none" d="M12.9 4.5 H18.5 L21.5 7.2 L18.5 10 H12.9Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M11.1 11 H5.5 L2.5 13.7 L5.5 16.4 H11.1Z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M19.5 4.5 L9.4 10 L14 14.6Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M4.5 19.5 L9.4 10 L14 14.6Z"/></symbol>
+    <symbol id="i-climb" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" opacity="0.42" d="M1.5 20 L7.5 10.5 L10 20Z"/><path fill="currentColor" stroke="none" opacity="0.22" d="M7.5 10.5 L12.5 20 L10 20Z"/><path fill="currentColor" stroke="none" d="M8 20 L14.5 4 L17.5 20Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M14.5 4 L22.5 20 L17.5 20Z"/></symbol>
+    <symbol id="i-summit" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 21 L11 9 L13.5 21Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M11 9 L21 21 L13.5 21Z"/><path fill="currentColor" stroke="none" d="M10.5 2.5h1.3v7h-1.3z"/><path fill="currentColor" stroke="none" d="M12.6 2.8 L19 5.2 L12.6 7.6Z"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2.5 6.5 L9 4 L9 17.5 L2.5 20Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M9 4 L15 6.5 L15 20 L9 17.5Z"/><path fill="currentColor" stroke="none" d="M15 6.5 L21.5 4 L21.5 17.5 L15 20Z"/></symbol>
+    <symbol id="i-say" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 4.5 H21 V10.5 H3Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M3 10.5 H21 V16.5 H11.5 L6.5 21 V16.5 H3Z"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M7.5 6.5 L13 12 L7.5 17.5 L2 12Z M7.5 9.8 L5.3 12 L7.5 14.2 L9.7 12Z"/><path fill="currentColor" stroke="none" opacity="0.7" d="M12 11.1 H21.5 V12.9 H12Z"/><path fill="currentColor" stroke="none" d="M16.2 12.9h1.8v3.4h-1.8z"/><path fill="currentColor" stroke="none" d="M19.7 12.9h1.8v2.4h-1.8z"/></symbol>
   </defs>
 </svg>
 <script src="app.js"></script>

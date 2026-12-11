@@ -7,7 +7,7 @@ use super::*;
 /// Answers at once; each try arrives as `ibexx-climb`, the end as
 /// `ibexx-finished` with what the command line says at the end.
 #[tauri::command(async)]
-#[allow(clippy::too_many_arguments)] // the climb form names each one
+#[allow(clippy::too_many_arguments)] // the window names each one
 pub(crate) fn start_climb(
     app: AppHandle,
     state: State<'_, Arc<Shared>>,
@@ -16,6 +16,7 @@ pub(crate) fn start_climb(
     task: String,
     score: String,
     holdout: Option<String>,
+    protect: Option<Vec<String>>,
     attempts: Option<usize>,
     minutes: Option<u64>,
     model: String,
@@ -69,6 +70,7 @@ pub(crate) fn start_climb(
                         task,
                         score,
                         holdout,
+                        protect: protect.unwrap_or_default(),
                         attempts,
                         minutes,
                     },
@@ -88,11 +90,59 @@ pub(crate) fn start_climb(
     Ok(())
 }
 
-/// What the climb form asked for.
+/// The files of a folder a climb's tries may read but not change, from what
+/// the window gave: the scoring script above all, which a try could otherwise
+/// rewrite to print a better number. A name that is not in the folder is
+/// refused, so that a misspelt one does not guard nothing.
+pub(crate) fn guard_of(workspace: &Path, protect: &[String]) -> Result<ibexx::tools::PathRules> {
+    let named: Vec<String> = protect
+        .iter()
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty())
+        .collect();
+    // said as the window names them, before the engine's own words for the rest
+    if let Some(missing) = named.iter().find(|path| !workspace.join(path).exists()) {
+        bail!("Read-only file {missing} is not in this folder.");
+    }
+    ibexx::tools::PathRules::new(workspace, &[], &named).context("Read-only files")
+}
+
+/// What a try's tools work in: the folder, and the files of it they may not
+/// change. The file tools refuse those; a command that changes one anyway is
+/// found when the try is over, and the try is thrown away.
+pub(crate) fn ctx_of_try(
+    workspace: &Path,
+    data: &Path,
+    stop: &Arc<AtomicBool>,
+    rules: &ibexx::tools::PathRules,
+) -> ToolCtx {
+    ToolCtx::new(workspace)
+        .with_data(data.to_path_buf())
+        .with_stop(stop.clone())
+        .with_rules(rules.clone())
+}
+
+/// Asked before a climb starts from the window: do the read-only files it
+/// names exist in the folder. Refused here, nothing starts and what was
+/// typed stays as it is.
+#[tauri::command(async)]
+pub(crate) fn climb_guard(workspace: String, protect: Vec<String>) -> Result<(), String> {
+    let folder = PathBuf::from(&workspace);
+    let folder = folder
+        .canonicalize()
+        .map_err(|_| format!("The folder {workspace} was not found."))?;
+    guard_of(&folder, &protect)
+        .map(|_| ())
+        .map_err(|problem| format!("{problem:#}"))
+}
+
+/// What a climb started from the window asked for.
 pub(crate) struct Climbing {
     pub(crate) task: String,
     pub(crate) score: String,
     pub(crate) holdout: Option<String>,
+    /// Paths a try may read but not change, as the window gave them.
+    pub(crate) protect: Vec<String>,
     pub(crate) attempts: usize,
     pub(crate) minutes: Option<u64>,
 }
@@ -162,7 +212,7 @@ pub(crate) fn climb_in(
         .transpose()
         .map_err(|said: String| anyhow!("in your settings file: {said}"))?
         .unwrap_or_default();
-    let rules = ibexx::tools::PathRules::default();
+    let rules = guard_of(&workspace, &asked.protect)?;
     let deadline = asked
         .minutes
         .map(|minutes| std::time::Instant::now() + Duration::from_secs(minutes * 60));
@@ -232,9 +282,7 @@ pub(crate) fn climb_in(
                 tools.clone(),
                 policy.clone(),
                 log,
-                ToolCtx::new(&workspace)
-                    .with_data(data.clone())
-                    .with_stop(shared.stop.clone()),
+                ctx_of_try(&workspace, &data, &shared.stop, &rules),
             )
         };
         let outcome = agent.run(prompt);

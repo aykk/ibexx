@@ -491,6 +491,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             start_climb,
+            climb_guard,
             close_anyway,
             close_tab,
             send,
@@ -557,13 +558,56 @@ mod tests {
     }
 
     #[test]
+    fn a_read_only_file_of_a_climb_is_kept_from_the_tools_of_its_tries() {
+        let dir = Scratch::new("guard");
+        let folder = dir.path().canonicalize().unwrap();
+        fs::write(folder.join("score.py"), "print(1)\n").unwrap();
+        fs::write(folder.join("model.py"), "x = 1\n").unwrap();
+        // as typed: spaces and an empty name between commas are not names
+        let named = [" score.py ".to_string(), String::new()];
+        let rules = climbing::guard_of(&folder, &named).unwrap();
+        assert!(rules.has_protected() && !rules.has_hidden());
+        // what a try's tools are handed holds the rule: without it the file
+        // tools would write the scoring script like any other file
+        let stop = Arc::new(AtomicBool::new(false));
+        let ctx = climbing::ctx_of_try(&folder, &folder.join("data"), &stop, &rules);
+        let write = Registry::builtin().get("write_file").unwrap();
+        let refused = write.run(
+            &ctx,
+            &serde_json::json!({"path": "score.py", "content": "print(100)\n"}),
+        );
+        assert!(refused.is_err(), "the scoring script was written");
+        assert_eq!(
+            fs::read_to_string(folder.join("score.py")).unwrap(),
+            "print(1)\n"
+        );
+        // every other file is the try's to change
+        write
+            .run(
+                &ctx,
+                &serde_json::json!({"path": "model.py", "content": "x = 2\n"}),
+            )
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(folder.join("model.py")).unwrap(),
+            "x = 2\n"
+        );
+        // nothing named: nothing guarded, as before
+        assert!(climbing::guard_of(&folder, &[]).unwrap().is_empty());
+        // a name that is not there is said, not taken as guarding nothing
+        let missing = climbing::guard_of(&folder, &["scor.py".to_string()]).unwrap_err();
+        assert!(format!("{missing:#}").contains("scor.py"), "{missing:#}");
+        assert!(climbing::guard_of(&folder, &[".".to_string()]).is_err());
+    }
+
+    #[test]
     fn the_settings_screen_shows_what_holds_with_nothing_set_and_keeps_each_switch() {
         let dir = Scratch::new("switches");
         let home = dir.path();
         // nothing set: checked edits and shortening are on; the code map and the two helpers off
         let now = prefs_of(&ibexx::settings::load(Some(home)).unwrap(), home);
         assert!(now.diagnostics && now.shorten);
-        assert!(!now.topo && !now.delegate && !now.scripting);
+        assert!(!now.topo && !now.delegate && !now.scripting && !now.lookup);
         // the helpers that look things up have the map all the same, and the
         // screen is told so: the switch alone read "off"
         assert!(now.topo_helpers);
@@ -580,6 +624,14 @@ mod tests {
         }
         let now = keep_pref(home, "delegate", true).unwrap();
         assert!(now.delegate && !now.scripting);
+        // the lookup tool: in the settings file it had a key, and on the screen no switch
+        let now = keep_pref(home, "lookup", true).unwrap();
+        assert!(now.lookup && !now.scripting);
+        assert_eq!(
+            ibexx::settings::load(Some(home)).unwrap().lookup,
+            Some(true)
+        );
+        assert!(!keep_pref(home, "lookup", false).unwrap().lookup);
         // the code map: on when switched on, and off again
         let on = keep_pref(home, "topo", true).unwrap();
         assert!(on.topo && on.topo_helpers);

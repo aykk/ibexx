@@ -85,6 +85,11 @@ window.made = (command) =>
     const { tab, ...rest } = call.args;
     return rest;
   });
+// a mode picked as a person picks it: the button under the message box, then its row in the list
+window.pickMode = (name) => {
+  document.getElementById("mode-button").click();
+  [...document.getElementById("mode-menu").querySelectorAll(".menu-item")].find((row) => row.querySelector(".words").textContent === name).click();
+};
 window.tabsOf = (command) => window.calls.filter((call) => call.command === command).map((call) => call.args.tab);
 // a turn under way: a message sent, and the engine has not finished it
 window.begin = async (text) => {
@@ -954,7 +959,7 @@ fn a_click_on_a_changed_file_shows_what_changed_in_it() {
 fn plan_first_sends_a_planning_turn_and_one_press_starts_the_work() {
     let Some(result) = page(
         r##"
-        document.getElementById("plan-first").click();
+        pickMode("Plan");
         await begin("rename the module");
         const planned = made("send")[0];
         emit("ibexx-status", { goal: "Rename the module", steps: [{ text: "Rename three files", state: "todo", ms: 0 }], behind: 0, finished: false });
@@ -968,7 +973,7 @@ fn plan_first_sends_a_planning_turn_and_one_press_starts_the_work() {
         return {
           planned: planned.planFirst, offered,
           go: [go.text, go.planFirst],
-          pressed: document.getElementById("plan-first").getAttribute("aria-pressed"),
+          mode: document.getElementById("mode-name").textContent,
           left: document.querySelectorAll(".go-ahead").length,
         };
         "##,
@@ -982,7 +987,7 @@ fn plan_first_sends_a_planning_turn_and_one_press_starts_the_work() {
         serde_json::json!(["Go ahead with the plan.", false])
     );
     assert_eq!(
-        result["pressed"], "false",
+        result["mode"], "Chat",
         "the work is not planned a second time"
     );
     assert_eq!(result["left"], 0, "the button is gone once it was used");
@@ -1235,7 +1240,7 @@ fn two_presses_of_start_the_work_start_it_once_and_enter_mid_composition_sends_n
         const composing = made("send").length;
         box.value = "";
 
-        document.getElementById("plan-first").click();
+        pickMode("Plan");
         await begin("rename the module");
         emit("ibexx-status", { goal: "Rename", steps: [{ text: "Rename three files", state: "todo", ms: 0 }], behind: 0, finished: false });
         emit("ibexx-finished", { text: "A plan.", stop: "done", error: null, next: null, unread: null });
@@ -1298,7 +1303,7 @@ fn a_question_that_is_asked_each_time_offers_no_yes_for_the_session() {
 fn a_planning_turn_that_only_answered_offers_nothing_to_start() {
     let Some(result) = page(
         r##"
-        document.getElementById("plan-first").click();
+        pickMode("Plan");
         await begin("Reply with exactly the word pong.");
         // no plan was laid out: the message needed no work
         emit("ibexx-event", { type: "model_response", text: "pong", tool_calls: [], usage: { input_tokens: 10, output_tokens: 1 } });
@@ -3404,25 +3409,26 @@ fn what_a_closed_tabs_work_still_sends_does_not_land_in_the_tab_that_took_its_pl
 }
 
 #[test]
-fn a_climb_is_set_up_in_a_tab_runs_in_the_engine_and_its_tries_come_in_as_they_are_made() {
+fn a_climb_is_asked_for_in_the_message_box_runs_in_the_engine_and_its_tries_come_in_as_they_are_made(
+) {
     let Some(result) = page(
         r##"
-        document.getElementById("climb").click();
-        await tick();
-        const card = document.querySelector("#transcript .climb-card");
-        const fields = [...card.querySelectorAll(".field")];
-        const [task, score] = fields;
-        task.value = "Raise the number";
-        // no score command: said, and nothing starts
-        card.querySelector(".send").click();
-        await tick();
-        const refused = { said: card.querySelector(".problem").textContent, started: made("start_climb").length };
-        score.value = "cat value.txt";
-        card.querySelector(".send").click();
+        const box = document.getElementById("message");
+        const score = document.getElementById("climb-score");
+        pickMode("Climb");
+        box.value = "Raise the number";
+        // no score command: said on the line, nothing starts, and what was typed stays
+        press(box, "Enter");
         for (let n = 0; n < 4; n++) await tick();
+        const refused = { said: document.getElementById("climb-problem").textContent, started: made("start_climb").length, kept: box.value };
+        score.value = "cat value.txt";
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
         const asked = made("start_climb");
         const tab = tabsOf("start_climb");
         const working = busy;
+        // asked for once: the next message is a message again
+        const after = { mode: document.getElementById("mode-name").textContent, line: document.getElementById("climb-line").hidden, box: box.value };
         emit("ibexx-climb", { tab: 0, type: "start", score: { value: 5, runs: [5], ms: 3 } });
         emit("ibexx-climb", { tab: 0, type: "attempt", attempt: 1, verdict: "kept", note: "raised it to 7", score: { value: 7, runs: [7], ms: 2 } });
         emit("ibexx-climb", { tab: 0, type: "attempt", attempt: 2, verdict: "rejected", note: "tried 6", score: { value: 6, runs: [6], ms: 2 } });
@@ -3431,27 +3437,42 @@ fn a_climb_is_set_up_in_a_tab_runs_in_the_engine_and_its_tries_come_in_as_they_a
         const rows = [...document.querySelectorAll("#transcript .attempts li")].map((row) => [...row.children].map((cell) => cell.textContent));
         const said = document.querySelector("#transcript .reply")?.textContent || "";
         const title = document.querySelector("#tab-list .tab.on .title").textContent;
-        // with a conversation in the tab, a climb gets a tab of its own
-        document.getElementById("climb").click();
-        await tick();
+        const idle = busy;
+        // with a conversation in the tab, a climb gets a tab of its own, and the tab left
+        // behind does not keep the goal as a message half written
+        pickMode("Climb");
+        box.value = "Raise it again";
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
         const tabs = document.querySelectorAll("#tab-list .tab").length;
-        return { refused, asked, tab, working, rows, said, title, busy, tabs };
+        const second = made("start_climb")[1];
+        document.querySelector("#tab-list .tab:not(.on)").click();
+        await tick();
+        return { refused, asked, tab, working, after, rows, said, title, idle, tabs, second, left: box.value };
         "##,
     ) else {
         return;
     };
     assert_eq!(
-        result["refused"]["said"],
-        "A climb needs a command that prints the score."
+        result["refused"],
+        serde_json::json!({"said": "A climb needs a command that prints the score.", "started": 0, "kept": "Raise the number"})
     );
-    assert_eq!(result["refused"]["started"], 0);
     assert_eq!(result["asked"][0]["task"], "Raise the number");
     assert_eq!(result["asked"][0]["score"], "cat value.txt");
     assert_eq!(result["asked"][0]["holdout"], serde_json::Value::Null);
+    // nothing named read-only: nothing guarded, and nothing asked about it
+    assert_eq!(result["asked"][0]["protect"], serde_json::json!([]));
     assert_eq!(result["asked"][0]["attempts"], 8);
+    assert_eq!(result["asked"][0]["minutes"], serde_json::Value::Null);
     assert_eq!(result["asked"][0]["workspace"], "C:/work");
+    // which way is better is not asked: higher, as the engine takes it
+    assert!(result["asked"][0].get("goal").is_none());
     assert_eq!(result["tab"], serde_json::json!([0]));
     assert_eq!(result["working"], true);
+    assert_eq!(
+        result["after"],
+        serde_json::json!({"mode": "Chat", "line": true, "box": ""})
+    );
     assert_eq!(
         result["rows"],
         serde_json::json!([
@@ -3469,8 +3490,11 @@ fn a_climb_is_set_up_in_a_tab_runs_in_the_engine_and_its_tries_come_in_as_they_a
         result["said"]
     );
     assert_eq!(result["title"], "Climb: Raise the number");
-    assert_eq!(result["busy"], false);
+    assert_eq!(result["idle"], false);
     assert_eq!(result["tabs"], 2);
+    assert_eq!(result["second"]["task"], "Raise it again");
+    assert_eq!(result["second"]["score"], "cat value.txt");
+    assert_eq!(result["left"], "");
 }
 
 #[test]
@@ -3505,7 +3529,7 @@ fn dropped_outputs_are_said_helpers_that_change_things_are_listed_and_an_unknown
         const known = document.getElementById("context").textContent;
         // a model of another provider: no share of a window nobody here knows
         document.getElementById("model").innerHTML += '<option value="other:local-model">local</option>';
-        return { said, known, helpers: camp.helpers.size, task: [...camp.helpers.values()][0]?.task, ids: document.querySelectorAll("#climb").length };
+        return { said, known, helpers: camp.helpers.size, task: [...camp.helpers.values()][0]?.task, twice: [...document.querySelectorAll("[id]")].map((node) => node.id).filter((id, at, all) => all.indexOf(id) !== at) };
         "##,
     ) else {
         return;
@@ -3520,21 +3544,22 @@ fn dropped_outputs_are_said_helpers_that_change_things_are_listed_and_an_unknown
     assert_eq!(result["known"], "25%");
     assert_eq!(result["helpers"], 1);
     assert_eq!(result["task"], "Rename the flag");
-    assert_eq!(result["ids"], 1, "two elements share the id climb");
+    assert_eq!(
+        result["twice"],
+        serde_json::json!([]),
+        "two elements share an id"
+    );
 }
 
 #[test]
 fn in_a_climb_an_answered_question_goes_and_the_requests_of_its_tries_are_counted() {
     let Some(result) = page(
         r##"
-        document.getElementById("climb").click();
-        await tick();
-        const card = document.querySelector("#transcript .climb-card");
-        const [task, score] = [...card.querySelectorAll(".field")];
-        task.value = "Raise the number";
-        score.value = "cat value.txt";
-        card.querySelector(".send").click();
-        for (let n = 0; n < 4; n++) await tick();
+        pickMode("Climb");
+        document.getElementById("message").value = "Raise the number";
+        document.getElementById("climb-score").value = "cat value.txt";
+        document.getElementById("go").click();
+        for (let n = 0; n < 6; n++) await tick();
         // a try asks before a command, and the person answers
         emit("ibexx-ask", { tab: 0, id: 3, tool: "shell", effect: "irreversible", detail: "python train.py", forever: null });
         await settle();
@@ -3559,10 +3584,251 @@ fn in_a_climb_an_answered_question_goes_and_the_requests_of_its_tries_are_counte
     assert_ne!(result["cost"], "$0.0000");
 }
 
+#[test]
+fn a_climb_names_files_its_tries_may_not_change_and_a_name_not_in_the_folder_starts_nothing() {
+    let Some(result) = page(
+        r##"
+        // the engine looks for each name in the folder
+        replies.climb_guard = (asked) => {
+          const missing = asked.protect.find((path) => path !== "score.py" && path !== "tests/");
+          if (missing) throw `Read-only file ${missing} is not in this folder.`;
+        };
+        const box = document.getElementById("message");
+        const guarded = document.getElementById("climb-protect");
+        const extra = document.getElementById("climb-extra");
+        pickMode("Climb");
+        // what is not needed for every climb is behind the arrow
+        const tucked = extra.hidden;
+        document.getElementById("climb-more").click();
+        const opened = !extra.hidden;
+        document.getElementById("climb-more").click();
+        box.value = "Raise the number";
+        document.getElementById("climb-score").value = "python score.py";
+        guarded.value = "scor.py";
+        press(box, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        const refused = {
+          said: document.getElementById("climb-problem").textContent,
+          kept: box.value === "Raise the number" && guarded.value === "scor.py",
+          started: made("start_climb").length,
+          // the field the problem is about is brought out from behind the arrow
+          shown: !extra.hidden,
+        };
+        // as typed: spaces, and nothing between two commas
+        guarded.value = " score.py , tests/ ,, ";
+        press(box, "Enter");
+        // a second press while the engine is asked starts nothing more
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
+        return { tucked, opened, refused, checked: made("climb_guard"), asked: made("start_climb"), meta: document.querySelector("#transcript .climb-meta")?.textContent || "", climbs: document.querySelectorAll("#transcript .climb-meta").length };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["tucked"], true);
+    assert_eq!(result["opened"], true);
+    assert_eq!(
+        result["refused"],
+        serde_json::json!({"said": "Read-only file scor.py is not in this folder.", "kept": true, "started": 0, "shown": true})
+    );
+    assert_eq!(
+        result["checked"][1],
+        serde_json::json!({"workspace": "C:/work", "protect": ["score.py", "tests/"]})
+    );
+    assert_eq!(result["checked"].as_array().unwrap().len(), 2, "{result}");
+    assert_eq!(result["asked"].as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(
+        result["asked"][0]["protect"],
+        serde_json::json!(["score.py", "tests/"])
+    );
+    assert_eq!(result["climbs"], 1);
+    assert!(
+        result["meta"]
+            .as_str()
+            .unwrap()
+            .contains("read-only: score.py, tests/"),
+        "{}",
+        result["meta"]
+    );
+}
+
+#[test]
+fn the_mode_is_one_button_under_the_message_box_and_what_a_mode_needs_is_on_one_line() {
+    let Some(result) = page(
+        r##"
+        const text = (id) => document.getElementById(id).textContent;
+        const hidden = () => ["until-line", "climb-line", "climb-extra"].map((id) => document.getElementById(id).hidden);
+        const first = { mode: text("mode-name"), go: text("go-text"), lines: hidden(), marked: document.getElementById("mode-button").classList.contains("on") };
+        // the list: four modes, the one in use marked, and Esc puts it away and does nothing else
+        document.getElementById("mode-button").click();
+        const rows = [...document.querySelectorAll("#mode-menu .menu-item")];
+        const list = { words: rows.map((row) => row.querySelector(".words").textContent), current: rows.filter((row) => row.classList.contains("current")).length, drawn: rows.every((row) => row.querySelector("svg use")) };
+        press(document, "Escape");
+        const put = { menu: document.getElementById("mode-menu").hidden, mode: text("mode-name") };
+        // a climb: its line, the button's word, and the command that scores it asked for first
+        pickMode("Climb");
+        const climb = { mode: text("mode-name"), go: text("go-text"), lines: hidden(), marked: document.getElementById("mode-button").classList.contains("on"), at: document.activeElement.id };
+        document.getElementById("climb-score").value = "python score.py";
+        document.getElementById("climb-more").click();
+        const more = { lines: hidden(), open: document.getElementById("climb-more").getAttribute("aria-expanded") };
+        // one mode at a time, and what was typed on a line is there when its mode is picked again
+        pickMode("Until done");
+        const until = { mode: text("mode-name"), go: text("go-text"), lines: hidden(), checks: document.getElementById("until-checks").value };
+        pickMode("Climb");
+        const back = { lines: hidden(), score: document.getElementById("climb-score").value, at: document.activeElement.id };
+        // Esc on the line leaves the mode
+        press(document.getElementById("climb-score"), "Escape");
+        const left = { mode: text("mode-name"), lines: hidden(), at: document.activeElement.id };
+        // every field of a line has a name of its own
+        const unnamed = [...document.querySelectorAll(".mode-line input")].filter((field) => !field.getAttribute("aria-label") && !document.querySelector(`label[for="${field.id}"]`)).map((field) => field.id);
+        // while the agent works the button stops it, whatever the mode
+        pickMode("Climb");
+        setBusy(true);
+        const working = text("go-text");
+        setBusy(false);
+        return { first, list, put, climb, more, until, back, left, unnamed, working, idle: text("go-text"), browser: document.getElementById("browser").getAttribute("aria-label") };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["first"],
+        serde_json::json!({"mode": "Chat", "go": "Send", "lines": [true, true, true], "marked": false})
+    );
+    assert_eq!(
+        result["list"],
+        serde_json::json!({"words": ["Chat", "Plan", "Until done", "Climb"], "current": 1, "drawn": true})
+    );
+    assert_eq!(
+        result["put"],
+        serde_json::json!({"menu": true, "mode": "Chat"})
+    );
+    assert_eq!(
+        result["climb"],
+        serde_json::json!({"mode": "Climb", "go": "Start climb", "lines": [true, false, true], "marked": true, "at": "climb-score"})
+    );
+    assert_eq!(
+        result["more"],
+        serde_json::json!({"lines": [true, false, false], "open": "true"})
+    );
+    assert_eq!(
+        result["until"],
+        serde_json::json!({"mode": "Until done", "go": "Send", "lines": [false, true, true], "checks": "auto"})
+    );
+    assert_eq!(
+        result["back"],
+        serde_json::json!({"lines": [true, false, false], "score": "python score.py", "at": "message"})
+    );
+    assert_eq!(
+        result["left"],
+        serde_json::json!({"mode": "Chat", "lines": [true, true, true], "at": "message"})
+    );
+    assert_eq!(result["unnamed"], serde_json::json!([]));
+    assert_eq!(result["working"], "Stop");
+    assert_eq!(result["idle"], "Start climb");
+    // one picture, so its name is said to a screen reader
+    assert_eq!(result["browser"], "Browser");
+}
+
+#[test]
+fn esc_closes_an_open_i_and_leaves_the_card_under_it_as_it_was() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        const shown = (root) => [...root.querySelectorAll(".tip")].filter((tip) => tip.getClientRects().length).length;
+        // settings: the first Esc is for the (i), the second for the card
+        const prefs = document.getElementById("prefs");
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const servers = prefs.querySelectorAll(".prefs-label .info")[1];
+        servers.click();
+        await tick();
+        const card2 = {{ open: shown(prefs) }};
+        press(document, "Escape");
+        await tick();
+        card2.afterOne = {{ hidden: prefs.hidden, tips: shown(prefs), expanded: servers.getAttribute("aria-expanded") }};
+        press(document, "Escape");
+        await tick();
+        card2.afterTwo = prefs.hidden;
+
+        // closed with an (i) open, however that came about: not open when the card is shown again
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        servers.setAttribute("aria-expanded", "true");
+        closePrefs();
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        card2.again = {{ hidden: prefs.hidden, tips: shown(prefs) }};
+        return {{ card2 }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(result["card2"]["open"], 1);
+    assert_eq!(
+        result["card2"]["afterOne"],
+        serde_json::json!({"hidden": false, "tips": 0, "expanded": "false"})
+    );
+    assert_eq!(result["card2"]["afterTwo"], true);
+    assert_eq!(
+        result["card2"]["again"],
+        serde_json::json!({"hidden": false, "tips": 0})
+    );
+}
+
+#[test]
+fn a_tip_the_card_would_cut_off_under_its_i_opens_over_it() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const card = document.querySelector("#prefs .prefs-card");
+        // a short window: the card scrolls, and the last (i) sits at the edge of what shows
+        card.style.maxHeight = "300px";
+        const button = document.querySelectorAll("#prefs .prefs-label .info")[1];
+        const tip = button.nextElementSibling;
+        card.scrollTop = 0;
+        card.scrollTop += button.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom + 6;
+        button.click();
+        await tick();
+        const box = (node) => node.getBoundingClientRect();
+        const low = {{ up: tip.classList.contains("up"), inside: box(tip).bottom <= box(card).bottom && box(tip).top >= box(card).top, over: box(tip).bottom <= box(button).top }};
+        // with room under it, it opens under it as before
+        button.click();
+        card.scrollTop = card.scrollHeight;
+        const top = document.querySelector("#prefs-switches .info");
+        card.scrollTop = 0;
+        top.click();
+        await tick();
+        const first = top.nextElementSibling;
+        const high = {{ up: first.classList.contains("up"), inside: box(first).bottom <= box(card).bottom, under: box(first).top >= box(top).bottom }};
+        // and the same (i), with room again, goes back under
+        top.click();
+        card.style.maxHeight = "2000px";
+        button.click();
+        await tick();
+        const roomy = {{ up: tip.classList.contains("up"), scrolls: card.scrollHeight > card.clientHeight }};
+        return {{ low, high, roomy, scrolled: card.scrollTop }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(
+        result["low"],
+        serde_json::json!({"up": true, "inside": true, "over": true}),
+        "{result}"
+    );
+    assert_eq!(
+        result["high"],
+        serde_json::json!({"up": false, "inside": true, "under": true}),
+        "{result}"
+    );
+    assert_eq!(result["roomy"]["up"], false, "{result}");
+}
+
 /// What the settings screen is handed in these tests.
 const PREFS: &str = r##"
         replies.prefs = {
-          topo: true, diagnostics: true, shorten: true, delegate: false, scripting: false,
+          topo: true, diagnostics: true, shorten: true, delegate: false, scripting: false, lookup: false,
           fallback: ["claude-sonnet-5-5"],
           servers: [
             { name: "relay", target: "http://127.0.0.1:8787/mcp", headers: [["Authorization", "Bearer ${RELAY_TOKEN}"]] },
@@ -3586,7 +3852,8 @@ fn the_code_maps_info_says_helpers_still_use_it_only_while_that_is_so() {
         document.getElementById("prefs-open").click();
         for (let n = 0; n < 4; n++) await tick();
         const row = document.querySelector("#prefs-switches .pref");
-        const said = () => [row.querySelector(".what").textContent, row.querySelector(".state").textContent, row.querySelector(".switch").getAttribute("aria-checked")];
+        // the marker of the switch has a third place, for the state its two ends cannot show
+        const said = () => [row.querySelector(".what").textContent, row.querySelector(".state").textContent, row.querySelector(".switch").getAttribute("aria-checked"), row.querySelector(".switch").dataset.at];
         const unset = said();
         row.click();
         for (let n = 0; n < 4; n++) await tick();
@@ -3595,7 +3862,8 @@ fn the_code_maps_info_says_helpers_still_use_it_only_while_that_is_so() {
         for (let n = 0; n < 4; n++) await tick();
         const off = said();
         const others = [...document.querySelectorAll("#prefs-switches .pref .state")].slice(1).map((line) => line.textContent);
-        return {{ unset, on, off, others }};
+        const places = [...document.querySelectorAll("#prefs-switches .pref .switch")].slice(1).map((flip) => flip.dataset.at);
+        return {{ unset, on, off, others, places }};
         "##
     )) else {
         {
@@ -3605,12 +3873,27 @@ fn the_code_maps_info_says_helpers_still_use_it_only_while_that_is_so() {
     // it read as plainly off while the helpers used the map
     assert_eq!(
         result["unset"],
-        serde_json::json!(["Code map", "Off here. Helpers still use it.", "false"])
+        serde_json::json!([
+            "Code map",
+            "Off here. Helpers still use it.",
+            "false",
+            "part"
+        ])
     );
-    assert_eq!(result["on"], serde_json::json!(["Code map", "", "true"]));
-    assert_eq!(result["off"], serde_json::json!(["Code map", "", "false"]));
+    assert_eq!(
+        result["on"],
+        serde_json::json!(["Code map", "", "true", "on"])
+    );
+    assert_eq!(
+        result["off"],
+        serde_json::json!(["Code map", "", "false", "off"])
+    );
     // no other switch has such a state to tell
-    assert_eq!(result["others"], serde_json::json!(["", "", "", ""]));
+    assert_eq!(result["others"], serde_json::json!(["", "", "", "", ""]));
+    assert_eq!(
+        result["places"],
+        serde_json::json!(["on", "on", "off", "off", "off"])
+    );
 }
 
 #[test]
@@ -3626,7 +3909,7 @@ fn a_setting_keeps_its_sentence_behind_an_i_and_shows_it_when_asked() {
         const first = rows[0].querySelector(".info");
         first.click();
         await tick();
-        const open = {{ tips: tips(), expanded: first.getAttribute("aria-expanded"), named: first.getAttribute("aria-label"),
+        const open = {{ tips: tips(), expanded: first.getAttribute("aria-expanded"), named: first.getAttribute("aria-label"), mark: first.textContent,
           told: document.getElementById(first.getAttribute("aria-describedby")) === rows[0].querySelector(".tip") }};
         // another (i) takes its place, and a click elsewhere closes it
         rows[1].querySelector(".info").click();
@@ -3654,7 +3937,7 @@ fn a_setting_keeps_its_sentence_behind_an_i_and_shows_it_when_asked() {
     assert_eq!(result["flips"], 0);
     assert_eq!(
         result["open"],
-        serde_json::json!({"tips": 1, "expanded": "true", "named": "About Code map", "told": true})
+        serde_json::json!({"tips": 1, "expanded": "true", "named": "About Code map", "mark": "i", "told": true})
     );
     assert_eq!(result["moved"], serde_json::json!(["false", "true", 1]));
     assert_eq!(result["closed"], 0);
@@ -3706,7 +3989,9 @@ fn the_settings_card_opens_from_the_keyboard_and_keeps_a_switch_the_moment_it_is
             ["Check edits", "true"],
             ["Shorten long conversations", "true"],
             ["Editing helpers", "false"],
-            ["Script tool", "false"]
+            ["Script tool", "false"],
+            // in the settings file it had a key, and on the screen no switch
+            ["Name lookup", "false"]
         ])
     );
     assert_eq!(
@@ -3783,7 +4068,7 @@ fn a_settings_file_that_does_not_read_is_said_and_no_switch_is_shown_as_on() {
         return;
     };
     assert_eq!(result["open"], true);
-    assert_eq!(result["switches"], 5);
+    assert_eq!(result["switches"], 6);
     assert_eq!(result["on"], 0);
     assert!(
         result["said"]
@@ -3848,21 +4133,22 @@ fn alt_and_a_number_shows_that_part_of_basecamp_and_ctrl_d_the_file_changed_last
 fn until_done_sends_the_checks_and_a_reviewer_with_one_message_and_draws_each_round() {
     let Some(result) = page(
         r##"
-        const until = document.getElementById("until");
+        const line = document.getElementById("until-line");
         const checks = document.getElementById("until-checks");
-        const hiddenAtFirst = checks.hidden;
-        until.click();
-        const shown = !checks.hidden;
+        const mode = () => document.getElementById("mode-name").textContent;
+        const hiddenAtFirst = line.hidden;
+        pickMode("Until done");
+        const shown = !line.hidden;
         const typedAuto = checks.value;
         checks.value = "cargo test, npm run lint";
-        // a plan changes nothing, so the two do not go together
-        document.getElementById("plan-first").click();
-        const offByPlan = until.getAttribute("aria-pressed");
-        until.click();
-        const planOff = document.getElementById("plan-first").getAttribute("aria-pressed");
+        // a plan changes nothing, so the two do not go together: one mode at a time
+        pickMode("Plan");
+        const offByPlan = line.hidden;
+        pickMode("Until done");
+        const planOff = mode();
         await begin("add the flag");
         const sent = made("send")[0];
-        const after = { pressed: until.getAttribute("aria-pressed"), hidden: checks.hidden };
+        const after = { mode: mode(), hidden: line.hidden };
         emit("ibexx-event", { tab: 0, type: "check", round: 1, command: "cargo test", code: 101, passed: false, tail: "..." });
         emit("ibexx-event", { tab: 0, type: "check", round: 2, command: "cargo test", code: 0, passed: true });
         emit("ibexx-event", { tab: 0, type: "review", round: 2, passed: false, said: "No test for the flag." });
@@ -3880,8 +4166,8 @@ fn until_done_sends_the_checks_and_a_reviewer_with_one_message_and_draws_each_ro
     assert_eq!(result["hiddenAtFirst"], true);
     assert_eq!(result["shown"], true);
     assert_eq!(result["typedAuto"], "auto");
-    assert_eq!(result["offByPlan"], "false");
-    assert_eq!(result["planOff"], "false");
+    assert_eq!(result["offByPlan"], true);
+    assert_eq!(result["planOff"], "Until done");
     assert_eq!(
         result["until"],
         serde_json::json!(["cargo test", "npm run lint"])
@@ -3890,7 +4176,7 @@ fn until_done_sends_the_checks_and_a_reviewer_with_one_message_and_draws_each_ro
     assert_eq!(result["planFirst"], false);
     assert_eq!(
         result["after"],
-        serde_json::json!({"pressed": "false", "hidden": true})
+        serde_json::json!({"mode": "Chat", "hidden": true})
     );
     assert_eq!(
         result["lines"],
@@ -3970,4 +4256,56 @@ fn the_settings_card_keeps_headers_it_does_not_show_shows_the_files_folder_and_h
         serde_json::json!([{"name": "relay", "target": "https://relay.example/mcp", "headers": [["Authorization", "Bearer ${T}"], ["X-Team", "blue"], ["X-Env", "dev"]]}])
     );
     assert_eq!(result["closed"], true);
+}
+
+#[test]
+fn every_icon_that_is_asked_for_is_drawn_once() {
+    let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("app").join("ui");
+    let html = fs::read_to_string(ui.join("index.html")).unwrap();
+    let script = fs::read_to_string(ui.join("app.js")).unwrap();
+    let drawn: Vec<&str> = regex::Regex::new(r#"<symbol id="([^"]+)""#)
+        .unwrap()
+        .captures_iter(&html)
+        .map(|found| found.get(1).unwrap().as_str())
+        .collect();
+    for id in &drawn {
+        assert_eq!(
+            drawn.iter().filter(|other| other == &id).count(),
+            1,
+            "{id} is drawn twice"
+        );
+    }
+    let asked = regex::Regex::new(r##"href="#([^"]+)"|"(i-[a-z-]+)""##).unwrap();
+    for (from, text) in [("index.html", &html), ("app.js", &script)] {
+        for found in asked.captures_iter(text) {
+            let id = found.get(1).or(found.get(2)).unwrap().as_str();
+            assert!(
+                drawn.contains(&id),
+                "{from} asks for {id}, which is not drawn"
+            );
+        }
+    }
+    // the icons are the app's own: a face carries its fill, and the few that are lines are named
+    let lines = [
+        "i-win-min",
+        "i-win-max",
+        "i-win-restore",
+        "i-win-close",
+        "i-dot",
+        "i-working",
+    ];
+    let symbol = regex::Regex::new(r#"(?s)<symbol id="([^"]+)"[^>]*>(.*?)</symbol>"#).unwrap();
+    for found in symbol.captures_iter(&html) {
+        let (id, body) = (
+            found.get(1).unwrap().as_str(),
+            found.get(2).unwrap().as_str(),
+        );
+        if id == "mark" || lines.contains(&id) {
+            continue;
+        }
+        assert!(
+            body.contains(r#"fill="currentColor""#),
+            "{id} is not drawn as the app's own icons are"
+        );
+    }
 }

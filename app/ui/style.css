@@ -132,17 +132,6 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 .tab-close:hover { background: var(--hover); color: var(--bright); }
 .tab.closing .tab-close { color: var(--red); }
 /* a climb set up in a tab, and its tries as they come */
-.climb-card { width: min(640px, 100%); margin: 8vh auto 0; padding: 18px 20px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--block); }
-.climb-card h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--bright); }
-.climb-card label { position: relative; display: flex; align-items: center; gap: 6px; margin: 12px 0 5px; font-size: 12px; color: var(--label); }
-.climb-card label .tip { left: 0; }
-.climb-card .field { width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; outline: 0; background: var(--well); color: var(--bright); font: 12.5px var(--mono); }
-.climb-card .field:focus { border-color: var(--label); }
-.climb-card textarea.field { height: 58px; resize: none; font: 13px var(--sans); }
-.climb-card .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.climb-card .foot { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
-.climb-card .problem { margin: 10px 0 0; color: var(--red); font-size: 12px; }
-.climb-card .problem:empty { display: none; }
 .climb-meta { margin: 4px 0 6px; font: 12px var(--mono); color: var(--label); }
 .attempts { margin: 6px 0 0; padding: 0; list-style: none; }
 .attempts li { display: grid; grid-template-columns: 64px 1fr 120px 80px; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -293,15 +282,34 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 .menu-item:disabled { opacity: 0.4; cursor: default; background: none; }
 .menu-rule { height: 1px; margin: 4px 6px; background: var(--line); }
 /* a switch beside the model: off it is an outline, on it is filled and its icon takes the colour of the network */
+/* a mode other than chat is marked on its button */
+#mode-button.on .icon.dim:first-child { color: var(--peach); }
+/* the browser is one picture: its name is in its hover text */
+#browser { width: 34px; padding: 0; justify-content: center; }
+/* what a mode needs, on one line under the message: the checks, or the command that scores a climb */
+.mode-line { display: flex; align-items: center; gap: 12px; margin: 6px 0 2px; padding: 9px 2px 0; border-top: 1px solid var(--line); }
+.mode-line[hidden] { display: none; }
+.mode-line.extra { margin-top: 0; padding-top: 6px; border-top: 0; }
+.mode-line label { flex: none; font-size: 12.5px; color: var(--label); }
+.mode-line input { flex: 1 1 0; min-width: 0; height: 22px; padding: 0; border: 0; outline: 0; background: none; font: 13px var(--mono); color: var(--bright); }
+.mode-line input::placeholder { color: #575861; }
+.mode-line input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.mode-line input[type="number"]::-webkit-inner-spin-button { display: none; }
+.mode-line .tries { display: inline-flex; align-items: center; gap: 5px; }
+.mode-line .tries input { flex: none; width: 3ch; text-align: right; font-size: 12.5px; color: var(--body); }
+.mode-line input.short { flex: 0 0 7ch; }
+.mode-line .problem { flex: none; max-width: 55%; color: var(--red); font-size: 12px; }
+.mode-line .problem:empty { display: none; }
+.mode-line .more { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 6px; color: var(--label); }
+.mode-line .more:hover, .mode-line .more:focus-visible { background: var(--hover); color: var(--bright); outline: none; }
+.mode-line .more[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.composer .row { margin-top: 10px; }
 .toggle { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 10px; border-radius: 8px; background: none; box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; font-weight: 600; color: var(--label); cursor: pointer; }
 .toggle .icon { color: var(--label); }
 .toggle:hover, .toggle:focus-visible { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--body); outline: none; }
 .toggle[aria-pressed="true"] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--bright); }
 .toggle[aria-pressed="true"] .icon { color: var(--blue); }
 .toggle:disabled { opacity: 0.4; cursor: default; }
-.until-field { height: 34px; width: 170px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line-strong); outline: 0; font: 12px var(--mono); color: var(--bright); }
-.until-field:focus { box-shadow: inset 0 0 0 1px var(--label); }
-.until-field[hidden] { display: none; }
 .round { margin: 6px 0 0 2px; font-size: 12.5px; color: var(--label); }
 .round.failed { color: var(--yellow); }
 .round.passed { color: var(--blue); }
@@ -530,18 +538,27 @@ p.none { margin: 8px 0 0; min-height: 18px; }
 .prefs-card { width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 76px); overflow-y: auto; }
 .prefs-card .setup-row { width: 100%; }
 .pref { position: relative; gap: 6px; cursor: pointer; }
-.pref .switch { display: grid; place-items: center; margin-left: auto; padding: 5px 0 5px 8px; border-radius: 8px; }
-.pref .switch:focus-visible { outline: none; }
-.pref .switch:focus-visible i { box-shadow: 0 0 0 2px var(--line-strong); }
-.pref .switch i { position: relative; flex: none; width: 22px; height: 12px; border-radius: 6px; background: var(--line-strong); }
-.pref .switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--label); transition: transform 0.12s; }
-.pref .switch[aria-checked="true"] i::after { transform: translateX(10px); background: var(--peach); }
+.pref .switch { position: relative; flex: none; width: 52px; height: 22px; margin-left: auto; border-radius: 6px; }
+.pref .switch::before { content: ""; position: absolute; left: 0; right: 0; bottom: 5px; height: 2px; background: var(--line-strong); }
+.pref .switch::after { content: ""; position: absolute; bottom: 7px; left: 0; width: 16px; height: 12px; background: #6c6c76; clip-path: polygon(50% 0, 100% 100%, 0 100%); transition: left 0.12s, background 0.12s; }
+.pref .switch[data-at="on"]::after { left: 36px; background: var(--peach); }
+.pref .switch[data-at="on"]::before { background: linear-gradient(90deg, var(--peach) 0 44px, var(--line-strong) 44px); }
+.pref .switch[data-at="part"]::after { left: 18px; background: var(--body); }
+.pref .switch[data-at="part"]::before { background: linear-gradient(90deg, var(--body) 0 26px, var(--line-strong) 26px); }
+.pref .switch:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--line-strong); }
 .prefs-label { position: relative; display: flex; align-items: center; gap: 6px; margin: 12px 2px 6px; font-size: 12px; color: var(--label); }
 /* a name that needs a sentence carries an (i). the sentence shows on hover and on focus, and stays after a click */
-.info { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 50%; color: var(--label); opacity: 0.75; }
+.info { display: grid; place-items: center; flex: none; width: 18px; height: 20px; font: 600 14px/1 "Monaspace Xenon", var(--mono); color: #74747f; }
 .info:hover, .info:focus-visible, .info[aria-expanded="true"] { color: var(--bright); opacity: 1; outline: none; }
-.tip { display: none; position: absolute; z-index: 5; top: calc(100% + 2px); left: 10px; width: max-content; max-width: min(430px, calc(100% - 20px)); padding: 9px 12px; border-radius: 9px; background: #1d2027; box-shadow: inset 0 0 0 1px var(--line-strong), 0 12px 30px rgba(0, 0, 0, 0.5); font-size: 12.5px; line-height: 1.45; color: var(--bright); text-align: left; cursor: default; }
+.tip { display: none; position: absolute; z-index: 5; top: calc(100% + 3px); left: 10px; width: max-content; max-width: min(440px, calc(100% - 20px)); padding: 10px 13px; border-radius: 9px; background: #1d2027; box-shadow: inset 0 0 0 1px var(--line-strong), 0 14px 30px rgba(0, 0, 0, 0.5); font-size: 12.5px; line-height: 1.45; color: var(--bright); text-align: left; cursor: default; }
+/* a peak on the note's edge, under the i it belongs to */
+.tip::before { content: ""; position: absolute; top: -6px; left: calc(var(--at, 24px) - 7px); width: 14px; height: 7px; background: #3a3c47; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.tip.up::before { top: auto; bottom: -6px; transform: rotate(180deg); }
 .info:hover + .tip, .info:focus-visible + .tip, .info[aria-expanded="true"] + .tip { display: grid; gap: 3px; }
+/* closed with Esc: shut until the pointer or the focus leaves the (i) */
+.info.shut + .tip { display: none; }
+/* over the (i), where the card would cut it off under it */
+.tip.up { top: auto; bottom: calc(100% + 3px); }
 .prefs-label .tip { left: 0; }
 .tip .measured { color: var(--body); font-size: 12px; }
 .tip .state { color: var(--peach); font-size: 12px; }

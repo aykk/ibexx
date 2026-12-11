@@ -124,6 +124,8 @@ pub(crate) struct Prefs {
     pub(crate) delegate: bool,
     /// the script tool
     pub(crate) scripting: bool,
+    /// the tool that asks a language server where a name is defined and used
+    pub(crate) lookup: bool,
     /// models asked when the one picked keeps failing, in order
     pub(crate) fallback: Vec<String>,
     pub(crate) servers: Vec<ServerPref>,
@@ -149,6 +151,7 @@ pub(crate) fn prefs_of(set: &ibexx::settings::Settings, home: &Path) -> Prefs {
         shorten: ibexx::settings::shorten_at(None, set.shorten_at).is_some(),
         delegate: set.delegate == Some(true),
         scripting: set.scripting == Some(true),
+        lookup: set.lookup == Some(true),
         fallback: set.fallback.clone(),
         servers: set
             .mcp
@@ -196,7 +199,16 @@ pub(crate) fn set_pref(name: String, on: bool) -> Result<Prefs, String> {
 }
 
 pub(crate) fn keep_pref(home: &Path, name: &str, on: bool) -> Result<Prefs> {
-    if !["topo", "diagnostics", "shorten", "delegate", "scripting"].contains(&name) {
+    if ![
+        "topo",
+        "diagnostics",
+        "shorten",
+        "delegate",
+        "scripting",
+        "lookup",
+    ]
+    .contains(&name)
+    {
         bail!("there is no setting called {name}");
     }
     let set = ibexx::settings::change(home, |set| match name {
@@ -211,7 +223,8 @@ pub(crate) fn keep_pref(home: &Path, name: &str, on: bool) -> Result<Prefs> {
         }
         "shorten" => set.shorten_at = Some(0),
         "delegate" => set.delegate = Some(on),
-        _ => set.scripting = Some(on),
+        "scripting" => set.scripting = Some(on),
+        _ => set.lookup = Some(on),
     })?;
     Ok(prefs_of(&set, home))
 }
