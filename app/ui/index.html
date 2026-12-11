@@ -139,15 +139,13 @@
         <input id="climb-score" placeholder="python score.py" spellcheck="false" autocomplete="off" title="A command whose last line is the score. A change is kept only if the score improves">
         <span id="climb-problem" class="problem"></span>
         <label class="tries"><input id="climb-tries" type="number" min="1" value="8" aria-label="Tries"> tries</label>
-        <button id="climb-more" class="more" title="Held-out check, read-only files, time limit" aria-label="More for this climb" aria-expanded="false" aria-controls="climb-extra"><svg class="icon small"><use href="#i-fold"/></svg></button>
+        <button id="climb-more" class="more" title="Held-out check, hidden and read-only files, time limit" aria-label="More for this climb" aria-expanded="false" aria-controls="climb-extra"><svg class="icon small"><use href="#i-fold"/></svg></button>
       </div>
       <div id="climb-extra" class="mode-line extra" hidden>
-        <label for="climb-holdout">Held-out</label>
-        <input id="climb-holdout" placeholder="python ../holdout.py" spellcheck="false" autocomplete="off" title="Optional: a second score the agent never sees">
-        <label for="climb-protect">Read-only</label>
-        <input id="climb-protect" placeholder="score.py, tests/" spellcheck="false" autocomplete="off" title="The agent can read these, and a try that changes one is thrown away">
-        <label for="climb-minutes">Minutes</label>
-        <input id="climb-minutes" class="short" type="number" min="1" placeholder="none" title="Time limit for the whole climb">
+        <span class="pair"><label for="climb-holdout">Held-out</label><input id="climb-holdout" placeholder="python ../holdout.py" spellcheck="false" autocomplete="off" title="Optional: a second score the agent never sees"></span>
+        <span class="pair"><label for="climb-hide">Hidden</label><input id="climb-hide" placeholder="data/heldout/" spellcheck="false" autocomplete="off" title="The agent cannot open these"></span>
+        <span class="pair"><label for="climb-protect">Read-only</label><input id="climb-protect" placeholder="score.py, tests/" spellcheck="false" autocomplete="off" title="The agent can read these, and a try that changes one is thrown away"></span>
+        <span class="pair"><label for="climb-minutes">Minutes</label><input id="climb-minutes" class="short" type="number" min="1" placeholder="none" title="Time limit for the whole climb"></span>
       </div>
       <div class="row">
         <span class="menu-holder up">

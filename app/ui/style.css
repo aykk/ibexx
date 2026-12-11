@@ -133,6 +133,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 .tab.closing .tab-close { color: var(--red); }
 /* a climb set up in a tab, and its tries as they come */
 .climb-meta { margin: 4px 0 6px; font: 12px var(--mono); color: var(--label); }
+.climb-meta .off { color: var(--peach); cursor: help; }
 .attempts { margin: 6px 0 0; padding: 0; list-style: none; }
 .attempts li { display: grid; grid-template-columns: 64px 1fr 120px 80px; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .attempts .n { font: 12px var(--mono); color: var(--label); }
@@ -289,7 +290,11 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 /* what a mode needs, on one line under the message: the checks, or the command that scores a climb */
 .mode-line { display: flex; align-items: center; gap: 12px; margin: 6px 0 2px; padding: 9px 2px 0; border-top: 1px solid var(--line); }
 .mode-line[hidden] { display: none; }
-.mode-line.extra { margin-top: 0; padding-top: 6px; border-top: 0; }
+/* four fields: side by side where there is room, in rows of fewer where the window is small */
+.mode-line.extra { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px 12px; margin-top: 0; padding-top: 6px; border-top: 0; }
+/* as specific as the rule above, and after it: without this the row showed in every mode */
+.mode-line.extra[hidden] { display: none; }
+.mode-line .pair { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mode-line label { flex: none; font-size: 12.5px; color: var(--label); }
 .mode-line input { flex: 1 1 0; min-width: 0; height: 22px; padding: 0; border: 0; outline: 0; background: none; font: 13px var(--mono); color: var(--bright); }
 .mode-line input::placeholder { color: #575861; }

@@ -775,9 +775,11 @@ fn launcher() -> PathBuf {
         return PathBuf::from(given);
     }
     let me = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ibexx.exe"));
+    // the command line, or the desktop app, which runs its tries' commands the same way
     let is_ibexx = |path: &Path| {
-        path.file_stem()
-            .is_some_and(|stem| stem.eq_ignore_ascii_case("ibexx"))
+        path.file_stem().is_some_and(|stem| {
+            stem.eq_ignore_ascii_case("ibexx") || stem.eq_ignore_ascii_case("ibexx-app")
+        })
     };
     if is_ibexx(&me) {
         return me;

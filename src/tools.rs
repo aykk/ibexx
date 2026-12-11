@@ -388,6 +388,26 @@ impl PathRules {
         }
     }
 
+    /// What the agent's shell runs in while a path is hidden, because a shell
+    /// command could read it: these rules as a sandbox, with the save points
+    /// and the climb record, which holds the held-out numbers, out of reach
+    /// and the person's own Ibexx folder out of sight, as the file tools keep
+    /// out of them. None where this machine has no sandbox: the caller then
+    /// takes the shell away.
+    pub fn shell_sandbox(&self, workspace: &Path) -> Option<Sandbox> {
+        if !Sandbox::available() {
+            return None;
+        }
+        let mut sandbox = self.sandbox();
+        sandbox.hidden.push(crate::home::project_data(workspace));
+        // a store an earlier version left in the folder
+        sandbox.hidden.push(workspace.join(STORE_DIR));
+        if let Some(home) = crate::home::dir().filter(|home| home.exists()) {
+            sandbox.masked.push(home);
+        }
+        Some(sandbox)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.hidden.is_empty() && self.protected.is_empty()
     }

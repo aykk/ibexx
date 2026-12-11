@@ -565,12 +565,12 @@ mod tests {
         fs::write(folder.join("model.py"), "x = 1\n").unwrap();
         // as typed: spaces and an empty name between commas are not names
         let named = [" score.py ".to_string(), String::new()];
-        let rules = climbing::guard_of(&folder, &named).unwrap();
+        let rules = climbing::guard_of(&folder, &[], &named).unwrap();
         assert!(rules.has_protected() && !rules.has_hidden());
         // what a try's tools are handed holds the rule: without it the file
         // tools would write the scoring script like any other file
         let stop = Arc::new(AtomicBool::new(false));
-        let ctx = climbing::ctx_of_try(&folder, &folder.join("data"), &stop, &rules);
+        let ctx = climbing::ctx_of_try(&folder, &folder.join("data"), &stop, &rules, None);
         let write = Registry::builtin().get("write_file").unwrap();
         let refused = write.run(
             &ctx,
@@ -593,11 +593,87 @@ mod tests {
             "x = 2\n"
         );
         // nothing named: nothing guarded, as before
-        assert!(climbing::guard_of(&folder, &[]).unwrap().is_empty());
+        assert!(climbing::guard_of(&folder, &[], &[]).unwrap().is_empty());
         // a name that is not there is said, not taken as guarding nothing
-        let missing = climbing::guard_of(&folder, &["scor.py".to_string()]).unwrap_err();
+        let missing = climbing::guard_of(&folder, &[], &["scor.py".to_string()]).unwrap_err();
         assert!(format!("{missing:#}").contains("scor.py"), "{missing:#}");
-        assert!(climbing::guard_of(&folder, &[".".to_string()]).is_err());
+        assert!(climbing::guard_of(&folder, &[], &[".".to_string()]).is_err());
+    }
+
+    #[test]
+    fn a_hidden_file_of_a_climb_is_kept_from_the_tools_of_its_tries() {
+        let dir = Scratch::new("hidden");
+        let folder = dir.path().canonicalize().unwrap();
+        fs::create_dir(folder.join("heldout")).unwrap();
+        fs::write(folder.join("heldout/answers.txt"), "the answers\n").unwrap();
+        fs::write(folder.join("model.py"), "x = 1\n").unwrap();
+        // as typed: spaces and an empty name between commas are not names
+        let named = [" heldout ".to_string(), String::new()];
+        let rules = climbing::guard_of(&folder, &named, &[]).unwrap();
+        assert!(rules.has_hidden() && !rules.has_protected());
+        let mut tools = Registry::builtin();
+        let sandbox = climbing::hold_shell(&folder, &rules, &mut tools);
+        let stop = Arc::new(AtomicBool::new(false));
+        let ctx = climbing::ctx_of_try(
+            &folder,
+            &folder.join("data"),
+            &stop,
+            &rules,
+            sandbox.as_ref(),
+        );
+        // what a try's tools are handed holds the rule: without it the file
+        // tools would read the held-out answers like any other file
+        let read = tools.get("read_file").unwrap();
+        let refused = read.run(&ctx, &serde_json::json!({"path": "heldout/answers.txt"}));
+        assert!(refused.is_err(), "the held-out answers were read");
+        let found = tools
+            .get("search")
+            .unwrap()
+            .run(&ctx, &serde_json::json!({"pattern": "the answers"}))
+            .unwrap_or_default();
+        assert!(!found.contains("answers.txt"), "{found}");
+        // a command could read what the file tools refuse: a try's commands
+        // run in a sandbox that hides the file, or the tries have no shell
+        match &sandbox {
+            Some(sandbox) => {
+                assert!(
+                    sandbox.hidden.iter().any(|path| path.ends_with("heldout")),
+                    "{:?}",
+                    sandbox.hidden
+                );
+                assert!(
+                    ctx.sandbox.is_some(),
+                    "a try's commands were not put in the sandbox"
+                );
+                let said = tools
+                    .get("shell")
+                    .unwrap()
+                    .run(
+                        &ctx,
+                        &serde_json::json!({"command": "cat heldout/answers.txt"}),
+                    )
+                    .unwrap_or_else(|problem| format!("{problem:#}"));
+                assert!(!said.contains("the answers"), "{said}");
+            }
+            None => assert!(
+                tools.get("shell").is_none(),
+                "a try could read the hidden file with a command"
+            ),
+        }
+        // every other file is the try's to read
+        read.run(&ctx, &serde_json::json!({"path": "model.py"}))
+            .unwrap();
+        // nothing hidden: the shell as it was, and no sandbox
+        let open = climbing::guard_of(&folder, &[], &[]).unwrap();
+        let mut tools = Registry::builtin();
+        assert!(climbing::hold_shell(&folder, &open, &mut tools).is_none());
+        assert!(tools.get("shell").is_some());
+        // a name that is not there is said, not taken as hiding nothing
+        let missing = climbing::guard_of(&folder, &["heldot".to_string()], &[]).unwrap_err();
+        assert!(
+            format!("{missing:#}").contains("Hidden file heldot"),
+            "{missing:#}"
+        );
     }
 
     #[test]
