@@ -2949,14 +2949,18 @@ async function climbFromBox(task) {
     await chooseFolder();
     if (!folder) return;
   }
+  // names as typed, with commas between them
+  const named = (field) =>
+    $(field)
+      .value.split(",")
+      .map((path) => path.trim())
+      .filter(Boolean);
   const asked = {
     task,
     score: $("climb-score").value.trim(),
     holdout: $("climb-holdout").value.trim() || null,
-    protect: $("climb-protect")
-      .value.split(",")
-      .map((path) => path.trim())
-      .filter(Boolean),
+    hide: named("climb-hide"),
+    protect: named("climb-protect"),
     attempts: Number($("climb-tries").value) || 8,
     minutes: Number($("climb-minutes").value) || null,
   };
@@ -2964,13 +2968,14 @@ async function climbFromBox(task) {
   // one start for two quick presses, as for a message
   starting = true;
   try {
-    // a read-only file that is not in the folder is said on the line, and nothing starts
-    if (asked.protect.length) {
+    // a hidden or read-only file that is not in the folder is said on the line, and nothing starts
+    let shellOff = false;
+    if (asked.hide.length || asked.protect.length) {
       try {
-        await invoke("climb_guard", { workspace: folder, protect: asked.protect });
+        shellOff = await invoke("climb_guard", { workspace: folder, hide: asked.hide, protect: asked.protect });
       } catch (problem) {
         showClimbExtra(true);
-        return said(String(problem), $("climb-protect"));
+        return said(String(problem), $(String(problem).startsWith("Hidden") ? "climb-hide" : "climb-protect"));
       }
     }
     // the goal goes with the climb, not into the draft of the tab left behind
@@ -2979,20 +2984,27 @@ async function climbFromBox(task) {
     if (transcript.querySelector(".turn")) newTab();
     // a climb is asked for once: the next message is a message again
     setMode("chat");
-    await startClimb(asked);
+    await startClimb(asked, shellOff);
   } finally {
     starting = false;
   }
 }
 
-async function startClimb(asked) {
+// `shellOff`: a file is hidden and this computer has no sandbox, so the tries get no shell
+async function startClimb(asked, shellOff) {
   open(asked.task);
   turn.climb = true;
   nameTab(`Climb: ${asked.task.split("\n")[0].slice(0, 50)}`);
-  const meta = [`score: ${asked.score}`, asked.holdout ? `held out: ${asked.holdout}` : "", asked.protect.length ? `read-only: ${asked.protect.join(", ")}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
+  const meta = [`score: ${asked.score}`, asked.holdout ? `held out: ${asked.holdout}` : "", asked.hide.length ? `hidden: ${asked.hide.join(", ")}` : "", asked.protect.length ? `read-only: ${asked.protect.join(", ")}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
     .filter(Boolean)
     .join(" · ");
-  turn.box.append(el("div", "climb-meta", meta));
+  const line = el("div", "climb-meta", meta);
+  if (shellOff) {
+    const off = el("span", "off", "commands off");
+    off.title = "A command could read the hidden files, so tries cannot run commands. `ibexx sandbox setup` on the command line lifts this.";
+    line.append(" · ", off);
+  }
+  turn.box.append(line);
   turn.climbList = el("ul", "attempts");
   turn.box.append(turn.climbList);
   setBusy(true, "Climbing");

@@ -19,7 +19,7 @@ use ibexx::sandbox::Sandbox;
 use ibexx::sessions;
 use ibexx::settings::{self, Settings};
 use ibexx::skills;
-use ibexx::snapshot::{Store, Undone, STORE_DIR};
+use ibexx::snapshot::{Store, Undone};
 use ibexx::standing;
 use ibexx::tools::{run_sh_env, PathRules, Registry, ToolCtx};
 use ibexx::web;
@@ -910,16 +910,7 @@ fn setup(
         if args.agent_cmd.is_some() {
             // an outside agent brings its own tools
             tools.remove("shell");
-        } else if Sandbox::available() {
-            let mut sandbox = rules.sandbox();
-            // the save points and the climb record, which holds the held-out numbers,
-            // and a store an earlier version left in the folder
-            sandbox.hidden.push(home::project_data(workspace));
-            sandbox.hidden.push(workspace.join(STORE_DIR));
-            // the person's own settings, rules and memory, as the file tools keep out of them
-            if let Some(home) = home::dir().filter(|home| home.exists()) {
-                sandbox.masked.push(home);
-            }
+        } else if let Some(sandbox) = rules.shell_sandbox(workspace) {
             eprintln!(
                 "ibexx: the shell runs inside {} for this run, so a command cannot read the hidden paths.",
                 Sandbox::backend()

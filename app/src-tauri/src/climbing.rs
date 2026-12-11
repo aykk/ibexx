@@ -16,6 +16,7 @@ pub(crate) fn start_climb(
     task: String,
     score: String,
     holdout: Option<String>,
+    hide: Option<Vec<String>>,
     protect: Option<Vec<String>>,
     attempts: Option<usize>,
     minutes: Option<u64>,
@@ -70,6 +71,7 @@ pub(crate) fn start_climb(
                         task,
                         score,
                         holdout,
+                        hide: hide.unwrap_or_default(),
                         protect: protect.unwrap_or_default(),
                         attempts,
                         minutes,
@@ -90,50 +92,88 @@ pub(crate) fn start_climb(
     Ok(())
 }
 
-/// The files of a folder a climb's tries may read but not change, from what
-/// the window gave: the scoring script above all, which a try could otherwise
-/// rewrite to print a better number. A name that is not in the folder is
-/// refused, so that a misspelt one does not guard nothing.
-pub(crate) fn guard_of(workspace: &Path, protect: &[String]) -> Result<ibexx::tools::PathRules> {
-    let named: Vec<String> = protect
-        .iter()
-        .map(|path| path.trim().to_string())
-        .filter(|path| !path.is_empty())
-        .collect();
+/// The files of a folder a climb's tries are kept from, from what the window
+/// gave. Hidden: a try cannot read them, the data of the held-out check above
+/// all, which a try that read it could fit its change to. Read-only: a try
+/// can read them but not change them, the scoring script above all, which it
+/// could otherwise rewrite to print a better number. A name that is not in
+/// the folder is refused, so that a misspelt one does not guard nothing.
+pub(crate) fn guard_of(
+    workspace: &Path,
+    hide: &[String],
+    protect: &[String],
+) -> Result<ibexx::tools::PathRules> {
+    let named = |given: &[String]| -> Vec<String> {
+        given
+            .iter()
+            .map(|path| path.trim().to_string())
+            .filter(|path| !path.is_empty())
+            .collect()
+    };
+    let (hidden, read_only) = (named(hide), named(protect));
     // said as the window names them, before the engine's own words for the rest
-    if let Some(missing) = named.iter().find(|path| !workspace.join(path).exists()) {
-        bail!("Read-only file {missing} is not in this folder.");
+    for (kind, names) in [("Hidden", &hidden), ("Read-only", &read_only)] {
+        if let Some(missing) = names.iter().find(|path| !workspace.join(path).exists()) {
+            bail!("{kind} file {missing} is not in this folder.");
+        }
     }
-    ibexx::tools::PathRules::new(workspace, &[], &named).context("Read-only files")
+    ibexx::tools::PathRules::new(workspace, &hidden, &read_only)
+        .context("Hidden and read-only files")
 }
 
-/// What a try's tools work in: the folder, and the files of it they may not
-/// change. The file tools refuse those; a command that changes one anyway is
-/// found when the try is over, and the try is thrown away.
+/// With a file hidden, a command of a try could still read it. The sandbox a
+/// try's commands then run in, where this machine has one; where it has none
+/// the shell is taken from the tries, as on the command line. None, and the
+/// tools as they were, when nothing is hidden.
+pub(crate) fn hold_shell(
+    workspace: &Path,
+    rules: &ibexx::tools::PathRules,
+    tools: &mut Registry,
+) -> Option<ibexx::sandbox::Sandbox> {
+    if !rules.has_hidden() {
+        return None;
+    }
+    let sandbox = rules.shell_sandbox(workspace);
+    if sandbox.is_none() {
+        tools.remove("shell");
+    }
+    sandbox
+}
+
+/// What a try's tools work in: the folder, and the files of it they are kept
+/// from. The file tools refuse those, and a try's commands run in `sandbox`
+/// when a file is hidden; a command that changes one anyway is found when
+/// the try is over, and the try is thrown away.
 pub(crate) fn ctx_of_try(
     workspace: &Path,
     data: &Path,
     stop: &Arc<AtomicBool>,
     rules: &ibexx::tools::PathRules,
+    sandbox: Option<&ibexx::sandbox::Sandbox>,
 ) -> ToolCtx {
     ToolCtx::new(workspace)
         .with_data(data.to_path_buf())
         .with_stop(stop.clone())
         .with_rules(rules.clone())
+        .with_sandbox(sandbox.cloned())
 }
 
-/// Asked before a climb starts from the window: do the read-only files it
-/// names exist in the folder. Refused here, nothing starts and what was
-/// typed stays as it is.
+/// Asked before a climb starts from the window: do the hidden and read-only
+/// files it names exist in the folder. Refused here, nothing starts and what
+/// was typed stays as it is. True when the tries of this climb will have no
+/// shell: a file is hidden and this machine has no sandbox to hold a command in.
 #[tauri::command(async)]
-pub(crate) fn climb_guard(workspace: String, protect: Vec<String>) -> Result<(), String> {
+pub(crate) fn climb_guard(
+    workspace: String,
+    hide: Vec<String>,
+    protect: Vec<String>,
+) -> Result<bool, String> {
     let folder = PathBuf::from(&workspace);
     let folder = folder
         .canonicalize()
         .map_err(|_| format!("The folder {workspace} was not found."))?;
-    guard_of(&folder, &protect)
-        .map(|_| ())
-        .map_err(|problem| format!("{problem:#}"))
+    let rules = guard_of(&folder, &hide, &protect).map_err(|problem| format!("{problem:#}"))?;
+    Ok(rules.has_hidden() && rules.shell_sandbox(&folder).is_none())
 }
 
 /// What a climb started from the window asked for.
@@ -141,6 +181,8 @@ pub(crate) struct Climbing {
     pub(crate) task: String,
     pub(crate) score: String,
     pub(crate) holdout: Option<String>,
+    /// Paths a try may not read, as the window gave them.
+    pub(crate) hide: Vec<String>,
     /// Paths a try may read but not change, as the window gave them.
     pub(crate) protect: Vec<String>,
     pub(crate) attempts: usize,
@@ -212,7 +254,8 @@ pub(crate) fn climb_in(
         .transpose()
         .map_err(|said: String| anyhow!("in your settings file: {said}"))?
         .unwrap_or_default();
-    let rules = guard_of(&workspace, &asked.protect)?;
+    let rules = guard_of(&workspace, &asked.hide, &asked.protect)?;
+    let sandbox = hold_shell(&workspace, &rules, &mut tools);
     let deadline = asked
         .minutes
         .map(|minutes| std::time::Instant::now() + Duration::from_secs(minutes * 60));
@@ -282,7 +325,7 @@ pub(crate) fn climb_in(
                 tools.clone(),
                 policy.clone(),
                 log,
-                ctx_of_try(&workspace, &data, &shared.stop, &rules),
+                ctx_of_try(&workspace, &data, &shared.stop, &rules, sandbox.as_ref()),
             )
         };
         let outcome = agent.run(prompt);
