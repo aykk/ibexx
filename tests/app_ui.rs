@@ -3828,7 +3828,7 @@ fn a_tip_the_card_would_cut_off_under_its_i_opens_over_it() {
 /// What the settings screen is handed in these tests.
 const PREFS: &str = r##"
         replies.prefs = {
-          topo: true, diagnostics: true, shorten: true, delegate: false, scripting: false,
+          topo: true, diagnostics: true, shorten: true, delegate: false, scripting: false, lookup: false,
           fallback: ["claude-sonnet-5-5"],
           servers: [
             { name: "relay", target: "http://127.0.0.1:8787/mcp", headers: [["Authorization", "Bearer ${RELAY_TOKEN}"]] },
@@ -3889,10 +3889,10 @@ fn the_code_maps_info_says_helpers_still_use_it_only_while_that_is_so() {
         serde_json::json!(["Code map", "", "false", "off"])
     );
     // no other switch has such a state to tell
-    assert_eq!(result["others"], serde_json::json!(["", "", "", ""]));
+    assert_eq!(result["others"], serde_json::json!(["", "", "", "", ""]));
     assert_eq!(
         result["places"],
-        serde_json::json!(["on", "on", "off", "off"])
+        serde_json::json!(["on", "on", "off", "off", "off"])
     );
 }
 
@@ -3989,7 +3989,9 @@ fn the_settings_card_opens_from_the_keyboard_and_keeps_a_switch_the_moment_it_is
             ["Check edits", "true"],
             ["Shorten long conversations", "true"],
             ["Editing helpers", "false"],
-            ["Script tool", "false"]
+            ["Script tool", "false"],
+            // in the settings file it had a key, and on the screen no switch
+            ["Name lookup", "false"]
         ])
     );
     assert_eq!(
@@ -4066,7 +4068,7 @@ fn a_settings_file_that_does_not_read_is_said_and_no_switch_is_shown_as_on() {
         return;
     };
     assert_eq!(result["open"], true);
-    assert_eq!(result["switches"], 5);
+    assert_eq!(result["switches"], 6);
     assert_eq!(result["on"], 0);
     assert!(
         result["said"]

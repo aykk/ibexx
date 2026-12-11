@@ -2383,13 +2383,14 @@ function closeSetup() {
 let prefs = null;
 // a switch's name, one sentence on what it does, and what a test of it found. the sentence is
 // behind an (i), not beside the switch. a number is here only if a run in the test diary
-// (benchmarks/rig/PREREG.md) gave it: tests F and F2, L, D. nothing measured, nothing said.
+// (benchmarks/rig/PREREG.md) gave it: tests F and F2, L, L2, D. nothing measured, nothing said.
 const PREFS = [
   ["topo", "Code map", "Shows the agent where things are defined and used.", "Small model: about 15% cheaper to find files. Large model: no change."],
   ["diagnostics", "Check edits", "After each edit, your language server tells the agent what broke.", "Small model, Python: 33 of 60 bugs fixed with it, 35 without. No gain shown."],
   ["shorten", "Shorten long conversations", "Past 100,000 tokens, old tool output is dropped to keep going.", ""],
   ["delegate", "Editing helpers", "The agent can hand a change to a second agent.", "A small model never used one in 60 test runs."],
   ["scripting", "Script tool", "The agent can make many tool calls from one Python script.", "A small model used it in 3 of 60 test runs."],
+  ["lookup", "Name lookup", "The agent can ask your language server where a name is defined and used.", "A small model never called it in 60 test runs."],
 ];
 // the code map has three states and its switch two: where the settings file says nothing, the
 // main agent works without it and the helpers that look things up have it. said in the (i),
@@ -2555,7 +2556,7 @@ async function openPrefs() {
     drawPrefs(await invoke("prefs"));
   } catch (problem) {
     // a settings file that does not read: said, with the way to it, and nothing shown as if it did
-    drawPrefs({ topo: false, diagnostics: false, shorten: false, delegate: false, scripting: false, fallback: [], servers: [], file: "" });
+    drawPrefs({ topo: false, diagnostics: false, shorten: false, delegate: false, scripting: false, lookup: false, fallback: [], servers: [], file: "" });
     prefsSaid(String(problem), "problem");
     $("prefs").hidden = false;
     return;

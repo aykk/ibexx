@@ -607,7 +607,7 @@ mod tests {
         // nothing set: checked edits and shortening are on; the code map and the two helpers off
         let now = prefs_of(&ibexx::settings::load(Some(home)).unwrap(), home);
         assert!(now.diagnostics && now.shorten);
-        assert!(!now.topo && !now.delegate && !now.scripting);
+        assert!(!now.topo && !now.delegate && !now.scripting && !now.lookup);
         // the helpers that look things up have the map all the same, and the
         // screen is told so: the switch alone read "off"
         assert!(now.topo_helpers);
@@ -624,6 +624,14 @@ mod tests {
         }
         let now = keep_pref(home, "delegate", true).unwrap();
         assert!(now.delegate && !now.scripting);
+        // the lookup tool: in the settings file it had a key, and on the screen no switch
+        let now = keep_pref(home, "lookup", true).unwrap();
+        assert!(now.lookup && !now.scripting);
+        assert_eq!(
+            ibexx::settings::load(Some(home)).unwrap().lookup,
+            Some(true)
+        );
+        assert!(!keep_pref(home, "lookup", false).unwrap().lookup);
         // the code map: on when switched on, and off again
         let on = keep_pref(home, "topo", true).unwrap();
         assert!(on.topo && on.topo_helpers);
