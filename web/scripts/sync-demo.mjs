@@ -13,7 +13,7 @@ fs.rmSync(demo, { recursive: true, force: true });
 fs.mkdirSync(path.join(demo, "fonts"), { recursive: true });
 fs.mkdirSync(path.join(pub, "fonts"), { recursive: true });
 
-for (const file of ["app.js", "style.css", "map.svg", "icons-license.txt"]) fs.copyFileSync(path.join(ui, file), path.join(demo, file));
+for (const file of ["app.js", "style.css", "map.svg"]) fs.copyFileSync(path.join(ui, file), path.join(demo, file));
 for (const file of fs.readdirSync(path.join(ui, "fonts"))) {
   fs.copyFileSync(path.join(ui, "fonts", file), path.join(demo, "fonts", file));
   // the site's own name is set in the same face
