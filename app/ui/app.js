@@ -953,12 +953,18 @@ function shape(tag, attrs = {}) {
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
   return node;
 }
-// a path as the map writes it
-const mapPath = (path) => String(path || "").replace(/\\/g, "/").replace(/^\.\//, "");
+// a path as the map writes it: below the folder, with forward slashes. the agent may name a file
+// whole, from the drive down, and that is the same file
+function mapPath(path) {
+  const plain = String(path || "").replace(/\\/g, "/");
+  const top = folder.replace(/\\/g, "/").replace(/\/+$/, "") + "/";
+  return (plain.toLowerCase().startsWith(top.toLowerCase()) ? plain.slice(top.length) : plain).replace(/^\.\//, "");
+}
 const thousands = (n) => Number(n || 0).toLocaleString("en-US");
 // the folder's map as last asked for: its graph, where each file stands on a square of side 1,
 // and the file picked, which stays picked when the map is made again
-let ground = { folder: "", graph: null, at: [], picked: "", loading: false };
+// `asking`: the folder whose map is on its way, so the same one is not asked for twice
+let ground = { folder: "", graph: null, at: [], picked: "", asking: "" };
 // the map is drawn twice: small in basecamp, and large over the window
 const MAP_VIEWS = {
   // `most`: how many of the highest are named. `peaks_drawn`: how many are drawn as peaks; the rest
@@ -1305,13 +1311,14 @@ async function loadMap(again = false) {
     $("map-shown").hidden = false;
     return drawMap(MAP_VIEWS.small);
   }
-  if (ground.loading) return;
-  ground.loading = true;
+  // this folder's map is on its way. another folder's being on its way holds nothing up: the
+  // window moved on, and the panel stood at "Mapping" for good
+  if (ground.asking === folder) return;
   const asked = folder;
   if (ground.folder !== asked) {
-    ground = { folder: asked, graph: null, at: [], picked: "", loading: true };
+    ground = { folder: asked, graph: null, at: [], picked: "", asking: asked };
     mapNone("Mapping");
-  }
+  } else ground.asking = asked;
   try {
     const graph = await invoke("code_map", { workspace: asked });
     // an answer that came after the window moved on belongs to the folder it left
@@ -1326,9 +1333,14 @@ async function loadMap(again = false) {
     $("map-shown").hidden = false;
     for (const view of Object.values(MAP_VIEWS)) if (mapShown(view)) drawMap(view);
   } catch (problem) {
-    if (folder === asked) mapNone(String(problem));
+    if (folder !== asked) return;
+    // the map that was drawn is not shown as if it were this answer: the next look asks again
+    ground.graph = null;
+    for (const view of Object.values(MAP_VIEWS)) $(view.svg).replaceChildren();
+    mapNone(String(problem));
   } finally {
-    ground.loading = false;
+    // only the folder that was asked for ends its own asking
+    if (ground.asking === asked) ground.asking = "";
   }
 }
 
@@ -1351,6 +1363,7 @@ $("map-grow").onclick = openMapLarge;
 $("map-shrink").onclick = closeMapLarge;
 // a file found by a part of its path: the best ranked one that holds what was typed
 $("map-find").oninput = () => {
+  if (!ground.graph) return;
   const typed = $("map-find").value.trim().toLowerCase();
   ground.picked = (typed && ground.graph.nodes.find((node) => node.path.toLowerCase().includes(typed))?.path) || "";
   showPeaks();

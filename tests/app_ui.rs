@@ -4476,10 +4476,10 @@ fn the_code_map_says_how_many_files_were_cut_and_lights_the_files_the_agent_is_i
         const before = [lit(), chart.querySelectorAll(".here").length];
         // the agent reads one file and changes another
         await begin("Speed up the agent loop");
-        emit("ibexx-event", {{ tab: 0, type: "model_response", text: null, tool_calls: [{{ id: "c1", name: "read_file", args: {{ path: "src/tools.rs" }} }}, {{ id: "c2", name: "edit_file", args: {{ path: ".\\src\\agent.rs", old: "a", new: "b" }} }}, {{ id: "c3", name: "search", args: {{ pattern: "main", path: "src/main.rs" }} }}], usage: {{ input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 }} }});
+        emit("ibexx-event", {{ tab: 0, type: "model_response", text: null, tool_calls: [{{ id: "c1", name: "read_file", args: {{ path: "src/tools.rs" }} }}, {{ id: "c2", name: "edit_file", args: {{ path: ".\\src\\agent.rs", old: "a", new: "b" }} }}, {{ id: "c3", name: "search", args: {{ pattern: "main", path: "src/main.rs" }} }}, {{ id: "c4", name: "read_file", args: {{ path: "c:\\WORK\\tests\\agent.rs" }} }}], usage: {{ input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 }} }});
         for (let n = 0; n < 4; n++) await tick();
         const flag = chart.querySelector(".here");
-        const at = chart.querySelector('.peak[data-path="src/agent.rs"] .hit');
+        const at = chart.querySelector('.peak[data-path="tests/agent.rs"] .hit');
         return {{ said, before, lit: lit(), flags: chart.querySelectorAll(".here").length, over: Math.abs(Number(flag.getAttribute("x")) - Number(at.getAttribute("cx"))) < 8 }};
         "##
     )) else {
@@ -4496,10 +4496,11 @@ fn the_code_map_says_how_many_files_were_cut_and_lights_the_files_the_agent_is_i
     );
     assert_eq!(result["said"][2], true);
     assert_eq!(result["before"], serde_json::json!([[], 0]));
-    // a search is not being in a file; a path with backslashes is the same file
+    // a search is not being in a file. a path with backslashes is the same file, and so is one
+    // named whole, from the drive down, in other capitals
     assert_eq!(
         result["lit"],
-        serde_json::json!(["src/agent.rs", "src/tools.rs"])
+        serde_json::json!(["src/agent.rs", "src/tools.rs", "tests/agent.rs"])
     );
     // one flag, on the file it went into last
     assert_eq!(result["flags"], 1);
@@ -4545,6 +4546,80 @@ fn the_code_map_opens_large_with_a_box_that_finds_a_file() {
     assert_eq!(result["cleared"], "");
     assert_eq!(result["closed"], true);
     assert_eq!(result["asks"], 1);
+}
+
+#[test]
+fn a_folders_map_is_drawn_though_another_folders_was_still_on_its_way() {
+    let Some(result) = page(&format!(
+        r##"{GROUND}
+        const first = replies.code_map;
+        const other = {{ ...first, nodes: [{{ path: "lib/only.py", rank: 1, used_by: 0, uses: 0, defs: 3, recent: false }}], edges: [], files: 1 }};
+        let arrive;
+        const slow = new Promise((done) => (arrive = done));
+        // the first folder's map takes its time. the second one's comes at once
+        replies.code_map = (asked) => (asked.workspace === "C:/work" ? slow.then(() => first) : other);
+        const peaks = () => [...document.querySelectorAll("#map-chart .peak")].map((one) => one.dataset.path);
+        const said = () => (document.getElementById("map-none").hidden ? "" : document.getElementById("map-none").textContent);
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 4; n++) await tick();
+        const waiting = said();
+        await useFolder("C:/other");
+        for (let n = 0; n < 6; n++) await tick();
+        const moved = [said(), peaks()];
+        // the first folder's map arrives now, for a window that has left it
+        arrive();
+        for (let n = 0; n < 6; n++) await tick();
+        return {{ waiting, moved, late: [said(), peaks()], asked: made("code_map") }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(result["waiting"], "Mapping");
+    // it stood at "Mapping" for good: the second folder was never asked for
+    assert_eq!(result["moved"], serde_json::json!(["", ["lib/only.py"]]));
+    assert_eq!(result["late"], serde_json::json!(["", ["lib/only.py"]]));
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{"workspace": "C:/work"}, {"workspace": "C:/other"}])
+    );
+}
+
+#[test]
+fn a_map_that_fails_to_come_again_is_taken_off_and_asked_for_anew() {
+    let Some(result) = page(&format!(
+        r##"{GROUND}
+        let errors = 0;
+        window.addEventListener("error", () => (errors += 1));
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        document.getElementById("map-grow").click();
+        await tick();
+        // asked for again after a turn, the engine fails
+        replies.code_map = () => {{ throw "the folder was not found"; }};
+        await loadMap(true);
+        const said = () => [document.getElementById("map-none").textContent, document.getElementById("map-shown").hidden, document.querySelectorAll("#map-chart .peak, #map-large-chart .peak").length];
+        const gone = said();
+        // the box that finds a file has no map to look in, and does not break
+        const find = document.getElementById("map-find");
+        find.value = "agent";
+        find.dispatchEvent(new Event("input"));
+        await tick();
+        // the old map is not drawn again as if it were the answer: the next look asks anew
+        document.querySelector('#parts [data-part="now"]').click();
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        return {{ gone, again: said(), asks: made("code_map").length, errors }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(
+        result["gone"],
+        serde_json::json!(["the folder was not found", true, 0])
+    );
+    assert_eq!(result["again"], result["gone"]);
+    assert_eq!(result["asks"], 3);
+    assert_eq!(result["errors"], 0);
 }
 
 #[test]
