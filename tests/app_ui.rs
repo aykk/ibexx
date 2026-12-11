@@ -4486,7 +4486,7 @@ fn the_code_map_says_how_many_files_were_cut_and_lights_the_files_the_agent_is_i
         return;
     };
     // where the cut is and how many fell to it, small, in the map's corner
-    assert_eq!(result["said"][0], "4 highest of 2,000 · 13,214 cut");
+    assert_eq!(result["said"][0], "4 of 2,000 · 13,214 cut");
     assert!(
         result["said"][1]
             .as_str()

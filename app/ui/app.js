@@ -967,68 +967,79 @@ const MAP_VIEWS = {
   large: { svg: "map-large-chart", count: "map-large-count", file: "map-large-file", rows: "map-large-rows", most: 40, peaks_drawn: MAP_PEAKS, lines: 11, ranges: true, wide: 1100, high: 640 },
 };
 
-// where each file stands. a folder's files are one range: its best ranked file in the middle
-// and the rest wound out round it by rank. the ranges are set out with the heaviest in the
-// middle, pushed apart where they would overlap and drawn together where their files use each
-// other. nothing is left to chance, so the same code gives the same ground
+// where each file stands. a folder's files are one range, and where a range and a file stand
+// comes from their names alone, so the ground stays put while the work goes on: a file that
+// rises in rank grows where it is, and a new file moves only its neighbours. ranges are pushed
+// apart where they would overlap and drawn together where their files use each other
 function placePeaks(graph) {
   const nodes = graph.nodes;
   const range = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-  const seed = (text) => {
-    let h = 2166136261;
+  // a number from a name, the same every time
+  const spin = (text, salt) => {
+    let h = 2166136261 ^ salt;
     for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    h ^= h >>> 15;
+    h = Math.imul(h, 2246822519);
+    h ^= h >>> 13;
     return ((h >>> 0) % 100003) / 100003;
   };
-  // the files of each range, the best ranked first, as the graph has them
+  // set a few things apart that stand too close, by pushing each pair to `room` between them
+  const spread = (spots, room, rounds, hold) => {
+    for (let round = 0; round < rounds; round++) {
+      const move = spots.map(() => [0, 0]);
+      for (let a = 0; a < spots.length; a++) {
+        for (let b = a + 1; b < spots.length; b++) {
+          const [dx, dy] = [spots[b][0] - spots[a][0], spots[b][1] - spots[a][1]];
+          const far = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+          const pull = hold(a, b, far, room(a, b));
+          move[a][0] += (pull * dx) / far;
+          move[a][1] += (pull * dy) / far;
+          move[b][0] -= (pull * dx) / far;
+          move[b][1] -= (pull * dy) / far;
+        }
+      }
+      spots.forEach((spot, k) => {
+        spot[0] += move[k][0] - 0.012 * (spot[0] - (spot[2] ?? 0));
+        spot[1] += move[k][1] - 0.012 * (spot[1] - (spot[3] ?? 0));
+      });
+    }
+  };
   const ranges = new Map();
   nodes.forEach((node, i) => ranges.set(range(node.path), [...(ranges.get(range(node.path)) || []), i]));
-  const names = [...ranges.keys()];
+  // in the order of their names, so that a change of rank changes nothing here
+  const names = [...ranges.keys()].sort();
   const of = new Map();
   names.forEach((name, k) => ranges.get(name).forEach((i) => of.set(i, k)));
   // how far a range reaches, counted in steps from one file to the next
   const girth = names.map((name) => 0.7 + Math.sqrt(ranges.get(name).length));
-  const weight = names.map((name) => ranges.get(name).reduce((sum, i) => sum + nodes[i].rank, 0));
   const ties = new Map();
   for (const [a, b] of graph.edges) {
     const [p, q] = [Math.min(of.get(a), of.get(b)), Math.max(of.get(a), of.get(b))];
     if (p !== q) ties.set(`${p},${q}`, (ties.get(`${p},${q}`) || 0) + 1);
   }
   const whole = Math.sqrt(girth.reduce((sum, r) => sum + r * r, 0));
-  const centre = names.map(() => [0, 0]);
-  names
-    .map((_, k) => k)
-    .sort((a, b) => weight[b] - weight[a] || names[a].localeCompare(names[b]))
-    .forEach((k, order) => {
-      const [far, turn] = [1.5 * whole * Math.sqrt(order / names.length), order * 2.39996];
-      centre[k] = [far * Math.cos(turn), far * Math.sin(turn)];
-    });
-  for (let round = 0; round < 260; round++) {
-    const move = centre.map(() => [0, 0]);
-    for (let a = 0; a < names.length; a++) {
-      for (let b = a + 1; b < names.length; b++) {
-        const [dx, dy] = [centre[b][0] - centre[a][0], centre[b][1] - centre[a][1]];
-        const far = Math.sqrt(dx * dx + dy * dy) || 1e-6;
-        // a valley's width is kept between two ranges
-        const room = girth[a] + girth[b] + 1.6;
-        const pull = far < room ? -(room - far) * 0.5 : Math.min(far - room, 2) * 0.015 * Math.min(ties.get(`${a},${b}`) || 0, 8);
-        move[a][0] += (pull * dx) / far;
-        move[a][1] += (pull * dy) / far;
-        move[b][0] -= (pull * dx) / far;
-        move[b][1] -= (pull * dy) / far;
-      }
-    }
-    centre.forEach((spot, k) => {
-      spot[0] += move[k][0] - 0.012 * spot[0];
-      spot[1] += move[k][1] - 0.012 * spot[1];
-    });
-  }
+  const centre = names.map((name) => {
+    const [far, turn] = [1.4 * whole * Math.sqrt(spin(name, 1)), spin(name, 2) * 6.2832];
+    return [far * Math.cos(turn), far * Math.sin(turn)];
+  });
+  spread(
+    centre,
+    // a valley's width is kept between two ranges
+    (a, b) => girth[a] + girth[b] + 1.6,
+    260,
+    (a, b, far, room) => (far < room ? -(room - far) * 0.5 : Math.min(far - room, 2) * 0.015 * Math.min(ties.get(`${a},${b}`) || 0, 8)),
+  );
   const at = [];
   names.forEach((name, k) => {
-    const phase = seed(name) * 6.2832;
-    ranges.get(name).forEach((i, order) => {
-      const [far, turn] = [Math.sqrt(order), phase + order * 2.39996];
-      at[i] = { x: centre[k][0] + far * Math.cos(turn), y: centre[k][1] + far * Math.sin(turn) };
+    const files = ranges.get(name);
+    const reach = Math.sqrt(files.length);
+    // each file on a spot its own path gives it, then set a step apart from its neighbours
+    const spots = files.map((i) => {
+      const [far, turn] = [reach * Math.sqrt(spin(nodes[i].path, 3)), spin(nodes[i].path, 4) * 6.2832];
+      return [far * Math.cos(turn), far * Math.sin(turn)];
     });
+    spread(spots, () => 1.15, 40, (a, b, far, room) => (far < room ? -(room - far) * 0.5 : 0));
+    files.forEach((i, order) => (at[i] = { x: centre[k][0] + spots[order][0], y: centre[k][1] + spots[order][1] }));
   });
   // into the frame, whatever shape the ground took
   const [xs, ys] = [at.map((spot) => spot.x), at.map((spot) => spot.y)];
@@ -1039,17 +1050,15 @@ function placePeaks(graph) {
 // the lines of equal height: every file is a hill as wide and as high as its rank, the hills
 // are summed, and a line is drawn where the sum crosses each level. low levels stand closer
 // together than high ones, so a small file still has a ring of its own
-function contourPaths(spot, tall, wide, high, most) {
+function contourPaths(spot, tall, reach, wide, high, most) {
   const cell = wide > 600 ? 5 : 4;
   const [cols, rows] = [Math.ceil(wide / cell) + 1, Math.ceil(high / cell) + 1];
   const field = new Float32Array(cols * rows);
-  // a hill is as wide as the room a file has on this ground, and wider the higher it stands
-  const room = Math.sqrt((wide * high) / Math.max(spot.length, 16)) * 0.42;
   spot.forEach(([x, y], i) => {
-    const spread = room * (0.8 + 1.5 * tall[i]);
-    const reach = spread * 3;
-    const [c0, c1] = [Math.max(0, Math.floor((x - reach) / cell)), Math.min(cols - 1, Math.ceil((x + reach) / cell))];
-    const [r0, r1] = [Math.max(0, Math.floor((y - reach) / cell)), Math.min(rows - 1, Math.ceil((y + reach) / cell))];
+    const spread = reach[i];
+    const reach3 = spread * 3;
+    const [c0, c1] = [Math.max(0, Math.floor((x - reach3) / cell)), Math.min(cols - 1, Math.ceil((x + reach3) / cell))];
+    const [r0, r1] = [Math.max(0, Math.floor((y - reach3) / cell)), Math.min(rows - 1, Math.ceil((y + reach3) / cell))];
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         const [dx, dy] = [c * cell - x, r * cell - y];
@@ -1127,10 +1136,25 @@ function drawMap(view) {
   const nodes = graph.nodes;
   const top = nodes[0]?.rank || 1;
   view.tall = nodes.map((node) => Math.sqrt(node.rank / top));
-  // room at the edges for a peak's own size and for a name beside it
-  const [side, above] = [wide > 600 ? 70 : 22, wide > 600 ? 34 : 20];
-  view.spot = ground.at.map((p) => [side + p.x * (wide - 2 * side), above + p.y * (high - 2 * above)]);
-  for (const [d, index] of contourPaths(view.spot, view.tall, wide, high, view.lines)) svg.append(shape("path", { class: index ? "contour index" : "contour", d }));
+  // a hill is as wide as the room a file has on this ground, and wider the higher it stands
+  const room = Math.sqrt((wide * high) / Math.max(nodes.length, 16)) * 0.42;
+  const reach = view.tall.map((tall) => room * (0.8 + 1.5 * tall));
+  // the ground is fitted to the frame so that no hill's lines run off its edge: a hill ends
+  // three widths out, so each file keeps that much clear of every side
+  const fit = (most, spare, where) => {
+    let [from, span] = [spare, most - 2 * spare];
+    for (let round = 0; round < 4; round++) {
+      const short = Math.max(0, ...ground.at.map((p, i) => 3 * reach[i] - (from + where(p) * span)));
+      const over = Math.max(0, ...ground.at.map((p, i) => from + where(p) * span + 3 * reach[i] - most));
+      from += short;
+      span = Math.max(most * 0.3, span - short - over);
+    }
+    return [from, span];
+  };
+  const [left, across] = fit(wide, wide > 600 ? 40 : 10, (p) => p.x);
+  const [top0, down] = fit(high, wide > 600 ? 24 : 10, (p) => p.y);
+  view.spot = ground.at.map((p) => [left + p.x * across, top0 + p.y * down]);
+  for (const [d, index] of contourPaths(view.spot, view.tall, reach, wide, high, view.lines)) svg.append(shape("path", { class: index ? "contour index" : "contour", d }));
   view.trails = shape("g");
   svg.append(view.trails);
   view.peaks = [];
@@ -1171,7 +1195,9 @@ function drawMap(view) {
   view.names = shape("g");
   svg.append(view.here, view.names);
   const dropped = graph.cut + graph.left_out;
-  const count = [nodes.length < graph.files ? `${thousands(nodes.length)} highest of ${thousands(graph.files)}` : "", dropped ? `${thousands(dropped)} cut` : ""].filter(Boolean).join(" · ");
+  // how many of the map's files are drawn, and how many the map itself left out
+  const drawn = nodes.length < graph.files ? `${thousands(nodes.length)} of ${thousands(graph.files)}` : dropped ? `${thousands(graph.files)} files` : "";
+  const count = [drawn, dropped ? `${thousands(dropped)} cut` : ""].filter(Boolean).join(" · ");
   $(view.count).textContent = count;
   $(view.count).title = dropped ? `The map keeps the ${thousands(graph.limit)} best ranked files. ${thousands(dropped)} below them were cut.` : count ? "The highest ranked files are drawn" : "";
   svg.setAttribute("aria-label", `Code map: ${thousands(graph.files)} files, the most used drawn highest`);
