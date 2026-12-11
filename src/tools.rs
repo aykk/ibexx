@@ -417,7 +417,15 @@ impl IgnoreFile {
             Some(_) => true,
             None => false,
         };
-        let rules = now.and_then(|_| read_ignore(&self.file));
+        let rules = match now.map(|_| read_ignore(&self.file)) {
+            None => None,
+            Some(Ok(rules)) => rules,
+            // the list is there and cannot be read, so what it keeps out is
+            // not known: nothing is let through. not kept, so the next call
+            // reads it again. taken as empty, a file an editor held open for
+            // a moment left every listed path open until it changed again
+            Some(Err(())) => return Some(UNREAD.clone()),
+        };
         seen.insert(self.file.clone(), (now, rules.clone()));
         drop(seen);
         // the code map kept of this folder was made by what the file said
@@ -440,8 +448,18 @@ pub fn ignored_in(workspace: &Path, path: &Path) -> bool {
 
 /// The rules an ignore file holds. A line that is no pattern keeps nothing
 /// out, and that is said: taken in silence, a slip would guard nothing.
-fn read_ignore(file: &Path) -> Option<Arc<Gitignore>> {
-    let text = crate::standing::decoded(&fs::read(file).ok()?);
+/// Rules that keep every path out: what stands in for an ignore file that
+/// is there and could not be read.
+static UNREAD: LazyLock<Arc<Gitignore>> = LazyLock::new(|| {
+    let mut all = GitignoreBuilder::new("");
+    let _ = all.add_line(None, "*");
+    Arc::new(all.build().expect("one plain line builds"))
+});
+
+/// The rules an ignore file holds, None when it lists nothing. `Err` when
+/// the file could not be read or its rules not made.
+fn read_ignore(file: &Path) -> std::result::Result<Option<Arc<Gitignore>>, ()> {
+    let text = crate::standing::decoded(&fs::read(file).map_err(|_| ())?);
     // rooted nowhere: a path is put to the rules as it lies below the
     // project's top, so the same rules judge a helper's copy of the folder
     let mut builder = GitignoreBuilder::new("");
@@ -455,8 +473,8 @@ fn read_ignore(file: &Path) -> Option<Arc<Gitignore>> {
             );
         }
     }
-    let rules = builder.build().ok()?;
-    (!rules.is_empty()).then(|| Arc::new(rules))
+    let rules = builder.build().map_err(|_| ())?;
+    Ok((!rules.is_empty()).then(|| Arc::new(rules)))
 }
 
 /// The person's ignore rules as they stand, and the spellings of the
@@ -486,6 +504,12 @@ impl Ignoring {
     pub(crate) fn keeps_out(&self, path: &Path) -> bool {
         let real = resolved(path);
         self.covers(path, path.is_dir()) || self.covers(&real, real.is_dir())
+    }
+
+    /// The ignore file is there and could not be read: every path is kept
+    /// out until it can be.
+    pub(crate) fn unread(&self) -> bool {
+        Arc::ptr_eq(&self.rules, &UNREAD)
     }
 }
 
@@ -911,7 +935,12 @@ pub fn resolve_read(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     {
         bail!("path `{rel}` is hidden from the agent for this run");
     }
-    if ctx.ignores(&path) {
+    if let Some(ignoring) = ctx.ignoring().filter(|ignoring| ignoring.keeps_out(&path)) {
+        if ignoring.unread() {
+            // said as what it is: told the path is on the list, a model
+            // gives up on a file the person never listed
+            bail!("{IGNORE_FILE} is there but could not be read just now, so no file is opened until it can be: try `{rel}` again");
+        }
         bail!("path `{rel}` is kept from the agent by {IGNORE_FILE}");
     }
     Ok(path)

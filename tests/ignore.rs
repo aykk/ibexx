@@ -437,3 +437,56 @@ fn a_rules_file_and_a_skill_that_are_ignored_are_not_read_into_a_session() {
     assert!(rules().is_empty(), "{:?}", rules());
     assert_eq!(skills(), ["lint"]);
 }
+
+/// Hold `file` so that nobody else can read it, as an editor does while it
+/// saves. None where this system has no way to, or the account reads it anyway.
+fn held(file: &Path) -> Option<Box<dyn std::any::Any>> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(file)
+            .ok()?;
+        fs::read(file)
+            .is_err()
+            .then(|| Box::new(lock) as Box<dyn std::any::Any>)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o000)).ok()?;
+        // root reads it all the same
+        fs::read(file)
+            .is_err()
+            .then(|| Box::new(()) as Box<dyn std::any::Any>)
+    }
+}
+
+#[test]
+fn an_ignore_file_that_cannot_be_read_keeps_every_file_out_until_it_can() {
+    let (_guard, ws) = project();
+    let ctx = ctx(&ws);
+    // not read before: it was taken as empty, and what it lists was open
+    let Some(lock) = held(&ws.join(".ibexxignore")) else {
+        eprintln!("skipping: this account reads a file it is kept from");
+        return;
+    };
+    let secret = read(&ctx, "secret.txt").unwrap_err();
+    assert!(secret.contains("could not be read just now"), "{secret}");
+    // a file the list never named is not opened either: what it names is not known
+    let open = read(&ctx, "open.txt").unwrap_err();
+    assert!(open.contains("could not be read just now"), "{open}");
+    let found = run_tool(&ctx, "search", json!({"pattern": "needle"})).unwrap();
+    assert!(!found.contains("secret"), "{found}");
+    drop(lock);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(ws.join(".ibexxignore"), fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    // readable again, it counts as written: nothing of the failure was kept
+    assert_eq!(read(&ctx, "open.txt").unwrap(), "needle in the open");
+    assert!(read(&ctx, "secret.txt").unwrap_err().contains(KEPT));
+}
