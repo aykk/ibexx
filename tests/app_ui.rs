@@ -3728,7 +3728,9 @@ fn the_mode_is_one_button_under_the_message_box_and_what_a_mode_needs_is_on_one_
     let Some(result) = page(
         r##"
         const text = (id) => document.getElementById(id).textContent;
-        const hidden = () => ["until-line", "climb-line", "climb-extra"].map((id) => document.getElementById(id).hidden);
+        // by what is drawn, not by the attribute alone: a style that sets how a line is laid out
+        // can undo `hidden`, and the climb's extra fields then showed under every mode
+        const hidden = () => ["until-line", "climb-line", "climb-extra"].map((id) => getComputedStyle(document.getElementById(id)).display === "none");
         const first = { mode: text("mode-name"), go: text("go-text"), lines: hidden(), marked: document.getElementById("mode-button").classList.contains("on") };
         // the list: four modes, the one in use marked, and Esc puts it away and does nothing else
         document.getElementById("mode-button").click();
