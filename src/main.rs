@@ -582,6 +582,10 @@ enum Cmd {
         /// How many files the overview shows.
         #[arg(long, default_value_t = ibexx::topo::DEFAULT_LIMIT)]
         limit: usize,
+        /// Print the best ranked files and the links among them as JSON:
+        /// what the app draws its picture of the map from.
+        #[arg(long, hide = true, conflicts_with_all = ["name", "file"])]
+        graph: bool,
     },
     /// List the notes kept from earlier sessions in this project, which the
     /// agent saved with your yes. With --forget, take one away.
@@ -2772,12 +2776,23 @@ fn real_main() -> Result<()> {
         Cmd::Skills => {
             say_skills(&workspace)?;
         }
-        Cmd::Topo { name, file, limit } => {
+        Cmd::Topo {
+            name,
+            file,
+            limit,
+            graph,
+        } => {
             use ibexx::tools::Tool;
             let args = serde_json::json!({"name": name, "file": file, "limit": limit});
             let ctx = ToolCtx::new(&workspace).with_data(home::project_data(&workspace));
-            let map = ibexx::topo::Topo.run(&ctx, &args)?;
-            println!("{}", map.trim_end());
+            if graph {
+                let map = ibexx::topo::Map::build(&ctx)?;
+                let shown = map.graph(ibexx::topo::GRAPH_FILES);
+                println!("{}", serde_json::to_string(&shown)?);
+            } else {
+                let map = ibexx::topo::Topo.run(&ctx, &args)?;
+                println!("{}", map.trim_end());
+            }
         }
         Cmd::Sessions => {
             say_sessions(&workspace);

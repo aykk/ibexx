@@ -15,17 +15,24 @@
 //! What was read from each file is kept in `.ibexx/topo`, so a file is parsed
 //! again only once its size or its time of change differ. The files are
 //! walked as `search` walks them: `.gitignore` honoured, and hidden paths,
-//! the store, git's folder and the person's own Ibexx folder left out.
+//! the store, git's folder, the person's own Ibexx folder and what their
+//! `.ibexxignore` lists left out.
+//!
+//! One map keeps a set number of files, 20,000 unless the person's settings
+//! say another (`"topo_files"`). Where more are read, all are ranked and
+//! the lowest ranked are cut.
 
 use crate::effects::Effect;
 use crate::tools::{rel_display, resolve_read, walker, Tool, ToolCtx};
 
 mod analyze;
 pub mod git;
+mod graph;
 mod impact;
 mod query;
 
 pub use analyze::Analyze;
+pub use graph::{Graph, Node, GRAPH_FILES};
 pub use impact::Impact;
 pub use query::Query;
 
@@ -102,8 +109,10 @@ const CACHE_VERSION: u32 = 2;
 /// A larger file is left out: at that size it is most likely generated or
 /// bundled, and parsing it costs much for little.
 const MAX_FILE_BYTES: u64 = 512 * 1024;
-/// The most files one map reads.
-const MAX_FILES: usize = 20_000;
+/// How many files one map reads before it stops, where the person's limit
+/// is no higher: the files are ranked first and the limit cuts from the
+/// bottom, so a low limit still has this many read and ranked.
+const MAX_FILES: usize = crate::settings::TOPO_FILES as usize;
 /// The most files and folders one walk looks at. A home folder opened as a
 /// project holds millions, and the walk for one map took minutes.
 const MAX_SEEN: usize = 200_000;
@@ -797,6 +806,10 @@ pub struct Map {
     order: Vec<usize>,
     /// files found past the most one map reads
     left_out: usize,
+    /// files read and ranked below the most the map keeps, and dropped
+    cut: usize,
+    /// the most files this map keeps
+    limit: usize,
     /// the walk stopped at the most it looks at, with more of the folder unseen
     cut_short: bool,
     /// what git's history says, empty outside a repository
@@ -872,6 +885,14 @@ fn stem_of(path: &str) -> &str {
     name.split('.').next().unwrap_or(name)
 }
 
+/// Drop the map kept of `workspace`: what it was made from no longer holds,
+/// as when the person's ignore file changed.
+pub(crate) fn forget(workspace: &Path) {
+    LAST.lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|((folder, _), _, _)| folder != workspace);
+}
+
 /// The map this program made last of `workspace`, if it made one.
 fn kept(workspace: &Path) -> Option<Arc<Map>> {
     let last = LAST.lock().unwrap_or_else(|p| p.into_inner());
@@ -897,7 +918,9 @@ pub fn note_for(ctx: &ToolCtx, text: &str, wait: Duration) -> Option<String> {
         Ok(Ok(map)) => map,
         _ => kept(&ctx.workspace)?,
     };
-    map.note_on(text)
+    // git's history names files the map's walk never met: one the person's
+    // ignore file lists is not named as what a file changes with
+    map.note_seen(text, &|rel| visible(ctx, rel))
 }
 
 /// What the map this program made last of `workspace` says of `name`, in
@@ -1194,6 +1217,17 @@ impl Map {
         static ONE: Mutex<()> = Mutex::new(());
         let _one = ONE.lock().unwrap_or_else(|held| held.into_inner());
         let now = SystemTime::now();
+        // the most files the map keeps: the caller's word, or the person's
+        // settings. files are read up to the larger of that and the usual
+        // most, so a small limit cuts by rank and not by where the walk
+        // happened to stop
+        let limit = ctx.map_files.unwrap_or_else(|| {
+            let set = crate::settings::load(ctx.home.as_deref())
+                .ok()
+                .and_then(|set| set.topo_files);
+            crate::settings::topo_files(set)
+        });
+        let read_most = limit.max(MAX_FILES);
         let mut found = Vec::new();
         let mut left_out = 0;
         let (mut looked_at, mut cut_short) = (0usize, false);
@@ -1227,7 +1261,7 @@ impl Map {
             if crate::snapshot::only_in_cloud(&meta) {
                 continue;
             }
-            if found.len() >= MAX_FILES {
+            if found.len() >= read_most {
                 left_out += 1;
                 continue;
             }
@@ -1254,7 +1288,7 @@ impl Map {
         for file in &found {
             (&file.rel, file.lang, file.size, file.modified, file.recent).hash(&mut seen);
         }
-        (left_out, cut_short, &head).hash(&mut seen);
+        (left_out, cut_short, &head, limit).hash(&mut seen);
         // and the cache on disk as it was left: written by another program,
         // or by hand, it is read again
         let cache_path = cache_file(&ctx.data);
@@ -1338,6 +1372,23 @@ impl Map {
             })
             .collect();
         let mut map = Map::from_files(files, left_out, history);
+        if map.files.len() > limit {
+            // ranked among all that were read, then the best kept: the map
+            // is made again from those alone, so that nothing in it points
+            // at a file that is gone from it
+            let keep: HashSet<usize> = map.order[..limit].iter().copied().collect();
+            let cut = map.files.len() - limit;
+            let Map { files, history, .. } = map;
+            let files = files
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| keep.contains(i))
+                .map(|(_, file)| file)
+                .collect();
+            map = Map::from_files(files, left_out, history);
+            map.cut = cut;
+        }
+        map.limit = limit;
         map.cut_short = cut_short;
         let map = Arc::new(map);
         let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
@@ -1499,6 +1550,8 @@ impl Map {
             rank,
             order,
             left_out,
+            cut: 0,
+            limit: MAX_FILES,
             cut_short: false,
             history,
         }
@@ -1518,9 +1571,15 @@ impl Map {
         seen.len() - 1
     }
 
-    /// How many files were read.
+    /// How many files the map holds.
     pub fn len(&self) -> usize {
         self.files.len()
+    }
+
+    /// How many files were read, ranked below the most the map keeps, and
+    /// dropped from it.
+    pub fn cut(&self) -> usize {
+        self.cut
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1604,10 +1663,17 @@ impl Map {
                 with_defs.len() - limit
             ));
         }
+        if self.cut > 0 {
+            out.push_str(&format!(
+                "\n{} files were cut: the map keeps the {} best ranked (`\"topo_files\"` in your settings).\n",
+                self.cut, self.limit
+            ));
+        }
         if self.left_out > 0 {
             out.push_str(&format!(
-                "\n{} files were left out: one map reads {MAX_FILES} at most.\n",
-                self.left_out
+                "\n{} files were left out: one map reads {} at most.\n",
+                self.left_out,
+                self.limit.max(MAX_FILES)
             ));
         }
         if self.cut_short {
@@ -1801,7 +1867,7 @@ impl Map {
 
     /// One line on a file: who uses it, what it defines, and what git's
     /// history says changes with it.
-    fn line_on_file(&self, i: usize) -> String {
+    fn line_on_file(&self, i: usize, see: &dyn Fn(&str) -> bool) -> String {
         let file = &self.files[i];
         let mut out = format!("{}: {}", file.path, self.used_by_words(i));
         let defs: Vec<String> = self
@@ -1815,8 +1881,9 @@ impl Map {
         if let Some(partners) = self.history.partners.get(&file.path) {
             let with: Vec<&str> = partners
                 .iter()
-                .take(NOTE_PARTNERS)
                 .map(|partner| partner.path.as_str())
+                .filter(|path| see(path))
+                .take(NOTE_PARTNERS)
                 .collect();
             if !with.is_empty() {
                 out.push_str(&format!("; usually changes with {}", with.join(", ")));
@@ -1853,6 +1920,12 @@ impl Map {
     /// its length with every request; this is only what the message at hand
     /// points at, said once.
     pub fn note_on(&self, text: &str) -> Option<String> {
+        self.note_seen(text, &|_| true)
+    }
+
+    /// As [`Map::note_on`], naming a file git's history gives only where
+    /// `see` lets it be shown.
+    pub fn note_seen(&self, text: &str, see: &dyn Fn(&str) -> bool) -> Option<String> {
         let mut names: Vec<String> = Vec::new();
         let mut files: Vec<usize> = Vec::new();
         for word in mentioned(text) {
@@ -1897,7 +1970,12 @@ impl Map {
             .filter_map(|name| self.line_on_name(name))
             .take(NOTE_NAMES)
             .collect();
-        lines.extend(files.iter().take(NOTE_FILES).map(|&i| self.line_on_file(i)));
+        lines.extend(
+            files
+                .iter()
+                .take(NOTE_FILES)
+                .map(|&i| self.line_on_file(i, see)),
+        );
         if lines.is_empty() {
             return None;
         }

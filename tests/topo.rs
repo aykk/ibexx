@@ -1513,3 +1513,195 @@ fn an_edit_of_a_definitions_own_line_says_which_other_files_use_it() {
     let said = change("fn kept_here() {}", "fn kept_here(_n: u8) {}");
     assert!(!said.contains("Code map"), "{said}");
 }
+
+/// A project whose ranking is known: `zcore` is used by four files, `mid`
+/// by two, and nothing uses the rest.
+fn ranked_project() -> (TempDir, PathBuf) {
+    let (guard, ws) = places();
+    write(&ws, "src/zcore.rs", "pub fn shared_helper() {}\n");
+    write(
+        &ws,
+        "src/mid.rs",
+        "pub fn middle_part() { shared_helper(); }\n",
+    );
+    write(
+        &ws,
+        "src/a.rs",
+        "pub fn a_user() { shared_helper(); middle_part(); }\n",
+    );
+    write(
+        &ws,
+        "src/b.rs",
+        "pub fn b_user() { shared_helper(); middle_part(); }\n",
+    );
+    write(&ws, "src/c.rs", "pub fn c_user() { shared_helper(); }\n");
+    write(&ws, "src/alone.rs", "pub fn lonely_one() {}\n");
+    (guard, ws)
+}
+
+#[test]
+fn a_limit_below_the_files_read_keeps_the_best_ranked_and_says_how_many_were_cut() {
+    let (_guard, ws) = ranked_project();
+    // nothing said: every file stays
+    let whole = Map::build(&ctx(&ws)).unwrap();
+    assert_eq!((whole.len(), whole.cut()), (6, 0));
+    assert_eq!(whole.ranked()[..2], ["src/zcore.rs", "src/mid.rs"]);
+    assert!(!whole.overview(10).contains("were cut"));
+
+    let mut limited = ctx(&ws);
+    limited.map_files = Some(2);
+    let map = Map::build(&limited).unwrap();
+    assert_eq!((map.len(), map.cut()), (2, 4));
+    let mut kept = map.ranked();
+    kept.sort();
+    assert_eq!(kept, ["src/mid.rs", "src/zcore.rs"], "the two best stay");
+    for cut in ["src/a.rs", "src/b.rs", "src/c.rs", "src/alone.rs"] {
+        assert!(!map.ranked().contains(&cut), "{cut} was kept");
+    }
+    // a cut file is gone from what the map says, not only from its list
+    assert!(
+        !map.find("shared_helper").contains("src/a.rs"),
+        "{}",
+        map.find("shared_helper")
+    );
+    let overview = map.overview(10);
+    assert!(
+        overview.contains(
+            "4 files were cut: the map keeps the 2 best ranked (`\"topo_files\"` in your settings)."
+        ),
+        "{overview}"
+    );
+    assert!(overview.starts_with("2 files mapped"), "{overview}");
+
+    // another limit is another map, not the one kept
+    let mut wider = ctx(&ws);
+    wider.map_files = Some(5);
+    let map = Map::build(&wider).unwrap();
+    assert_eq!((map.len(), map.cut()), (5, 1));
+    // the four files nothing uses rank the same, and stand by name: the last goes
+    assert!(!map.ranked().contains(&"src/c.rs"), "{:?}", map.ranked());
+    // and what was read of a cut file is kept on disk, so it is not read again
+    let cache = fs::read_to_string(ws.join(".ibexx/topo/cache.json")).unwrap();
+    assert!(cache.contains("src/c.rs"), "{cache}");
+}
+
+#[test]
+fn the_limit_of_the_map_comes_from_the_persons_settings() {
+    assert_eq!(ibexx::settings::topo_files(None), 20_000);
+    assert_eq!(ibexx::settings::topo_files(Some(2_000)), 2_000);
+    assert_eq!(ibexx::settings::topo_files(Some(5)), 100);
+    assert_eq!(ibexx::settings::topo_files(Some(9_000_000)), 100_000);
+
+    let (guard, ws) = places();
+    write(&ws, "src/zcore.rs", "pub fn shared_helper() {}\n");
+    for n in 0..103 {
+        write(
+            &ws,
+            &format!("src/f{n}.rs"),
+            &format!("pub fn user_{n}() {{ shared_helper(); }}\n"),
+        );
+    }
+    let home = guard.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("settings.json"), r#"{"topo_files": 100}"#).unwrap();
+    let mut ctx = ctx(&ws);
+    ctx.home = Some(home.clone());
+    let map = Map::build(&ctx).unwrap();
+    assert_eq!((map.len(), map.cut()), (100, 4));
+    assert!(map.ranked().contains(&"src/zcore.rs"));
+    // with nothing set, all of them
+    fs::write(home.join("settings.json"), "{}").unwrap();
+    let map = Map::build(&ctx).unwrap();
+    assert_eq!((map.len(), map.cut()), (104, 0));
+}
+
+#[test]
+fn the_graph_of_the_map_has_the_best_ranked_first_and_links_only_among_its_files() {
+    let (_guard, ws) = ranked_project();
+    let map = Map::build(&ctx(&ws)).unwrap();
+    let graph = map.graph(300);
+    assert_eq!(
+        (graph.files, graph.cut, graph.left_out, graph.limit),
+        (6, 0, 0, 20_000)
+    );
+    let paths: Vec<&str> = graph.nodes.iter().map(|node| node.path.as_str()).collect();
+    assert_eq!(paths, map.ranked(), "in the order of the ranking");
+    assert_eq!(paths[0], "src/zcore.rs");
+    let mut unique = paths.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), paths.len(), "no file twice");
+    for pair in graph.nodes.windows(2) {
+        assert!(pair[0].rank >= pair[1].rank, "{paths:?}");
+    }
+    let all: f64 = graph.nodes.iter().map(|node| node.rank).sum();
+    assert!((all - 1.0).abs() < 1e-9, "the shares add up to one: {all}");
+    let at = |path: &str| paths.iter().position(|p| *p == path).unwrap();
+    for &(from, to) in &graph.edges {
+        assert!(from < paths.len() && to < paths.len() && from != to);
+    }
+    let mut edges = graph.edges.clone();
+    edges.sort();
+    edges.dedup();
+    assert_eq!(edges.len(), graph.edges.len(), "no link twice");
+    // a link runs from the file that uses a name to the one that defines it
+    assert!(graph.edges.contains(&(at("src/a.rs"), at("src/zcore.rs"))));
+    assert!(graph.edges.contains(&(at("src/a.rs"), at("src/mid.rs"))));
+    assert!(graph
+        .edges
+        .contains(&(at("src/mid.rs"), at("src/zcore.rs"))));
+    assert!(!graph.edges.contains(&(at("src/zcore.rs"), at("src/a.rs"))));
+    let core = &graph.nodes[at("src/zcore.rs")];
+    assert_eq!((core.used_by, core.uses, core.defs), (4, 0, 1));
+    let user = &graph.nodes[at("src/a.rs")];
+    assert_eq!((user.used_by, user.uses, user.defs), (0, 2, 1));
+    assert!(graph.nodes.iter().all(|node| !node.recent));
+
+    // fewer asked for: the best of them, and only the links among those
+    let few = map.graph(2);
+    let shown: Vec<&str> = few.nodes.iter().map(|node| node.path.as_str()).collect();
+    assert_eq!(shown, ["src/zcore.rs", "src/mid.rs"]);
+    assert_eq!(few.edges, vec![(1, 0)]);
+    // what a file's counts say still covers the files not shown
+    assert_eq!(few.nodes[0].used_by, 4);
+    assert_eq!(few.files, 6);
+
+    // as the app is given it
+    let json = serde_json::to_value(&few).unwrap();
+    assert_eq!(json["edges"], json!([[1, 0]]));
+    let mut keys: Vec<&str> = json
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["cut", "edges", "files", "left_out", "limit", "nodes"]
+    );
+    let mut keys: Vec<&str> = json["nodes"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["defs", "path", "rank", "recent", "used_by", "uses"]);
+}
+
+#[test]
+fn the_graph_counts_what_a_limit_cut() {
+    let (_guard, ws) = ranked_project();
+    let mut limited = ctx(&ws);
+    limited.map_files = Some(3);
+    let graph = Map::build(&limited).unwrap().graph(300);
+    assert_eq!(
+        (graph.files, graph.cut, graph.left_out, graph.limit),
+        (3, 3, 0, 3)
+    );
+    assert_eq!(graph.nodes.len(), 3);
+    for &(from, to) in &graph.edges {
+        assert!(from < 3 && to < 3);
+    }
+}

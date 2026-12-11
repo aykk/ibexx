@@ -131,6 +131,11 @@ pub fn load(workspace: &Path, home: Option<&Path>) -> Standing {
     }
     if let Some((name, text)) = PROJECT_FILES.iter().find_map(|name| {
         let file = of_the_project(workspace, name)?;
+        // a rules file the person's ignore file lists is kept from the
+        // agent like any other file: not read into its first message
+        if crate::tools::ignored_in(workspace, &file) {
+            return None;
+        }
         read(&file).map(|text| (*name, text))
     }) {
         add("This project's", name, text);

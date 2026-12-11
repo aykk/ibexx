@@ -377,6 +377,11 @@ pub fn find_with(
             dirs
         };
         for dir in dirs {
+            // a project's skill in a folder the person's ignore file lists
+            // is not offered: its name and its line would be read from it
+            if place.source == Source::Project && tools::ignored_in(workspace, &dir) {
+                continue;
+            }
             let Some(skill) = read(&dir, &place) else {
                 continue;
             };
@@ -741,7 +746,14 @@ fn whole(file: &Path, rel: &str) -> Result<String> {
 
 /// The files of a skill beside its `SKILL.md`, from its folder, in order.
 fn others(ctx: &ToolCtx, skill: &Skill) -> Vec<String> {
-    fn walk(ctx: &ToolCtx, top: &Path, at: &Path, depth: usize, out: &mut Vec<String>) {
+    fn walk(
+        ctx: &ToolCtx,
+        ignoring: Option<&tools::Ignoring>,
+        top: &Path,
+        at: &Path,
+        depth: usize,
+        out: &mut Vec<String>,
+    ) {
         let Ok(entries) = fs::read_dir(at) else {
             return;
         };
@@ -752,13 +764,17 @@ fn others(ctx: &ToolCtx, skill: &Skill) -> Vec<String> {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if name == ".git" || ctx.rules.is_hidden(&path) {
+            // a file the person's ignore file lists is not named either
+            if name == ".git"
+                || ctx.rules.is_hidden(&path)
+                || ignoring.is_some_and(|ignoring| ignoring.keeps_out(&path))
+            {
                 continue;
             }
             if path.is_dir() {
                 // deep enough for scripts/ and references/ and what they hold
                 if depth < 4 {
-                    walk(ctx, top, &path, depth + 1, out);
+                    walk(ctx, ignoring, top, &path, depth + 1, out);
                 }
             } else if let Ok(rel) = path.strip_prefix(top) {
                 let rel = rel.to_string_lossy().replace('\\', "/");
@@ -769,7 +785,8 @@ fn others(ctx: &ToolCtx, skill: &Skill) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
-    walk(ctx, &skill.dir, &skill.dir, 0, &mut out);
+    let ignoring = ctx.ignoring();
+    walk(ctx, ignoring.as_ref(), &skill.dir, &skill.dir, 0, &mut out);
     out
 }
 
