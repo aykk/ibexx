@@ -3447,6 +3447,7 @@ fn a_climb_is_set_up_in_a_tab_runs_in_the_engine_and_its_tries_come_in_as_they_a
     assert_eq!(result["refused"]["started"], 0);
     assert_eq!(result["asked"][0]["task"], "Raise the number");
     assert_eq!(result["asked"][0]["score"], "cat value.txt");
+    assert_eq!(result["asked"][0]["goal"], "max");
     assert_eq!(result["asked"][0]["holdout"], serde_json::Value::Null);
     assert_eq!(result["asked"][0]["attempts"], 8);
     assert_eq!(result["asked"][0]["workspace"], "C:/work");
@@ -3557,6 +3558,227 @@ fn in_a_climb_an_answered_question_goes_and_the_requests_of_its_tries_are_counte
     );
     assert_ne!(result["tokensIn"], "0");
     assert_ne!(result["cost"], "$0.0000");
+}
+
+#[test]
+fn a_climb_can_be_for_a_lower_score_and_says_so_to_the_engine() {
+    let Some(result) = page(
+        r##"
+        document.getElementById("climb").click();
+        await tick();
+        const card = document.querySelector("#transcript .climb-card");
+        const [task, score] = [...card.querySelectorAll(".field")];
+        const ways = [...card.querySelectorAll(".ways [role=radio]")];
+        const picked = () => ways.map((way) => way.getAttribute("aria-checked"));
+        const first = { words: ways.map((way) => way.textContent), picked: picked(), hint: task.placeholder };
+        ways[1].click();
+        const lower = { picked: picked(), hint: task.placeholder };
+        // the arrows move between the two, as between radios
+        press(ways[1], "ArrowLeft");
+        const back = picked();
+        press(ways[0], "ArrowRight");
+        task.value = "Make it faster";
+        score.value = "python time_it.py";
+        card.querySelector(".send").click();
+        for (let n = 0; n < 4; n++) await tick();
+        return { first, lower, back, asked: made("start_climb"), meta: document.querySelector("#transcript .climb-meta").textContent };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["first"]["words"],
+        serde_json::json!(["Maximize", "Minimize"])
+    );
+    assert_eq!(
+        result["first"]["picked"],
+        serde_json::json!(["true", "false"])
+    );
+    assert!(result["first"]["hint"]
+        .as_str()
+        .unwrap()
+        .contains("as high as"));
+    assert_eq!(
+        result["lower"]["picked"],
+        serde_json::json!(["false", "true"])
+    );
+    assert!(result["lower"]["hint"]
+        .as_str()
+        .unwrap()
+        .contains("as low as"));
+    assert_eq!(result["back"], serde_json::json!(["true", "false"]));
+    assert_eq!(result["asked"][0]["goal"], "min");
+    assert!(
+        result["meta"].as_str().unwrap().contains("minimize"),
+        "{}",
+        result["meta"]
+    );
+}
+
+#[test]
+fn a_field_of_the_climb_form_is_named_by_its_label_and_the_i_is_not_inside_it() {
+    let Some(result) = page(
+        r##"
+        document.getElementById("climb").click();
+        await tick();
+        const card = document.querySelector("#transcript .climb-card");
+        const fields = [...card.querySelectorAll(".field")];
+        const named = fields.map((field) => card.querySelector(`label[for="${field.id}"]`)?.textContent || "");
+        // a click on the name goes to the field. with the (i) inside the label it pressed the (i)
+        const label = card.querySelector(`label[for="${fields[1].id}"]`);
+        label.click();
+        await tick();
+        const shown = [...card.querySelectorAll(".tip")].filter((tip) => getComputedStyle(tip).display !== "none").length;
+        return {
+          named, shown,
+          at: document.activeElement === fields[1],
+          inside: card.querySelectorAll("label .info, label .tip").length,
+          ids: new Set(fields.map((field) => field.id)).size,
+          told: [...card.querySelectorAll(".info")].map((button) => button.getAttribute("aria-label")),
+          says: [...card.querySelectorAll(".says")].map((node) => node.textContent),
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["named"],
+        serde_json::json!([
+            "Goal",
+            "Score command",
+            "Held-out check",
+            "Tries",
+            "Time limit, minutes"
+        ])
+    );
+    assert_eq!(result["ids"], 5);
+    assert_eq!(result["inside"], 0);
+    assert_eq!(result["at"], true);
+    assert_eq!(result["shown"], 0);
+    assert_eq!(
+        result["told"],
+        serde_json::json!(["About Score command", "About Held-out check"])
+    );
+    // which way is better is the choice beside it, not a clause of the sentence
+    for says in result["says"].as_array().unwrap() {
+        assert!(!says.as_str().unwrap().contains("higher"), "{says}");
+    }
+}
+
+#[test]
+fn esc_closes_an_open_i_and_leaves_the_card_under_it_as_it_was() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        const shown = (root) => [...root.querySelectorAll(".tip")].filter((tip) => tip.getClientRects().length).length;
+        // the climb form: Esc with an (i) open closed the form and what was typed went with it
+        document.getElementById("climb").click();
+        await tick();
+        let card = document.querySelector("#transcript .climb-card");
+        const task = card.querySelector("textarea");
+        task.value = "Raise the number";
+        card.querySelector(".info").click();
+        await tick();
+        const open = shown(card);
+        press(task, "Escape");
+        await tick();
+        card = document.querySelector("#transcript .climb-card");
+        const form = {{ open, tips: card ? shown(card) : -1, kept: card?.querySelector("textarea").value || "" }};
+        press(card.querySelector("textarea"), "Escape");
+        await tick();
+        form.gone = !document.querySelector("#transcript .climb-card");
+
+        // settings: the first Esc is for the (i), the second for the card
+        const prefs = document.getElementById("prefs");
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const servers = prefs.querySelectorAll(".prefs-label .info")[1];
+        servers.click();
+        await tick();
+        const card2 = {{ open: shown(prefs) }};
+        press(document, "Escape");
+        await tick();
+        card2.afterOne = {{ hidden: prefs.hidden, tips: shown(prefs), expanded: servers.getAttribute("aria-expanded") }};
+        press(document, "Escape");
+        await tick();
+        card2.afterTwo = prefs.hidden;
+
+        // closed with an (i) open, however that came about: not open when the card is shown again
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        servers.setAttribute("aria-expanded", "true");
+        closePrefs();
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        card2.again = {{ hidden: prefs.hidden, tips: shown(prefs) }};
+        return {{ form, card2 }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(
+        result["form"],
+        serde_json::json!({"open": 1, "tips": 0, "kept": "Raise the number", "gone": true})
+    );
+    assert_eq!(result["card2"]["open"], 1);
+    assert_eq!(
+        result["card2"]["afterOne"],
+        serde_json::json!({"hidden": false, "tips": 0, "expanded": "false"})
+    );
+    assert_eq!(result["card2"]["afterTwo"], true);
+    assert_eq!(
+        result["card2"]["again"],
+        serde_json::json!({"hidden": false, "tips": 0})
+    );
+}
+
+#[test]
+fn a_tip_the_card_would_cut_off_under_its_i_opens_over_it() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const card = document.querySelector("#prefs .prefs-card");
+        // a short window: the card scrolls, and the last (i) sits at the edge of what shows
+        card.style.maxHeight = "300px";
+        const button = document.querySelectorAll("#prefs .prefs-label .info")[1];
+        const tip = button.nextElementSibling;
+        card.scrollTop = 0;
+        card.scrollTop += button.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom + 6;
+        button.click();
+        await tick();
+        const box = (node) => node.getBoundingClientRect();
+        const low = {{ up: tip.classList.contains("up"), inside: box(tip).bottom <= box(card).bottom && box(tip).top >= box(card).top, over: box(tip).bottom <= box(button).top }};
+        // with room under it, it opens under it as before
+        button.click();
+        card.scrollTop = card.scrollHeight;
+        const top = document.querySelector("#prefs-switches .info");
+        card.scrollTop = 0;
+        top.click();
+        await tick();
+        const first = top.nextElementSibling;
+        const high = {{ up: first.classList.contains("up"), inside: box(first).bottom <= box(card).bottom, under: box(first).top >= box(top).bottom }};
+        // and the same (i), with room again, goes back under
+        top.click();
+        card.style.maxHeight = "2000px";
+        button.click();
+        await tick();
+        const roomy = {{ up: tip.classList.contains("up"), scrolls: card.scrollHeight > card.clientHeight }};
+        return {{ low, high, roomy, scrolled: card.scrollTop }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(
+        result["low"],
+        serde_json::json!({"up": true, "inside": true, "over": true}),
+        "{result}"
+    );
+    assert_eq!(
+        result["high"],
+        serde_json::json!({"up": false, "inside": true, "under": true}),
+        "{result}"
+    );
+    assert_eq!(result["roomy"]["up"], false, "{result}");
 }
 
 /// What the settings screen is handed in these tests.

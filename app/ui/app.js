@@ -2340,7 +2340,7 @@ let prefs = null;
 // (benchmarks/rig/PREREG.md) gave it: tests F and F2, L, D. nothing measured, nothing said.
 const PREFS = [
   ["topo", "Code map", "Shows the agent where things are defined and used.", "Small model: about 15% cheaper to find files. Large model: no change."],
-  ["diagnostics", "Check edits", "After each edit, your language server tells the agent what broke.", "No gain in tests yet: 33 of 60 bugs fixed with it, 35 without."],
+  ["diagnostics", "Check edits", "After each edit, your language server tells the agent what broke.", "Small model, Python: 33 of 60 bugs fixed with it, 35 without. No gain shown."],
   ["shorten", "Shorten long conversations", "Past 100,000 tokens, old tool output is dropped to keep going.", ""],
   ["delegate", "Editing helpers", "The agent can hand a change to a second agent.", "A small model never used one in 60 test runs."],
   ["scripting", "Script tool", "The agent can make many tool calls from one Python script.", "A small model used it in 3 of 60 test runs."],
@@ -2366,13 +2366,67 @@ function info(about, says, measured) {
   button.setAttribute("aria-describedby", tip.id);
   return [button, tip];
 }
+const tipOf = (button) => (button.nextElementSibling?.classList.contains("tip") ? button.nextElementSibling : null);
+// on the screen now: not one whose card is closed
+const tipShown = (button) => !!tipOf(button)?.getClientRects().length;
+function closeTips(within) {
+  for (const button of (within || document).querySelectorAll('.info[aria-expanded="true"]')) button.setAttribute("aria-expanded", "false");
+}
+// a tip opens under its (i). where the card it is in would cut it off there, and there is
+// room over the (i), it opens over it
+function placeTip(button) {
+  const tip = tipOf(button);
+  if (!tip) return;
+  tip.classList.remove("up");
+  if (!tipShown(button)) return;
+  let frame = button.parentElement;
+  while (frame && !/auto|scroll|hidden/.test(getComputedStyle(frame).overflowY)) frame = frame.parentElement;
+  const edge = frame ? frame.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+  const [top, bottom] = [Math.max(edge.top, 0), Math.min(edge.bottom, innerHeight)];
+  const at = tip.getBoundingClientRect();
+  if (at.bottom > bottom && button.getBoundingClientRect().top - top > at.height + 8) tip.classList.add("up");
+}
 // one (i) open at a time; a click anywhere else closes it
 document.addEventListener("click", (event) => {
   const button = event.target.closest?.(".info");
   const open = button && button.getAttribute("aria-expanded") !== "true";
-  for (const other of document.querySelectorAll('.info[aria-expanded="true"]')) other.setAttribute("aria-expanded", "false");
-  if (button) button.setAttribute("aria-expanded", String(open));
+  closeTips();
+  if (!button) return;
+  button.classList.remove("shut");
+  button.setAttribute("aria-expanded", String(open));
+  placeTip(button);
 });
+for (const shows of ["mouseover", "focusin"]) {
+  document.addEventListener(shows, (event) => {
+    const button = event.target.closest?.(".info");
+    if (button) placeTip(button);
+  });
+}
+// Esc closes a tip that is showing and nothing else: the card under it stays, with what was
+// typed in it. taken before any other key handler, as a menu's Esc is. a tip shown by the
+// pointer or by focus stays shut until either leaves
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.key !== "Escape") return;
+    const showing = [...document.querySelectorAll(".info")].filter(tipShown);
+    if (!showing.length) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    for (const button of showing) {
+      button.setAttribute("aria-expanded", "false");
+      button.classList.add("shut");
+    }
+  },
+  true,
+);
+for (const leaves of ["mouseout", "focusout"]) {
+  document.addEventListener(leaves, (event) => {
+    const button = event.target.closest?.(".info");
+    // off the (i) itself, not from its picture to its edge
+    if (button && !button.contains(event.relatedTarget)) button.classList.remove("shut");
+  });
+}
 function prefsSaid(text, kind) {
   $("prefs-said").textContent = text;
   $("prefs-said").className = kind || "";
@@ -2460,6 +2514,8 @@ async function openPrefs() {
 }
 function closePrefs() {
   $("prefs").hidden = true;
+  // an (i) left open would be open still when the card is next shown
+  closeTips($("prefs"));
   prefs = null;
   if (!atHome()) $("message").focus();
 }
@@ -2828,6 +2884,7 @@ window.__TAURI__.app
 // a climb from the app: the form, set up in a tab of its own, and its tries as they come. the climb
 // itself runs in the engine, as `ibexx climb` runs it.
 const VERDICTS = { kept: "kept", rejected: "not better", no_change: "no change", no_score: "no score", tampered: "touched a guarded file" };
+let climbFields = 0;
 
 function showClimbForm() {
   if (busy || starting || !folder) return;
@@ -2838,19 +2895,60 @@ function showClimbForm() {
   const card = el("div", "climb-card");
   const title = el("h2");
   title.append(icon("i-chart"), el("span", "", "Climb"));
+  // a field's name is its label, and the (i) sits beside the label, not in it: in it, a click on
+  // the name pressed the (i), and the field itself had no name
+  const named = (label, input, says) => {
+    input.id = `climb-field-${++climbFields}`;
+    const name = el("div", "field-name");
+    const text = el("label", "", label);
+    text.htmlFor = input.id;
+    name.append(text);
+    if (says) name.append(...info(label, says));
+    return name;
+  };
   const field = (label, tag, value, hint, says) => {
     const input = el(tag, "field");
     input.value = value;
     if (hint) input.placeholder = hint;
-    const name = el("label", "", label);
-    if (says) name.append(...info(label, says));
-    card.append(name, input);
+    card.append(named(label, input, says), input);
     return input;
   };
   card.append(title);
-  const task = field("Goal", "textarea", $("message").value.trim(), "Get the score as high as you can. One change at a time.");
-  const score = field("Score command", "input", "", "python score.py", "Its last line is the score, higher is better.");
+  const task = field("Goal", "textarea", $("message").value.trim(), "");
+  const score = field("Score command", "input", "", "python score.py", "Its last line is the score.");
   const holdout = field("Held-out check", "input", "", "python ../holdout.py", "Optional: a second score the agent never sees.");
+  // which way is better, as --goal says it on the command line. beside the score it is about
+  let goal = "max";
+  const ways = el("span", "ways");
+  ways.setAttribute("role", "radiogroup");
+  ways.setAttribute("aria-label", "Better score");
+  const way = (word) => {
+    const button = el("button", "", word);
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    ways.append(button);
+    return button;
+  };
+  const both = { max: way("Maximize"), min: way("Minimize") };
+  const choose = (value) => {
+    goal = value;
+    for (const [name, button] of Object.entries(both)) {
+      button.setAttribute("aria-checked", String(name === value));
+      // one stop for the Tab key, and the arrows move between the two, as radios do
+      button.tabIndex = name === value ? 0 : -1;
+    }
+    task.placeholder = `Get the score as ${value === "min" ? "low" : "high"} as you can. One change at a time.`;
+  };
+  both.max.onclick = () => choose("max");
+  both.min.onclick = () => choose("min");
+  ways.onkeydown = (event) => {
+    if (!event.key.startsWith("Arrow")) return;
+    event.preventDefault();
+    choose(goal === "max" ? "min" : "max");
+    both[goal].focus();
+  };
+  choose("max");
+  score.previousElementSibling.append(ways);
   const row = el("div", "row");
   const tries = el("input", "field");
   tries.type = "number";
@@ -2861,9 +2959,9 @@ function showClimbForm() {
   minutes.min = "1";
   minutes.placeholder = "none";
   const one = el("div");
-  one.append(el("label", "", "Tries"), tries);
+  one.append(named("Tries", tries), tries);
   const two = el("div");
-  two.append(el("label", "", "Time limit, minutes"), minutes);
+  two.append(named("Time limit, minutes", minutes), minutes);
   row.append(one, two);
   const problem = el("p", "problem", "");
   const foot = el("div", "foot");
@@ -2882,6 +2980,7 @@ function showClimbForm() {
     startClimb(card, problem, {
       task: task.value.trim(),
       score: score.value.trim(),
+      goal,
       holdout: holdout.value.trim() || null,
       attempts: Number(tries.value) || 8,
       minutes: Number(minutes.value) || null,
@@ -2899,7 +2998,9 @@ async function startClimb(card, problem, asked) {
   open(asked.task);
   turn.climb = true;
   nameTab(`Climb: ${asked.task.split("\n")[0].slice(0, 50)}`);
-  const meta = [`score: ${asked.score}`, asked.holdout ? `held out: ${asked.holdout}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""].filter(Boolean).join(" · ");
+  const meta = [`score: ${asked.score}`, asked.goal === "min" ? "minimize" : "", asked.holdout ? `held out: ${asked.holdout}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
+    .filter(Boolean)
+    .join(" · ");
   turn.box.append(el("div", "climb-meta", meta));
   turn.climbList = el("ul", "attempts");
   turn.box.append(turn.climbList);

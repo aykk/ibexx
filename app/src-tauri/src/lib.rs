@@ -557,6 +557,17 @@ mod tests {
     }
 
     #[test]
+    fn a_climb_goes_the_way_the_form_says_and_a_word_that_is_neither_is_refused() {
+        use ibexx::climb::Goal;
+        assert_eq!(climbing::goal_of(None), Ok(Goal::Max));
+        assert_eq!(climbing::goal_of(Some("max")), Ok(Goal::Max));
+        assert_eq!(climbing::goal_of(Some("min")), Ok(Goal::Min));
+        // read as higher, a lower-is-better climb would keep what made the score worse
+        assert!(climbing::goal_of(Some("smaller")).is_err());
+        assert!(climbing::goal_of(Some("")).is_err());
+    }
+
+    #[test]
     fn the_settings_screen_shows_what_holds_with_nothing_set_and_keeps_each_switch() {
         let dir = Scratch::new("switches");
         let home = dir.path();

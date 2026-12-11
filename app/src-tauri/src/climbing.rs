@@ -15,6 +15,7 @@ pub(crate) fn start_climb(
     workspace: String,
     task: String,
     score: String,
+    goal: Option<String>,
     holdout: Option<String>,
     attempts: Option<usize>,
     minutes: Option<u64>,
@@ -28,6 +29,7 @@ pub(crate) fn start_climb(
     if score.is_empty() {
         return Err("A climb needs a command that prints the score.".to_string());
     }
+    let goal = goal_of(goal.as_deref())?;
     let holdout = holdout
         .map(|command| command.trim().to_string())
         .filter(|command| !command.is_empty());
@@ -68,6 +70,7 @@ pub(crate) fn start_climb(
                     Climbing {
                         task,
                         score,
+                        goal,
                         holdout,
                         attempts,
                         minutes,
@@ -88,10 +91,18 @@ pub(crate) fn start_climb(
     Ok(())
 }
 
+/// Which way the form said is better: higher where it said nothing, as on
+/// the command line. A word that is neither is refused, not read as higher:
+/// a climb the wrong way round keeps every change that makes things worse.
+pub(crate) fn goal_of(word: Option<&str>) -> Result<ibexx::climb::Goal, String> {
+    word.map_or(Ok(ibexx::climb::Goal::Max), str::parse)
+}
+
 /// What the climb form asked for.
 pub(crate) struct Climbing {
     pub(crate) task: String,
     pub(crate) score: String,
+    pub(crate) goal: ibexx::climb::Goal,
     pub(crate) holdout: Option<String>,
     pub(crate) attempts: usize,
     pub(crate) minutes: Option<u64>,
@@ -133,7 +144,7 @@ pub(crate) fn climb_in(
     // the agent can run the scoring command itself: a try that cannot check its change works blind
     tools.register(Arc::new(ibexx::climb::ScoreTool {
         scorer: visible.clone(),
-        goal: ibexx::climb::Goal::Max,
+        goal: asked.goal,
     }));
     // and read what the tries before it did, each whole, from a folder beside
     // the record that holds nothing of the held-out check
@@ -163,6 +174,7 @@ pub(crate) fn climb_in(
         .map_err(|said: String| anyhow!("in your settings file: {said}"))?
         .unwrap_or_default();
     let rules = ibexx::tools::PathRules::default();
+    let goal = asked.goal;
     let deadline = asked
         .minutes
         .map(|minutes| std::time::Instant::now() + Duration::from_secs(minutes * 60));
@@ -173,7 +185,7 @@ pub(crate) fn climb_in(
         task: asked.task,
         score: visible,
         holdout: asked.holdout.map(ibexx::climb::Scorer::new),
-        goal: ibexx::climb::Goal::Max,
+        goal: asked.goal,
         attempts: asked.attempts,
         min_delta: 0.0,
         patience: None,
@@ -256,9 +268,7 @@ pub(crate) fn climb_in(
         let _ = app.emit("ibexx-climb", on_tab(shared.id, event));
     })?;
     Ok(Finished {
-        text: Some(
-            ibexx::climb::closing_lines(&report, ibexx::climb::Goal::Max, &record).join("\n"),
-        ),
+        text: Some(ibexx::climb::closing_lines(&report, goal, &record).join("\n")),
         stop: if report.ended == ibexx::climb::Ended::Stopped {
             "stopped".to_string()
         } else {
