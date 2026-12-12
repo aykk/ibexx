@@ -136,7 +136,7 @@
       </div>
       <div id="climb-line" class="mode-line" hidden>
         <label for="climb-score">Score</label>
-        <input id="climb-score" placeholder="python score.py" spellcheck="false" autocomplete="off" title="A command whose last line is the score. A change is kept only if the score improves">
+        <input id="climb-score" placeholder="python score.py, or blank: a reviewer decides" spellcheck="false" autocomplete="off" title="A command whose last line is the score. A change is kept only if the score improves. Left blank, a reviewer compares each try with the best so far, asked twice with the two swapped, and the try is kept only when both answers pick it: two more requests a try. Not measured against one round of work.">
         <span id="climb-problem" class="problem"></span>
         <label class="tries"><input id="climb-tries" type="number" min="1" value="8" aria-label="Tries"> tries</label>
         <button id="climb-more" class="more" title="Held-out check, hidden and read-only files, time limit" aria-label="More for this climb" aria-expanded="false" aria-controls="climb-extra"><svg class="icon small"><use href="#i-fold"/></svg></button>

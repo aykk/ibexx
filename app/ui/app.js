@@ -878,18 +878,21 @@ function showClimb(events) {
   const attempts = events.filter((event) => event.type === "attempt");
   const end = events.find((event) => event.type === "end");
   $("climb-title").title = start.task;
+  // a reviewer decided and no command scored: the record's figures only count the tries kept.
+  // a try kept stands tall, the others are stubs, and no number is shown
+  const judged = !!start.judged;
   const bars = [
-    { value: start.score.value, kind: "start", held: start.holdout ? start.holdout.value : null, name: "Start" },
+    { value: judged ? null : start.score.value, kind: "start", held: start.holdout ? start.holdout.value : null, name: "Start" },
     ...attempts.map((attempt) => ({
-      value: attempt.score ? attempt.score.value : null,
+      value: judged ? (attempt.verdict === "kept" ? 1 : null) : attempt.score ? attempt.score.value : null,
       kind: attempt.verdict === "kept" ? "kept" : "other",
       held: attempt.holdout ? attempt.holdout.value : null,
       name: `Attempt ${attempt.attempt}, ${attempt.verdict.replace(/_/g, " ")}`,
     })),
   ];
   const values = bars.flatMap((bar) => [bar.value, bar.held]).filter((value) => value !== null);
-  const high = Math.max(...values);
-  const low = Math.min(...values);
+  const high = values.length ? Math.max(...values) : 1;
+  const low = values.length ? Math.min(...values) : 1;
   // the lowest value keeps a short bar, so a bar is never mistaken for a missing score
   const floor = low - (high - low || Math.abs(high) || 1) * 0.2;
   const top = 12;
@@ -912,7 +915,7 @@ function showClimb(events) {
     const height = one.value === null ? 3 : Math.max(3, base - y(one.value));
     const rect = made("rect", { class: one.kind, x, y: base - height, width: bar, height, rx: 2 });
     const tip = made("title", {});
-    tip.textContent = one.value === null ? `${one.name}: no score` : `${one.name}: ${number(one.value)}`;
+    tip.textContent = judged ? one.name : one.value === null ? `${one.name}: no score` : `${one.name}: ${number(one.value)}`;
     rect.append(tip);
     svg.append(rect);
     if (one.held !== null) held.push(`${x + bar / 2},${y(one.held)}`);
@@ -920,18 +923,21 @@ function showClimb(events) {
   if (held.length > 1) svg.append(made("polyline", { class: "held", points: held.join(" ") }));
   const kept = attempts.filter((attempt) => attempt.verdict === "kept");
   const better = (a, b) => (start.goal === "min" ? a < b : a > b);
-  const best = end
+  const best = judged
+    ? null
+    : end
     ? end.best_score
     : kept.reduce((so, attempt) => (better(attempt.score.value, so) ? attempt.score.value : so), start.score.value);
   const lastHeld = [...bars].reverse().find((one) => one.held !== null);
   svg.setAttribute(
     "aria-label",
-    `Score by attempt: ${kept.length} of ${attempts.length} kept, best ${number(best)}${lastHeld ? `, held-out ${number(lastHeld.held)}` : ""}`,
+    judged ? `Tries kept by a reviewer: ${kept.length} of ${attempts.length}` : `Score by attempt: ${kept.length} of ${attempts.length} kept, best ${number(best)}${lastHeld ? `, held-out ${number(lastHeld.held)}` : ""}`,
   );
   const rows = $("climb-rows");
   rows.replaceChildren();
   const row = (name, value, kind) => rows.append(el("dt", kind || "", name), el("dd", "", value));
-  row("Best", number(best));
+  if (judged) row("Judged", "by a reviewer");
+  else row("Best", number(best));
   row("Kept", `${kept.length} of ${attempts.length}`);
   if (start.noise !== undefined && start.noise !== null) row("Noise", number(start.noise));
   if (lastHeld) row("Held-out", number(lastHeld.held), "held");
@@ -4189,7 +4195,11 @@ async function climbFromBox(task) {
     attempts: Number($("climb-tries").value) || 8,
     minutes: Number($("climb-minutes").value) || null,
   };
-  if (!asked.score) return said("A climb needs a command that prints the score.", $("climb-score"));
+  // no score command: a reviewer decides. a held-out check has then no score to stand beside
+  if (!asked.score && asked.holdout) {
+    showClimbExtra(true);
+    return said("A held-out check needs a command that prints the score.", $("climb-holdout"));
+  }
   // one start for two quick presses, as for a message
   starting = true;
   try {
@@ -4219,7 +4229,7 @@ async function startClimb(asked) {
   open(asked.task);
   turn.climb = true;
   nameTab(`Climb: ${asked.task.split("\n")[0].slice(0, 50)}`);
-  const meta = [`score: ${asked.score}`, asked.holdout ? `held out: ${asked.holdout}` : "", asked.hide.length ? `hidden: ${asked.hide.join(", ")}` : "", asked.protect.length ? `read-only: ${asked.protect.join(", ")}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
+  const meta = [asked.score ? `score: ${asked.score}` : "judged by a reviewer", asked.holdout ? `held out: ${asked.holdout}` : "", asked.hide.length ? `hidden: ${asked.hide.join(", ")}` : "", asked.protect.length ? `read-only: ${asked.protect.join(", ")}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
     .filter(Boolean)
     .join(" · ");
   turn.box.append(el("div", "climb-meta", meta));
@@ -4246,12 +4256,14 @@ function onClimb(event) {
     row.append(el("span", "n", `try ${event.attempt}`), el("span", "note", "working"), el("span", "verdict", ""), el("span", "score", ""));
   } else if (event.type === "start") {
     row.classList.add("start");
-    row.append(el("span", "n", "start"), el("span", "note", "as the folder is now"), el("span", "verdict", ""), el("span", "score", fmtNum(event.score?.value)));
+    // with a reviewer deciding there is no score: the record's figure only counts the tries kept
+    turn.judged = !!event.judged;
+    row.append(el("span", "n", "start"), el("span", "note", "as the folder is now"), el("span", "verdict", ""), el("span", "score", turn.judged ? "" : fmtNum(event.score?.value)));
   } else if (event.type === "attempt") {
     const word = VERDICTS[event.verdict] || String(event.verdict).replaceAll("_", " ");
     const note = el("span", "note", event.note || event.reason || "");
     note.title = note.textContent;
-    row.append(el("span", "n", `try ${event.attempt}`), note, el("span", `verdict ${event.verdict}`, word), el("span", "score", event.score ? fmtNum(event.score.value) : ""));
+    row.append(el("span", "n", `try ${event.attempt}`), note, el("span", `verdict ${event.verdict}`, word), el("span", "score", event.score && !turn.judged ? fmtNum(event.score.value) : ""));
     // the try is over and its row says what became of it: its steps make way for the next try's
     closeAsk();
     turn.steps.replaceChildren();

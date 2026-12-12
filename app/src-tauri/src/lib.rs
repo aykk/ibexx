@@ -649,6 +649,40 @@ mod tests {
     }
 
     #[test]
+    fn the_reviewer_of_a_climb_with_no_score_is_kept_from_what_its_tries_are_kept_from() {
+        let dir = Scratch::new("reviewer");
+        let folder = dir.path().canonicalize().unwrap();
+        fs::create_dir(folder.join("heldout")).unwrap();
+        fs::write(folder.join("heldout/answers.txt"), "the answers\n").unwrap();
+        fs::write(folder.join("model.py"), "x = 1\n").unwrap();
+        let rules = climbing::guard_of(&folder, &["heldout".to_string()], &[]).unwrap();
+        let model: Arc<dyn Model> = Arc::new(ibexx::model::ScriptedModel::from_json("[]").unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let reviewer = climbing::reviewer_of(
+            &folder,
+            &folder.join("data"),
+            &stop,
+            &rules,
+            &model,
+            &Registry::builtin(),
+            None,
+        );
+        // what it reads it can pass on in its reason, which later tries are told
+        let read = Registry::builtin().get("read_file").unwrap();
+        let refused = read.run(
+            &reviewer.ctx,
+            &serde_json::json!({"path": "heldout/answers.txt"}),
+        );
+        assert!(refused.is_err(), "the reviewer read the hidden file");
+        read.run(&reviewer.ctx, &serde_json::json!({"path": "model.py"}))
+            .unwrap();
+        // it only reads: no sandbox to run a command in, and the person's Stop reaches it
+        assert!(reviewer.ctx.sandbox.is_none() && reviewer.stop.is_some());
+        // the code map's tools only where its tries have them
+        assert!(!reviewer.with_map);
+    }
+
+    #[test]
     fn a_note_left_during_a_climb_reaches_the_try_running_and_every_try_after_it() {
         let dir = Scratch::new("climb-notes");
         let inbox = |n: usize| dir.path().join(format!("inbox-{n}"));
