@@ -587,7 +587,10 @@ function showPanel() {
 
   const saves = $("p-saves");
   saves.replaceChildren();
-  if (!all.saves.length) saves.append(el("li", "none", "None yet"));
+  // a folder too big for save points: said here, where save points are looked for, and in a
+  // few words at the foot of the window. in the conversation it stayed in sight for good
+  if (all.savesOff) saves.append(el("li", "none off", `Off here: ${all.savesOff.toLocaleString()} files, more than 20,000. A .gitignore can leave some out.`));
+  else if (!all.saves.length) saves.append(el("li", "none", "None yet"));
   for (const save of all.saves) {
     const row = el("li", save.id === chosen ? "chosen" : "");
     row.title = save.label === "start" ? "Before the first message was worked on" : save.label === "kept" ? "What the folder held before a restore" : "Before a step that changed files";
@@ -2833,11 +2836,11 @@ function onEvent(event) {
     }
     showPanel();
   } else if (event.type === "save_points_off") {
-    // said once in a conversation: the folder is too big for save points, and the work goes on
-    if (!all.savesOff) {
-      all.savesOff = true;
-      turn.box.append(el("div", "saving off", `Save points are off here: ${event.files.toLocaleString()} files, more than 20,000. A .gitignore can leave some out.`));
-    }
+    // the folder is too big for save points, and the work goes on. Basecamp says why, under
+    // Save points; nothing is put in the conversation
+    all.savesOff = event.files;
+    $("session").textContent = "Save points off";
+    showPanel();
   } else if (event.type === "gate_decision") {
     const line = turn.lines.get(event.call_id);
     if (line) {
@@ -3686,7 +3689,10 @@ function drawPrefs(now) {
         if (event.key === "Enter") field.blur();
       };
       holder.append(field, el("span", "", amount.unit));
-      holder.hidden = !(amount.always || now[name]);
+      // always there, so the switch keeps its place at the end of the row. while the switch
+      // is off the figure counts for nothing, and is greyed and not to be typed in
+      field.disabled = !(amount.always || now[name]);
+      holder.classList.toggle("off", field.disabled);
       row.append(holder);
     }
     row.append(flip);
@@ -3752,7 +3758,8 @@ function drawSwitches(now) {
     row.querySelector(".state").textContent = stateOf(name, now);
     if (!amount) return;
     const holder = row.querySelector(".amount");
-    holder.hidden = !(amount.always || now[name]);
+    holder.querySelector("input").disabled = !(amount.always || now[name]);
+    holder.classList.toggle("off", holder.querySelector("input").disabled);
     // a figure being typed is left as the person has it
     if (document.activeElement !== holder.querySelector("input")) holder.querySelector("input").value = thousands(now[amount.key]);
   });

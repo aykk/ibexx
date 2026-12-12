@@ -907,6 +907,40 @@ fn the_sessions_row_under_agents_keeps_its_name_whole_beside_a_long_model_name()
 }
 
 #[test]
+fn a_long_line_of_code_or_a_long_name_does_not_make_the_window_scroll_sideways() {
+    let Some(result) = page(
+        r##"
+        await begin("Show me");
+        const long = "a_really_long_unbroken_name_that_has_no_spaces_in_it_and_keeps_going_and_going_and_going_and_going_and_going.rs";
+        // said between two steps, with a block of code in it whose one line is wider than any window
+        const text = "Like this:\n\n```rust\nfn " + long + long + "() {}\n```\n\n| file | lines |\n|---|---|\n| " + long + " | 12 |";
+        emit("ibexx-event", { seq: 1, ts_ms: 1000, type: "model_response", text, tool_calls: [{ id: "c1", name: "read_file", args: { path: "src/a.rs" } }], usage: { input_tokens: 10, output_tokens: 1 } });
+        for (let n = 0; n < 4; n++) await tick();
+        const transcript = document.getElementById("transcript");
+        const code = transcript.querySelector(".note pre");
+        // the plan's goal names a file
+        const goal = document.getElementById("plan-goal");
+        goal.textContent = "Make " + long + " faster";
+        goal.classList.remove("none");
+        await tick();
+        const panel = document.getElementById("panel");
+        return {
+          // by how much each can be moved sideways: what was to the right of the window was cut off
+          chat: transcript.scrollWidth - transcript.clientWidth,
+          panel: panel.scrollWidth - panel.clientWidth,
+          code: !!code && code.scrollWidth > code.clientWidth && getComputedStyle(code).overflowX,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["chat"], 0);
+    assert_eq!(result["panel"], 0);
+    // the block of code is moved sideways by itself
+    assert_eq!(result["code"], "auto");
+}
+
+#[test]
 fn a_pasted_screenshot_goes_with_the_message_and_can_be_taken_off_first() {
     let Some(result) = page(
         r##"
@@ -3254,24 +3288,33 @@ fn closing_while_the_agent_works_asks_first_and_esc_keeps_it_working() {
 }
 
 #[test]
-fn a_folder_too_big_for_save_points_is_said_once_in_a_conversation() {
+fn a_folder_too_big_for_save_points_is_said_in_basecamp_and_not_in_the_conversation() {
     let Some(result) = page(
         r##"
         await begin("tidy the desktop");
         emit("ibexx-event", { type: "save_points_off", files: 31583 });
         emit("ibexx-event", { type: "save_points_off", files: 31583 });
         await tick();
-        return [...document.querySelectorAll("#transcript .saving.off")].map((one) => one.textContent);
+        document.querySelector('.part[data-part="history"]').click();
+        await tick();
+        return {
+          // in the conversation it stayed in sight for the whole session
+          chat: document.getElementById("transcript").textContent.includes("Save points"),
+          saves: [...document.querySelectorAll("#p-saves li")].map((one) => one.textContent),
+          foot: document.getElementById("session").textContent,
+        };
         "##,
     ) else {
         return;
     };
+    assert_eq!(result["chat"], false);
     assert_eq!(
-        result,
+        result["saves"],
         serde_json::json!([
-            "Save points are off here: 31,583 files, more than 20,000. A .gitignore can leave some out."
+            "Off here: 31,583 files, more than 20,000. A .gitignore can leave some out."
         ])
     );
+    assert_eq!(result["foot"], "Save points off");
 }
 
 #[test]
@@ -4376,7 +4419,7 @@ fn the_fallback_models_are_picked_from_a_list_and_kept_the_moment_one_is_picked(
 }
 
 #[test]
-fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on() {
+fn shortening_has_a_figure_beside_its_switch_that_is_greyed_while_it_is_off() {
     let Some(result) = page(&format!(
         r##"{PREFS}
         replies.set_pref = (asked) => (replies.prefs = {{ ...replies.prefs, [asked.name]: asked.on }});
@@ -4384,7 +4427,11 @@ fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on()
         for (let n = 0; n < 4; n++) await tick();
         const row = document.querySelectorAll("#prefs-switches .pref")[2];
         const box = row.querySelector(".amount input");
-        const shown = () => [getComputedStyle(row.querySelector(".amount")).display !== "none", box.value, row.querySelector(".amount span").textContent];
+        // whether it can be typed in, what it says, and its unit
+        const shown = () => [!box.disabled, box.value, row.querySelector(".amount span").textContent];
+        // how far the switch is from the end of its row
+        const fromEnd = () => Math.round(row.getBoundingClientRect().right - row.querySelector(".switch").getBoundingClientRect().right);
+        const end = fromEnd();
         const on = shown();
         // a click in the figure is not a flip of the switch
         box.click();
@@ -4402,7 +4449,9 @@ fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on()
         const refused = [box.value, document.getElementById("prefs-said").textContent, document.getElementById("prefs-said").className];
         row.click();
         for (let n = 0; n < 4; n++) await tick();
-        const off = shown();
+        // off: the figure stays where it was, greyed, and the switch stays at the end of the row.
+        // with the figure taken away the switch slid over to the name
+        const off = shown().concat([getComputedStyle(row.querySelector(".amount")).display !== "none", row.querySelector(".amount").classList.contains("off"), fromEnd() === end]);
         // the map's size counts whichever way its switch stands: the helpers and the picture use it
         const map = document.querySelectorAll("#prefs-switches .pref")[0];
         map.click();
@@ -4430,7 +4479,10 @@ fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on()
         result["refused"],
         serde_json::json!(["60,000", "Shorten at 5,000 tokens or more.", "problem"])
     );
-    assert_eq!(result["off"][0], false);
+    assert_eq!(
+        result["off"],
+        serde_json::json!([false, "60,000", "tokens", true, true, true])
+    );
     assert_eq!(
         result["files"],
         serde_json::json!([true, "20,000", "files", "false"])

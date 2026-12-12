@@ -189,11 +189,13 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 .reply ul, .reply ol, .note ul, .note ol { padding-left: 20px; }
 .reply li, .note li { margin: 3px 0; }
 .reply li::marker, .note li::marker { color: var(--label); }
-.reply pre { padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--block); font: 13px/19px var(--mono); color: var(--body); white-space: pre; overflow-x: auto; }
-.reply table { border-collapse: collapse; font-size: 14px; line-height: 20px; }
-.reply th { padding: 5px 18px 5px 0; border-bottom: 1px solid var(--line-strong); font-weight: 500; color: var(--label); text-align: left; white-space: nowrap; }
-.reply td { padding: 5px 18px 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-.reply tr:last-child td { border-bottom: 0; }
+/* in a note between two steps as in a reply: left bare there, a block of code with one long
+   line made the whole conversation wider than the window, and what was to its right was cut off */
+.reply pre, .note pre { padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--block); font: 13px/19px var(--mono); color: var(--body); white-space: pre; overflow-x: auto; }
+.reply table, .note table { border-collapse: collapse; font-size: 14px; line-height: 20px; }
+.reply th, .note th { padding: 5px 18px 5px 0; border-bottom: 1px solid var(--line-strong); font-weight: 500; color: var(--label); text-align: left; white-space: nowrap; }
+.reply td, .note td { padding: 5px 18px 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.reply tr:last-child td, .note tr:last-child td { border-bottom: 0; }
 
 /* one line per step, on a thin rail that the dots sit on */
 .steps { position: relative; margin: 10px 0 0 9px; padding: 0 0 0 23px; list-style: none; }
@@ -328,7 +330,8 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 
 /* ------------------------------------------------------------ the side panel */
 
-#panel { flex: none; display: flex; flex-direction: column; width: 300px; overflow-y: auto; scrollbar-gutter: stable; padding: 6px 20px 16px; border-left: 1px solid var(--line); background: #0c0d11; }
+/* a name with no space in it breaks where the panel ends: it made the panel scroll sideways */
+#panel { flex: none; display: flex; flex-direction: column; width: 300px; overflow-y: auto; overflow-wrap: anywhere; scrollbar-gutter: stable; padding: 6px 20px 16px; border-left: 1px solid var(--line); background: #0c0d11; }
 body.no-panel #panel { display: none; }
 #panel section { padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
 #panel section:last-child { border-bottom: 0; }
@@ -674,7 +677,7 @@ p.none { margin: 8px 0 0; min-height: 18px; }
 .pref .switch:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--label); }
 /* a figure a switch goes by, in the row with it: how many tokens, how many files */
 .pref .amount { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; color: var(--label); cursor: default; }
-.pref .amount[hidden] { display: none; }
+.pref .amount.off { opacity: 0.4; }
 .pref .amount input { width: 78px; height: 26px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--well); outline: 0; font: 12px var(--mono); color: var(--bright); text-align: right; }
 .pref .amount input:focus { border-color: var(--label); }
 .pref .amount + .switch { margin-left: 8px; }
