@@ -1,6 +1,6 @@
 [package]
 name = "ibexx-grammars"
-version = "0.9.5"
+version = "0.9.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "The grammars Ibexx's code map reads code with, in a file of their own: loaded only when the map is used."
