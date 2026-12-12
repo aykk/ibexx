@@ -71,6 +71,8 @@ pub struct FileFacts {
     pub recent: bool,
     /// what it defines, the definitions others use most first
     pub defines: Vec<Defined>,
+    /// how many it defines, listed here or not
+    pub defines_count: usize,
     /// the files it uses, the best ranked first
     pub uses: Vec<Link>,
     /// the files that use it, the best ranked first
@@ -105,6 +107,9 @@ pub struct Together {
     pub path: String,
     /// commits that changed both
     pub times: u32,
+    /// it is a file of the map. one that is not, as one past the map's
+    /// limit or in no language the map reads, can be named and not asked of
+    pub mapped: bool,
 }
 
 /// The way from one file to another, a link at a time.
@@ -121,6 +126,8 @@ pub struct Trace {
 pub struct Reached {
     /// the files that use it, then the files that use those, and so on
     pub rings: Vec<Vec<String>>,
+    /// how many files each of those rings has, listed there or not
+    pub counts: Vec<usize>,
     /// every file that depends on it, through any number of steps
     pub all: usize,
 }
@@ -220,14 +227,15 @@ impl Map {
         };
         let uses: Vec<usize> = self.uses[i].keys().copied().collect();
         let used_by: Vec<usize> = self.used_by[i].iter().copied().collect();
+        let defines = self.ranked_defs(i);
         Ok(FileFacts {
             path: file.path.clone(),
             lang: file.lang.name(),
             place: self.order.iter().position(|&at| at == i).unwrap_or(0) + 1,
             files: self.files.len(),
             recent: file.recent,
-            defines: self
-                .ranked_defs(i)
+            defines_count: defines.len(),
+            defines: defines
                 .into_iter()
                 .take(FACTS_DEFS)
                 .map(|def| Defined {
@@ -263,6 +271,7 @@ impl Map {
                         .map(|partner| Together {
                             path: partner.path.clone(),
                             times: partner.together,
+                            mapped: self.index_of(&partner.path).is_some(),
                         })
                         .collect()
                 })
@@ -337,6 +346,7 @@ impl Map {
         let i = self.mapped(path)?;
         let mut seen: HashSet<usize> = HashSet::from([i]);
         let mut rings: Vec<Vec<String>> = Vec::new();
+        let mut counts: Vec<usize> = Vec::new();
         let mut ring: Vec<usize> = vec![i];
         while rings.len() < RINGS {
             let mut next: BTreeSet<usize> = BTreeSet::new();
@@ -351,6 +361,7 @@ impl Map {
                 break;
             }
             ring = self.by_rank(&next.into_iter().collect::<Vec<_>>());
+            counts.push(ring.len());
             rings.push(
                 ring.iter()
                     .take(RING_FILES)
@@ -360,6 +371,7 @@ impl Map {
         }
         Ok(Reached {
             rings,
+            counts,
             all: self.depend_in_all(i),
         })
     }

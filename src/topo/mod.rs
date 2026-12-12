@@ -114,7 +114,7 @@ use tree_sitter_tags::{TagsConfiguration, TagsContext};
 /// Raised when the cache's shape or what is kept of a file changes, so
 /// that a cache an older build wrote is read again from the files. A
 /// change of the queries needs no raise: they are hashed into the cache.
-const CACHE_VERSION: u32 = 3;
+const CACHE_VERSION: u32 = 4;
 /// A larger file is left out: at that size it is most likely generated or
 /// bundled, and parsing it costs much for little.
 const MAX_FILE_BYTES: u64 = 512 * 1024;
@@ -146,6 +146,12 @@ const IMPORT_WEIGHT: f64 = 1.0;
 const HANDED_STEPS: usize = 3;
 /// The most files one file is taken to have in reach with no name said.
 const MOST_TAKEN: usize = 600;
+/// The most brackets a file may have open at once and still be read. Code
+/// is not written a tenth as deep, and the grammars take a time that grows
+/// with the square of the depth: a file sixteen thousand deep took five
+/// seconds, one a hundred thousand deep minutes, with every other map
+/// waiting behind it.
+const MAX_NESTING: usize = 2_000;
 /// The most manifests one map reads to learn the project's roots.
 const MAX_MANIFESTS: usize = 400;
 /// Definitions shown for each file in the overview.
@@ -562,6 +568,10 @@ fn tags_with(context: &mut TagsContext, lang: Lang, source: &[u8]) -> Tags {
     let Some(config) = lang.config() else {
         return out;
     };
+    // such a file is kept as one that says nothing
+    if nested_past(source, MAX_NESTING) {
+        return out;
+    }
     let Ok((found, _)) = context.generate_tags(config, source, None) else {
         return out;
     };
@@ -688,6 +698,26 @@ fn tags_with(context: &mut TagsContext, lang: Lang, source: &[u8]) -> Tags {
     out.imports = stated.imports;
     out.packages = stated.packages;
     out
+}
+
+/// Whether more than `most` brackets are open at once anywhere in the file.
+/// Counted over the bytes as they are, a bracket in a string as any other:
+/// it only has to tell code from what no one wrote.
+fn nested_past(source: &[u8], most: usize) -> bool {
+    let mut open = 0usize;
+    for byte in source {
+        match byte {
+            b'{' | b'(' | b'[' => {
+                open += 1;
+                if open > most {
+                    return true;
+                }
+            }
+            b'}' | b')' | b']' => open = open.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The 1-based line of a byte, from where the line breaks are.
@@ -1338,11 +1368,7 @@ impl Map {
             if !dent.file_type().is_some_and(|kind| kind.is_file()) {
                 continue;
             }
-            if dent
-                .file_name()
-                .to_str()
-                .is_some_and(|name| imports::MANIFESTS.contains(&name))
-            {
+            if dent.file_name().to_str().is_some_and(imports::is_manifest) {
                 let rel = rel_display(ctx, dent.path());
                 // a package someone else wrote names nothing of the project's
                 let vendored = rel.split('/').any(|part| part == "node_modules");
@@ -1557,10 +1583,12 @@ impl Map {
             let mut names: BTreeMap<&str, bool> = BTreeMap::new();
             let mut shared: HashMap<&str, Reach> = HashMap::new();
             // what a JavaScript or TypeScript module exports by a list.
-            // none where the file is no module: a script's names are all's
+            // none where the file is no module: a script's names are all's.
+            // asked of those languages alone: no other has modules of this kind
             let exported: Option<HashSet<&str>> = file
                 .imports
                 .iter()
+                .filter(|_| matches!(file.lang, Lang::JavaScript | Lang::TypeScript | Lang::Tsx))
                 .find(|import| import.from == imports::EXPORTS)
                 .map(|import| import.names.iter().map(String::as_str).collect());
             for def in &file.defs {
@@ -1620,7 +1648,7 @@ impl Map {
                 packages: &file.packages,
             })
             .collect();
-        let reaches = imports::resolve(&units, roots);
+        let imports::Resolved { reaches, sets_of } = imports::resolve(&units, roots);
         let taken: Vec<BTreeSet<usize>> = (0..n).map(|i| taken_whole(&reaches, i)).collect();
         let mut uses: Vec<BTreeMap<usize, BTreeSet<String>>> = vec![BTreeMap::new(); n];
         let mut used_by: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
@@ -1648,17 +1676,15 @@ impl Map {
             let reach = &reaches[i];
             // where each name an import accounts for is from, and with it
             // the names reached through one, as `dumps` in `json.dumps(..)`
-            let mut from: HashMap<&str, BTreeSet<usize>> = reach
+            let mut from: HashMap<&str, imports::Sources> = reach
                 .named
                 .iter()
-                .map(|(name, files)| (name.as_str(), files.clone()))
+                .map(|(name, from)| (name.as_str(), from.clone()))
                 .collect();
             for (through, names) in &file.via {
-                if let Some(files) = reach.named.get(through) {
+                if let Some(handle) = reach.named.get(through) {
                     for name in names {
-                        from.entry(name.as_str())
-                            .or_default()
-                            .extend(files.iter().copied());
+                        from.entry(name.as_str()).or_default().add(handle);
                     }
                 }
             }
@@ -1696,8 +1722,17 @@ impl Map {
                     .filter(|d| !method && d.plain)
                     .map(|d| d.file)
                     .collect();
-                let follow = |files: &BTreeSet<usize>| {
-                    handed_on(name, files, &plain, &plain_names, &reaches, &taken)
+                let follow = |from: &imports::Sources| {
+                    handed_on(
+                        name,
+                        from,
+                        &plain,
+                        defined_in,
+                        &plain_names,
+                        &reaches,
+                        &taken,
+                        &sets_of,
+                    )
                 };
                 let (meant, by_import) = match from.get(name.as_str()) {
                     _ if method => (Vec::new(), false),
@@ -2500,19 +2535,20 @@ fn one_unit(files: &[MapFile], defined_in: &[usize]) -> bool {
     matches!(defined_in, [a, b] if stem(*a) == stem(*b) && header(*a) != header(*b))
 }
 
-/// The files whose names a file may use with no name said: what it takes
+/// The files whose names a file hands on with no name said: what it takes
 /// whole, and what those take whole in turn, as a header that includes
-/// another.
+/// another. The files of its own package are not among them: they are in
+/// its reach, and it gives them to no one.
 fn taken_whole(reaches: &[imports::Reach], i: usize) -> BTreeSet<usize> {
     let mut taken: BTreeSet<usize> = BTreeSet::new();
-    let mut at: Vec<usize> = reaches[i].open.iter().copied().collect();
+    let mut at: Vec<usize> = reaches[i].open.files.iter().copied().collect();
     for _ in 0..HANDED_STEPS {
         let mut next = Vec::new();
         for j in at {
             if j == i || taken.len() >= MOST_TAKEN || !taken.insert(j) {
                 continue;
             }
-            next.extend(reaches[j].open.iter().copied());
+            next.extend(reaches[j].open.files.iter().copied());
         }
         if next.is_empty() {
             break;
@@ -2525,19 +2561,38 @@ fn taken_whole(reaches: &[imports::Reach], i: usize) -> BTreeSet<usize> {
 /// Which of the files that define a name an import means, and whether
 /// the files it leads to account for the name at all. `from` is where the
 /// import leads: a file there that defines the name, or the file that one
-/// has it from in turn (`pub use`, `export .. from`, an `__init__`).
+/// has it from in turn (`pub use`, `export .. from`, an `__init__`). Where
+/// it leads to a whole package, the files of that package that define the
+/// name: `definers` is every file that does.
+#[allow(clippy::too_many_arguments)]
 fn handed_on(
     name: &str,
-    from: &BTreeSet<usize>,
+    from: &imports::Sources,
     plain: &[usize],
+    definers: &[Definer],
     plain_names: &[HashSet<&str>],
     reaches: &[imports::Reach],
     taken: &[BTreeSet<usize>],
+    sets_of: &[Vec<usize>],
 ) -> (Vec<usize>, bool) {
     let mut seen: HashSet<usize> = HashSet::new();
     let mut meant: Vec<usize> = Vec::new();
     let mut accounted = false;
-    let mut at: Vec<usize> = from.iter().copied().collect();
+    // asked of the files that define the name, which are few, and not of
+    // the package's files: in a package of thousands, each file asking each
+    // other for each name it uses took minutes
+    if !from.sets.is_empty() {
+        for definer in definers.iter().filter(|definer| definer.plain) {
+            if sets_of[definer.file]
+                .iter()
+                .any(|set| from.sets.contains(set))
+            {
+                meant.push(definer.file);
+                accounted = true;
+            }
+        }
+    }
+    let mut at: Vec<usize> = from.files.iter().copied().collect();
     for _ in 0..=HANDED_STEPS {
         let mut next = Vec::new();
         for j in at {
@@ -2553,7 +2608,7 @@ fn handed_on(
             }
             if let Some(more) = reaches[j].named.get(name) {
                 accounted = true;
-                next.extend(more.iter().copied());
+                next.extend(more.files.iter().copied());
             }
             // handed on with all the rest: `pub use x::*`
             meant.extend(plain.iter().copied().filter(|k| taken[j].contains(k)));

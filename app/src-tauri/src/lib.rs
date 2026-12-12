@@ -997,6 +997,10 @@ mod tests {
             json["defines"],
             serde_json::json!([{"name": "save_item", "kind": "function", "line": 1}])
         );
+        // no history in this folder: nothing changes with it. where there
+        // is, each file is `{path, times, mapped}`
+        assert_eq!(json["changes_with"], serde_json::json!([]));
+        assert_eq!(json["defines_count"], 1);
         assert_eq!(
             json["used_by"],
             serde_json::json!([
@@ -1018,6 +1022,15 @@ mod tests {
         assert_eq!(reach.all, 3);
         assert_eq!(reach.rings.len(), 2);
         assert_eq!(reach.rings[1], ["src/top.rs"]);
+        // as the window is handed it: each ring's files, and how many each has
+        assert_eq!(
+            serde_json::to_value(&reach).unwrap(),
+            serde_json::json!({
+                "rings": [["src/mid.rs", "gen/made.rs"], ["src/top.rs"]],
+                "counts": [2, 1],
+                "all": 3
+            })
+        );
 
         // a file that is not in the map: a sentence, not a crash
         let gone = map::facts_of(&ctx, "src/gone.rs").unwrap_err().to_string();

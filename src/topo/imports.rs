@@ -17,12 +17,23 @@
 //! for the names. It is not a compiler. A path it cannot follow leads
 //! nowhere, and a name it says nothing of links by its spelling as before,
 //! where only one file defines it.
+//!
+//! What is known to be someone else's leads to no file, whatever the
+//! project names alike: a module of Python's or Node's own library, a
+//! package a `package.json` says the project depends on, a Go path outside
+//! the module the file is in, a Rust crate no manifest of the project
+//! names. A file is looked for where its language would look, not wherever
+//! one of that name happens to be.
+//!
+//! The files of one package, which see each other with no import, are kept
+//! as one number for the package and not as a list in each file: a package
+//! of five thousand files is then no more to keep, or to ask, than fifty.
 
 use super::Lang;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// One thing a file imports.
@@ -50,12 +61,20 @@ pub struct Stated {
 /// The most imports kept of one file: a generated file can hold thousands.
 const MOST: usize = 600;
 /// Where the names a file binds itself are kept, as an import from nowhere:
-/// `let pick = ..` makes `pick(..)` a call of the file's own.
-pub const LOCAL: &str = "=";
+/// `let pick = ..` makes `pick(..)` a call of the file's own. It starts
+/// with a line break, as the one below: no import read here holds one, so
+/// no file can import something of this name.
+pub const LOCAL: &str = "\nlocal";
 /// Where the names a JavaScript or TypeScript module exports are kept. A
 /// file that has it is a module: what it does not export, no other file
 /// can use.
-pub const EXPORTS: &str = "export";
+pub const EXPORTS: &str = "\nexports";
+/// How deep a `use` tree is read. Code is not written deeper, and a tree
+/// that is has no bottom: read to the end of it, the stack ran out and took
+/// the program with it.
+const USE_DEPTH: usize = 16;
+/// The most of a file one list in brackets is looked for its end in.
+const LIST_MOST: usize = 20_000;
 
 /// The names in a list of parameters or of a pattern: `a, b: T = 1, ...rest`,
 /// `{ a, b: c }`. What stands before a `:` is a key or the name itself; a
@@ -124,6 +143,35 @@ fn uncommented(source: &str, line: &[&str], block: Option<(&str, &str)>, triple:
         rest = &rest[c.len_utf8()..];
     }
     out
+}
+
+/// Where the next of a mark is, at or after a place. The places asked for
+/// only go forward, so one found is kept until it is passed: a file of
+/// lists that are never closed is read to its end once, not once a list.
+struct Ahead {
+    mark: char,
+    /// the place last looked from, and what was found from there
+    kept: Option<(usize, Option<usize>)>,
+}
+
+impl Ahead {
+    fn new(mark: char) -> Ahead {
+        Ahead { mark, kept: None }
+    }
+
+    fn at(&mut self, text: &str, from: usize) -> Option<usize> {
+        match self.kept {
+            Some((asked, found)) if asked <= from && found.is_none_or(|at| at >= from) => found,
+            _ => {
+                let found = text
+                    .get(from..)
+                    .and_then(|rest| rest.find(self.mark))
+                    .map(|at| from + at);
+                self.kept = Some((from, found));
+                found
+            }
+        }
+    }
 }
 
 /// Imports gathered, each path once, with every name it brings.
@@ -318,15 +366,13 @@ fn rust(text: &str, out: &mut Gathered) {
     });
     // how many modules written out in the file itself a place is inside of
     let inline = inline_modules(text);
-    let depth = |at: usize| {
-        inline
-            .iter()
-            .filter(|(start, end)| *start < at && at < *end)
-            .count()
+    let depth = |at: usize| match inline.partition_point(|(from, _)| *from < at) {
+        0 => 0,
+        after => inline[after - 1].1,
     };
     for found in USE.captures_iter(text) {
         let at = found.get(0).map_or(0, |all| all.start());
-        rust_tree(&found[1], "", depth(at), out);
+        rust_tree(&found[1], "", depth(at), 0, out);
     }
     // a path written out where it is used: `crate::tools::walker(..)`. it
     // says where the name at its end is from, in the project or outside it
@@ -360,26 +406,44 @@ fn rust(text: &str, out: &mut Gathered) {
     }
 }
 
-/// Where the modules written out in the file itself are: `mod tests { .. }`,
-/// from its brace to the one that closes it.
+/// Where the modules written out in the file itself are, `mod tests { .. }`
+/// from its brace to the one that closes it, as the places where the count
+/// of them changes: each place, and how many a place after it is inside of.
+/// Read in one pass over the file: a file of a thousand modules, each looked
+/// for its closing brace from its own start, was read a thousand times.
 fn inline_modules(text: &str) -> Vec<(usize, usize)> {
     static INLINE: LazyLock<Regex> = LazyLock::new(|| re(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{"));
-    INLINE
+    let mut starts = INLINE
         .find_iter(text)
-        .map(|found| {
-            let start = found.end() - 1;
-            let mut open = 0usize;
-            let end = text[start..].bytes().position(|b| {
-                match b {
-                    b'{' => open += 1,
-                    b'}' => open = open.saturating_sub(1),
-                    _ => return false,
+        .map(|found| found.end() - 1)
+        .peekable();
+    if starts.peek().is_none() {
+        return Vec::new();
+    }
+    let mut changes: Vec<(usize, usize)> = Vec::new();
+    // the braces open at each module's own, for the modules a place is inside of
+    let mut inside: Vec<usize> = Vec::new();
+    let mut open = 0usize;
+    for (at, byte) in text.bytes().enumerate() {
+        match byte {
+            b'{' => {
+                if starts.next_if_eq(&at).is_some() {
+                    inside.push(open);
+                    changes.push((at, inside.len()));
                 }
-                open == 0
-            });
-            (start, end.map_or(text.len(), |end| start + end))
-        })
-        .collect()
+                open += 1;
+            }
+            b'}' => {
+                open = open.saturating_sub(1);
+                if inside.last() == Some(&open) {
+                    inside.pop();
+                    changes.push((at, inside.len()));
+                }
+            }
+            _ => {}
+        }
+    }
+    changes
 }
 
 /// A path as the file's own module would write it, `depth` modules written
@@ -398,7 +462,10 @@ fn from_file(path: &str, depth: usize) -> Option<String> {
 }
 
 /// The leaves of a `use` tree: `a::{b, c::d as e, self, *}`.
-fn rust_tree(tree: &str, prefix: &str, depth: usize, out: &mut Gathered) {
+fn rust_tree(tree: &str, prefix: &str, depth: usize, level: usize, out: &mut Gathered) {
+    if level > USE_DEPTH {
+        return;
+    }
     let tree = tree.trim();
     if let Some(open) = tree.find('{') {
         let Some(close) = tree.rfind('}') else {
@@ -416,13 +483,13 @@ fn rust_tree(tree: &str, prefix: &str, depth: usize, out: &mut Gathered) {
                 '{' => nested += 1,
                 '}' => nested = nested.saturating_sub(1),
                 ',' if nested == 0 => {
-                    rust_tree(&inner[from..at], &prefix, depth, out);
+                    rust_tree(&inner[from..at], &prefix, depth, level + 1, out);
                     from = at + 1;
                 }
                 _ => {}
             }
         }
-        rust_tree(&inner[from..], &prefix, depth, out);
+        rust_tree(&inner[from..], &prefix, depth, level + 1, out);
         return;
     }
     let mut words = tree.split_whitespace();
@@ -459,11 +526,10 @@ fn rust_tree(tree: &str, prefix: &str, depth: usize, out: &mut Gathered) {
 }
 
 fn python(text: &str, out: &mut Gathered) {
-    static FROM: LazyLock<Regex> = LazyLock::new(|| {
-        re(
-            r"(?m)^[ \t]*from[ \t]+(\.*[A-Za-z_][\w.]*|\.+)[ \t]+import[ \t]+(\([^)]*\)|[^\n\\]*(?:\\\r?\n[^\n\\]*)*)",
-        )
-    });
+    // what comes after `import` is read by hand: as one pattern, each line
+    // of a list never closed was read to the end of the file for its `)`
+    static FROM: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?m)^[ \t]*from[ \t]+(\.*[A-Za-z_][\w.]*|\.+)[ \t]+import[ \t]+"));
     static IMPORT: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^[ \t]*import[ \t]+([^\n]+)"));
     static HANDED: LazyLock<Regex> = LazyLock::new(|| {
         re(
@@ -487,8 +553,38 @@ fn python(text: &str, out: &mut Gathered) {
             .flat_map(listed);
         out.add(LOCAL, params.collect::<Vec<_>>());
     }
-    for found in FROM.captures_iter(text) {
-        let names = found[2]
+    let (mut opens, mut closes) = (Ahead::new('('), Ahead::new(')'));
+    let mut at = 0;
+    while let Some(found) = FROM.captures_at(text, at) {
+        let start = found.get(0).map_or(text.len(), |head| head.end());
+        let rest = &text[start..];
+        // a list in brackets may run over lines. one that is not closed in
+        // reach, or before the next list opens, is its own line and no more
+        let listed_to = rest
+            .starts_with('(')
+            .then(|| closes.at(text, start))
+            .flatten()
+            .filter(|end| end - start <= LIST_MOST)
+            .filter(|end| opens.at(text, start + 1).is_none_or(|open| open > *end));
+        let end = match listed_to {
+            Some(end) => end + 1,
+            None => {
+                // to the end of the line, and of each line a `\` carries it on to
+                let mut end = start;
+                loop {
+                    let line = text[end..].find('\n').map_or(text.len(), |at| end + at);
+                    let carried = text[end..line].trim_end_matches('\r').ends_with('\\');
+                    end = (line + 1).min(text.len());
+                    if !carried || line == text.len() {
+                        break;
+                    }
+                }
+                end
+            }
+        };
+        at = end.max(start);
+        let names = text[start..end]
+            .trim()
             .trim_matches(|c| matches!(c, '(' | ')'))
             .replace(['\\', '\n', '\r'], " ");
         let mut bound = Vec::new();
@@ -503,6 +599,9 @@ fn python(text: &str, out: &mut Gathered) {
             }
         }
         out.add(&found[1], bound);
+        if at >= text.len() {
+            break;
+        }
     }
     for found in IMPORT.captures_iter(text) {
         for part in found[1].split(',') {
@@ -786,14 +885,383 @@ fn includes(text: &str, out: &mut Gathered) {
     }
 }
 
-/// The files named beside the source that say where a project's own parts
-/// are rooted. Read on the map's walk.
-pub const MANIFESTS: [&str; 5] = [
-    "Cargo.toml",
-    "go.mod",
-    "tsconfig.json",
-    "jsconfig.json",
-    "package.json",
+/// Whether a file of this name, found beside the source, says where a
+/// project's own parts are rooted. Read on the map's walk.
+pub fn is_manifest(name: &str) -> bool {
+    matches!(name, "Cargo.toml" | "go.mod" | "package.json") || is_script_config(name)
+}
+
+/// `tsconfig.json`, `jsconfig.json`, and the ones they are split into or
+/// built on: `tsconfig.base.json`, `tsconfig.app.json`.
+fn is_script_config(name: &str) -> bool {
+    (name.starts_with("tsconfig") || name.starts_with("jsconfig")) && name.ends_with(".json")
+}
+
+/// How many configs one is followed through by what it `extends`.
+const EXTENDS_STEPS: usize = 3;
+
+/// The modules of Python's own library: `sys.stdlib_module_names` of
+/// Python 3.14. An import of one leads to no file of the project.
+const PYTHON_STD: [&str; 297] = [
+    "__future__",
+    "_abc",
+    "_aix_support",
+    "_android_support",
+    "_apple_support",
+    "_ast",
+    "_ast_unparse",
+    "_asyncio",
+    "_bisect",
+    "_blake2",
+    "_bz2",
+    "_codecs",
+    "_codecs_cn",
+    "_codecs_hk",
+    "_codecs_iso2022",
+    "_codecs_jp",
+    "_codecs_kr",
+    "_codecs_tw",
+    "_collections",
+    "_collections_abc",
+    "_colorize",
+    "_compat_pickle",
+    "_contextvars",
+    "_csv",
+    "_ctypes",
+    "_curses",
+    "_curses_panel",
+    "_datetime",
+    "_dbm",
+    "_decimal",
+    "_elementtree",
+    "_frozen_importlib",
+    "_frozen_importlib_external",
+    "_functools",
+    "_gdbm",
+    "_hashlib",
+    "_heapq",
+    "_hmac",
+    "_imp",
+    "_interpchannels",
+    "_interpqueues",
+    "_interpreters",
+    "_io",
+    "_ios_support",
+    "_json",
+    "_locale",
+    "_lsprof",
+    "_lzma",
+    "_markupbase",
+    "_md5",
+    "_multibytecodec",
+    "_multiprocessing",
+    "_opcode",
+    "_opcode_metadata",
+    "_operator",
+    "_osx_support",
+    "_overlapped",
+    "_pickle",
+    "_posixshmem",
+    "_posixsubprocess",
+    "_py_abc",
+    "_py_warnings",
+    "_pydatetime",
+    "_pydecimal",
+    "_pyio",
+    "_pylong",
+    "_pyrepl",
+    "_queue",
+    "_random",
+    "_remote_debugging",
+    "_scproxy",
+    "_sha1",
+    "_sha2",
+    "_sha3",
+    "_signal",
+    "_sitebuiltins",
+    "_socket",
+    "_sqlite3",
+    "_sre",
+    "_ssl",
+    "_stat",
+    "_statistics",
+    "_string",
+    "_strptime",
+    "_struct",
+    "_suggestions",
+    "_symtable",
+    "_sysconfig",
+    "_thread",
+    "_threading_local",
+    "_tkinter",
+    "_tokenize",
+    "_tracemalloc",
+    "_types",
+    "_typing",
+    "_uuid",
+    "_warnings",
+    "_weakref",
+    "_weakrefset",
+    "_winapi",
+    "_wmi",
+    "_zoneinfo",
+    "_zstd",
+    "abc",
+    "annotationlib",
+    "antigravity",
+    "argparse",
+    "array",
+    "ast",
+    "asyncio",
+    "atexit",
+    "base64",
+    "bdb",
+    "binascii",
+    "bisect",
+    "builtins",
+    "bz2",
+    "cProfile",
+    "calendar",
+    "cmath",
+    "cmd",
+    "code",
+    "codecs",
+    "codeop",
+    "collections",
+    "colorsys",
+    "compileall",
+    "compression",
+    "concurrent",
+    "configparser",
+    "contextlib",
+    "contextvars",
+    "copy",
+    "copyreg",
+    "csv",
+    "ctypes",
+    "curses",
+    "dataclasses",
+    "datetime",
+    "dbm",
+    "decimal",
+    "difflib",
+    "dis",
+    "doctest",
+    "email",
+    "encodings",
+    "ensurepip",
+    "enum",
+    "errno",
+    "faulthandler",
+    "fcntl",
+    "filecmp",
+    "fileinput",
+    "fnmatch",
+    "fractions",
+    "ftplib",
+    "functools",
+    "gc",
+    "genericpath",
+    "getopt",
+    "getpass",
+    "gettext",
+    "glob",
+    "graphlib",
+    "grp",
+    "gzip",
+    "hashlib",
+    "heapq",
+    "hmac",
+    "html",
+    "http",
+    "idlelib",
+    "imaplib",
+    "importlib",
+    "inspect",
+    "io",
+    "ipaddress",
+    "itertools",
+    "json",
+    "keyword",
+    "linecache",
+    "locale",
+    "logging",
+    "lzma",
+    "mailbox",
+    "marshal",
+    "math",
+    "mimetypes",
+    "mmap",
+    "modulefinder",
+    "msvcrt",
+    "multiprocessing",
+    "netrc",
+    "nt",
+    "ntpath",
+    "nturl2path",
+    "numbers",
+    "opcode",
+    "operator",
+    "optparse",
+    "os",
+    "pathlib",
+    "pdb",
+    "pickle",
+    "pickletools",
+    "pkgutil",
+    "platform",
+    "plistlib",
+    "poplib",
+    "posix",
+    "posixpath",
+    "pprint",
+    "profile",
+    "pstats",
+    "pty",
+    "pwd",
+    "py_compile",
+    "pyclbr",
+    "pydoc",
+    "pydoc_data",
+    "pyexpat",
+    "queue",
+    "quopri",
+    "random",
+    "re",
+    "readline",
+    "reprlib",
+    "resource",
+    "rlcompleter",
+    "runpy",
+    "sched",
+    "secrets",
+    "select",
+    "selectors",
+    "shelve",
+    "shlex",
+    "shutil",
+    "signal",
+    "site",
+    "smtplib",
+    "socket",
+    "socketserver",
+    "sqlite3",
+    "sre_compile",
+    "sre_constants",
+    "sre_parse",
+    "ssl",
+    "stat",
+    "statistics",
+    "string",
+    "stringprep",
+    "struct",
+    "subprocess",
+    "symtable",
+    "sys",
+    "sysconfig",
+    "syslog",
+    "tabnanny",
+    "tarfile",
+    "tempfile",
+    "termios",
+    "textwrap",
+    "this",
+    "threading",
+    "time",
+    "timeit",
+    "tkinter",
+    "token",
+    "tokenize",
+    "tomllib",
+    "trace",
+    "traceback",
+    "tracemalloc",
+    "tty",
+    "turtle",
+    "turtledemo",
+    "types",
+    "typing",
+    "unicodedata",
+    "unittest",
+    "urllib",
+    "uuid",
+    "venv",
+    "warnings",
+    "wave",
+    "weakref",
+    "webbrowser",
+    "winreg",
+    "winsound",
+    "wsgiref",
+    "xml",
+    "xmlrpc",
+    "zipapp",
+    "zipfile",
+    "zipimport",
+    "zlib",
+    "zoneinfo",
+];
+
+/// The modules Node has built in that are imported by their bare name:
+/// `require('module').builtinModules` of Node 24, by first part. With
+/// `node:` before it, any name is Node's.
+const NODE_STD: [&str; 56] = [
+    "_http_agent",
+    "_http_client",
+    "_http_common",
+    "_http_incoming",
+    "_http_outgoing",
+    "_http_server",
+    "_stream_duplex",
+    "_stream_passthrough",
+    "_stream_readable",
+    "_stream_transform",
+    "_stream_wrap",
+    "_stream_writable",
+    "_tls_common",
+    "_tls_wrap",
+    "assert",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "domain",
+    "events",
+    "fs",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "module",
+    "net",
+    "os",
+    "path",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "repl",
+    "stream",
+    "string_decoder",
+    "sys",
+    "timers",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
 ];
 
 /// Where the project's own crates, modules and packages are rooted, from its
@@ -802,12 +1270,14 @@ pub const MANIFESTS: [&str; 5] = [
 pub struct Roots {
     /// a Rust crate's name, and the folder its manifest is in
     crates: Vec<(String, String)>,
+    /// the folders that hold a crate's manifest
+    crate_dirs: BTreeSet<String>,
     /// a Go module's path, and the folder its `go.mod` is in
     go: Vec<(String, String)>,
-    /// a folder with a `tsconfig.json`, and how it leads paths on
+    /// each `tsconfig.json` and the like, and how it leads paths on
     scripts: Vec<Aliases>,
-    /// a JavaScript package's name, its folder and its `main`
-    packages: Vec<(String, String, Option<String>)>,
+    /// each `package.json`
+    packages: Vec<Package>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -817,6 +1287,16 @@ struct Aliases {
     base: Option<String>,
     /// a pattern such as `@/*`, and the first place it leads to
     paths: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Package {
+    /// the name other packages of the project import it by
+    name: Option<String>,
+    dir: String,
+    main: Option<String>,
+    /// the packages it says it depends on: someone else's
+    needs: BTreeSet<String>,
 }
 
 fn folder(path: &str) -> &str {
@@ -855,15 +1335,70 @@ fn under(path: &str, dir: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// A `tsconfig.json` as JSON: the file allows comments and a comma before a
+/// closing bracket.
+fn script_config(text: &str) -> Option<Value> {
+    static LAST_COMMA: LazyLock<Regex> = LazyLock::new(|| re(r",(\s*[}\]])"));
+    let plain = uncommented(text, &["//"], Some(("/*", "*/")), false);
+    let plain = LAST_COMMA.replace_all(&plain, "$1");
+    serde_json::from_str::<Value>(&plain).ok()
+}
+
+/// What one config says of paths by itself: where paths that are not
+/// relative start from, and its aliases, each led to its first place.
+fn own_aliases(dir: &str, json: &Value) -> (Option<String>, Option<Vec<(String, String)>>) {
+    let options = &json["compilerOptions"];
+    let base = options
+        .get("baseUrl")
+        .and_then(Value::as_str)
+        .and_then(|base| join(dir, base));
+    let from = base.clone().unwrap_or_else(|| dir.to_string());
+    let paths = options
+        .get("paths")
+        .and_then(Value::as_object)
+        .map(|paths| {
+            paths
+                .iter()
+                .filter_map(|(pattern, to)| {
+                    let first = to.as_array()?.first()?.as_str()?;
+                    Some((pattern.clone(), join(&from, first)?))
+                })
+                .collect()
+        });
+    (base, paths)
+}
+
+/// The configs one says it `extends`, as paths below the project. One that
+/// is a package's, not a file beside it, is someone else's and is left.
+fn extended(dir: &str, json: &Value, configs: &BTreeMap<String, Value>) -> Vec<String> {
+    let named: Vec<&str> = match &json["extends"] {
+        Value::String(one) => vec![one.as_str()],
+        Value::Array(several) => several.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    named
+        .into_iter()
+        .filter(|name| name.starts_with('.'))
+        .filter_map(|name| {
+            let at = join(dir, name)?;
+            [at.clone(), format!("{at}.json")]
+                .into_iter()
+                .find(|path| configs.contains_key(path))
+        })
+        .collect()
+}
+
 impl Roots {
     /// From the manifests found: each one's path below the project, and its text.
     pub fn of(manifests: &[(String, String)]) -> Roots {
         let mut roots = Roots::default();
+        let mut configs: BTreeMap<String, Value> = BTreeMap::new();
         for (path, text) in manifests {
             let dir = folder(path).to_string();
             match file_name(path) {
                 "Cargo.toml" => {
                     if let Some(name) = crate_name(text) {
+                        roots.crate_dirs.insert(dir.clone());
                         roots.crates.push((name, dir));
                     }
                 }
@@ -881,41 +1416,71 @@ impl Roots {
                     let Ok(json) = serde_json::from_str::<Value>(text) else {
                         continue;
                     };
-                    let main = json.get("main").and_then(Value::as_str).map(str::to_string);
-                    if let Some(name) = json.get("name").and_then(Value::as_str) {
-                        roots.packages.push((name.to_string(), dir, main));
+                    let text_of =
+                        |key: &str| json.get(key).and_then(Value::as_str).map(str::to_string);
+                    let mut needs: BTreeSet<String> = BTreeSet::new();
+                    for kind in [
+                        "dependencies",
+                        "devDependencies",
+                        "peerDependencies",
+                        "optionalDependencies",
+                    ] {
+                        let Some(listed) = json.get(kind).and_then(Value::as_object) else {
+                            continue;
+                        };
+                        for name in listed.keys() {
+                            // the types of a package say the package is one
+                            // too: `@types/node`, `@types/babel__core`
+                            if let Some(typed) = name.strip_prefix("@types/") {
+                                needs.insert(match typed.split_once("__") {
+                                    Some((scope, name)) => format!("@{scope}/{name}"),
+                                    None => typed.to_string(),
+                                });
+                            }
+                            needs.insert(name.clone());
+                        }
                     }
+                    roots.packages.push(Package {
+                        name: text_of("name"),
+                        dir,
+                        main: text_of("main"),
+                        needs,
+                    });
                 }
                 _ => {
-                    // the file allows comments and a comma before a closing bracket
-                    static LAST_COMMA: LazyLock<Regex> = LazyLock::new(|| re(r",(\s*[}\]])"));
-                    let plain = uncommented(text, &["//"], Some(("/*", "*/")), false);
-                    let plain = LAST_COMMA.replace_all(&plain, "$1");
-                    let Ok(json) = serde_json::from_str::<Value>(&plain) else {
-                        continue;
-                    };
-                    let options = &json["compilerOptions"];
-                    let base = options
-                        .get("baseUrl")
-                        .and_then(Value::as_str)
-                        .and_then(|base| join(&dir, base));
-                    let from = base.clone().unwrap_or_else(|| dir.clone());
-                    let paths = options
-                        .get("paths")
-                        .and_then(Value::as_object)
-                        .map(|paths| {
-                            paths
-                                .iter()
-                                .filter_map(|(pattern, to)| {
-                                    let first = to.as_array()?.first()?.as_str()?;
-                                    Some((pattern.clone(), join(&from, first)?))
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    roots.scripts.push(Aliases { dir, base, paths });
+                    if let Some(json) = script_config(text) {
+                        configs.insert(path.clone(), json);
+                    }
                 }
             }
+        }
+        for (path, json) in &configs {
+            let dir = folder(path);
+            let (mut base, mut paths) = own_aliases(dir, json);
+            // what it does not say itself, the config it extends may: a
+            // step at a time, each config's paths from where that one is
+            let mut at: Vec<String> = extended(dir, json, &configs);
+            for _ in 0..EXTENDS_STEPS {
+                let mut next = Vec::new();
+                for parent in &at {
+                    let (Some(json), dir) = (configs.get(parent), folder(parent)) else {
+                        continue;
+                    };
+                    let (parent_base, parent_paths) = own_aliases(dir, json);
+                    base = base.or(parent_base);
+                    paths = paths.or(parent_paths);
+                    next.extend(extended(dir, json, &configs));
+                }
+                if next.is_empty() || (base.is_some() && paths.is_some()) {
+                    break;
+                }
+                at = next;
+            }
+            roots.scripts.push(Aliases {
+                dir: dir.to_string(),
+                base,
+                paths: paths.unwrap_or_default(),
+            });
         }
         // the nearest first: the one deepest in the tree is asked first
         roots
@@ -924,11 +1489,66 @@ impl Roots {
         roots
             .go
             .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then(a.cmp(b)));
+        // a stable sort: of a folder's configs, in the order of their names
         roots
             .scripts
-            .sort_by(|a, b| b.dir.len().cmp(&a.dir.len()).then(a.dir.cmp(&b.dir)));
-        roots.packages.sort();
+            .sort_by_key(|aliases| std::cmp::Reverse(aliases.dir.len()));
         roots
+            .packages
+            .sort_by(|a, b| (&a.name, &a.dir).cmp(&(&b.name, &b.dir)));
+        roots
+    }
+
+    /// Whether a folder is where a crate of its own is rooted, apart from
+    /// the one its `lib.rs` or `main.rs` makes: `tests`, `examples` and
+    /// `benches` beside a crate's manifest, and `src/bin`. With no manifest
+    /// read, only at the top of the project: a folder named `tests` deeper
+    /// in is a module like any other.
+    fn rust_crate_dir(&self, dir: &str) -> bool {
+        let above = folder(dir);
+        match file_name(dir) {
+            "tests" | "examples" | "benches" => self.holds_crate(above),
+            "bin" => file_name(above) == "src" && self.holds_crate(folder(above)),
+            _ => false,
+        }
+    }
+
+    /// Whether a crate's manifest is in this folder: one that was read, or
+    /// with none read at all, the top of the project.
+    fn holds_crate(&self, dir: &str) -> bool {
+        self.crate_dirs.contains(dir) || (self.crate_dirs.is_empty() && dir.is_empty())
+    }
+
+    /// Whether what a script imports by a name that is not a path is someone
+    /// else's for sure: one of Node's own modules, anything named with a
+    /// scheme (`node:fs`, `bun:test`), or a package a `package.json` above
+    /// the file says it depends on.
+    fn script_outside(&self, path: &str, from: &str) -> bool {
+        static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z][A-Za-z0-9+.-]*:"));
+        if SCHEME.is_match(from) {
+            return true;
+        }
+        let mut parts = from.split('/');
+        let first = parts.next().unwrap_or(from);
+        if NODE_STD.binary_search(&first).is_ok() {
+            return true;
+        }
+        let package = match (first.starts_with('@'), parts.next()) {
+            (true, Some(name)) => format!("{first}/{name}"),
+            _ => first.to_string(),
+        };
+        // a package of the project's own that led to no file here is not
+        // someone else's: its names are left to link by spelling
+        if self
+            .packages
+            .iter()
+            .any(|known| known.name.as_deref() == Some(package.as_str()))
+        {
+            return false;
+        }
+        self.packages
+            .iter()
+            .any(|known| under(path, &known.dir) && known.needs.contains(&package))
     }
 }
 
@@ -966,57 +1586,127 @@ pub struct Unit<'a> {
     pub packages: &'a [String],
 }
 
+/// Where names are from: files, and whole packages of them. A package is
+/// kept as its number, not as its files: a package of thousands of files,
+/// each with all the others in reach, is then no more to keep than a small
+/// one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sources {
+    pub files: BTreeSet<usize>,
+    /// packages, by their numbers in `Resolved::sets_of`
+    pub sets: BTreeSet<usize>,
+}
+
+impl Sources {
+    pub fn add(&mut self, more: &Sources) {
+        self.files.extend(more.files.iter().copied());
+        self.sets.extend(more.sets.iter().copied());
+    }
+}
+
 /// Where a file's imports lead.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reach {
     /// the files it imports: each is used, whether or not a name of its
     /// own was matched
     pub direct: BTreeSet<usize>,
-    /// the files whose names it may use without saying where each is from:
-    /// those of its package, and what it takes whole (`use a::*`, `#include`)
-    pub open: BTreeSet<usize>,
-    /// where each name an import brings is from. with no file: from outside
+    /// what it may use the names of without saying where each is from: its
+    /// own package, and what it takes whole (`use a::*`, `#include`)
+    pub open: Sources,
+    /// where each name an import brings is from. with nothing: from outside
     /// the project, or bound by the file itself
-    pub named: HashMap<String, BTreeSet<usize>>,
+    pub named: HashMap<String, Sources>,
     /// it takes something whole from outside the project: a name with no
     /// import may be from there
     pub wild: bool,
+}
+
+/// Where every file's imports lead, in the order of the files.
+#[derive(Debug, Clone, Default)]
+pub struct Resolved {
+    pub reaches: Vec<Reach>,
+    /// for each file, the packages it is a file of, by number: its Go
+    /// folder, its Java package, its namespace
+    pub sets_of: Vec<Vec<usize>>,
 }
 
 /// The files of the map, by the ways an import asks for one.
 struct Index<'a> {
     units: &'a [Unit<'a>],
     at: HashMap<&'a str, usize>,
-    /// the files right in a folder
-    in_dir: HashMap<&'a str, Vec<usize>>,
     by_name: HashMap<&'a str, Vec<usize>>,
-    /// the files that say they are part of a package, by its family of languages
-    packaged: HashMap<(u8, &'a str), Vec<usize>>,
+    /// the number of each package: of a family of languages, a folder (0)
+    /// or a package's name (1)
+    sets: HashMap<(u8, u8, &'a str), usize>,
+    sets_of: Vec<Vec<usize>>,
+    /// the files of a package that are named so, without their ending: the
+    /// class `a.b.C` is `C.java` of the package `a.b`
+    classes: HashMap<(u8, &'a str, &'a str), Vec<usize>>,
+    /// the folders that hold Go files, by the last part of their paths
+    go_dirs: HashMap<&'a str, Vec<&'a str>>,
+    /// Python's packages, by the name of the folder each `__init__.py` is in
+    inits: HashMap<&'a str, Vec<usize>>,
+    /// the names of the folders that hold Python files
+    python_dirs: HashSet<&'a str>,
 }
+
+const DIR: u8 = 0;
+const PACKAGE: u8 = 1;
 
 impl<'a> Index<'a> {
     fn new(units: &'a [Unit<'a>]) -> Self {
         let mut index = Index {
             units,
             at: HashMap::new(),
-            in_dir: HashMap::new(),
             by_name: HashMap::new(),
-            packaged: HashMap::new(),
+            sets: HashMap::new(),
+            sets_of: vec![Vec::new(); units.len()],
+            classes: HashMap::new(),
+            go_dirs: HashMap::new(),
+            inits: HashMap::new(),
+            python_dirs: HashSet::new(),
         };
         for (i, unit) in units.iter().enumerate() {
+            let (dir, family) = (folder(unit.path), unit.lang.family());
             index.at.insert(unit.path, i);
-            index.in_dir.entry(folder(unit.path)).or_default().push(i);
             index
                 .by_name
                 .entry(file_name(unit.path))
                 .or_default()
                 .push(i);
+            let mut number = |key: (u8, u8, &'a str)| {
+                let next = index.sets.len();
+                let set = *index.sets.entry(key).or_insert(next);
+                index.sets_of[i].push(set);
+            };
+            // the languages whose files see each other with no import
+            if matches!(unit.lang, Lang::Go | Lang::Java) {
+                number((family, DIR, dir));
+            }
             for package in unit.packages {
+                number((family, PACKAGE, package.as_str()));
                 index
-                    .packaged
-                    .entry((unit.lang.family(), package.as_str()))
+                    .classes
+                    .entry((family, package.as_str(), stem(unit.path)))
                     .or_default()
                     .push(i);
+            }
+            index.sets_of[i].sort_unstable();
+            index.sets_of[i].dedup();
+            match unit.lang {
+                Lang::Go => {
+                    let dirs = index.go_dirs.entry(file_name(dir)).or_default();
+                    if !dirs.contains(&dir) {
+                        dirs.push(dir);
+                    }
+                }
+                Lang::Python => {
+                    index.python_dirs.insert(file_name(dir));
+                    if file_name(unit.path) == "__init__.py" {
+                        index.inits.entry(file_name(dir)).or_default().push(i);
+                    }
+                }
+                _ => {}
             }
         }
         index
@@ -1033,6 +1723,20 @@ impl<'a> Index<'a> {
             .find_map(|ending| self.file(&format!("{base}{ending}")))
     }
 
+    /// The package of a family's files in a folder, or with a name, where
+    /// any file is of it.
+    fn set(&self, lang: Lang, kind: u8, name: &str) -> Option<usize> {
+        self.sets.get(&(lang.family(), kind, name)).copied()
+    }
+
+    /// The files of the package or namespace `package` that are named `class`.
+    fn class(&self, lang: Lang, package: &str, class: &str) -> Vec<usize> {
+        self.classes
+            .get(&(lang.family(), package, class))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The files whose path ends with `tail`, a whole name at a time. Of
     /// several, those that share most of their folders with `near`.
     fn ending(&self, tail: &str, near: &str) -> Vec<usize> {
@@ -1040,7 +1744,11 @@ impl<'a> Index<'a> {
         let Some(named) = self.by_name.get(file_name(tail)) else {
             return Vec::new();
         };
-        let found: Vec<usize> = named
+        self.nearest(self.ended(named, tail), near)
+    }
+
+    fn ended(&self, among: &[usize], tail: &str) -> Vec<usize> {
+        among
             .iter()
             .copied()
             .filter(|&i| {
@@ -1050,7 +1758,10 @@ impl<'a> Index<'a> {
                         .strip_suffix(tail)
                         .is_some_and(|before| before.ends_with('/'))
             })
-            .collect();
+            .collect()
+    }
+
+    fn nearest(&self, found: Vec<usize>, near: &str) -> Vec<usize> {
         if found.len() < 2 {
             return found;
         }
@@ -1070,39 +1781,38 @@ impl<'a> Index<'a> {
 #[derive(Default)]
 struct Led {
     direct: Vec<usize>,
-    /// in reach, though not imported as a file: the files of a package
+    /// in reach, though not imported as files: a header's own source
     scope: Vec<usize>,
+    /// packages in reach, by number
+    sets: Vec<usize>,
 }
 
 impl Led {
     fn file(i: Option<usize>) -> Led {
-        Led {
-            direct: i.into_iter().collect(),
-            scope: Vec::new(),
-        }
+        Led::files(i.into_iter().collect())
     }
 
     fn files(direct: Vec<usize>) -> Led {
         Led {
             direct,
-            scope: Vec::new(),
+            ..Led::default()
         }
     }
 
-    fn reach(scope: Vec<usize>) -> Led {
+    fn set(set: Option<usize>) -> Led {
         Led {
-            direct: Vec::new(),
-            scope,
+            sets: set.into_iter().collect(),
+            ..Led::default()
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.direct.is_empty() && self.scope.is_empty()
+        self.direct.is_empty() && self.scope.is_empty() && self.sets.is_empty()
     }
 }
 
 /// Where every file's imports lead, in the order of `units`.
-pub fn resolve(units: &[Unit], roots: &Roots) -> Vec<Reach> {
+pub fn resolve(units: &[Unit], roots: &Roots) -> Resolved {
     let index = Index::new(units);
     let mut out: Vec<Reach> = Vec::with_capacity(units.len());
     for (i, unit) in units.iter().enumerate() {
@@ -1110,13 +1820,14 @@ pub fn resolve(units: &[Unit], roots: &Roots) -> Vec<Reach> {
         if unit.lang == Lang::Rust {
             rust_reach(&index, roots, unit, &mut reach);
         }
+        let script = matches!(unit.lang, Lang::JavaScript | Lang::TypeScript | Lang::Tsx);
         for import in unit.imports {
             // led above, in an order of its own
             if unit.lang == Lang::Rust {
                 break;
             }
             if import.from == LOCAL {
-                reach.bind(&import.names, []);
+                reach.bind(&import.names, &Sources::default());
                 continue;
             }
             if import.from == EXPORTS {
@@ -1128,42 +1839,58 @@ pub fn resolve(units: &[Unit], roots: &Roots) -> Vec<Reach> {
                 Lang::JavaScript | Lang::TypeScript | Lang::Tsx => {
                     Led::file(script_led(&index, roots, unit.path, &import.from))
                 }
-                Lang::Go => go_led(&index, roots, &import.from),
+                Lang::Go => go_led(&index, roots, unit.path, &import.from),
                 Lang::Java => java_led(&index, unit.lang, &import.from),
                 Lang::C | Lang::Cpp => include_led(&index, unit.path, &import.from),
-                Lang::CSharp => Led::reach(spaces(&index, unit.lang, &import.from, '.')),
+                Lang::CSharp => {
+                    Led::set(index.set(unit.lang, PACKAGE, import.from.trim_matches('.')))
+                }
                 Lang::Ruby => ruby_led(&index, unit.path, &import.from),
                 Lang::Php => php_led(&index, unit, &import.from),
             };
             // with no name said, all that is in it is taken. a script says
             // so itself, and may import a file for what it does alone
-            let whole = import.whole
-                || (import.names.is_empty()
-                    && !matches!(unit.lang, Lang::JavaScript | Lang::TypeScript | Lang::Tsx));
+            let whole = import.whole || (import.names.is_empty() && !script);
             if led.is_empty() {
-                // a name brought from a place that is not in the project
-                if names_outside(unit.lang, &import.from) {
-                    reach.bind(&import.names, []);
+                // a name brought from a place that is not in the project.
+                // where a script's import may be led by rules this pass
+                // does not know, its names are left to link by spelling
+                let outside = match unit.lang {
+                    _ if script => {
+                        import.from.starts_with(['.', '/'])
+                            || roots.script_outside(unit.path, &import.from)
+                    }
+                    lang => names_outside(lang, &import.from),
+                };
+                if outside {
+                    reach.bind(&import.names, &Sources::default());
                 }
                 reach.wild |= whole && unit.lang == Lang::Python;
                 continue;
             }
             reach.direct.extend(led.direct.iter().copied());
-            let files: Vec<usize> = led.direct.into_iter().chain(led.scope).collect();
-            reach.bind(&import.names, files.iter().copied());
+            let from = Sources {
+                files: led.direct.into_iter().chain(led.scope).collect(),
+                sets: led.sets.into_iter().collect(),
+            };
+            reach.bind(&import.names, &from);
             if whole {
-                reach.open.extend(files);
+                reach.open.add(&from);
             }
         }
         // what the language puts in reach with no import at all
+        let own_dir = index.set(unit.lang, DIR, folder(unit.path));
         match unit.lang {
-            Lang::Go => reach.open.extend(dir_mates(&index, unit)),
+            Lang::Go => reach.open.sets.extend(own_dir),
             Lang::Java => {
                 if unit.packages.is_empty() {
-                    reach.open.extend(dir_mates(&index, unit));
+                    reach.open.sets.extend(own_dir);
                 }
                 for package in unit.packages {
-                    reach.open.extend(spaces(&index, unit.lang, package, '.'));
+                    reach
+                        .open
+                        .sets
+                        .extend(index.set(unit.lang, PACKAGE, package));
                 }
             }
             Lang::CSharp | Lang::Php => {
@@ -1171,14 +1898,16 @@ pub fn resolve(units: &[Unit], roots: &Roots) -> Vec<Reach> {
                 for package in unit.packages {
                     reach
                         .open
-                        .extend(spaces(&index, unit.lang, package, between));
+                        .sets
+                        .extend(index.set(unit.lang, PACKAGE, package));
                     // code in `A.B.C` sees `A.B` and `A` too
                     if unit.lang == Lang::CSharp {
                         let mut outer = package.as_str();
                         while let Some((parent, _)) = outer.rsplit_once(between) {
                             reach
                                 .open
-                                .extend(spaces(&index, unit.lang, parent, between));
+                                .sets
+                                .extend(index.set(unit.lang, PACKAGE, parent));
                             outer = parent;
                         }
                     }
@@ -1187,23 +1916,24 @@ pub fn resolve(units: &[Unit], roots: &Roots) -> Vec<Reach> {
             _ => {}
         }
         reach.direct.remove(&i);
-        reach.open.remove(&i);
-        for files in reach.named.values_mut() {
-            files.remove(&i);
+        reach.open.files.remove(&i);
+        for from in reach.named.values_mut() {
+            from.files.remove(&i);
         }
         out.push(reach);
     }
-    out
+    Resolved {
+        reaches: out,
+        sets_of: index.sets_of,
+    }
 }
 
 impl Reach {
-    /// Says where names are from: `files`, or with none, nowhere in the project.
-    fn bind(&mut self, names: &[String], files: impl IntoIterator<Item = usize> + Clone) {
+    /// Says where names are from: `from`, or with nothing in it, nowhere
+    /// in the project.
+    fn bind(&mut self, names: &[String], from: &Sources) {
         for name in names {
-            self.named
-                .entry(name.clone())
-                .or_default()
-                .extend(files.clone());
+            self.named.entry(name.clone()).or_default().add(from);
         }
     }
 }
@@ -1220,39 +1950,15 @@ fn names_outside(lang: Lang, from: &str) -> bool {
     }
 }
 
-/// The other files of a file's folder, in its family of languages.
-fn dir_mates(index: &Index, unit: &Unit) -> Vec<usize> {
-    index
-        .in_dir
-        .get(folder(unit.path))
-        .map(|files| {
-            files
-                .iter()
-                .copied()
-                .filter(|&j| index.units[j].lang.family() == unit.lang.family())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The files that say they are part of the package or namespace `name`.
-fn spaces(index: &Index, lang: Lang, name: &str, between: char) -> Vec<usize> {
-    index
-        .packaged
-        .get(&(lang.family(), name.trim_matches(between)))
-        .cloned()
-        .unwrap_or_default()
-}
-
 /// Where a Rust file's own children are, and where its `super` is: the
 /// folder its module's files are in, and the folder of the module above.
-fn rust_dirs(path: &str) -> (String, Option<String>) {
+fn rust_dirs(roots: &Roots, path: &str) -> (String, Option<String>) {
     let dir = folder(path);
     // a file that is a crate's root, or a folder's `mod.rs`, has its
     // children beside it
     let root = matches!(stem(path), "mod" | "lib" | "main")
-        || matches!(file_name(dir), "tests" | "examples" | "benches" | "bin")
-        || path == "build.rs";
+        || roots.rust_crate_dir(dir)
+        || (file_name(path) == "build.rs" && roots.holds_crate(dir));
     if root {
         let above = (stem(path) == "mod").then(|| folder(dir).to_string());
         (dir.to_string(), above)
@@ -1291,14 +1997,15 @@ fn rust_module(index: &Index, from: &str, parts: &[&str]) -> Option<usize> {
 }
 
 /// The folder a Rust file's crate is rooted in: the nearest one above it
-/// that holds a `lib.rs` or a `main.rs`. A file outside any is a crate of
-/// its own, as a test is.
-fn rust_root(index: &Index, path: &str) -> String {
+/// that holds a `lib.rs` or a `main.rs`, or is a crate's `tests` and the
+/// like. A file outside any is a crate of its own, as a test is.
+fn rust_root(index: &Index, roots: &Roots, path: &str) -> String {
     let mut dir = folder(path);
     loop {
-        let rooted = ["lib.rs", "main.rs"]
-            .iter()
-            .any(|name| join(dir, name).is_some_and(|at| index.file(&at).is_some()));
+        let rooted = roots.rust_crate_dir(dir)
+            || ["lib.rs", "main.rs"]
+                .iter()
+                .any(|name| join(dir, name).is_some_and(|at| index.file(&at).is_some()));
         if rooted {
             return dir.to_string();
         }
@@ -1310,11 +2017,10 @@ fn rust_root(index: &Index, path: &str) -> String {
 }
 
 fn rust_led(index: &Index, roots: &Roots, path: &str, from: &str) -> Led {
-    let (own, above) = rust_dirs(path);
+    let (own, above) = rust_dirs(roots, path);
     let parts: Vec<&str> = from.split("::").collect();
-    let root = rust_root(index, path);
     let found = match parts[0] {
-        "crate" => rust_module(index, &root, &parts[1..]),
+        "crate" => rust_module(index, &rust_root(index, roots, path), &parts[1..]),
         "self" => rust_module(index, &own, &parts[1..]),
         "super" => {
             let mut from = above;
@@ -1330,17 +2036,13 @@ fn rust_led(index: &Index, roots: &Roots, path: &str, from: &str) -> Led {
                 let src = join(dir, "src").unwrap_or_default();
                 rust_module(index, &src, &parts[1..])
             } else {
-                // a child module named without `self`, or a module of the
-                // crate's root brought in by a `use super::*`
-                let child = join(&own, first)
+                // a child module named without `self`. any other name is a
+                // crate, and one no manifest of the project names is someone
+                // else's: `use http::StatusCode` is not the project's own
+                // `http.rs`, wherever that is
+                join(&own, first)
                     .and_then(|base| index.with(&base, &[".rs", "/mod.rs"]))
-                    .map(|_| rust_module(index, &own, &parts));
-                let at_root = || {
-                    index
-                        .with(&join(&root, first)?, &[".rs", "/mod.rs"])
-                        .and_then(|_| rust_module(index, &root, &parts))
-                };
-                child.flatten().or_else(at_root)
+                    .and_then(|_| rust_module(index, &own, &parts))
             }
         }
     };
@@ -1352,12 +2054,16 @@ fn rust_led(index: &Index, roots: &Roots, path: &str, from: &str) -> Led {
 /// one of them brought, and is then from where that one is from.
 fn rust_reach(index: &Index, roots: &Roots, unit: &Unit, reach: &mut Reach) {
     let written_out = |import: &&Import| import.names.is_empty() && !import.whole;
+    let of = |files: &[usize]| Sources {
+        files: files.iter().copied().collect(),
+        sets: BTreeSet::new(),
+    };
     // the names the `use`s bring. a `let` binds a value: it is no start of
     // a path, though it may be spelled as a crate is
     let mut brought: HashMap<&str, Vec<usize>> = HashMap::new();
     for import in unit.imports.iter().filter(|import| !written_out(import)) {
         if import.from == LOCAL {
-            reach.bind(&import.names, []);
+            reach.bind(&import.names, &Sources::default());
             continue;
         }
         let files = rust_led(index, roots, unit.path, &import.from).direct;
@@ -1368,10 +2074,10 @@ fn rust_reach(index: &Index, roots: &Roots, unit: &Unit, reach: &mut Reach) {
                 .extend(files.iter().copied());
         }
         reach.direct.extend(files.iter().copied());
-        reach.bind(&import.names, files.iter().copied());
+        reach.bind(&import.names, &of(&files));
         if import.whole {
             reach.wild |= files.is_empty();
-            reach.open.extend(files);
+            reach.open.files.extend(files);
         }
     }
     for import in unit.imports.iter().filter(written_out) {
@@ -1393,37 +2099,82 @@ fn rust_reach(index: &Index, roots: &Roots, unit: &Unit, reach: &mut Reach) {
         };
         // every part of the path is said where it is from by the path
         // itself: `mcp` in `mcp::headers_for(..)` is that module
-        reach.bind(&parts, files.iter().copied());
+        reach.bind(&parts, &of(&files));
     }
 }
 
 const PY: [&str; 3] = [".py", "/__init__.py", ".pyi"];
 
-/// The file of a Python module named from the top, looked for from the
-/// file's own folder upward, then anywhere its whole path ends a file's.
+/// The file of a Python module named from the top. It is looked for where
+/// Python would find it: from the file's own folder upward to the top of
+/// the project, and in a `src` beside each of those. A path of two parts
+/// or more says enough to be looked for anywhere else too, where one file
+/// alone ends with it; a single name does not, and is then someone else's.
 fn python_module(index: &Index, path: &str, dotted: &str) -> Option<usize> {
     let rel = dotted.replace('.', "/");
     let mut dir = Some(folder(path));
     while let Some(at) = dir {
-        if let Some(found) = join(at, &rel).and_then(|base| index.with(&base, &PY)) {
-            return Some(found);
+        let found = [join(at, &rel), join(at, &format!("src/{rel}"))]
+            .into_iter()
+            .flatten()
+            .find_map(|base| index.with(&base, &PY));
+        if found.is_some() {
+            return found;
         }
         dir = (!at.is_empty()).then(|| folder(at));
     }
-    // a package kept under `src/` or beside the tests
+    if !dotted.contains('.') {
+        return None;
+    }
     let near = folder(path);
-    [format!("{rel}.py"), format!("{rel}/__init__.py")]
-        .iter()
-        .find_map(|tail| match index.ending(tail, near).as_slice() {
-            [one] => Some(*one),
-            _ => None,
-        })
+    let module = index.ending(&format!("{rel}.py"), near);
+    if let [one] = module.as_slice() {
+        return Some(*one);
+    }
+    // a package: asked of the packages whose folder is named as its last
+    // part is, not of every `__init__.py` there is
+    let packages = index.inits.get(file_name(&rel))?;
+    let found = index.nearest(index.ended(packages, &format!("{rel}/__init__.py")), near);
+    match found.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
 }
 
 fn python_led(index: &Index, path: &str, import: &Import) -> Led {
     let from = import.from.as_str();
     let dots = from.chars().take_while(|c| *c == '.').count();
     let rest = &from[dots..];
+    // Python's own library is no file of the project, unless the project
+    // has the very module asked for under that name at its top or in `src`.
+    // Python looks there first: `from profile.models import Profile` with
+    // a `profile/models.py` is the project's. the bare name stays Python's:
+    // `import logging` inside a package does not mean the `logging.py`
+    // beside the file
+    let first = rest.split('.').next().unwrap_or(rest);
+    if dots == 0 && PYTHON_STD.binary_search(&first).is_ok() {
+        let at_top = |dotted: &str| -> Option<usize> {
+            let rel = dotted.replace('.', "/");
+            [rel.clone(), format!("src/{rel}")]
+                .iter()
+                .find_map(|base| index.with(base, &PY))
+        };
+        let mut found: Vec<usize> = Vec::new();
+        if rest.contains('.') {
+            found.extend(at_top(rest));
+        }
+        if found.is_empty() && import.from == rest {
+            // `from profile import models`: a module of it taken by name
+            found.extend(
+                import
+                    .names
+                    .iter()
+                    .filter(|name| name.as_str() != first)
+                    .filter_map(|name| at_top(&format!("{rest}.{name}"))),
+            );
+        }
+        return Led::files(found);
+    }
     let module = |dotted: &str| -> Option<usize> {
         if dots == 0 {
             return python_module(index, path, dotted);
@@ -1439,17 +2190,31 @@ fn python_led(index: &Index, path: &str, import: &Import) -> Led {
         }
         index.with(&base, &PY)
     };
+    let whole = module(rest);
     let mut found: Vec<usize> = Vec::new();
-    // `from a import b`: `b` may be a module of the package `a`
-    for name in &import.names {
-        let dotted = if rest.is_empty() {
-            name.clone()
-        } else {
-            format!("{rest}.{name}")
-        };
-        found.extend(module(&dotted));
+    // `from a import b`: `b` may be a module of the package `a`. of a
+    // module that is a file of its own, it is a name in that file; and
+    // where no folder of the project is named `a`, there is no such package
+    let package = match whole {
+        Some(file) => file_name(index.units[file].path) == "__init__.py",
+        None => {
+            dots > 0
+                || index
+                    .python_dirs
+                    .contains(rest.rsplit('.').next().unwrap_or(rest))
+        }
+    };
+    if package {
+        for name in &import.names {
+            let dotted = if rest.is_empty() {
+                name.clone()
+            } else {
+                format!("{rest}.{name}")
+            };
+            found.extend(module(&dotted));
+        }
     }
-    match module(rest) {
+    match whole {
         Some(whole) => found.push(whole),
         // `import a.b.c` with only `a/b.py` in the project
         None if found.is_empty() && dots == 0 => {
@@ -1492,8 +2257,8 @@ fn script_led(index: &Index, roots: &Roots, path: &str, from: &str) -> Option<us
     if from.starts_with('.') {
         return script_file(index, &join(folder(path), from)?);
     }
-    // the nearest `tsconfig.json` above the file
-    if let Some(aliases) = roots.scripts.iter().find(|a| under(path, &a.dir)) {
+    // each `tsconfig.json` and the like above the file, the nearest first
+    for aliases in roots.scripts.iter().filter(|a| under(path, &a.dir)) {
         for (pattern, to) in &aliases.paths {
             let led = match pattern.split_once('*') {
                 Some((before, after)) => from
@@ -1516,12 +2281,16 @@ fn script_led(index: &Index, roots: &Roots, path: &str, from: &str) -> Option<us
         }
     }
     // a package of the project's own, by the name its `package.json` gives it
-    for (name, dir, main) in &roots.packages {
+    for package in &roots.packages {
+        let (Some(name), dir) = (&package.name, &package.dir) else {
+            continue;
+        };
         let Some(rest) = from.strip_prefix(name.as_str()) else {
             continue;
         };
         if rest.is_empty() {
-            let entry = main
+            let entry = package
+                .main
                 .as_ref()
                 .and_then(|main| join(dir, main))
                 .and_then(|base| script_file(index, &base));
@@ -1542,20 +2311,9 @@ fn script_led(index: &Index, roots: &Roots, path: &str, from: &str) -> Option<us
     None
 }
 
-fn go_led(index: &Index, roots: &Roots, from: &str) -> Led {
-    let of_dir = |dir: &str| -> Vec<usize> {
-        index
-            .in_dir
-            .get(dir)
-            .map(|files| {
-                files
-                    .iter()
-                    .copied()
-                    .filter(|&j| index.units[j].lang == Lang::Go)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
+fn go_led(index: &Index, roots: &Roots, path: &str, from: &str) -> Led {
+    // a module of the project's own: the folder below its `go.mod` that the
+    // rest of the path names
     for (module, dir) in &roots.go {
         let Some(rest) = from.strip_prefix(module.as_str()) else {
             continue;
@@ -1564,16 +2322,27 @@ fn go_led(index: &Index, roots: &Roots, from: &str) -> Led {
             continue;
         }
         if let Some(package) = join(dir, rest) {
-            return Led::reach(of_dir(&package));
+            return Led::set(index.set(Lang::Go, DIR, &package));
         }
     }
-    // with no `go.mod` read: the folder the path's last parts name
+    // a file a `go.mod` governs imports the project's own by its module's
+    // path alone. anything else is Go's library or someone else's module,
+    // whatever folder of the project is named as its last part is
+    if roots.go.iter().any(|(_, dir)| under(path, dir)) {
+        return Led::default();
+    }
+    // with no `go.mod` above the file: the folder the path's last parts
+    // name, asked of the folders whose own last part is the path's
     let parts: Vec<&str> = from.split('/').collect();
-    for from_part in 0..parts.len() {
+    let named = parts.last().and_then(|last| index.go_dirs.get(last));
+    let Some(named) = named.filter(|_| parts.len() >= 2) else {
+        // a single name is Go's own library
+        return Led::default();
+    };
+    for from_part in 0..parts.len() - 1 {
         let tail = parts[from_part..].join("/");
-        let mut dirs: Vec<&str> = index
-            .in_dir
-            .keys()
+        let mut dirs: Vec<&str> = named
+            .iter()
             .copied()
             .filter(|dir| {
                 *dir == tail
@@ -1582,15 +2351,14 @@ fn go_led(index: &Index, roots: &Roots, from: &str) -> Led {
                         .is_some_and(|before| before.ends_with('/'))
             })
             .collect();
-        dirs.sort_unstable();
-        let found: Vec<usize> = dirs.into_iter().flat_map(of_dir).collect();
-        if !found.is_empty() {
-            // a single name such as `util` may be anyone's: only a path of
-            // two parts or more is trusted to name a folder here
-            return if parts.len() - from_part >= 2 || parts.len() == 1 {
-                Led::reach(found)
-            } else {
-                Led::default()
+        if !dirs.is_empty() {
+            dirs.sort_unstable();
+            return Led {
+                sets: dirs
+                    .into_iter()
+                    .filter_map(|dir| index.set(Lang::Go, DIR, dir))
+                    .collect(),
+                ..Led::default()
             };
         }
     }
@@ -1599,16 +2367,13 @@ fn go_led(index: &Index, roots: &Roots, from: &str) -> Led {
 
 fn java_led(index: &Index, lang: Lang, from: &str) -> Led {
     if let Some(package) = from.strip_suffix(".*") {
-        return Led::reach(spaces(index, lang, package, '.'));
+        return Led::set(index.set(lang, PACKAGE, package.trim_matches('.')));
     }
     // `a.b.C`, or `a.b.C.member` of a static import: the class is the part
     // whose package some file says it is in
     let mut rest = from;
     while let Some((package, class)) = rest.rsplit_once('.') {
-        let found: Vec<usize> = spaces(index, lang, package, '.')
-            .into_iter()
-            .filter(|&j| stem(index.units[j].path) == class)
-            .collect();
+        let found = index.class(lang, package, class);
         if !found.is_empty() {
             return Led::files(found);
         }
@@ -1665,17 +2430,35 @@ fn include_led(index: &Index, path: &str, from: &str) -> Led {
     led
 }
 
+/// The folders Ruby looks in for what a `require` names: `lib`, `spec` and
+/// `test` beside each folder above the file, those folders themselves where
+/// the file is in one, and the top of the project.
+fn ruby_roots(path: &str) -> Vec<String> {
+    let mut roots = Vec::new();
+    let mut dir = Some(folder(path));
+    while let Some(at) = dir {
+        if matches!(file_name(at), "lib" | "spec" | "test") {
+            roots.push(at.to_string());
+        }
+        for load in ["lib", "spec", "test"] {
+            roots.extend(join(at, load));
+        }
+        dir = (!at.is_empty()).then(|| folder(at));
+    }
+    roots.push(String::new());
+    roots
+}
+
 fn ruby_led(index: &Index, path: &str, from: &str) -> Led {
     if let Some(name) = from.strip_prefix("lib:") {
-        let tail = if name.ends_with(".rb") {
-            name.to_string()
-        } else {
-            format!("{name}.rb")
-        };
-        return match index.ending(&tail, folder(path)).as_slice() {
-            [one] => Led::file(Some(*one)),
-            _ => Led::default(),
-        };
+        // by that path under a folder Ruby loads from, and no other way: a
+        // file that only ends as the name does is not what `require "logger"`
+        // asks for
+        let found = ruby_roots(path)
+            .iter()
+            .filter_map(|root| join(root, name))
+            .find_map(|base| index.with(&base, &["", ".rb"]));
+        return Led::file(found);
     }
     let base = join(folder(path), from);
     Led::file(base.and_then(|base| index.with(&base, &["", ".rb"])))
@@ -1701,22 +2484,90 @@ fn php_led(index: &Index, unit: &Unit, from: &str) -> Led {
         // a bare name is of the file's own namespace
         None => (unit.packages.first().cloned().unwrap_or_default(), from),
     };
-    let named: Vec<usize> = spaces(index, unit.lang, &space, '\\')
-        .into_iter()
-        .filter(|&j| stem(index.units[j].path) == class)
-        .collect();
+    let named = index.class(unit.lang, space.trim_matches('\\'), class);
     if !named.is_empty() {
         return Led::files(named);
     }
     // `use App\Models;` names a namespace: its files are in reach
-    let whole = spaces(index, unit.lang, from, '\\');
-    if !whole.is_empty() {
-        return Led::reach(whole);
+    let whole = index.set(unit.lang, PACKAGE, from.trim_matches('\\'));
+    if whole.is_some() {
+        return Led::set(whole);
     }
     // no file says its namespace: by the folders the name spells out
     let tail = format!("{}.php", from.replace('\\', "/"));
     match index.ending(&tail, "").as_slice() {
         [one] => Led::file(Some(*one)),
         _ => Led::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_use_tree_of_a_hundred_thousand_braces_is_read_and_returns() {
+        let deep = format!("use {}{};\n", "{".repeat(100_000), "}".repeat(100_000));
+        assert!(read(Lang::Rust, &deep).imports.is_empty());
+        // and one never closed
+        let open = format!("use a::{};\n", "{b::".repeat(100_000));
+        assert!(read(Lang::Rust, &open).imports.is_empty());
+    }
+
+    #[test]
+    fn a_python_file_of_lists_never_closed_is_read_once_and_not_once_a_list() {
+        // each of these lines was read to the end of the file for its `)`:
+        // sixteen seconds for this one file, where it is now a moment
+        let began = std::time::Instant::now();
+        let open = "from a import (\n".repeat(32_000);
+        let read_open = read(Lang::Python, &open);
+        assert_eq!(read_open.imports.len(), 1);
+        assert_eq!(
+            (
+                read_open.imports[0].from.as_str(),
+                read_open.imports[0].names.len()
+            ),
+            ("a", 0)
+        );
+        // and closed far below, past where a list is looked for its end
+        let far = format!("from a import (\n{}b)\n", "    c,\n".repeat(4_000));
+        assert!(read(Lang::Python, &far).imports[0].names.is_empty());
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_place_knows_how_many_modules_written_out_in_the_file_it_is_inside_of() {
+        let text = "mod a { fn x() {} mod b { } } fn y() { } mod c {";
+        let changes = inline_modules(text);
+        let depth = |at: usize| match changes.partition_point(|(from, _)| *from < at) {
+            0 => 0,
+            after => changes[after - 1].1,
+        };
+        let at = |word: &str| text.find(word).unwrap();
+        assert_eq!(
+            [
+                depth(0),
+                depth(at("fn x")),
+                depth(at("mod b") + 8),
+                depth(at("fn y")),
+                depth(text.len())
+            ],
+            [0, 1, 2, 0, 1]
+        );
+        // a `use` of the file's own module, seen from inside a module written out in it, is no import
+        let read = read(
+            Lang::Rust,
+            "use crate::a::x;\nmod tests {\n    use super::*;\n    use super::super::b::y;\n}\n",
+        );
+        let from: Vec<&str> = read
+            .imports
+            .iter()
+            .map(|import| import.from.as_str())
+            .collect();
+        assert_eq!(from, ["crate::a::x", "super::b::y"]);
     }
 }

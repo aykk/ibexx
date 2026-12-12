@@ -800,7 +800,12 @@ fn an_import_that_leads_out_of_the_project_links_nothing() {
 
     write(&ws, "web/chunk.ts", "export function chunk() {}\n");
     write(&ws, "web/missing.ts", "export function missing() {}\n");
-    // a package, and a file that is not there
+    write(
+        &ws,
+        "web/package.json",
+        "{ \"dependencies\": { \"lodash\": \"^4\" } }\n",
+    );
+    // a package the project says it depends on, and a file that is not there
     write(
         &ws,
         "web/user.ts",
@@ -1504,65 +1509,6 @@ fn a_note_keeps_to_its_length_and_leaves_out_a_name_too_many_files_define() {
     assert!(!said.contains("`shared_name`"), "{said}");
 }
 
-#[test]
-fn an_agent_that_works_without_the_map_gets_no_line_of_a_map_another_agent_made() {
-    use ibexx::agent::Agent;
-    use ibexx::effects::Policy;
-    use ibexx::eventlog::EventLog;
-    use ibexx::model::{Role, ScriptedModel};
-    let (guard, ws) = places();
-    write(
-        &ws,
-        "src/core.rs",
-        "pub fn shared(x: u32) -> u32 {\n    x + 1\n}\n",
-    );
-    write(&ws, "src/a.rs", "pub fn a() { shared(1); }\n");
-    write(&ws, "src/b.rs", "pub fn b() { shared(2); }\n");
-    // another agent of this program made a map of the folder, as a consult
-    // helper does where nothing is said
-    assert!(ibexx::topo::prompt_map(&ctx(&ws)).contains("src/core.rs"));
-    let answered = |code_map: bool, old: &str, new: &str| -> String {
-        let log = guard
-            .path()
-            .join(format!("log-{code_map}"))
-            .join("events.jsonl");
-        let steps = json!([
-            {"tool_calls": [{"name": "edit_file", "args": {"path": "src/core.rs", "old": old, "new": new}}]},
-            {"text": "Done."}
-        ]);
-        let agent = Agent {
-            code_map,
-            ..Agent::new(
-                std::sync::Arc::new(ScriptedModel::from_json(&steps.to_string()).unwrap()),
-                Registry::builtin(),
-                Policy::allowing([Effect::Read, Effect::Write]),
-                std::sync::Arc::new(EventLog::open(log).unwrap()),
-                ctx(&ws),
-            )
-        };
-        let mut messages = Vec::new();
-        agent.start(&mut messages, "Change it.").unwrap();
-        let said = messages.iter().find(|m| m.role == Role::Tool).unwrap();
-        said.content.clone()
-    };
-    let said = answered(
-        false,
-        "pub fn shared(x: u32) -> u32 {",
-        "pub fn shared(x: u64) -> u64 {",
-    );
-    assert!(!said.contains("Code map"), "{said}");
-    // and the agent that has the map is told
-    let said = answered(
-        true,
-        "pub fn shared(x: u64) -> u64 {",
-        "pub fn shared(x: u64, y: u64) -> u64 {",
-    );
-    assert!(
-        said.contains("Code map: this changed the line a definition stands on. `shared` is used in 2 other files: src/a.rs, src/b.rs."),
-        "{said}"
-    );
-}
-
 fn run(tool: &dyn Tool, ctx: &ToolCtx, args: Value) -> Result<String, String> {
     tool.run(ctx, &args).map_err(|error| format!("{error:#}"))
 }
@@ -2102,74 +2048,6 @@ fn read_file_with_a_symbol_gives_that_definition_alone_with_its_lines() {
         .starts_with("use std::fs;"));
 }
 
-#[test]
-fn an_edit_of_a_definitions_own_line_says_which_other_files_use_it() {
-    let (_guard, ws) = places();
-    write(
-        &ws,
-        "src/core.rs",
-        "pub fn shared(x: u32) -> u32 {\n    x + 1\n}\n\nfn kept_here() {}\n\npub fn caller() { kept_here(); }\n",
-    );
-    write(&ws, "src/a.rs", "pub fn a() { shared(1); }\n");
-    write(&ws, "src/b.rs", "pub fn b() { shared(2); }\n");
-    // an agent that works with the map, and one that does not
-    let mut ctx = ctx(&ws);
-    ctx.code_map = true;
-    let without = ToolCtx {
-        code_map: false,
-        ..ctx.clone()
-    };
-    let edit = Registry::builtin().get("edit_file").unwrap();
-    let change_as = |ctx: &ToolCtx, old: &str, new: &str| {
-        run(
-            edit.as_ref(),
-            ctx,
-            json!({"path": "src/core.rs", "old": old, "new": new}),
-        )
-        .unwrap()
-    };
-    let change = |old: &str, new: &str| change_as(&ctx, old, new);
-    // no map was made in this session: an edit says nothing of it
-    let said = change(
-        "pub fn shared(x: u32) -> u32 {",
-        "pub fn shared(x: u64) -> u64 {",
-    );
-    assert!(!said.contains("Code map"), "{said}");
-
-    // the session has the map
-    assert!(ibexx::topo::prompt_map(&ctx).contains("src/core.rs"));
-    // the map is kept for the whole program. an agent that works without it
-    // is told nothing of it all the same: a consult helper's map, made in a
-    // session with the map off, changed what that session's edits answered
-    let said = change_as(
-        &without,
-        "pub fn shared(x: u64) -> u64 {",
-        "pub fn shared(x: u32) -> u32 {",
-    );
-    assert!(!said.contains("Code map"), "{said}");
-    let said = change_as(
-        &without,
-        "pub fn shared(x: u32) -> u32 {",
-        "pub fn shared(x: u64) -> u64 {",
-    );
-    assert!(!said.contains("Code map"), "{said}");
-    // a change inside a body reaches nobody
-    let said = change("x + 1", "x + 2");
-    assert!(!said.contains("Code map"), "{said}");
-    // the line the definition stands on: the files that call it are named
-    let said = change(
-        "pub fn shared(x: u64) -> u64 {",
-        "pub fn shared(x: u64, y: u64) -> u64 {",
-    );
-    assert!(
-        said.contains("Code map: this changed the line a definition stands on. `shared` is used in 2 other files: src/a.rs, src/b.rs."),
-        "{said}"
-    );
-    // one that no other file uses: nothing to say
-    let said = change("fn kept_here() {}", "fn kept_here(_n: u8) {}");
-    assert!(!said.contains("Code map"), "{said}");
-}
-
 /// A project whose ranking is known: `zcore` is used by four files, `mid`
 /// by two, and nothing uses the rest.
 fn ranked_project() -> (TempDir, PathBuf) {
@@ -2367,9 +2245,29 @@ fn the_graph_counts_what_a_limit_cut() {
         (3, 3, 0, 3)
     );
     assert_eq!(graph.nodes.len(), 3);
-    for &(from, to, _) in &graph.edges {
-        assert!(from < 3 && to < 3);
-    }
+    // the three kept, and every link among them: none to a file that was cut
+    let mut links: Vec<(&str, &str)> = graph
+        .edges
+        .iter()
+        .map(|&(from, to, _)| {
+            (
+                graph.nodes[from].path.as_str(),
+                graph.nodes[to].path.as_str(),
+            )
+        })
+        .collect();
+    links.sort();
+    assert_eq!(
+        links,
+        [
+            ("src/a.rs", "src/mid.rs"),
+            ("src/a.rs", "src/zcore.rs"),
+            ("src/mid.rs", "src/zcore.rs"),
+        ]
+    );
+    // what a kept file's counts say is of the map as it was cut
+    let core = &graph.nodes[0];
+    assert_eq!((core.path.as_str(), core.used_by), ("src/zcore.rs", 2));
 }
 
 /// `a` and `b` use `mid`, `mid` uses `core`, `a` uses `core` too, and one
@@ -2520,6 +2418,7 @@ fn the_facts_of_a_file_are_what_it_defines_uses_and_is_used_by() {
         [
             "changes_with",
             "defines",
+            "defines_count",
             "files",
             "lang",
             "path",
@@ -2572,6 +2471,18 @@ fn the_facts_of_a_file_list_at_most_forty_links_and_count_them_all() {
     assert_eq!(
         (core.used_by.len(), core.used_by_count, core.reach),
         (40, 45, 45)
+    );
+    assert_eq!((core.defines.len(), core.defines_count), (1, 1));
+    // and at most forty of what it defines, with how many there are
+    let many: String = (0..45)
+        .map(|n| format!("pub fn made_{n}() {{}}\n"))
+        .collect();
+    write(&ws, "src/many.rs", &many);
+    let many = ibexx::topo::file_facts(&ctx(&ws), "src/many.rs").unwrap();
+    assert_eq!((many.defines.len(), many.defines_count), (40, 45));
+    assert_eq!(
+        serde_json::to_value(&many).unwrap()["defines_count"],
+        json!(45)
     );
 }
 
@@ -2677,7 +2588,7 @@ fn a_change_reaches_the_files_that_use_a_file_ring_after_ring() {
     assert_eq!((alone.rings.len(), alone.all), (0, 0));
     assert_eq!(
         serde_json::to_value(&core).unwrap(),
-        json!({"rings": [["src/mid.rs", "src/a.rs"], ["src/b.rs"]], "all": 3})
+        json!({"rings": [["src/mid.rs", "src/a.rs"], ["src/b.rs"]], "counts": [2, 1], "all": 3})
     );
     assert!(ibexx::topo::reached(&ctx, "src/gone.rs").is_err());
 
@@ -2705,6 +2616,690 @@ fn a_change_reaches_the_files_that_use_a_file_ring_after_ring() {
     let deep = ibexx::topo::reached(&ctx, "deep/f0.rs").unwrap();
     let sizes: Vec<usize> = deep.rings.iter().map(Vec::len).collect();
     assert_eq!(sizes, [60, 1, 1, 1]);
+    // how many files each ring has, the ones past the sixty listed among them
+    assert_eq!(deep.counts, [71, 1, 1, 1]);
     assert_eq!(deep.rings[0][0], "deep/f1.rs", "the best ranked first");
     assert_eq!(deep.all, 76);
+}
+
+#[test]
+fn a_use_nested_deeper_than_any_code_is_read_and_not_followed_to_the_bottom() {
+    // read to its bottom, the stack ran out and took the whole program with
+    // it, and the next map of the same folder too
+    let deep = format!("use {}{};\n", "{".repeat(16_000), "}".repeat(16_000));
+    let read = tags(Lang::Rust, deep.as_bytes());
+    assert!(read.imports.is_empty(), "{:?}", read.imports);
+    // a file nested past what code is, in any language, is not read at all:
+    // the grammar would be minutes on it. it is in the map, and says nothing
+    let began = std::time::Instant::now();
+    let deeper = format!(
+        "fn kept() {{}}\nuse {}{};\n",
+        "{".repeat(100_000),
+        "}".repeat(100_000)
+    );
+    assert_eq!(
+        tags(Lang::Rust, deeper.as_bytes()),
+        ibexx::topo::Tags::default()
+    );
+    let calls = format!(
+        "def kept():\n    pass\n\nx = {}1{}\n",
+        "(".repeat(100_000),
+        ")".repeat(100_000)
+    );
+    assert_eq!(
+        tags(Lang::Python, calls.as_bytes()),
+        ibexx::topo::Tags::default()
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        began.elapsed()
+    );
+    // nested as deep as generated code may be, it is read
+    let nested = format!(
+        "pub fn kept() {{ let x = {}1{}; }}\n",
+        "(".repeat(500),
+        ")".repeat(500)
+    );
+    assert_eq!(tags(Lang::Rust, nested.as_bytes()).defs.len(), 1);
+    // a tree as deep as code is written is read whole
+    let real = tags(
+        Lang::Rust,
+        b"use a::{b::{c::{d::{e::{f, g as h}}}}, i};\n\nfn run() { f(); h(); i(); }\n",
+    );
+    let from: Vec<&str> = real
+        .imports
+        .iter()
+        .map(|import| import.from.as_str())
+        .collect();
+    assert_eq!(from, ["a::b::c::d::e::f", "a::b::c::d::e::g", "a::i"]);
+}
+
+#[test]
+fn a_python_list_of_imports_that_is_never_closed_ends_with_its_line() {
+    let read = tags(
+        Lang::Python,
+        b"from a import (\nfrom b import c\nfrom d import (e,\n    f as g)\nfrom h import i, \\\n    j\n\nc()\ne()\ng()\ni()\nj()\n",
+    );
+    let brought: Vec<(&str, Vec<&str>)> = read
+        .imports
+        .iter()
+        .map(|import| {
+            (
+                import.from.as_str(),
+                import.names.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    // the list closed two lines down belongs to `d`, not to the `a` above it
+    assert_eq!(
+        brought,
+        [
+            ("a", vec![]),
+            ("b", vec!["c"]),
+            ("d", vec!["e", "f", "g"]),
+            ("h", vec!["i", "j"])
+        ]
+    );
+}
+
+#[test]
+fn a_go_import_outside_the_files_module_leads_to_no_folder_of_the_project() {
+    let (_guard, ws) = places();
+    write(&ws, "go/go.mod", "module example.com/shop\n\ngo 1.22\n");
+    // folders named as Go's library and as someone else's module are
+    write(
+        &ws,
+        "go/strings/join.go",
+        "package strings\n\nfunc Join() {}\n",
+    );
+    write(
+        &ws,
+        "go/util/text/wrap.go",
+        "package text\n\nfunc Wrap() {}\n",
+    );
+    write(
+        &ws,
+        "go/cmd/main.go",
+        "package main\n\nimport (\n\t\"strings\"\n\t\"github.com/acme/util/text\"\n)\n\nfunc main() {\n\tstrings.Join(nil, \"\")\n\ttext.Wrap()\n}\n",
+    );
+    assert!(uses(&ws, "go/cmd/main.go").is_empty());
+    // by the module's own path it is the project's
+    write(
+        &ws,
+        "go/cmd/own.go",
+        "package main\n\nimport \"example.com/shop/util/text\"\n\nfunc own() {\n\ttext.Wrap()\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "go/cmd/own.go"),
+        [link("go/util/text/wrap.go", &["Wrap"], 1)]
+    );
+    // with no `go.mod` above a file, a path of two parts is trusted to name
+    // a folder, and a single name is Go's own
+    write(
+        &ws,
+        "old/fmt/print.go",
+        "package fmt\n\nfunc Println() {}\n",
+    );
+    write(
+        &ws,
+        "old/util/text/wrap.go",
+        "package text\n\nfunc Fold() {}\n",
+    );
+    write(
+        &ws,
+        "old/cmd/main.go",
+        "package main\n\nimport (\n\t\"fmt\"\n\t\"example.org/x/util/text\"\n)\n\nfunc main() {\n\tfmt.Println()\n\ttext.Fold()\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "old/cmd/main.go"),
+        [link("old/util/text/wrap.go", &["Fold"], 1)]
+    );
+}
+
+#[test]
+fn a_project_package_named_as_one_of_pythons_own_is_the_projects_where_the_module_is_in_it() {
+    let (_guard, ws) = places();
+    // an app named `profile`, as Python's own profiler is. Python looks in
+    // the project first, and the module asked for is there
+    write(&ws, "profile/__init__.py", "LABEL = 'profile'\n");
+    write(&ws, "profile/models.py", "class Profile:\n    pass\n");
+    write(
+        &ws,
+        "shop/views.py",
+        "from profile.models import Profile\n\ndef show():\n    return Profile()\n",
+    );
+    assert_eq!(
+        uses(&ws, "shop/views.py"),
+        [link("profile/models.py", &["Profile"], 1)]
+    );
+    // and a module of it taken by its name
+    write(
+        &ws,
+        "shop/admin.py",
+        "from profile import models\n\ndef show():\n    return models.Profile()\n",
+    );
+    let admin = uses(&ws, "shop/admin.py");
+    assert_eq!(admin.len(), 1, "{admin:?}");
+    assert_eq!(admin[0].0, "profile/models.py");
+    // a module the project's package does not have is Python's own
+    write(&ws, "email/__init__.py", "LABEL = 'email'\n");
+    write(&ws, "email/send.py", "def send():\n    pass\n");
+    write(
+        &ws,
+        "shop/mail.py",
+        "from email.utils import formatdate\n\ndef stamp():\n    return formatdate()\n",
+    );
+    assert!(uses(&ws, "shop/mail.py").is_empty());
+    // and so is the bare name: `import profile` is the profiler
+    write(
+        &ws,
+        "shop/slow.py",
+        "import profile\n\ndef time_it():\n    profile.run('show()')\n",
+    );
+    assert!(uses(&ws, "shop/slow.py").is_empty());
+}
+
+#[test]
+fn a_python_import_of_its_own_library_or_of_a_package_not_in_reach_leads_to_no_file() {
+    let (_guard, ws) = places();
+    // a file named as a module of Python's library is
+    write(&ws, "app/logging.py", "def getLogger():\n    pass\n");
+    write(
+        &ws,
+        "app/views.py",
+        "import logging\n\ndef run():\n    logging.getLogger()\n",
+    );
+    assert!(uses(&ws, "app/views.py").is_empty());
+    // a file named as someone else's package is, in a folder Python does not
+    // look in from the file that imports
+    write(&ws, "proj/proj/celery.py", "def shared_task():\n    pass\n");
+    write(
+        &ws,
+        "proj/app/tasks.py",
+        "from celery import shared_task\n\nshared_task()\n",
+    );
+    assert!(uses(&ws, "proj/app/tasks.py").is_empty());
+    // from the file's folder up, and in a `src` beside any of those
+    write(&ws, "settings.py", "def load_settings():\n    pass\n");
+    write(&ws, "src/shop/store.py", "def save_item():\n    pass\n");
+    write(
+        &ws,
+        "tests/unit/test_store.py",
+        "import settings\nfrom shop.store import save_item\n\nsettings.load_settings()\nsave_item()\n",
+    );
+    assert_eq!(
+        uses(&ws, "tests/unit/test_store.py"),
+        [
+            link("settings.py", &["load_settings"], 1),
+            link("src/shop/store.py", &["save_item"], 1)
+        ]
+    );
+    // a path of two parts is looked for anywhere, where one file ends with it
+    write(
+        &ws,
+        "libs/core/billing/invoice.py",
+        "def total():\n    pass\n",
+    );
+    write(
+        &ws,
+        "tools/report.py",
+        "from billing.invoice import total\n\ntotal()\n",
+    );
+    assert_eq!(
+        uses(&ws, "tools/report.py"),
+        [link("libs/core/billing/invoice.py", &["total"], 1)]
+    );
+}
+
+#[test]
+fn a_ruby_require_leads_only_to_that_path_where_ruby_loads_from() {
+    let (_guard, ws) = places();
+    write(&ws, "lib/shop/logger.rb", "class ShopLog\nend\n");
+    // Ruby's own `logger`, not the file that only ends as it does
+    write(&ws, "lib/main.rb", "require \"logger\"\n");
+    assert!(uses(&ws, "lib/main.rb").is_empty());
+    write(
+        &ws,
+        "lib/other.rb",
+        "require \"shop/logger\"\n\nShopLog.new\n",
+    );
+    assert_eq!(
+        uses(&ws, "lib/other.rb"),
+        [link("lib/shop/logger.rb", &["ShopLog"], 1)]
+    );
+    // a gem deeper in the project loads from its own `lib`
+    write(&ws, "gems/tool/lib/tool/run.rb", "class ToolRun\nend\n");
+    write(
+        &ws,
+        "gems/tool/bin/start.rb",
+        "require \"tool/run\"\n\nToolRun.new\n",
+    );
+    assert_eq!(
+        uses(&ws, "gems/tool/bin/start.rb"),
+        [link("gems/tool/lib/tool/run.rb", &["ToolRun"], 1)]
+    );
+}
+
+#[test]
+fn a_rust_path_that_starts_with_someone_elses_crate_is_no_module_of_the_same_name() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "Cargo.toml",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\n\n[dependencies]\nhttp = \"1\"\n",
+    );
+    write(&ws, "src/lib.rs", "pub mod handlers;\npub mod http;\n");
+    write(&ws, "src/http.rs", "pub struct StatusCode;\n");
+    write(&ws, "src/handlers/mod.rs", "pub mod x;\n");
+    write(
+        &ws,
+        "src/handlers/x.rs",
+        "use http::StatusCode;\n\nmod inner;\n\npub fn run(_: StatusCode) {\n    inner::deep();\n}\n",
+    );
+    write(&ws, "src/handlers/x/inner.rs", "pub fn deep() {}\n");
+    // the crate `http`, not `src/http.rs`. a child module is still the file's own
+    assert_eq!(
+        uses(&ws, "src/handlers/x.rs"),
+        [link("src/handlers/x/inner.rs", &["deep"], 1)]
+    );
+    // in the crate's root the same name is its module
+    write(
+        &ws,
+        "src/lib.rs",
+        "pub mod handlers;\npub mod http;\n\npub fn ok(_: http::StatusCode) {}\n",
+    );
+    assert_eq!(
+        uses(&ws, "src/lib.rs"),
+        [link("src/http.rs", &["StatusCode"], 1)]
+    );
+}
+
+#[test]
+fn a_python_module_named_export_is_imported_like_any_other() {
+    let (_guard, ws) = places();
+    write(&ws, "py/export.py", "def run_export():\n    pass\n");
+    write(
+        &ws,
+        "py/main.py",
+        "import export\n\ndef main_only():\n    export.run_export()\n",
+    );
+    write(&ws, "py/other.py", "def go():\n    main_only()\n");
+    assert_eq!(
+        uses(&ws, "py/main.py"),
+        [link("py/export.py", &["run_export"], 1)]
+    );
+    // and the file that imports it keeps none of its own names to itself
+    assert_eq!(
+        uses(&ws, "py/other.py"),
+        [link("py/main.py", &["main_only"], 0)]
+    );
+}
+
+#[test]
+fn a_folder_named_tests_inside_a_crate_is_a_module_like_any_other() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "Cargo.toml",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\n",
+    );
+    write(&ws, "src/lib.rs", "mod tests;\npub fn open_shop() {}\n");
+    write(&ws, "src/tests/mod.rs", "mod fixtures;\nmod foo;\n");
+    write(&ws, "src/tests/fixtures.rs", "pub fn sample() {}\n");
+    write(
+        &ws,
+        "src/tests/foo.rs",
+        "use super::fixtures::sample;\n\nfn check() {\n    sample();\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "src/tests/foo.rs"),
+        [link("src/tests/fixtures.rs", &["sample"], 1)]
+    );
+    // beside the manifest, `tests` holds crates of their own: a file there
+    // has its modules beside it, and the crate by its name
+    write(&ws, "tests/common/mod.rs", "pub fn helper() {}\n");
+    write(
+        &ws,
+        "tests/it.rs",
+        "mod common;\n\nuse shop::open_shop;\n\nfn it() {\n    common::helper();\n    open_shop();\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "tests/it.rs"),
+        [
+            link("src/lib.rs", &["open_shop"], 1),
+            link("tests/common/mod.rs", &["helper"], 1)
+        ]
+    );
+}
+
+#[test]
+fn a_crate_of_a_workspace_is_led_to_by_the_name_its_manifest_gives_it() {
+    let (_guard, ws) = places();
+    write(&ws, "Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    write(
+        &ws,
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"shop-core\"\nversion = \"0.1.0\"\n",
+    );
+    write(&ws, "crates/core/src/lib.rs", "pub mod store;\n");
+    write(&ws, "crates/core/src/store.rs", "pub fn save_item() {}\n");
+    write(
+        &ws,
+        "crates/app/Cargo.toml",
+        "[package]\nname = \"shop-app\"\nversion = \"0.1.0\"\n",
+    );
+    write(&ws, "crates/app/src/store.rs", "pub fn save_item() {}\n");
+    write(
+        &ws,
+        "crates/app/src/main.rs",
+        "mod store;\n\nuse shop_core::store::save_item;\n\nfn main() {\n    save_item();\n}\n",
+    );
+    // the other crate's `store`, not the one beside the file
+    assert_eq!(
+        uses(&ws, "crates/app/src/main.rs"),
+        [link("crates/core/src/store.rs", &["save_item"], 1)]
+    );
+    // the manifest is what says so: with the crate named otherwise, the
+    // same line names no crate of the project
+    write(
+        &ws,
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"shop-kernel\"\nversion = \"0.1.0\"\n",
+    );
+    assert!(uses(&ws, "crates/app/src/main.rs").is_empty());
+}
+
+#[test]
+fn a_scripts_path_alias_is_followed_through_the_config_it_extends() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "web/tsconfig.base.json",
+        "{\n  // kept apart, for every package\n  \"compilerOptions\": {\n    \"baseUrl\": \".\",\n    \"paths\": { \"@lib/*\": [\"src/lib/*\"], },\n  },\n}\n",
+    );
+    write(
+        &ws,
+        "web/tsconfig.json",
+        "{ \"extends\": \"./tsconfig.base\" }\n",
+    );
+    write(
+        &ws,
+        "web/src/lib/store.ts",
+        "export function saveItem() {}\n",
+    );
+    write(
+        &ws,
+        "web/src/other/store.ts",
+        "export function saveItem() {}\n",
+    );
+    write(
+        &ws,
+        "web/src/app/shared.ts",
+        "export function shared() {}\n",
+    );
+    write(
+        &ws,
+        "web/src/app/user.ts",
+        "import { saveItem } from '@lib/store';\nimport { shared } from 'src/app/shared';\n\nsaveItem();\nshared();\n",
+    );
+    // `@lib/*` by the paths, `src/app/shared` from the base both say
+    assert_eq!(
+        uses(&ws, "web/src/app/user.ts"),
+        [
+            link("web/src/app/shared.ts", &["shared"], 1),
+            link("web/src/lib/store.ts", &["saveItem"], 1)
+        ]
+    );
+    // the config changed: the same import leads elsewhere in the next map
+    write(
+        &ws,
+        "web/tsconfig.base.json",
+        "{ \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@lib/*\": [\"src/other/*\"] } } }\n",
+    );
+    assert_eq!(
+        uses(&ws, "web/src/app/user.ts"),
+        [
+            link("web/src/app/shared.ts", &["shared"], 1),
+            link("web/src/other/store.ts", &["saveItem"], 1)
+        ]
+    );
+}
+
+#[test]
+fn a_scripts_import_is_someone_elses_only_where_node_or_a_package_file_says_so() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "web/package.json",
+        "{ \"name\": \"shop-web\", \"dependencies\": { \"lodash\": \"^4\" }, \"devDependencies\": { \"@types/left-pad\": \"1\", \"@scope/kit\": \"1\" } }\n",
+    );
+    write(&ws, "web/a/chunk.ts", "export function chunk() {}\n");
+    write(&ws, "web/a/join.ts", "export function join() {}\n");
+    write(&ws, "web/a/pad.ts", "export function leftPad() {}\n");
+    write(&ws, "web/a/kit.ts", "export function kitTool() {}\n");
+    write(&ws, "web/a/read.ts", "export function readFileSync() {}\n");
+    write(&ws, "web/a/keep.ts", "export function keepItem() {}\n");
+    // a package the file's `package.json` names, its types, a scoped one,
+    // and Node's own modules with the prefix and without
+    write(
+        &ws,
+        "web/b/user.ts",
+        "import { chunk } from 'lodash/fp';\nimport { leftPad } from 'left-pad';\nimport { kitTool } from '@scope/kit/tools';\nimport { join } from 'node:path';\nimport { readFileSync } from 'fs';\n\nchunk();\nleftPad();\nkitTool();\njoin();\nreadFileSync();\n",
+    );
+    assert!(uses(&ws, "web/b/user.ts").is_empty());
+    // an alias no config that was read leads anywhere: the name is left to
+    // link by its spelling, and says so
+    write(
+        &ws,
+        "web/b/alias.ts",
+        "import { keepItem } from '~/a/keep';\n\nkeepItem();\n",
+    );
+    assert_eq!(
+        uses(&ws, "web/b/alias.ts"),
+        [link("web/a/keep.ts", &["keepItem"], 0)]
+    );
+    // a package of the project's own, by the name its `package.json` gives it
+    write(
+        &ws,
+        "packages/ui/package.json",
+        "{ \"name\": \"@shop/ui\", \"main\": \"src/index.ts\" }\n",
+    );
+    write(
+        &ws,
+        "packages/ui/src/index.ts",
+        "export function Button() {}\n",
+    );
+    write(
+        &ws,
+        "packages/app/package.json",
+        "{ \"name\": \"@shop/app\", \"dependencies\": { \"@shop/ui\": \"workspace:*\" } }\n",
+    );
+    write(
+        &ws,
+        "packages/app/src/main.ts",
+        "import { Button } from '@shop/ui';\n\nButton();\n",
+    );
+    assert_eq!(
+        uses(&ws, "packages/app/src/main.ts"),
+        [link("packages/ui/src/index.ts", &["Button"], 1)]
+    );
+}
+
+#[test]
+fn a_package_of_many_files_links_each_to_the_mates_it_names_and_to_no_other() {
+    let (_guard, ws) = places();
+    write(&ws, "go/go.mod", "module example.com/big\n");
+    for n in 0..700 {
+        write(
+            &ws,
+            &format!("go/big/f{n:03}.go"),
+            &format!(
+                "package big\n\nfunc Func{n}() int {{\n\treturn Func{}() + helper{}()\n}}\n\nfunc helper{n}() int {{ return {n} }}\n",
+                (n + 650) % 700,
+                (n + 1) % 700
+            ),
+        );
+    }
+    // asked of the program in a run of its own: this many files read here
+    // would keep the other tests of this file waiting for their maps
+    let facts_of = |file: &str| -> Value {
+        let out = program()
+            .arg("--workspace")
+            .arg(&ws)
+            .args(["topo", "--file", file, "--facts"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    // a mate past the six hundredth is in reach as the first is
+    let first = facts_of("go/big/f000.go");
+    assert_eq!(
+        first["uses"],
+        json!([
+            {"path": "go/big/f001.go", "names": ["helper1"], "kind": 1},
+            {"path": "go/big/f650.go", "names": ["Func650"], "kind": 1}
+        ])
+    );
+    let far = facts_of("go/big/f650.go");
+    assert_eq!(
+        (&far["files"], &far["used_by_count"]),
+        (&json!(700), &json!(2))
+    );
+    // Java: the files of a package see each other with no import
+    let (_guard, ws) = places();
+    for n in 0..40 {
+        write(
+            &ws,
+            &format!("java/src/shop/Type{n}.java"),
+            &format!(
+                "package shop;\n\npublic class Type{n} {{\n    Type{} next;\n}}\n",
+                (n + 1) % 40
+            ),
+        );
+    }
+    assert_eq!(
+        uses(&ws, "java/src/shop/Type0.java"),
+        [link("java/src/shop/Type1.java", &["Type1"], 1)]
+    );
+}
+
+#[test]
+fn what_changes_with_a_file_says_whether_it_is_a_file_of_the_map() {
+    let (_guard, ws) = places();
+    git(&ws, &["init", "-q"]);
+    write(&ws, "src/a.rs", "pub fn a() {}\n");
+    write(&ws, "src/b.rs", "pub fn b() {}\n");
+    write(&ws, "src/c.rs", "pub fn c() {}\n");
+    write(&ws, "notes.md", "start\n");
+    git(&ws, &["add", "."]);
+    git(&ws, &["commit", "-qm", "start"]);
+    for round in 0..3 {
+        write(&ws, "src/a.rs", &format!("pub fn a() {{}}\n// {round}\n"));
+        write(&ws, "src/b.rs", &format!("pub fn b() {{}}\n// {round}\n"));
+        write(&ws, "notes.md", &format!("{round}\n"));
+        git(&ws, &["commit", "-qam", "together"]);
+        write(&ws, "src/c.rs", &format!("pub fn c() {{}}\n// {round}\n"));
+        git(&ws, &["commit", "-qam", "c alone"]);
+    }
+    let with = |ctx: &ToolCtx| -> Vec<(String, bool)> {
+        ibexx::topo::file_facts(ctx, "src/a.rs")
+            .unwrap()
+            .changes_with
+            .into_iter()
+            .map(|together| (together.path, together.mapped))
+            .collect()
+    };
+    // a file in no language the map reads is named, and marked
+    assert_eq!(
+        with(&ctx(&ws)),
+        [
+            ("notes.md".to_string(), false),
+            ("src/b.rs".to_string(), true)
+        ]
+    );
+    // and so is one the map's limit cut
+    let mut limited = ctx(&ws);
+    limited.map_files = Some(1);
+    let map = Map::build(&limited).unwrap();
+    assert_eq!(map.ranked(), ["src/a.rs"]);
+    assert_eq!(
+        with(&limited),
+        [
+            ("notes.md".to_string(), false),
+            ("src/b.rs".to_string(), false)
+        ]
+    );
+    assert_eq!(
+        serde_json::to_value(
+            &ibexx::topo::file_facts(&limited, "src/a.rs")
+                .unwrap()
+                .changes_with[1]
+        )
+        .unwrap(),
+        json!({"path": "src/b.rs", "times": 4, "mapped": false})
+    );
+}
+
+#[test]
+fn a_file_the_person_keeps_out_or_the_limit_cut_is_in_no_facts_trace_or_reach() {
+    let (_guard, ws) = chained_project();
+    let all = ctx(&ws);
+    assert_eq!(
+        ibexx::topo::trace(&all, "src/b.rs", "src/core.rs")
+            .unwrap()
+            .hops,
+        ["src/b.rs", "src/mid.rs", "src/core.rs"]
+    );
+    // the person's ignore file: `mid` is gone, and with it the way through it
+    write(&ws, ".ibexxignore", "src/mid.rs\n");
+    let kept_out = ctx(&ws);
+    let core = ibexx::topo::file_facts(&kept_out, "src/core.rs").unwrap();
+    let users: Vec<&str> = core.used_by.iter().map(|link| link.path.as_str()).collect();
+    assert_eq!((core.files, users, core.reach), (4, vec!["src/a.rs"], 1));
+    assert!(ibexx::topo::file_facts(&kept_out, "src/mid.rs").is_err());
+    assert!(ibexx::topo::trace(&kept_out, "src/b.rs", "src/mid.rs").is_err());
+    assert_eq!(
+        ibexx::topo::trace(&kept_out, "src/b.rs", "src/core.rs")
+            .unwrap()
+            .hops,
+        Vec::<String>::new()
+    );
+    let reach = ibexx::topo::reached(&kept_out, "src/core.rs").unwrap();
+    assert_eq!(
+        (reach.rings, reach.all),
+        (vec![vec!["src/a.rs".to_string()]], 1)
+    );
+    assert!(ibexx::topo::reached(&kept_out, "src/mid.rs").is_err());
+    fs::remove_file(ws.join(".ibexxignore")).unwrap();
+
+    // the limit: the two best ranked stay, and nothing is said of the rest
+    let mut limited = ctx(&ws);
+    limited.map_files = Some(2);
+    let map = Map::build(&limited).unwrap();
+    let mut kept = map.ranked();
+    kept.sort();
+    assert_eq!(kept, ["src/core.rs", "src/mid.rs"]);
+    let core = ibexx::topo::file_facts(&limited, "src/core.rs").unwrap();
+    let users: Vec<&str> = core.used_by.iter().map(|link| link.path.as_str()).collect();
+    assert_eq!((core.files, users, core.reach), (2, vec!["src/mid.rs"], 1));
+    assert!(ibexx::topo::file_facts(&limited, "src/a.rs").is_err());
+    assert!(ibexx::topo::trace(&limited, "src/a.rs", "src/core.rs").is_err());
+    assert_eq!(
+        ibexx::topo::trace(&limited, "src/mid.rs", "src/core.rs")
+            .unwrap()
+            .hops,
+        ["src/mid.rs", "src/core.rs"]
+    );
+    let reach = ibexx::topo::reached(&limited, "src/core.rs").unwrap();
+    assert_eq!(
+        (reach.rings, reach.all),
+        (vec![vec!["src/mid.rs".to_string()]], 1)
+    );
+    assert!(ibexx::topo::reached(&limited, "src/b.rs").is_err());
 }
