@@ -400,6 +400,12 @@ fn a_dotted_call_links_only_through_an_imported_module() {
     write(
         &ws,
         "c.py",
+        "import util as u\n\ndef go():\n    u.helper()\n",
+    );
+    // a module that is not in the project: its `helper` is not this one
+    write(
+        &ws,
+        "d.py",
         "import pkg.util as u\n\ndef go():\n    u.helper()\n",
     );
     let util = topo(&ctx(&ws), json!({"file": "util.py"})).unwrap();
@@ -407,6 +413,7 @@ fn a_dotted_call_links_only_through_an_imported_module() {
     assert!(util.contains("  a.py: helper\n"), "{util}");
     assert!(util.contains("  c.py: helper\n"), "{util}");
     assert!(!util.contains("b.py"), "{util}");
+    assert!(!util.contains("d.py"), "{util}");
 
     write(
         &ws,
@@ -444,6 +451,655 @@ fn a_name_links_files_of_one_language_only() {
     write(&ws, "src/main.rs", "fn main() { format!(\"x\"); }\n");
     let web = topo(&ctx(&ws), json!({"file": "web/format.ts"})).unwrap();
     assert!(web.contains("Used by: no other file."), "{web}");
+}
+
+/// What the map says a file uses: each file, the names taken from it, and
+/// whether an import says so (1) or only a name's spelling (0).
+fn uses(ws: &Path, path: &str) -> Vec<(String, Vec<String>, u8)> {
+    let facts = ibexx::topo::file_facts(&ctx(ws), path).unwrap();
+    let mut uses: Vec<(String, Vec<String>, u8)> = facts
+        .uses
+        .into_iter()
+        .map(|link| (link.path, link.names, link.kind))
+        .collect();
+    uses.sort();
+    uses
+}
+
+fn link(path: &str, names: &[&str], kind: u8) -> (String, Vec<String>, u8) {
+    let names = names.iter().map(|name| name.to_string()).collect();
+    (path.to_string(), names, kind)
+}
+
+#[test]
+fn an_import_proves_a_link_in_every_family_of_languages() {
+    let (_guard, ws) = places();
+    write(&ws, "rs/src/lib.rs", "pub mod store;\npub mod user;\n");
+    write(&ws, "rs/src/store.rs", "pub fn save_item() {}\n");
+    write(
+        &ws,
+        "rs/src/user.rs",
+        "use crate::store::save_item;\n\npub fn run() {\n    save_item();\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "rs/src/user.rs"),
+        [link("rs/src/store.rs", &["save_item"], 1)]
+    );
+    // `mod store;` says the file is there: it is no use of it
+    assert!(uses(&ws, "rs/src/lib.rs").is_empty());
+
+    write(&ws, "py/pkg/__init__.py", "");
+    write(&ws, "py/pkg/store.py", "def save_item():\n    pass\n");
+    write(
+        &ws,
+        "py/pkg/user.py",
+        "from .store import save_item\n\ndef run():\n    save_item()\n",
+    );
+    write(
+        &ws,
+        "py/app/main.py",
+        "from pkg.store import save_item\n\nsave_item()\n",
+    );
+    write(
+        &ws,
+        "py/app/other.py",
+        "import pkg.store\n\npkg.store.save_item()\n",
+    );
+    for user in ["py/pkg/user.py", "py/app/main.py", "py/app/other.py"] {
+        assert_eq!(
+            uses(&ws, user),
+            [link("py/pkg/store.py", &["save_item"], 1)],
+            "{user}"
+        );
+    }
+
+    // one family: each `saveItem` is the one its file imports
+    write(&ws, "web/store.ts", "export function saveItem() {}\n");
+    write(
+        &ws,
+        "web/user.ts",
+        "import { saveItem } from './store';\n\nexport function run() {\n  saveItem();\n}\n",
+    );
+    write(
+        &ws,
+        "js/store.js",
+        "function saveItem() {}\nmodule.exports = { saveItem };\n",
+    );
+    write(
+        &ws,
+        "js/user.js",
+        "const { saveItem } = require('./store');\n\nfunction run() {\n  saveItem();\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "web/user.ts"),
+        [link("web/store.ts", &["saveItem"], 1)]
+    );
+    assert_eq!(
+        uses(&ws, "js/user.js"),
+        [link("js/store.js", &["saveItem"], 1)]
+    );
+
+    write(&ws, "go/go.mod", "module example.com/shop\n\ngo 1.22\n");
+    write(
+        &ws,
+        "go/store/store.go",
+        "package store\n\nfunc SaveItem() {}\n",
+    );
+    write(
+        &ws,
+        "go/cmd/main.go",
+        "package main\n\nimport \"example.com/shop/store\"\n\nfunc main() {\n\tstore.SaveItem()\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "go/cmd/main.go"),
+        [link("go/store/store.go", &["SaveItem"], 1)]
+    );
+
+    write(
+        &ws,
+        "java/shop/store/ItemStore.java",
+        "package shop.store;\n\npublic class ItemStore {\n    public void saveItem() {}\n}\n",
+    );
+    write(
+        &ws,
+        "java/shop/app/User.java",
+        "package shop.app;\n\nimport shop.store.ItemStore;\n\npublic class User {\n    void run() {\n        ItemStore store = new ItemStore();\n    }\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "java/shop/app/User.java"),
+        [link("java/shop/store/ItemStore.java", &["ItemStore"], 1)]
+    );
+
+    // a header, and the file of its name that defines what it declares
+    write(&ws, "c/inc/store.h", "void save_item(void);\n");
+    write(
+        &ws,
+        "c/src/store.c",
+        "#include \"../inc/store.h\"\n\nvoid save_item(void) {}\n",
+    );
+    write(
+        &ws,
+        "c/src/user.c",
+        "#include \"../inc/store.h\"\n\nvoid run(void) {\n    save_item();\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "c/src/user.c"),
+        [
+            link("c/inc/store.h", &["save_item"], 1),
+            link("c/src/store.c", &["save_item"], 1)
+        ]
+    );
+
+    write(
+        &ws,
+        "cs/Store/ItemStore.cs",
+        "namespace Shop.Store\n{\n    public class ItemStore { }\n}\n",
+    );
+    write(
+        &ws,
+        "cs/App/User.cs",
+        "using Shop.Store;\n\nnamespace Shop.App\n{\n    public class User\n    {\n        void Run() { var store = new ItemStore(); }\n    }\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "cs/App/User.cs"),
+        [link("cs/Store/ItemStore.cs", &["ItemStore"], 1)]
+    );
+
+    write(&ws, "rb/lib/store.rb", "class ItemStore\nend\n");
+    write(
+        &ws,
+        "rb/lib/user.rb",
+        "require_relative 'store'\n\nclass User\n  def run\n    ItemStore.new\n  end\nend\n",
+    );
+    assert_eq!(
+        uses(&ws, "rb/lib/user.rb"),
+        [link("rb/lib/store.rb", &["ItemStore"], 1)]
+    );
+
+    write(
+        &ws,
+        "php/src/Store/ItemStore.php",
+        "<?php\nnamespace Shop\\Store;\n\nclass ItemStore {}\n",
+    );
+    write(
+        &ws,
+        "php/src/App/User.php",
+        "<?php\nnamespace Shop\\App;\n\nuse Shop\\Store\\ItemStore;\n\nclass User {\n    function run() {\n        return new ItemStore();\n    }\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "php/src/App/User.php"),
+        [link("php/src/Store/ItemStore.php", &["ItemStore"], 1)]
+    );
+}
+
+#[test]
+fn a_name_two_files_define_links_only_to_the_one_imported() {
+    let (_guard, ws) = places();
+    write(&ws, "src/lib.rs", "pub mod a;\npub mod b;\npub mod user;\n");
+    write(&ws, "src/a.rs", "pub fn load_config() {}\n");
+    write(&ws, "src/b.rs", "pub fn load_config() {}\n");
+    write(
+        &ws,
+        "src/user.rs",
+        "use crate::a::load_config;\n\npub fn run() {\n    load_config();\n}\n",
+    );
+    // with no import it could be either, and is said to be neither
+    write(&ws, "src/none.rs", "pub fn go() {\n    load_config();\n}\n");
+    assert_eq!(
+        uses(&ws, "src/user.rs"),
+        [link("src/a.rs", &["load_config"], 1)]
+    );
+    assert!(uses(&ws, "src/none.rs").is_empty());
+    let b = topo(&ctx(&ws), json!({"file": "src/b.rs"})).unwrap();
+    assert!(b.contains("Used by: no other file."), "{b}");
+
+    write(&ws, "py/a.py", "def load_config():\n    pass\n");
+    write(&ws, "py/b.py", "def load_config():\n    pass\n");
+    write(
+        &ws,
+        "py/user.py",
+        "from a import load_config\n\nload_config()\n",
+    );
+    // through the module's name
+    write(&ws, "py/handle.py", "import b\n\nb.load_config()\n");
+    assert_eq!(
+        uses(&ws, "py/user.py"),
+        [link("py/a.py", &["load_config"], 1)]
+    );
+    assert_eq!(
+        uses(&ws, "py/handle.py"),
+        [link("py/b.py", &["load_config"], 1)]
+    );
+
+    write(&ws, "web/a.ts", "export function loadConfig() {}\n");
+    write(&ws, "web/b.ts", "export function loadConfig() {}\n");
+    write(
+        &ws,
+        "web/user.ts",
+        "import { loadConfig } from './b';\n\nloadConfig();\n",
+    );
+    assert_eq!(
+        uses(&ws, "web/user.ts"),
+        [link("web/b.ts", &["loadConfig"], 1)]
+    );
+
+    write(&ws, "go/go.mod", "module example.com/shop\n");
+    write(&ws, "go/a/a.go", "package a\n\nfunc LoadConfig() {}\n");
+    write(&ws, "go/b/b.go", "package b\n\nfunc LoadConfig() {}\n");
+    write(
+        &ws,
+        "go/cmd/main.go",
+        "package main\n\nimport \"example.com/shop/b\"\n\nfunc main() {\n\tb.LoadConfig()\n}\n",
+    );
+    // a file of the same package needs no import
+    write(
+        &ws,
+        "go/a/mate.go",
+        "package a\n\nfunc Run() {\n\tLoadConfig()\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "go/cmd/main.go"),
+        [link("go/b/b.go", &["LoadConfig"], 1)]
+    );
+    assert_eq!(
+        uses(&ws, "go/a/mate.go"),
+        [link("go/a/a.go", &["LoadConfig"], 1)]
+    );
+}
+
+#[test]
+fn a_name_one_file_defines_links_without_an_import_and_says_it_is_by_name() {
+    let (_guard, ws) = places();
+    // C needs no header to call a function
+    write(&ws, "c/store.c", "void save_item(void) {}\n");
+    write(&ws, "c/user.c", "void run(void) {\n    save_item();\n}\n");
+    assert_eq!(
+        uses(&ws, "c/user.c"),
+        [link("c/store.c", &["save_item"], 0)]
+    );
+    // a header and the file it declares are one definer, not two
+    write(&ws, "c/store.h", "void save_item(void);\n");
+    assert_eq!(
+        uses(&ws, "c/user.c"),
+        [
+            link("c/store.c", &["save_item"], 0),
+            link("c/store.h", &["save_item"], 0)
+        ]
+    );
+    // Ruby that loads its classes by their names
+    write(&ws, "rb/lib/store.rb", "class ItemStore\nend\n");
+    write(
+        &ws,
+        "rb/app/auto.rb",
+        "class Auto\n  def run\n    ItemStore.new\n  end\nend\n",
+    );
+    assert_eq!(
+        uses(&ws, "rb/app/auto.rb"),
+        [link("rb/lib/store.rb", &["ItemStore"], 0)]
+    );
+    write(&ws, "rs/zcore.rs", "pub fn shared_helper() {}\n");
+    write(&ws, "rs/a.rs", "pub fn a() { shared_helper(); }\n");
+    assert_eq!(
+        uses(&ws, "rs/a.rs"),
+        [link("rs/zcore.rs", &["shared_helper"], 0)]
+    );
+}
+
+#[test]
+fn an_import_with_no_name_matched_is_still_a_link() {
+    let (_guard, ws) = places();
+    write(&ws, "src/lib.rs", "pub mod store;\npub mod user;\n");
+    write(&ws, "src/store.rs", "pub fn save_item() {}\n");
+    write(&ws, "src/user.rs", "use crate::store;\n\npub fn run() {}\n");
+    assert_eq!(uses(&ws, "src/user.rs"), [link("src/store.rs", &[], 1)]);
+    // the tool says so in words, with no name to show
+    let user = topo(&ctx(&ws), json!({"file": "src/user.rs"})).unwrap();
+    assert!(user.contains("Uses:\n  src/store.rs: imported\n"), "{user}");
+    let store = topo(&ctx(&ws), json!({"file": "src/store.rs"})).unwrap();
+    assert!(
+        store.contains("Used by:\n  src/user.rs: imported\n"),
+        "{store}"
+    );
+
+    // a file imported for what it does when it loads
+    write(&ws, "web/setup.ts", "export const ready = true;\n");
+    write(&ws, "web/main.ts", "import './setup';\n");
+    assert_eq!(uses(&ws, "web/main.ts"), [link("web/setup.ts", &[], 1)]);
+    write(&ws, "py/store.py", "def save_item():\n    pass\n");
+    write(&ws, "py/main.py", "import store\n");
+    assert_eq!(uses(&ws, "py/main.py"), [link("py/store.py", &[], 1)]);
+}
+
+#[test]
+fn an_import_that_leads_out_of_the_project_links_nothing() {
+    let (_guard, ws) = places();
+    // each name here is one a single file of the project defines, and the
+    // file that uses it says it is from somewhere else
+    write(&ws, "src/lib.rs", "pub mod reader;\npub mod user;\n");
+    write(&ws, "src/reader.rs", "pub fn read() {}\npub fn json() {}\n");
+    write(
+        &ws,
+        "src/user.rs",
+        "use std::fs;\n\npub fn run() {\n    let _ = fs::read(\"x\");\n    let _ = serde_json::json!({});\n}\n",
+    );
+    assert!(uses(&ws, "src/user.rs").is_empty());
+    let reader = topo(&ctx(&ws), json!({"file": "src/reader.rs"})).unwrap();
+    assert!(reader.contains("Used by: no other file."), "{reader}");
+
+    write(
+        &ws,
+        "py/load.py",
+        "def load(path):\n    pass\n\ndef dumps(x):\n    pass\n\ndef join(a, b):\n    pass\n",
+    );
+    write(
+        &ws,
+        "py/user.py",
+        "import json\nfrom os.path import join\n\ndef run(f):\n    json.load(f)\n    join('a', 'b')\n    return json.dumps({})\n",
+    );
+    assert!(uses(&ws, "py/user.py").is_empty());
+
+    write(&ws, "web/chunk.ts", "export function chunk() {}\n");
+    write(&ws, "web/missing.ts", "export function missing() {}\n");
+    // a package, and a file that is not there
+    write(
+        &ws,
+        "web/user.ts",
+        "import { chunk } from 'lodash';\nimport { missing } from './gone';\n\nchunk([1], 1);\nmissing();\n",
+    );
+    assert!(uses(&ws, "web/user.ts").is_empty());
+
+    write(&ws, "go/go.mod", "module example.com/shop\n");
+    write(&ws, "go/text/join.go", "package text\n\nfunc Join() {}\n");
+    write(
+        &ws,
+        "go/cmd/main.go",
+        "package main\n\nimport \"strings\"\n\nfunc main() {\n\tstrings.Join(nil, \"\")\n}\n",
+    );
+    assert!(uses(&ws, "go/cmd/main.go").is_empty());
+}
+
+#[test]
+fn a_name_handed_on_links_to_the_file_that_defines_it() {
+    let (_guard, ws) = places();
+    write(&ws, "src/lib.rs", "pub mod shop;\npub mod user;\n");
+    write(
+        &ws,
+        "src/shop/mod.rs",
+        "mod store;\npub use store::save_item;\n",
+    );
+    write(&ws, "src/shop/store.rs", "pub fn save_item() {}\n");
+    write(
+        &ws,
+        "src/user.rs",
+        "use crate::shop::save_item;\n\npub fn run() {\n    save_item();\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "src/user.rs"),
+        [
+            link("src/shop/mod.rs", &[], 1),
+            link("src/shop/store.rs", &["save_item"], 1)
+        ]
+    );
+
+    // by name, and with all the rest
+    write(
+        &ws,
+        "web/index.ts",
+        "export { saveItem } from './store';\nexport * from './more';\n",
+    );
+    write(&ws, "web/store.ts", "export function saveItem() {}\n");
+    write(&ws, "web/more.ts", "export function loadItem() {}\n");
+    write(
+        &ws,
+        "web/user.ts",
+        "import { saveItem, loadItem } from './index';\n\nsaveItem();\nloadItem();\n",
+    );
+    assert_eq!(
+        uses(&ws, "web/user.ts"),
+        [
+            link("web/index.ts", &[], 1),
+            link("web/more.ts", &["loadItem"], 1),
+            link("web/store.ts", &["saveItem"], 1)
+        ]
+    );
+
+    write(&ws, "py/pkg/__init__.py", "from .store import save_item\n");
+    write(&ws, "py/pkg/store.py", "def save_item():\n    pass\n");
+    write(
+        &ws,
+        "py/main.py",
+        "from pkg import save_item\n\nsave_item()\n",
+    );
+    assert_eq!(
+        uses(&ws, "py/main.py"),
+        [
+            link("py/pkg/__init__.py", &[], 1),
+            link("py/pkg/store.py", &["save_item"], 1)
+        ]
+    );
+}
+
+#[test]
+fn a_rust_module_taken_whole_gives_its_names_and_not_what_it_has_from_outside() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "src/lib.rs",
+        "use serde_json::Value;\nmod child;\nmod value;\nstruct Gate;\npub fn top() {}\n",
+    );
+    // the only `Value` the project defines: not the one `lib.rs` imports
+    write(&ws, "src/value.rs", "pub struct Value;\n");
+    write(
+        &ws,
+        "src/child.rs",
+        "use super::*;\n\npub fn go(v: Value) -> Gate {\n    top();\n    Gate\n}\n",
+    );
+    // `Gate` is kept from other files, and given to the module that asks
+    assert_eq!(
+        uses(&ws, "src/child.rs"),
+        [link("src/lib.rs", &["Gate", "top"], 1)]
+    );
+
+    // inside a module written out in the file, `super` is the file itself
+    write(
+        &ws,
+        "src/thing.rs",
+        "pub fn work() {}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn it_works() {\n        work();\n    }\n}\n",
+    );
+    assert!(uses(&ws, "src/thing.rs").is_empty());
+}
+
+#[test]
+fn a_name_a_file_binds_itself_is_not_another_files() {
+    let (_guard, ws) = places();
+    write(&ws, "src/picker.rs", "pub fn pick() {}\n");
+    write(
+        &ws,
+        "src/user.rs",
+        "pub fn run(table: fn(u32)) {\n    let pick = table;\n    pick(1);\n}\n",
+    );
+    assert!(uses(&ws, "src/user.rs").is_empty());
+    // called on a type, it is that type's
+    write(&ws, "src/reader.rs", "pub fn read() {}\n");
+    write(
+        &ws,
+        "src/log.rs",
+        "pub struct Log;\nimpl Log {\n    pub fn read() {}\n}\npub fn all() {\n    Log::read();\n}\n",
+    );
+    assert!(uses(&ws, "src/log.rs").is_empty());
+
+    // what a function is handed is its own too
+    write(&ws, "src/each.rs", "pub fn each() {}\npub fn step() {}\n");
+    write(
+        &ws,
+        "src/handed.rs",
+        "pub fn run(step: fn(u32), v: Vec<u32>) {\n    step(1);\n    v.iter().for_each(|each| each());\n}\n",
+    );
+    assert!(uses(&ws, "src/handed.rs").is_empty());
+
+    write(
+        &ws,
+        "py/count.py",
+        "def count(xs):\n    pass\n\ndef handler():\n    pass\n\ndef item():\n    pass\n",
+    );
+    write(
+        &ws,
+        "py/user.py",
+        "def run(kinds, handler):\n    count = len(kinds)\n    handler()\n    return [item() for item in kinds], count\n",
+    );
+    assert!(uses(&ws, "py/user.py").is_empty());
+
+    write(
+        &ws,
+        "web/errors.ts",
+        "export function onError() {}\nexport function reload() {}\nexport function warn() {}\n",
+    );
+    write(
+        &ws,
+        "web/user.ts",
+        "export function run(onError: () => void, list: number[]) {\n  const { reload } = useThing();\n  onError();\n  reload();\n  list.forEach((warn) => warn());\n}\n",
+    );
+    assert!(uses(&ws, "web/user.ts").is_empty());
+}
+
+#[test]
+fn what_a_script_module_does_not_export_is_its_own() {
+    let (_guard, ws) = places();
+    write(
+        &ws,
+        "web/routing.ts",
+        "const bigint = (v: unknown) => v;\nfunction hidden() {}\nfunction listed() {}\nexport function route() {\n  return bigint(1);\n}\nexport { listed };\n",
+    );
+    // no import: only what the module gives can be meant
+    write(
+        &ws,
+        "web/other.ts",
+        "export function f(x: number) {\n  hidden();\n  listed();\n  return bigint(x);\n}\n",
+    );
+    assert_eq!(
+        uses(&ws, "web/other.ts"),
+        [link("web/routing.ts", &["listed"], 0)]
+    );
+    // the browser's own `fetch`, not the one a test keeps to itself
+    write(
+        &ws,
+        "web/mock.test.ts",
+        "import { f } from './other';\nconst fetch = () => f(1);\nfetch();\n",
+    );
+    write(
+        &ws,
+        "web/api.ts",
+        "export async function load() {\n  return fetch('/x');\n}\n",
+    );
+    assert!(uses(&ws, "web/api.ts").is_empty());
+
+    write(
+        &ws,
+        "cjs/lib.js",
+        "function kept() {}\nfunction given() {}\nmodule.exports = { given };\n",
+    );
+    write(
+        &ws,
+        "cjs/user.js",
+        "const path = require('path');\nkept();\ngiven();\n",
+    );
+    assert_eq!(
+        uses(&ws, "cjs/user.js"),
+        [link("cjs/lib.js", &["given"], 0)]
+    );
+
+    // files a page loads one after the other share every name
+    write(&ws, "site/a.js", "function showMenu() {}\n");
+    write(&ws, "site/b.js", "showMenu();\n");
+    assert_eq!(
+        uses(&ws, "site/b.js"),
+        [link("site/a.js", &["showMenu"], 0)]
+    );
+}
+
+#[test]
+fn code_written_in_a_string_or_a_comment_imports_nothing() {
+    let rust = "\
+// use crate::gone::thing;
+/* use crate::also::gone; */
+use crate::store::{self, save_item as keep, Item};
+use super::*;
+fn fixture() -> &'static str {
+    r#\"use crate::fixture::inside;\"#
+}
+fn other<'a>(x: &'a str) -> char {
+    let _ = \"crate::quoted::path\";
+    '\\''
+}
+";
+    let read = tags(Lang::Rust, rust.as_bytes()).imports;
+    let from: Vec<&str> = read.iter().map(|import| import.from.as_str()).collect();
+    assert_eq!(
+        from,
+        [
+            "crate::store",
+            "crate::store::Item",
+            "crate::store::save_item",
+            "super"
+        ],
+        "{read:?}"
+    );
+    assert_eq!(read[0].names, ["store"]);
+    assert_eq!(read[2].names, ["keep", "save_item"]);
+    assert!(read[3].whole && read[3].names.is_empty());
+
+    let python = "\
+\"\"\"
+from docs import example
+\"\"\"
+# import commented
+from .store import (
+    save_item,
+    load_item as load,
+)
+import os.path, numpy as np
+";
+    let read = tags(Lang::Python, python.as_bytes()).imports;
+    let from: Vec<&str> = read.iter().map(|import| import.from.as_str()).collect();
+    assert_eq!(from, [".store", "numpy", "os.path"], "{read:?}");
+    assert_eq!(read[0].names, ["load", "load_item", "save_item"]);
+    assert_eq!(read[1].names, ["np"]);
+    assert_eq!(read[2].names, ["os", "path"]);
+}
+
+#[test]
+fn an_import_counts_more_in_the_ranking_than_a_name_and_a_name_more_than_a_guess() {
+    let (_guard, ws) = places();
+    write(&ws, "src/imp.rs", "pub fn proven_fn() {}\n");
+    write(&ws, "src/inf.rs", "pub fn inferred_fn() {}\n");
+    write(&ws, "src/amb1.rs", "pub fn either_fn() {}\n");
+    write(&ws, "src/amb2.rs", "pub fn either_fn() {}\n");
+    write(&ws, "src/zlone.rs", "pub fn lonely() {}\n");
+    write(
+        &ws,
+        "src/user.rs",
+        "use crate::imp::proven_fn;\n\npub fn run() {\n    proven_fn();\n    inferred_fn();\n    either_fn();\n}\n",
+    );
+    let map = Map::build(&ctx(&ws)).unwrap();
+    assert_eq!(
+        map.ranked(),
+        [
+            "src/imp.rs",
+            "src/inf.rs",
+            "src/amb1.rs",
+            "src/amb2.rs",
+            "src/user.rs",
+            "src/zlone.rs"
+        ]
+    );
+    // the guess ranks its files and says nothing of them
+    assert_eq!(
+        uses(&ws, "src/user.rs"),
+        [
+            link("src/imp.rs", &["proven_fn"], 1),
+            link("src/inf.rs", &["inferred_fn"], 0)
+        ]
+    );
 }
 
 #[test]
@@ -1637,22 +2293,27 @@ fn the_graph_of_the_map_has_the_best_ranked_first_and_links_only_among_its_files
     let all: f64 = graph.nodes.iter().map(|node| node.rank).sum();
     assert!((all - 1.0).abs() < 1e-9, "the shares add up to one: {all}");
     let at = |path: &str| paths.iter().position(|p| *p == path).unwrap();
-    for &(from, to) in &graph.edges {
+    for &(from, to, kind) in &graph.edges {
         assert!(from < paths.len() && to < paths.len() && from != to);
+        // no file here imports another: each link is by a name only one defines
+        assert_eq!(kind, 0);
     }
     let mut edges = graph.edges.clone();
     edges.sort();
     edges.dedup();
     assert_eq!(edges.len(), graph.edges.len(), "no link twice");
     // a link runs from the file that uses a name to the one that defines it
-    assert!(graph.edges.contains(&(at("src/a.rs"), at("src/zcore.rs"))));
-    assert!(graph.edges.contains(&(at("src/a.rs"), at("src/mid.rs"))));
-    assert!(graph
-        .edges
-        .contains(&(at("src/mid.rs"), at("src/zcore.rs"))));
-    assert!(!graph.edges.contains(&(at("src/zcore.rs"), at("src/a.rs"))));
+    let linked = |from: &str, to: &str| graph.edges.contains(&(at(from), at(to), 0));
+    assert!(linked("src/a.rs", "src/zcore.rs"));
+    assert!(linked("src/a.rs", "src/mid.rs"));
+    assert!(linked("src/mid.rs", "src/zcore.rs"));
+    assert!(!linked("src/zcore.rs", "src/a.rs"));
     let core = &graph.nodes[at("src/zcore.rs")];
     assert_eq!((core.used_by, core.uses, core.defs), (4, 0, 1));
+    assert_eq!(
+        (core.lang, core.names.as_slice()),
+        ("Rust", &["shared_helper".to_string()][..])
+    );
     let user = &graph.nodes[at("src/a.rs")];
     assert_eq!((user.used_by, user.uses, user.defs), (0, 2, 1));
     assert!(graph.nodes.iter().all(|node| !node.recent));
@@ -1661,14 +2322,14 @@ fn the_graph_of_the_map_has_the_best_ranked_first_and_links_only_among_its_files
     let few = map.graph(2);
     let shown: Vec<&str> = few.nodes.iter().map(|node| node.path.as_str()).collect();
     assert_eq!(shown, ["src/zcore.rs", "src/mid.rs"]);
-    assert_eq!(few.edges, vec![(1, 0)]);
+    assert_eq!(few.edges, vec![(1, 0, 0)]);
     // what a file's counts say still covers the files not shown
     assert_eq!(few.nodes[0].used_by, 4);
     assert_eq!(few.files, 6);
 
     // as the app is given it
     let json = serde_json::to_value(&few).unwrap();
-    assert_eq!(json["edges"], json!([[1, 0]]));
+    assert_eq!(json["edges"], json!([[1, 0, 0]]));
     let mut keys: Vec<&str> = json
         .as_object()
         .unwrap()
@@ -1687,7 +2348,12 @@ fn the_graph_of_the_map_has_the_best_ranked_first_and_links_only_among_its_files
         .map(String::as_str)
         .collect();
     keys.sort();
-    assert_eq!(keys, ["defs", "path", "rank", "recent", "used_by", "uses"]);
+    assert_eq!(
+        keys,
+        ["defs", "lang", "names", "path", "rank", "recent", "used_by", "uses"]
+    );
+    assert_eq!(json["nodes"][0]["lang"], "Rust");
+    assert_eq!(json["nodes"][0]["names"], json!(["shared_helper"]));
 }
 
 #[test]
@@ -1701,7 +2367,344 @@ fn the_graph_counts_what_a_limit_cut() {
         (3, 3, 0, 3)
     );
     assert_eq!(graph.nodes.len(), 3);
-    for &(from, to) in &graph.edges {
+    for &(from, to, _) in &graph.edges {
         assert!(from < 3 && to < 3);
     }
+}
+
+/// `a` and `b` use `mid`, `mid` uses `core`, `a` uses `core` too, and one
+/// file stands apart. Every link is an import.
+fn chained_project() -> (TempDir, PathBuf) {
+    let (guard, ws) = places();
+    write(
+        &ws,
+        "src/core.rs",
+        "pub struct Item;\npub fn save_item() {}\nfn kept() {}\n",
+    );
+    write(
+        &ws,
+        "src/mid.rs",
+        "use crate::core::save_item;\n\npub fn middle() {\n    save_item();\n}\n",
+    );
+    write(
+        &ws,
+        "src/a.rs",
+        "use crate::core::Item;\nuse crate::mid::middle;\n\npub fn a_user(_: Item) {\n    middle();\n}\n",
+    );
+    write(
+        &ws,
+        "src/b.rs",
+        "use crate::mid::middle;\n\npub fn b_user() {\n    middle();\n}\n",
+    );
+    write(&ws, "src/alone.rs", "pub fn lonely_one() {}\n");
+    (guard, ws)
+}
+
+#[test]
+fn the_graph_says_which_links_an_import_proves() {
+    let (_guard, ws) = chained_project();
+    write(
+        &ws,
+        "src/guess.rs",
+        "pub fn guesser() {\n    lonely_one();\n}\n",
+    );
+    let graph = Map::build(&ctx(&ws)).unwrap().graph(300);
+    let at = |path: &str| graph.nodes.iter().position(|n| n.path == path).unwrap();
+    let mut links: Vec<(&str, &str, u8)> = graph
+        .edges
+        .iter()
+        .map(|&(from, to, kind)| {
+            (
+                graph.nodes[from].path.as_str(),
+                graph.nodes[to].path.as_str(),
+                kind,
+            )
+        })
+        .collect();
+    links.sort();
+    assert_eq!(
+        links,
+        [
+            ("src/a.rs", "src/core.rs", 1),
+            ("src/a.rs", "src/mid.rs", 1),
+            ("src/b.rs", "src/mid.rs", 1),
+            ("src/guess.rs", "src/alone.rs", 0),
+            ("src/mid.rs", "src/core.rs", 1),
+        ]
+    );
+    // the names a file is found by: the definitions others use first
+    assert_eq!(
+        graph.nodes[at("src/core.rs")].names,
+        ["Item", "save_item", "kept"]
+    );
+    let json = serde_json::to_value(&graph).unwrap();
+    assert!(json["edges"].as_array().unwrap().contains(&json!([
+        at("src/mid.rs"),
+        at("src/core.rs"),
+        1
+    ])));
+}
+
+#[test]
+fn the_facts_of_a_file_are_what_it_defines_uses_and_is_used_by() {
+    let (_guard, ws) = chained_project();
+    let ctx = ctx(&ws);
+    let core = ibexx::topo::file_facts(&ctx, "src/core.rs").unwrap();
+    assert_eq!(
+        (
+            core.path.as_str(),
+            core.lang,
+            core.place,
+            core.files,
+            core.recent
+        ),
+        ("src/core.rs", "Rust", 1, 5, false)
+    );
+    let defines: Vec<(&str, &str, u32)> = core
+        .defines
+        .iter()
+        .map(|def| (def.name.as_str(), def.kind.as_str(), def.line))
+        .collect();
+    // what others use first, then in the order of the file
+    assert_eq!(
+        defines,
+        [
+            ("Item", "class", 1),
+            ("save_item", "function", 2),
+            ("kept", "function", 3)
+        ]
+    );
+    assert!(core.uses.is_empty());
+    let used_by: Vec<(&str, Vec<&str>, u8)> = core
+        .used_by
+        .iter()
+        .map(|link| {
+            (
+                link.path.as_str(),
+                link.names.iter().map(String::as_str).collect(),
+                link.kind,
+            )
+        })
+        .collect();
+    // the best ranked first
+    assert_eq!(
+        used_by,
+        [
+            ("src/mid.rs", vec!["save_item"], 1),
+            ("src/a.rs", vec!["Item"], 1)
+        ]
+    );
+    assert_eq!((core.uses_count, core.used_by_count, core.reach), (0, 2, 3));
+    assert!(core.changes_with.is_empty(), "no repository, no history");
+
+    let a = ibexx::topo::file_facts(&ctx, "src/a.rs").unwrap();
+    let uses: Vec<&str> = a.uses.iter().map(|link| link.path.as_str()).collect();
+    assert_eq!(uses, ["src/core.rs", "src/mid.rs"]);
+    assert_eq!((a.uses_count, a.used_by_count, a.reach), (2, 0, 0));
+    assert!(a.place > 2, "{}", a.place);
+    // a path as Windows writes it, or with a leading `./`, is the same file
+    let same = ibexx::topo::file_facts(&ctx, ".\\src\\a.rs").unwrap();
+    assert_eq!(same, a);
+
+    // as the app is given it
+    let json = serde_json::to_value(&core).unwrap();
+    let mut keys: Vec<&str> = json
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "changes_with",
+            "defines",
+            "files",
+            "lang",
+            "path",
+            "place",
+            "reach",
+            "recent",
+            "used_by",
+            "used_by_count",
+            "uses",
+            "uses_count"
+        ]
+    );
+    assert_eq!(
+        json["used_by"][0],
+        json!({"path": "src/mid.rs", "names": ["save_item"], "kind": 1})
+    );
+    assert_eq!(
+        json["defines"][0],
+        json!({"name": "Item", "kind": "class", "line": 1})
+    );
+
+    // a file that is not in the map is said so, in a sentence
+    let gone = ibexx::topo::file_facts(&ctx, "src/gone.rs").unwrap_err();
+    assert!(
+        gone.to_string()
+            .starts_with("src/gone.rs is not in the map:"),
+        "{gone}"
+    );
+    let prose = ibexx::topo::file_facts(&ctx, "README.md").unwrap_err();
+    assert!(
+        prose
+            .to_string()
+            .starts_with("README.md is not in a language the map reads:"),
+        "{prose}"
+    );
+}
+
+#[test]
+fn the_facts_of_a_file_list_at_most_forty_links_and_count_them_all() {
+    let (_guard, ws) = places();
+    write(&ws, "src/core.rs", "pub fn save_item() {}\n");
+    for n in 0..45 {
+        write(
+            &ws,
+            &format!("src/u{n}.rs"),
+            &format!("use crate::core::save_item;\n\npub fn f{n}() {{\n    save_item();\n}}\n"),
+        );
+    }
+    let core = ibexx::topo::file_facts(&ctx(&ws), "src/core.rs").unwrap();
+    assert_eq!(
+        (core.used_by.len(), core.used_by_count, core.reach),
+        (40, 45, 45)
+    );
+}
+
+#[test]
+fn the_facts_of_a_file_name_what_changes_with_it_and_keep_out_a_hidden_file() {
+    let (_guard, ws) = places();
+    git(&ws, &["init", "-q"]);
+    write(&ws, "src/a.rs", "pub fn a() {}\n");
+    write(&ws, "src/b.rs", "pub fn b() {}\n");
+    write(&ws, "src/c.rs", "pub fn c() {}\n");
+    write(&ws, "holdout/h.rs", "pub fn h() {}\n");
+    git(&ws, &["add", "."]);
+    git(&ws, &["commit", "-qm", "start"]);
+    for round in 0..3 {
+        write(&ws, "src/a.rs", &format!("pub fn a() {{}}\n// {round}\n"));
+        write(&ws, "src/b.rs", &format!("pub fn b() {{}}\n// {round}\n"));
+        write(
+            &ws,
+            "holdout/h.rs",
+            &format!("pub fn h() {{}}\n// {round}\n"),
+        );
+        git(&ws, &["commit", "-qam", "together"]);
+        // a file that changes by itself: with it, changing together says something
+        write(&ws, "src/c.rs", &format!("pub fn c() {{}}\n// {round}\n"));
+        git(&ws, &["commit", "-qam", "c alone"]);
+    }
+    let with = |ctx: &ToolCtx| -> Vec<(String, u32)> {
+        ibexx::topo::file_facts(ctx, "src/a.rs")
+            .unwrap()
+            .changes_with
+            .into_iter()
+            .map(|together| (together.path, together.times))
+            .collect()
+    };
+    assert_eq!(
+        with(&ctx(&ws)),
+        [("holdout/h.rs".to_string(), 4), ("src/b.rs".to_string(), 4)]
+    );
+    let rules = PathRules::new(&ws, &["holdout".to_string()], &[]).unwrap();
+    assert_eq!(
+        with(&ctx(&ws).with_rules(rules)),
+        [("src/b.rs".to_string(), 4)]
+    );
+}
+
+#[test]
+fn a_trace_is_the_shortest_chain_of_links_one_way_or_the_other() {
+    let (_guard, ws) = chained_project();
+    let ctx = ctx(&ws);
+    let trace = |from: &str, to: &str| {
+        let found = ibexx::topo::trace(&ctx, from, to).unwrap();
+        (found.hops, found.way)
+    };
+    let hops = |paths: &[&str]| -> Vec<String> { paths.iter().map(|p| p.to_string()).collect() };
+    // each file uses the next
+    assert_eq!(
+        trace("src/b.rs", "src/core.rs"),
+        (hops(&["src/b.rs", "src/mid.rs", "src/core.rs"]), "uses")
+    );
+    // the short way, not the one through `mid`
+    assert_eq!(
+        trace("src/a.rs", "src/core.rs"),
+        (hops(&["src/a.rs", "src/core.rs"]), "uses")
+    );
+    // no chain that way: the other, told from the file asked from
+    assert_eq!(
+        trace("src/core.rs", "src/b.rs"),
+        (hops(&["src/core.rs", "src/mid.rs", "src/b.rs"]), "used_by")
+    );
+    // neither uses the other, through any number of files
+    assert_eq!(trace("src/a.rs", "src/b.rs"), (Vec::new(), ""));
+    assert_eq!(trace("src/alone.rs", "src/core.rs"), (Vec::new(), ""));
+    assert_eq!(trace("src/a.rs", "src/a.rs"), (hops(&["src/a.rs"]), "uses"));
+    let gone = ibexx::topo::trace(&ctx, "src/a.rs", "src/gone.rs").unwrap_err();
+    assert!(
+        gone.to_string()
+            .starts_with("src/gone.rs is not in the map:"),
+        "{gone}"
+    );
+
+    let json = serde_json::to_value(ibexx::topo::trace(&ctx, "src/b.rs", "src/core.rs").unwrap());
+    assert_eq!(
+        json.unwrap(),
+        json!({"hops": ["src/b.rs", "src/mid.rs", "src/core.rs"], "way": "uses"})
+    );
+}
+
+#[test]
+fn a_change_reaches_the_files_that_use_a_file_ring_after_ring() {
+    let (_guard, ws) = chained_project();
+    let ctx = ctx(&ws);
+    let core = ibexx::topo::reached(&ctx, "src/core.rs").unwrap();
+    // those that use it, the best ranked first, then those that use them
+    assert_eq!(
+        core.rings,
+        [
+            vec!["src/mid.rs".to_string(), "src/a.rs".to_string()],
+            vec!["src/b.rs".to_string()]
+        ]
+    );
+    assert_eq!(core.all, 3);
+    let alone = ibexx::topo::reached(&ctx, "src/alone.rs").unwrap();
+    assert_eq!((alone.rings.len(), alone.all), (0, 0));
+    assert_eq!(
+        serde_json::to_value(&core).unwrap(),
+        json!({"rings": [["src/mid.rs", "src/a.rs"], ["src/b.rs"]], "all": 3})
+    );
+    assert!(ibexx::topo::reached(&ctx, "src/gone.rs").is_err());
+
+    // four rings at most, sixty files a ring, and all of them counted
+    write(&ws, "deep/f0.rs", "pub fn step0() {}\n");
+    for n in 1..7 {
+        write(
+            &ws,
+            &format!("deep/f{n}.rs"),
+            &format!(
+                "use crate::f{}::step{};\n\npub fn step{n}() {{\n    step{}();\n}}\n",
+                n - 1,
+                n - 1,
+                n - 1
+            ),
+        );
+    }
+    for n in 0..70 {
+        write(
+            &ws,
+            &format!("deep/u{n}.rs"),
+            &format!("use crate::f0::step0;\n\npub fn user{n}() {{\n    step0();\n}}\n"),
+        );
+    }
+    let deep = ibexx::topo::reached(&ctx, "deep/f0.rs").unwrap();
+    let sizes: Vec<usize> = deep.rings.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [60, 1, 1, 1]);
+    assert_eq!(deep.rings[0][0], "deep/f1.rs", "the best ranked first");
+    assert_eq!(deep.all, 76);
 }

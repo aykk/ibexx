@@ -586,6 +586,16 @@ enum Cmd {
         /// what the app draws its picture of the map from.
         #[arg(long, hide = true, conflicts_with_all = ["name", "file"])]
         graph: bool,
+        /// With --file, as JSON: what the map holds on that file, as the
+        /// app shows it beside its picture.
+        #[arg(long, hide = true, requires = "file", conflicts_with = "name")]
+        facts: bool,
+        /// With --file, as JSON: the chain of links from that file to this one.
+        #[arg(long, hide = true, requires = "file", conflicts_with = "name")]
+        trace: Option<String>,
+        /// With --file, as JSON: the files a change to it reaches, step by step.
+        #[arg(long, hide = true, requires = "file", conflicts_with = "name")]
+        reach: bool,
     },
     /// List the notes kept from earlier sessions in this project, which the
     /// agent saved with your yes. With --forget, take one away.
@@ -2781,14 +2791,30 @@ fn real_main() -> Result<()> {
             file,
             limit,
             graph,
+            facts,
+            trace,
+            reach,
         } => {
             use ibexx::tools::Tool;
             let args = serde_json::json!({"name": name, "file": file, "limit": limit});
             let ctx = ToolCtx::new(&workspace).with_data(home::project_data(&workspace));
+            // what the app asks of the map, printed as it gets it
+            let of = file
+                .as_deref()
+                .filter(|_| facts || reach || trace.is_some());
             if graph {
                 let map = ibexx::topo::Map::build(&ctx)?;
                 let shown = map.graph(ibexx::topo::GRAPH_FILES);
                 println!("{}", serde_json::to_string(&shown)?);
+            } else if let Some(path) = of {
+                let said = if let Some(to) = &trace {
+                    serde_json::to_string(&ibexx::topo::trace(&ctx, path, to)?)?
+                } else if reach {
+                    serde_json::to_string(&ibexx::topo::reached(&ctx, path)?)?
+                } else {
+                    serde_json::to_string(&ibexx::topo::file_facts(&ctx, path)?)?
+                };
+                println!("{said}");
             } else {
                 let map = ibexx::topo::Topo.run(&ctx, &args)?;
                 println!("{}", map.trim_end());

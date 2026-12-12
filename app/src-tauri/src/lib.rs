@@ -518,6 +518,9 @@ pub fn run() {
             set_shorten_at,
             set_topo_files,
             code_map,
+            code_map_file,
+            code_map_trace,
+            code_map_impact,
             set_fallback,
             set_servers,
             sessions,
@@ -938,7 +941,15 @@ mod tests {
         assert_eq!(graph.nodes[0].path, "src/zcore.rs");
         assert_eq!(graph.nodes[0].used_by, 3);
         assert_eq!(graph.edges.len(), 3);
-        assert!(graph.edges.iter().all(|&(_, to)| to == 0));
+        // no file here imports another: each link is by a name alone
+        assert!(
+            graph
+                .edges
+                .iter()
+                .all(|&(_, to, kind)| to == 0 && kind == 0)
+        );
+        assert_eq!(graph.nodes[0].lang, "Rust");
+        assert_eq!(graph.nodes[0].names, ["shared_helper"]);
         // as the window is handed it
         let json = serde_json::to_value(&graph).unwrap();
         assert_eq!(json["nodes"][0]["path"], "src/zcore.rs");
@@ -954,6 +965,85 @@ mod tests {
         assert_eq!((graph.files, graph.cut, graph.limit), (2, 1, 2));
     }
 
+    #[test]
+    fn a_file_of_the_code_map_tells_its_links_a_trace_and_what_a_change_reaches() {
+        let dir = Scratch::new("map-file");
+        let folder = dir.path().canonicalize().unwrap();
+        let put = |rel: &str, text: &str| {
+            let path = folder.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        put("src/core.rs", "pub fn save_item() {}\n");
+        put(
+            "src/mid.rs",
+            "use crate::core::save_item;\n\npub fn middle() {\n    save_item();\n}\n",
+        );
+        put(
+            "src/top.rs",
+            "use crate::mid::middle;\n\npub fn top() {\n    middle();\n}\n",
+        );
+        // no import: linked by the one name alone
+        put("gen/made.rs", "pub fn made() {\n    save_item();\n}\n");
+        let mut ctx = ToolCtx::new(&folder).with_data(folder.join("kept"));
+        ctx.home = None;
+
+        let core = map::facts_of(&ctx, "src/core.rs").unwrap();
+        assert_eq!((core.place, core.files, core.lang), (1, 4, "Rust"));
+        assert_eq!((core.used_by_count, core.reach), (2, 3));
+        // as the window is handed it
+        let json = serde_json::to_value(&core).unwrap();
+        assert_eq!(
+            json["defines"],
+            serde_json::json!([{"name": "save_item", "kind": "function", "line": 1}])
+        );
+        assert_eq!(
+            json["used_by"],
+            serde_json::json!([
+                {"path": "src/mid.rs", "names": ["save_item"], "kind": 1},
+                {"path": "gen/made.rs", "names": ["save_item"], "kind": 0}
+            ])
+        );
+
+        let trace = map::trace_of(&ctx, "src/top.rs", "src/core.rs").unwrap();
+        assert_eq!(
+            serde_json::to_value(&trace).unwrap(),
+            serde_json::json!({"hops": ["src/top.rs", "src/mid.rs", "src/core.rs"], "way": "uses"})
+        );
+        let back = map::trace_of(&ctx, "src/core.rs", "src/top.rs").unwrap();
+        assert_eq!(back.way, "used_by");
+        assert_eq!(back.hops, ["src/core.rs", "src/mid.rs", "src/top.rs"]);
+
+        let reach = map::impact_of(&ctx, "src/core.rs").unwrap();
+        assert_eq!(reach.all, 3);
+        assert_eq!(reach.rings.len(), 2);
+        assert_eq!(reach.rings[1], ["src/top.rs"]);
+
+        // a file that is not in the map: a sentence, not a crash
+        let gone = map::facts_of(&ctx, "src/gone.rs").unwrap_err().to_string();
+        assert!(gone.starts_with("src/gone.rs is not in the map:"), "{gone}");
+        assert!(map::trace_of(&ctx, "src/top.rs", "src/gone.rs").is_err());
+        assert!(map::impact_of(&ctx, "src/gone.rs").is_err());
+
+        // a folder the person's ignore file lists is in none of the three
+        put(".ibexxignore", "gen/\n");
+        let core = map::facts_of(&ctx, "src/core.rs").unwrap();
+        assert_eq!((core.files, core.used_by_count, core.reach), (3, 1, 2));
+        assert!(map::facts_of(&ctx, "gen/made.rs").is_err());
+        let reach = map::impact_of(&ctx, "src/core.rs").unwrap();
+        assert!(
+            reach
+                .rings
+                .iter()
+                .flatten()
+                .all(|path| path != "gen/made.rs")
+        );
+        // and a file past the limit of the map is not one of its files
+        ctx.map_files = Some(2);
+        let core = map::facts_of(&ctx, "src/core.rs").unwrap();
+        assert_eq!(core.files, 2);
+        assert!(map::facts_of(&ctx, "src/top.rs").is_err());
+    }
     #[test]
     fn the_settings_screen_keeps_lists_and_leaves_every_other_setting_alone() {
         let dir = Scratch::new("lists");
