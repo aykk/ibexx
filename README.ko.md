@@ -26,7 +26,7 @@
 </p>
 
 - Claude Code나 Pi 같은 코딩 에이전트 하네스입니다. 프로젝트 폴더에서, 고른 모델로 일합니다. 데스크톱 앱과 명령줄이 같은 세션을 함께 씁니다.
-  - 데스크톱 앱: [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.3/Ibexx-0.9.3-macos.dmg)
+  - 데스크톱 앱: [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-macos.dmg)
   - Mac과 Linux 명령줄: `curl -fsSL https://www.ibexx.dev/install.sh | sh`
   - Windows 명령줄: PowerShell에서 `irm https://www.ibexx.dev/install.ps1 | iex`
   - `ibexx update`로 새 버전을 설치합니다. 새 버전이 나오면 하루에 한 번 알려 주며, 설정에 `"update_check": false`를 넣으면 알리지 않습니다
