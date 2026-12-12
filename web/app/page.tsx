@@ -117,7 +117,7 @@ export default function Page() {
           <div className="sheet measured">
             <header className="block-head">
               <h2>Benchmarks</h2>
-              <p>Against Claude Code and Pi on Opus 5.5, same prompt for each, every run counted.</p>
+              <p>Against Claude Code on Opus 5.5, same prompt for each.</p>
             </header>
             <Benchmarks />
             <header className="block-head">
