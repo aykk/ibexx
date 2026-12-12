@@ -93,7 +93,7 @@ struct AgentArgs {
     /// Shorten a long conversation once a request's prompt has passed this
     /// many tokens: the output of older tool calls is dropped, a line in its
     /// place says what it was for, and the latest turns stay word for word.
-    /// See --shorten-by. 100000 unless set here or as `"shorten_at"` in your
+    /// See --shorten-by. 500000 unless set here or as `"shorten_at"` in your
     /// settings; 0 never shortens.
     #[arg(long)]
     shorten_at: Option<u64>,

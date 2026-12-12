@@ -465,12 +465,16 @@ fn holds_picture(message: &Message) -> bool {
 /// longer than the model takes. Anthropic answers 400 with "prompt is too
 /// long" on every model (its page on context windows). The other two are the
 /// code and the sentence OpenAI-style endpoints are known for; a refusal in
-/// other words is an error as before.
+/// other words is an error as before. Anthropic also takes a request whose
+/// reply then has no room left, and stops the reply: one cut off so before
+/// it was usable is the same thing. With shortening at 100,000 tokens no
+/// session came near that; at 500,000 one on a model that holds 200,000 does.
 fn too_long(error: &anyhow::Error) -> bool {
     let text = format!("{error:#}").to_ascii_lowercase();
     text.contains("prompt is too long")
         || text.contains("context_length_exceeded")
         || text.contains("maximum context length")
+        || text.contains(crate::model::MEMORY_FULL)
 }
 
 /// What the model's API said, when it refused a request over a picture.

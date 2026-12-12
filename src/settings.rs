@@ -46,7 +46,7 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consult_model: Option<String>,
     /// Shorten the conversation once a prompt has passed this many tokens:
-    /// 100000 unless set, and 0 for never.
+    /// 500000 unless set, and 0 for never.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shorten_at: Option<u64>,
     /// How a long conversation is shortened: "tools" (the default), which
@@ -132,9 +132,11 @@ pub struct Settings {
 
 /// The size of prompt, in tokens, past which a conversation is shortened
 /// when nothing else is said. A session left to grow went on until the
-/// model refused its length. The owner's choice of 2026-12-09, made before
-/// the test of it (H7) could be paid for.
-pub const SHORTEN_AT: u64 = 100_000;
+/// model refused its length. 500,000 is the owner's choice of 2026-12-12,
+/// half of what the current models hold; it was 100,000 before, their
+/// choice of 2026-12-09. Neither was tested: the test of it (H7) is not paid
+/// for.
+pub const SHORTEN_AT: u64 = 500_000;
 
 /// The size of prompt past which a conversation is shortened, or None for
 /// never. `asked` is what was said for this run, `set` what the settings

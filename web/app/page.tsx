@@ -56,7 +56,7 @@ export default function Page() {
             <figure className="reading context">
               <figcaption>
                 <h3>Context</h3>
-                <p>How full the context is. Past 100,000 tokens old tool output is dropped. Your messages stay word for word.</p>
+                <p>How full the context is. Past 500,000 tokens old tool output is dropped. Your messages stay word for word.</p>
               </figcaption>
               <img src="/basecamp-context.png" alt="The context meter: under 1% full, 90k tokens in, 5k out" width={536} height={61} loading="lazy" />
             </figure>

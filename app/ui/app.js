@@ -3761,7 +3761,7 @@ async function openPrefs() {
     drawPrefs(await invoke("prefs"));
   } catch (problem) {
     // a settings file that does not read: said, with the way to it, and nothing shown as if it did
-    drawPrefs({ topo: false, diagnostics: false, shorten: false, delegate: false, scripting: false, lookup: false, shorten_at: 100000, topo_files: 20000, fallback: [], servers: [], file: "" });
+    drawPrefs({ topo: false, diagnostics: false, shorten: false, delegate: false, scripting: false, lookup: false, shorten_at: 500000, topo_files: 20000, fallback: [], servers: [], file: "" });
     prefsSaid(String(problem), "problem");
     $("prefs").hidden = false;
     return;
