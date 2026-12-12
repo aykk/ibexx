@@ -2301,3 +2301,19 @@ Fixed now:
 - Time: 2 to 3 hours, the eight runs side by side, while test J's batch runs on cores of its own.
 
 The prediction stands as written. One part of it I now expect to miss, said before the runs: if the capital-letter misreading comes back, W breaks more than the 1 to 4 per 100 I predicted.
+
+### Tests J and H8, seen while the counted runs go (2026-12-12, 15:45; nothing is graded, no bar is looked at, nothing in either plan changes)
+
+Why I looked: the owner asked where the tests stood. I read the records of the climbs that had finished and the sessions' own logs. No run was graded.
+
+Test J, 16 of 120 runs in:
+- 7 climbs had finished, with 19 attempts. 8 attempts got no verdict: 2 were stopped by the 2,700-second cap, 4 because the reviewer gave no answer when asked the second time, 1 because its answer was not A, B or SAME, 1 with no reason on file.
+- One climb (sympy-21612, pass 1) ended with no change kept. One go on the same task left a change of 577 bytes. Neither is graded.
+- What the reviewer was handed: of the 31 diffs on file then (10 climbs and the practice climb), 11 were cut off at the 60,000 characters a reviewer gets. A climb's save points hold ignored files, the tests the agent runs leave `.pyc` files and pytest's cache behind, and the diff listed each: up to 645 of a diff's 657 lines. In 3 diffs (astropy-14096 attempts 1 and 2, xarray-4687 attempt 1) pytest's cache took all the room and no line of the change was shown. All 3 got no verdict. Whether the clutter is why a reviewer gives no answer is not shown by this: other cut diffs got a verdict.
+- This is a fault of 0.9.6, found by the test. It is fixed in the product (PR 179), not in the binary under test: J goes on with 0.9.6 as released, as written, and measures the climb with this fault in it. Whether the fix changes what a climb ends with takes a new test, fixed in advance.
+
+Test H8, sessions at messages 142 to 254 of 445:
+- T-402-r2 stood at a prompt of 180,763 tokens with its mark at 100,000: 73 drops of old tool output, no summary. T-402-r1 had written 2 summaries by then.
+- Read in the code (`src/agent.rs`), as the plan says: a summary is written only when nothing is left to drop. Each message is a process of its own and begins at the mark again, so while each message leaves some old output to drop, no summary comes and the prompt goes on growing past the mark. The mark is where dropping begins, not a ceiling.
+- Not in my prediction: I wrote that T shortens six times or more, and did not see that its prompt can stay over the mark for a whole session. The same holds for D past 500,000.
+- 28 of 8,390 requests failed at the address (2 with HTTP 520, 26 with no answer). 26 messages were sent again, none failed for good so far.
