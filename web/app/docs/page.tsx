@@ -14,6 +14,7 @@ const commands = [
   ["chat", "Talk with the agent, one message a line. A line typed while it works reaches it at its next step."],
   ["run", "Run the agent on one task and stop."],
   ["climb", "Try a change, score it, keep it only if the score improves."],
+  ["topo", "Print the map of the code: the files the rest of the code uses most, each with its main definitions."],
   ["undo", "Put the folder back as it was before the last run changed it. What is there now is kept as a save point first."],
   ["diff", "What changed in the files since the latest session started, line by line."],
   ["snapshot", "Take a save point of the folder and print its id."],
@@ -23,7 +24,31 @@ const commands = [
   ["log", "What a session did. The latest one unless you name another."],
   ["allowed", "What you allowed for good in this project. With --forget, take one back."],
   ["memory", "The notes kept from earlier sessions in this project. With --forget, take one away."],
+  ["skills", "The skills the agent can load here: yours and the project's."],
   ["settings", "Where the settings file is and what it sets."],
+  ["login", "Sign in with an account instead of an API key. ibexx login chatgpt opens ChatGPT's sign-in page."],
+  ["logout", "Forget a sign-in on this machine."],
+  ["sandbox", "Set up or remove the sandbox. On Windows, sandboxed commands run as a local account of their own, made once with ibexx sandbox setup."],
+  ["update", "Put the latest release in the place of this program, checked against the release's checksums."],
+];
+
+// the parts of Basecamp, as their buttons are named in the app
+const parts = [
+  ["Now", "The agent's plan, step by step, with the time, tokens and cost of the session, the changed files, and what runs without asking."],
+  ["Done", "The tasks that are finished."],
+  ["Choices", "What the agent decided without asking you. Keep each one or reject it. A file it changed that the plan never named is listed too."],
+  ["Agents", "This session and the helpers it sent, each with its model and cost."],
+  ["History", "The save points of this session, with Restore, and the sessions of the folder."],
+  ["Dashboard", "A climb's chart: every attempt, its score, and whether it was kept."],
+  ["Code map", "Topo, the map of your code."],
+];
+
+// the modes under the message box
+const modes = [
+  ["Chat", "The agent answers and does what you ask."],
+  ["Plan", "The agent only reads until you start the work."],
+  ["Until done", "It keeps going until the checks pass and a reviewer agrees."],
+  ["Climb", "It tries one change at a time and keeps it only if the score improves."],
 ];
 
 const inChat = [
@@ -34,6 +59,7 @@ const inChat = [
   ["/plan first", "Make your next messages planning turns: the agent reads and lays out a plan, and changes and runs nothing."],
   ["/go", "Start the work that was planned."],
   ["/usage", "Tokens and tool calls so far."],
+  ["/help", "The commands of a chat."],
   ["/rules", "The rules files this session reads."],
   ["/allowed", "What you allowed for good in this project."],
   ["/memory", "The notes kept from earlier sessions in this project."],
@@ -58,6 +84,8 @@ const climbing = [
   ["--attempts", "How many attempts to make. 8 unless you say."],
   ["--goal", "Whether a higher or a lower score is better: max or min."],
   ["--repeat", "Run each scoring command this many times and use the median."],
+  ["--noise-runs", "Score the unchanged start this many times first, to learn how far the score moves when nothing changed. An attempt is kept only if it beats the best by more than that. 3 unless you say."],
+  ["--min-delta", "Keep an attempt only if it beats the best score by more than this."],
   ["--patience", "Stop after this many attempts in a row that were not kept."],
   ["--target", "Stop as soon as the score is at least this good."],
   ["--resume", "Carry on the latest climb in this folder if it was cut off."],
@@ -96,12 +124,14 @@ export default function Docs() {
         <nav className="docs-nav" aria-label="On this page">
           <a href="#install">Install</a>
           <a href="#start">Start</a>
+          <a href="#app">The app</a>
           <a href="#commands">Commands</a>
           <a href="#chat">In a chat</a>
           <a href="#asks">What it asks about</a>
           <a href="#undo">Undo</a>
+          <a href="#until">Until it passes</a>
           <a href="#climb">Climb</a>
-          <a href="#map">Code map</a>
+          <a href="#map">Topo</a>
           <a href="#ignore">Ignore file</a>
           <a href="#settings">Settings</a>
         </nav>
@@ -111,11 +141,14 @@ export default function Docs() {
           <h2 id="install">Install</h2>
           <p>The desktop app:</p>
           <Buttons />
-          <p>The command line, built from source. It needs Rust:</p>
+          <p>The command line, in one line:</p>
           <Command />
+          <p>
+            <code>ibexx update</code> puts the latest release in its place.
+          </p>
 
           <h2 id="start">Start</h2>
-          <p>In the app: choose a project folder, enter an Anthropic API key when it asks, and say what you want done.</p>
+          <p>In the app: enter an API key for Anthropic or Gemini, sign in with ChatGPT, or give the address of any server that speaks chat completions. Then open a project folder and say what you want done.</p>
           <p>On the command line, in the project folder:</p>
           <pre>{`export ANTHROPIC_API_KEY=...
 ibexx chat --provider anthropic --model claude-haiku-5-5`}</pre>
@@ -126,6 +159,15 @@ ibexx chat --provider anthropic --model claude-haiku-5-5`}</pre>
           <p>Or run on your ChatGPT plan. Signing in lists the models the plan offers.</p>
           <pre>{`ibexx login chatgpt
 ibexx chat --provider chatgpt --model <one it lists>`}</pre>
+
+          <h2 id="app">The app</h2>
+          <p>
+            Each tab is a session of its own and keeps working when it is not on screen. Ctrl+T opens a tab, Ctrl+W closes it, Ctrl+Tab goes to the next. On a Mac the settings open with Cmd+comma, elsewhere with Ctrl+comma.
+          </p>
+          <p>The button under the message box sets the mode:</p>
+          <Table head={["Mode", "What it does"]} rows={modes} />
+          <p>Basecamp is the panel beside the chat. It fills in while the agent works:</p>
+          <Table head={["Part", "What it shows"]} rows={parts} />
 
           <h2 id="commands">Commands</h2>
           <Table head={["Command", "What it does"]} rows={commands.map(([name, what]) => [`ibexx ${name}`, what])} />
@@ -147,23 +189,39 @@ ibexx chat --provider chatgpt --model <one it lists>`}</pre>
 ibexx undo --last   # only the most recent step that changed something
 ibexx undo --all    # back to where the whole conversation began`}</pre>
 
+          <h2 id="until">Until it passes</h2>
+          <p>
+            Give a task a command that must pass. It runs each time the agent finishes, and when it fails its output goes back to the agent for another round. With <code>--review</code>, a fresh reviewer that has not seen the conversation then reads the task and the changes and says pass or fail. In the app this is the mode Until done.
+          </p>
+          <pre>{`ibexx run "fix the failing test" --until "cargo test" --review`}</pre>
+
           <h2 id="climb">Climb</h2>
           <p>Give it a task and a command that prints a score. Each attempt starts from the best version so far and is kept only if it scores better.</p>
           <pre>{climb.command.replace(/ --/g, " \\\n  --")}</pre>
           <Table head={["Flag", "What it does"]} rows={climbing} />
 
-          <h2 id="map">Code map</h2>
+          <h2 id="map">Topo, the code map</h2>
           <p>
-            Ibexx reads your code into a graph: every file is a point, joined to the files it imports and ranked by how much of the rest leans on it. <code>ibexx topo</code> prints it. In the app it is a part of Basecamp, drawn as ground with the most used files highest.
+            Topo reads the imports of every file and keeps a graph of your project: every file is a point, joined to the files it imports and ranked by how much of the rest leans on it. It is made again as the code changes. <code>ibexx topo</code> prints it. In the app it is a part of Basecamp, drawn as ground with the most used files highest.
           </p>
           <p>
-            Pick a file on the map and the list beside it names the files that use it and the files it uses, with the names that join them, the files that change with it, and what it defines. On the map a blue line comes from a file that uses it and an orange line goes to a file it uses. <strong>Add to chat</strong> puts its path in your message, <strong>Ask</strong> starts a question about it. On the large map, <strong>Trace</strong> shows the chain of links to another file you pick, and <strong>Reach</strong> shows how far a change to it gets, step by step, up to four steps. Type in the box to find a file by its name, its folder or a name it defines, and press Enter. The wheel looks closer, a drag moves the map, F fits it again, and Esc steps back.
+            Pick a file on the map and the list beside it names the files that use it and the files it uses, with the names that join them, the files that change with it, and what it defines. On the map a blue line comes from a file that uses it and an orange line goes to a file it uses.
+          </p>
+          <p>
+            <strong>Add to chat</strong> puts the file&apos;s path in your message, and <strong>Ask</strong> starts a question about it. On the large map, <strong>Trace</strong> shows the chain of links to another file you pick, and <strong>Reach</strong> shows how far a change to it gets, step by step, up to four steps.
+          </p>
+          <p>
+            Type in the box to find a file by its name, its folder or a name it defines, and press Enter. The wheel looks closer, a drag moves the map, F fits it again, and Esc steps back.
           </p>
           <p>
             A link comes from an import. A name no import accounts for links by its spelling only where one file defines it. Types are not worked out, so a method called on a value links nothing.
           </p>
-          <pre>{`ibexx topo           # print the map
-ibexx chat --topo    # put it at the top of the agent's prompt`}</pre>
+          <pre>{`ibexx topo                # print the map
+ibexx chat --topo         # put it at the top of the agent's prompt
+ibexx chat --topo-tools   # and give the agent its four look-up tools`}</pre>
+          <p>
+            The four tools say what a change reaches, which code nothing uses, and answer several look-ups in one call. The helpers the agent sends to look things up read the map unless <code>&quot;topo&quot;: false</code> is in your settings.
+          </p>
           <p>
             In a large project, <code>&quot;topo_files&quot;</code> in your settings is the most files the map keeps, 20,000 unless you say. The best ranked stay, and the map says how many were cut.
           </p>
