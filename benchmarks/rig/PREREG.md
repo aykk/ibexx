@@ -2261,3 +2261,27 @@ What follows: the README's benchmark line may add this table, said as what it is
 Money: under a cent a run for Ibexx by test J; the others unknown until their practice. Nothing new starts at 5.00 dollars.
 
 Limits: one small model through a reseller; Python bug fixes in famous projects; defaults of the day; three API shapes, of which two are the reseller's translations.
+
+### Test Z, set after the practice runs and before any counted run (2026-12-12, 13:05)
+
+Practice, not counted, each tool once on test R's task 31 (django-15695), one at a time while test J's batch ran:
+- Claude Code 2.1.346: ran through the Messages shape. 170 s, 31 requests, 0.33 cents. It warned that it does not know the model's name and went on.
+- Codex 0.177.3: ran through the Responses shape. 109 s, 23 requests, 0.21 cents. I had predicted it might fail here; it did not.
+- OMP 19.5.1: ran through chat completions. 110 s, 17 requests, 0.15 cents.
+- Ibexx was not practised again: test J's practice and headroom runs are the same program on the same tasks.
+All three left a diff. So all four tools are in.
+
+Seen in the practice, said before the counted runs:
+- The three diffs are the same, to the comment line, and the same as the one Ibexx's climb left in test J's practice. This model very likely knows the project's own fix. So on these famous projects a resolved task is partly memory, for every tool alike. It does not favour one tool, but it lifts all of them and leaves less room for a difference.
+- What each tool asks of the model by default differs, and stays as it is: OMP asks for reasoning effort "high"; Claude Code sends effort "high" with adaptive thinking; Codex sends no effort; Ibexx sends none, so the address's own default applies, which its list of models says is "low". A difference between tools may be this setting and not the rest of the tool. It is a default of the tool, so it is part of what is compared, and it is named with the result.
+- Codex and OMP offer the model a web search tool by default. No key for any search service is in a run. Claude Code is given test R's tool list, which has no web tool. Ibexx's web tools have nobody to say yes.
+
+How each is run, fixed now (`run_z.sh`):
+- Ibexx: `ibexx run --model M --base-url <recorder>/v1 --consult-model M --allow read,write,irreversible --max-turns 400 --no-diagnostics`.
+- Claude Code: `claude -p --model M --output-format json --permission-mode acceptEdits --allowedTools 'Bash Read Edit Write Glob Grep'`, with the recorder as `ANTHROPIC_BASE_URL`, the key as `ANTHROPIC_AUTH_TOKEN`, every model name it may ask for set to M, self-update, telemetry, error reports and other side traffic off.
+- Codex: `codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox`, with a provider in its config that names the recorder and `wire_api = "responses"`. Its own sandbox is off because the jail around every tool is the sandbox and the task's environment is reached through Docker.
+- OMP: `omp -p --model refuseless/M --smol/--slow/--plan the same --auto-approve`, with a provider in its `models.yml` that names the recorder and `api: openai-completions`.
+Each in the jail of test J (no home folder), a fresh settings folder, one key.
+
+Money: 0.15 to 0.4 cents a run by the practice, so about 0.7 dollars for 240 runs. The limit stays 5.00.
+Time: 3 to 5 hours. The batch starts by itself when test J's batch has ended, so the two never share cores.
