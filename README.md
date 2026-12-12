@@ -52,6 +52,7 @@
   - `--judge` in place of `--score`, for a goal with no number: a fresh reviewer compares each attempt with the best so far, asked twice with the two swapped, and it is kept only when both answers name it; not yet measured against one round of work
   - the agent can read its earlier attempts whole, and `--no-attempts` leaves that out; on 9 small tasks it read them in most attempts and ended no higher ([test A](benchmarks/README.md))
   - in the app, Climb is a mode under the message box: a note typed while it climbs reaches the try that is running and every try after it
+  - a climb started in a chat is a turn of that chat: its tries start from the conversation (fresh while a file is hidden), and what came of it is told to the conversation; with Score left blank the reviewer decides
 - Keeps working until your checks pass and a fresh reviewer agrees it is done.
   - `ibexx run "<task>" --until "cargo test" --review`
   - `--until auto` uses the project's own tests; a round that breaks a passing check is undone
