@@ -3785,39 +3785,45 @@ fn a_climb_names_files_its_tries_may_not_change_and_a_name_not_in_the_folder_sta
 }
 
 #[test]
-fn a_climb_names_files_its_tries_may_not_open_and_says_when_their_commands_are_off() {
+fn a_climb_names_files_its_tries_may_not_open_and_starts_only_where_they_can_be_kept_hidden() {
     let Some(result) = page(
         r##"
-        // the engine looks for each name in the folder, and says whether the
-        // tries lose their shell: here they do, as on a computer with no sandbox
+        // the engine looks for each name in the folder, and says when this
+        // computer has no sandbox to keep a hidden file hidden in
+        let sandbox = false;
         replies.climb_guard = (asked) => {
           const missing = asked.hide.find((path) => path !== "data/heldout/");
           if (missing) throw `Hidden file ${missing} is not in this folder.`;
-          return true;
+          if (!sandbox) throw "Hidden files need a sandbox, and this computer has none: run `ibexx sandbox setup` once.";
         };
         const box = document.getElementById("message");
         const hide = document.getElementById("climb-hide");
         const extra = document.getElementById("climb-extra");
+        const refusal = () => ({
+          said: document.getElementById("climb-problem").textContent,
+          kept: box.value === "Raise the number",
+          started: made("start_climb").length,
+          // the field the problem is about is brought out from behind the arrow, and is where typing goes
+          shown: !extra.hidden,
+          at: document.activeElement.id,
+        });
         pickMode("Climb");
         box.value = "Raise the number";
         document.getElementById("climb-score").value = "python score.py";
         hide.value = "data/heldot/";
         press(box, "Enter");
         for (let n = 0; n < 4; n++) await tick();
-        const refused = {
-          said: document.getElementById("climb-problem").textContent,
-          kept: box.value === "Raise the number" && hide.value === "data/heldot/",
-          started: made("start_climb").length,
-          // the field the problem is about is brought out from behind the arrow, and is where typing goes
-          shown: !extra.hidden,
-          at: document.activeElement.id,
-        };
+        const refused = refusal();
         // as typed: spaces, and nothing between two commas
         hide.value = " data/heldout/ ,, ";
         press(box, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        // the file is there, and nothing here could keep the scoring command from it
+        const unheld = refusal();
+        sandbox = true;
+        press(box, "Enter");
         for (let n = 0; n < 6; n++) await tick();
-        const off = document.querySelector("#transcript .climb-meta .off");
-        return { refused, checked: made("climb_guard"), asked: made("start_climb"), meta: document.querySelector("#transcript .climb-meta")?.textContent || "", off: off && { said: off.textContent, why: off.title }, label: document.querySelector('label[for="climb-hide"]').textContent };
+        return { refused, unheld, checked: made("climb_guard"), asked: made("start_climb"), meta: document.querySelector("#transcript .climb-meta")?.textContent || "", label: document.querySelector('label[for="climb-hide"]').textContent };
         "##,
     ) else {
         return;
@@ -3825,6 +3831,11 @@ fn a_climb_names_files_its_tries_may_not_open_and_says_when_their_commands_are_o
     assert_eq!(
         result["refused"],
         serde_json::json!({"said": "Hidden file data/heldot/ is not in this folder.", "kept": true, "started": 0, "shown": true, "at": "climb-hide"})
+    );
+    // no sandbox: said on the same line, and no climb starts with the file within reach
+    assert_eq!(
+        result["unheld"],
+        serde_json::json!({"said": "Hidden files need a sandbox, and this computer has none: run `ibexx sandbox setup` once.", "kept": true, "started": 0, "shown": true, "at": "climb-hide"})
     );
     assert_eq!(
         result["checked"][1],
@@ -3835,20 +3846,8 @@ fn a_climb_names_files_its_tries_may_not_open_and_says_when_their_commands_are_o
         result["asked"][0]["hide"],
         serde_json::json!(["data/heldout/"])
     );
-    // whether the tries have a shell is the engine's to say, and is not sent back to it
-    assert!(result["asked"][0].get("shellOff").is_none());
     let meta = result["meta"].as_str().unwrap();
     assert!(meta.contains("hidden: data/heldout/"), "{meta}");
-    // tries that cannot run a command: said where the climb starts, and why behind it
-    assert_eq!(result["off"]["said"], "commands off");
-    assert!(
-        result["off"]["why"]
-            .as_str()
-            .unwrap()
-            .contains("could read the hidden files"),
-        "{}",
-        result["off"]
-    );
     assert_eq!(result["label"], "Hidden");
 }
 

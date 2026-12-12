@@ -121,23 +121,27 @@ pub(crate) fn guard_of(
         .context("Hidden and read-only files")
 }
 
-/// With a file hidden, a command of a try could still read it. The sandbox a
-/// try's commands then run in, where this machine has one; where it has none
-/// the shell is taken from the tries, as on the command line. None, and the
-/// tools as they were, when nothing is hidden.
+/// With a file hidden, a command of a try could still read it, and so could
+/// the scoring command, which runs what a try wrote. The sandbox they then
+/// run in. Where this machine has none the climb does not start: taking the
+/// shell from the tries, as was done before, left the scoring command, and
+/// a try that cannot ask for its score keeps nothing. None when nothing is
+/// hidden.
 pub(crate) fn hold_shell(
     workspace: &Path,
     rules: &ibexx::tools::PathRules,
-    tools: &mut Registry,
-) -> Option<ibexx::sandbox::Sandbox> {
+) -> Result<Option<ibexx::sandbox::Sandbox>> {
     if !rules.has_hidden() {
-        return None;
+        return Ok(None);
     }
-    let sandbox = rules.shell_sandbox(workspace);
-    if sandbox.is_none() {
-        tools.remove("shell");
+    match rules.shell_sandbox(workspace) {
+        Some(sandbox) => Ok(Some(sandbox)),
+        // said as the window names the field, which is where it is shown
+        None => bail!(
+            "Hidden files need a sandbox, and this computer has none: {}.",
+            ibexx::sandbox::Sandbox::how_to_get()
+        ),
     }
-    sandbox
 }
 
 /// The climb's two scoring commands. Both run the code a try wrote. With a
@@ -146,14 +150,13 @@ pub(crate) fn hold_shell(
 /// for the score to have it copied into view. The command that scores runs
 /// in the shell's own sandbox. The held-out command is the one that reads
 /// the hidden data, so it is kept only from the climb's record, which holds
-/// the held-out numbers, and from changing a read-only file. Not on
-/// Windows: what is kept from the sandbox account there is kept from it for
-/// as long as Ibexx runs, the hidden data too, so the held-out command
-/// could not read what it is for, and runs as the person, as it did.
+/// the held-out numbers, and from changing a read-only file, and is let
+/// into what the others are kept from.
 pub(crate) fn scorers(
     score: String,
     holdout: Option<String>,
     sandbox: Option<&ibexx::sandbox::Sandbox>,
+    rules: &ibexx::tools::PathRules,
     data: &Path,
 ) -> (ibexx::climb::Scorer, Option<ibexx::climb::Scorer>) {
     // only the score that decides is measured for its noise, as on the command line
@@ -163,13 +166,12 @@ pub(crate) fn scorers(
         ..ibexx::climb::Scorer::new(score)
     };
     let held = holdout.map(|command| ibexx::climb::Scorer {
-        sandbox: sandbox
-            .filter(|_| !cfg!(windows))
-            .map(|shell| ibexx::sandbox::Sandbox {
-                hidden: vec![data.to_path_buf()],
-                protected: shell.protected.clone(),
-                ..Default::default()
-            }),
+        sandbox: sandbox.map(|shell| ibexx::sandbox::Sandbox {
+            hidden: vec![data.to_path_buf()],
+            protected: shell.protected.clone(),
+            open: rules.sandbox().hidden,
+            ..Default::default()
+        }),
         ..ibexx::climb::Scorer::new(command)
     });
     (visible, held)
@@ -194,21 +196,23 @@ pub(crate) fn ctx_of_try(
 }
 
 /// Asked before a climb starts from the window: do the hidden and read-only
-/// files it names exist in the folder. Refused here, nothing starts and what
-/// was typed stays as it is. True when the tries of this climb will have no
-/// shell: a file is hidden and this machine has no sandbox to hold a command in.
+/// files it names exist in the folder, and can a hidden one be kept hidden
+/// on this machine. Refused here, nothing starts and what was typed stays as
+/// it is.
 #[tauri::command(async)]
 pub(crate) fn climb_guard(
     workspace: String,
     hide: Vec<String>,
     protect: Vec<String>,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let folder = PathBuf::from(&workspace);
     let folder = folder
         .canonicalize()
         .map_err(|_| format!("The folder {workspace} was not found."))?;
     let rules = guard_of(&folder, &hide, &protect).map_err(|problem| format!("{problem:#}"))?;
-    Ok(rules.has_hidden() && rules.shell_sandbox(&folder).is_none())
+    hold_shell(&folder, &rules)
+        .map(|_| ())
+        .map_err(|problem| format!("{problem:#}"))
 }
 
 /// What the person said while a climb ran. In a chat a note reaches the
@@ -334,8 +338,8 @@ pub(crate) fn climb_in(
     let record = stamped(&data.join("climbs"))?.join("climb.jsonl");
     let mut tools = Registry::builtin();
     let rules = guard_of(&workspace, &asked.hide, &asked.protect)?;
-    let sandbox = hold_shell(&workspace, &rules, &mut tools);
-    let (visible, held) = scorers(asked.score, asked.holdout, sandbox.as_ref(), &data);
+    let sandbox = hold_shell(&workspace, &rules)?;
+    let (visible, held) = scorers(asked.score, asked.holdout, sandbox.as_ref(), &rules, &data);
     // the agent can run the scoring command itself: a try that cannot check its change works blind
     tools.register(Arc::new(ibexx::climb::ScoreTool {
         scorer: visible.clone(),

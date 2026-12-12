@@ -681,8 +681,15 @@ fn applied() -> &'static Mutex<HashSet<(PathBuf, Kind)>> {
 fn ensure(sandbox: &Sandbox, workspace: &Path) -> Result<()> {
     let wanted = wanted(sandbox, workspace);
     let workspace = &plain(workspace);
+    // what this command is to read: a path an earlier command of this run
+    // was kept from is opened to the account again for it. the next command
+    // that is kept from it finds the entry gone and puts it back
+    let open: Vec<PathBuf> = sandbox.open.iter().map(|path| plain(path)).collect();
+    let shut = |path: &Path, kind: Kind| kind == Kind::DenyAll && open.iter().any(|o| o == path);
     let mut done = applied().lock().unwrap_or_else(|e| e.into_inner());
-    if wanted.iter().all(|entry| done.contains(entry)) {
+    if wanted.iter().all(|entry| done.contains(entry))
+        && !done.iter().any(|(path, kind)| shut(path, *kind))
+    {
         return Ok(());
     }
     let sid = account_sid()?;
@@ -693,20 +700,25 @@ fn ensure(sandbox: &Sandbox, workspace: &Path) -> Result<()> {
     for grant in &mut grants.entries {
         grant.pids.retain(|&pid| alive(pid));
     }
-    // deny entries in this workspace that this run does not want and nobody needs
+    // deny entries in this workspace that this run does not want and nobody
+    // needs, and the ones on a path this command is to read. another Ibexx
+    // that is running and kept from that path keeps it shut
     let stale: Vec<Grant> = grants
         .entries
         .iter()
         .filter(|grant| {
-            !grant.kind.lasting()
+            let unwanted = !grant.kind.lasting()
                 && grant.pids.is_empty()
                 && (grant.kind == Kind::Write || grant.path.starts_with(workspace))
-                && !wanted.contains(&(grant.path.clone(), grant.kind))
+                && !wanted.contains(&(grant.path.clone(), grant.kind));
+            let opened = shut(&grant.path, grant.kind) && grant.pids.iter().all(|&pid| pid == me);
+            unwanted || opened
         })
         .cloned()
         .collect();
     for grant in &stale {
         edit(&grant.path, &sid, grant.kind, false)?;
+        done.remove(&(grant.path.clone(), grant.kind));
     }
     grants.entries.retain(|grant| {
         !stale

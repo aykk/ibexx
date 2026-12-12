@@ -4173,11 +4173,11 @@ async function climbFromBox(task) {
   // one start for two quick presses, as for a message
   starting = true;
   try {
-    // a hidden or read-only file that is not in the folder is said on the line, and nothing starts
-    let shellOff = false;
+    // a hidden or read-only file that is not in the folder, or a hidden one on a computer
+    // with no sandbox to keep it hidden in, is said on the line, and nothing starts
     if (asked.hide.length || asked.protect.length) {
       try {
-        shellOff = await invoke("climb_guard", { workspace: folder, hide: asked.hide, protect: asked.protect });
+        await invoke("climb_guard", { workspace: folder, hide: asked.hide, protect: asked.protect });
       } catch (problem) {
         showClimbExtra(true);
         return said(String(problem), $(String(problem).startsWith("Hidden") ? "climb-hide" : "climb-protect"));
@@ -4189,27 +4189,20 @@ async function climbFromBox(task) {
     if (transcript.querySelector(".turn")) newTab();
     // a climb is asked for once: the next message is a message again
     setMode("chat");
-    await startClimb(asked, shellOff);
+    await startClimb(asked);
   } finally {
     starting = false;
   }
 }
 
-// `shellOff`: a file is hidden and this computer has no sandbox, so the tries get no shell
-async function startClimb(asked, shellOff) {
+async function startClimb(asked) {
   open(asked.task);
   turn.climb = true;
   nameTab(`Climb: ${asked.task.split("\n")[0].slice(0, 50)}`);
   const meta = [`score: ${asked.score}`, asked.holdout ? `held out: ${asked.holdout}` : "", asked.hide.length ? `hidden: ${asked.hide.join(", ")}` : "", asked.protect.length ? `read-only: ${asked.protect.join(", ")}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
     .filter(Boolean)
     .join(" · ");
-  const line = el("div", "climb-meta", meta);
-  if (shellOff) {
-    const off = el("span", "off", "commands off");
-    off.title = "A command could read the hidden files, so tries cannot run commands. `ibexx sandbox setup` on the command line lifts this.";
-    line.append(" · ", off);
-  }
-  turn.box.append(line);
+  turn.box.append(el("div", "climb-meta", meta));
   // what the person says while it climbs, then the tries, then the steps of the try running now
   turn.noted = el("ul", "steps said");
   turn.climbList = el("ul", "attempts");

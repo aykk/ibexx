@@ -137,9 +137,10 @@ struct AgentArgs {
     #[arg(long)]
     fallback: Vec<String>,
     /// A path the agent may not read or change. Repeatable. The agent's
-    /// shell then runs in an OS sandbox that keeps the path from it; where
-    /// this machine has none, the shell is switched off, because a command
-    /// could read the path anyway.
+    /// shell then runs in an OS sandbox that keeps the path from it, and so
+    /// does a climb's scoring command, which runs what an attempt wrote.
+    /// Where this machine has no sandbox the shell is switched off, because
+    /// a command could read the path anyway, and a climb does not start.
     #[arg(long)]
     hide: Vec<String>,
     /// A path the agent may read but not change. Repeatable.
@@ -2520,15 +2521,41 @@ fn real_main() -> Result<()> {
             }
             let store_dir = home::project_data(&workspace);
             // the climb record holds the held-out numbers.
-            let sandbox = sandbox_of(&args, &setup.rules, &store_dir)?;
+            let asked = sandbox_of(&args, &setup.rules, &store_dir)?;
+            // what the held-out command reads and every other command is kept from
+            let mut held_out_reads = setup.rules.sandbox().hidden;
+            held_out_reads.extend(asked.iter().flat_map(|s| s.masked.iter().cloned()));
             // The score command runs agent-influenced code, so it must not see
             // the held-out set. The held-out command is the trusted evaluator;
             // its whole job is to read that set, so only the grader is protected.
-            let holdout_sandbox = sandbox.as_ref().map(|s| Sandbox {
+            // Without --sandbox it runs as the person, as it always did.
+            let holdout_sandbox = asked.as_ref().map(|s| Sandbox {
                 hidden: vec![store_dir.clone()],
                 protected: s.protected.clone(),
+                open: held_out_reads,
                 ..Sandbox::default()
             });
+            let sandbox = match asked {
+                Some(sandbox) => Some(sandbox),
+                // a path is hidden and --sandbox was not said. the scoring
+                // command runs the code an attempt wrote, and an attempt can
+                // ask for the score: left outside the sandbox the shell is
+                // in, that code read the hidden path as the person. where
+                // this machine has no sandbox the path cannot be kept hidden
+                None if setup.rules.has_hidden() && !judge => {
+                    Some(setup.sandbox.clone().with_context(|| {
+                        format!(
+                            "a climb with --hide needs {}, because the scoring command runs what an attempt wrote and could read the hidden paths: {}",
+                            Sandbox::backend(),
+                            Sandbox::how_to_get()
+                        )
+                    })?)
+                }
+                // with --judge nothing an attempt wrote is run to score it
+                None if setup.rules.has_hidden() => setup.sandbox.clone(),
+                None => None,
+            };
+
             let agent_sandbox = with_writable(sandbox.clone(), &args)?;
             // A climb tracks ignored files too, so an attempt cannot leave a
             // poisoned grader or other state in a path a restore would skip.

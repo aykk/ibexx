@@ -673,8 +673,8 @@ mod tests {
         fs::write(folder.join("model.py"), "x = 1\n").unwrap();
         // nothing hidden or read-only was named for the climb
         let rules = climbing::guard_of(&folder, &[], &[]).unwrap();
-        let mut tools = Registry::builtin();
-        let sandbox = climbing::hold_shell(&folder, &rules, &mut tools);
+        let tools = Registry::builtin();
+        let sandbox = climbing::hold_shell(&folder, &rules).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let ctx = climbing::ctx_of_try(
             &folder,
@@ -715,8 +715,17 @@ mod tests {
         let named = [" heldout ".to_string(), String::new()];
         let rules = climbing::guard_of(&folder, &named, &[]).unwrap();
         assert!(rules.has_hidden() && !rules.has_protected());
-        let mut tools = Registry::builtin();
-        let sandbox = climbing::hold_shell(&folder, &rules, &mut tools);
+        let tools = Registry::builtin();
+        // no sandbox on this machine to keep the file hidden in: the climb does not start
+        let sandbox = match climbing::hold_shell(&folder, &rules) {
+            Ok(sandbox) => sandbox,
+            Err(refused) => {
+                assert!(!ibexx::sandbox::Sandbox::available());
+                let said = format!("{refused:#}");
+                assert!(said.starts_with("Hidden files need a sandbox"), "{said}");
+                return;
+            }
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let ctx = climbing::ctx_of_try(
             &folder,
@@ -759,19 +768,14 @@ mod tests {
                     .unwrap_or_else(|problem| format!("{problem:#}"));
                 assert!(!said.contains("the answers"), "{said}");
             }
-            None => assert!(
-                tools.get("shell").is_none(),
-                "a try could read the hidden file with a command"
-            ),
+            None => panic!("a file is hidden and a try's commands run in no sandbox"),
         }
         // every other file is the try's to read
         read.run(&ctx, &serde_json::json!({"path": "model.py"}))
             .unwrap();
         // nothing hidden: the shell as it was, and no sandbox
         let open = climbing::guard_of(&folder, &[], &[]).unwrap();
-        let mut tools = Registry::builtin();
-        assert!(climbing::hold_shell(&folder, &open, &mut tools).is_none());
-        assert!(tools.get("shell").is_some());
+        assert!(climbing::hold_shell(&folder, &open).unwrap().is_none());
         // a name that is not there is said, not taken as hiding nothing
         let missing = climbing::guard_of(&folder, &["heldot".to_string()], &[]).unwrap_err();
         assert!(
@@ -795,14 +799,22 @@ mod tests {
             Ok(measured) => measured.tail,
             Err(why) => why,
         };
-        let open = ibexx::climb::Scorer::new(leaks.clone());
-        assert!(shown(&open).contains("the answers"), "{}", shown(&open));
+        let unheld = ibexx::climb::Scorer::new(leaks.clone());
+        assert!(shown(&unheld).contains("the answers"), "{}", shown(&unheld));
 
         let rules = climbing::guard_of(&folder, &["heldout".to_string()], &[]).unwrap();
-        let mut tools = Registry::builtin();
-        let sandbox = climbing::hold_shell(&folder, &rules, &mut tools);
-        let (visible, held) =
-            climbing::scorers(leaks.clone(), Some(leaks.clone()), sandbox.as_ref(), &data);
+        // no sandbox on this machine: nothing could hold the scoring, and the climb does not start
+        let Ok(sandbox) = climbing::hold_shell(&folder, &rules) else {
+            assert!(!ibexx::sandbox::Sandbox::available());
+            return;
+        };
+        let (visible, held) = climbing::scorers(
+            leaks.clone(),
+            Some(leaks.clone()),
+            sandbox.as_ref(),
+            &rules,
+            &data,
+        );
         let held = held.unwrap();
         // the score that decides is measured for its noise, the held-out one is not
         assert_eq!((visible.noise_runs, held.noise_runs), (3, 1));
@@ -819,12 +831,16 @@ mod tests {
                     around.hidden
                 );
                 // the held-out command is the one that reads the hidden data:
-                // it is kept from the climb's record, not from the data. on
-                // Windows the account is kept from the data for as long as
-                // Ibexx runs, so there the command runs as the person
-                assert_eq!(
-                    held.sandbox.as_ref().map(|around| around.hidden.clone()),
-                    (!cfg!(windows)).then(|| vec![data.clone()])
+                // it is kept from the climb's record, and let into the data
+                let around = held
+                    .sandbox
+                    .as_ref()
+                    .expect("the held-out command ran in no sandbox");
+                assert_eq!(around.hidden, vec![data.clone()]);
+                assert!(
+                    around.open.iter().any(|path| path.ends_with("heldout")),
+                    "{:?}",
+                    around.open
                 );
                 match visible.measure(&folder) {
                     Ok(measured) => {
@@ -847,6 +863,9 @@ mod tests {
                         );
                         let said = shown(&held);
                         assert!(said.contains("the answers"), "{said}");
+                        // and what it was let into is shut again for the next score
+                        let again = shown(&visible);
+                        assert!(!again.contains("the answers"), "{again}");
                     }
                     // on Windows a sandboxed command is started by Ibexx
                     // itself, which a test program does not have beside it
@@ -857,15 +876,11 @@ mod tests {
                     }
                 }
             }
-            // no sandbox on this machine: the tries have no shell, and there
-            // is nothing to hold the scoring in
-            None => {
-                assert!(tools.get("shell").is_none());
-                assert!(visible.sandbox.is_none() && held.sandbox.is_none());
-            }
+            None => panic!("a file is hidden and the scoring runs in no sandbox"),
         }
         // nothing hidden: both run as they did, in no sandbox
-        let (visible, held) = climbing::scorers(leaks.clone(), Some(leaks), None, &data);
+        let open = climbing::guard_of(&folder, &[], &[]).unwrap();
+        let (visible, held) = climbing::scorers(leaks.clone(), Some(leaks), None, &open, &data);
         assert!(visible.sandbox.is_none() && held.unwrap().sandbox.is_none());
     }
 
