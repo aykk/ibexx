@@ -2058,9 +2058,12 @@ function showAgents() {
   list.replaceChildren();
   // a state is named only while there is one worth reading: working, or failed
   const own = el("li", "own");
-  own.append(el("span", "who", "This session"), el("span", "state", modelName(turn ? turn.model : $("model").value)));
-  if (busy) own.append(el("span", "state working", "working"));
-  own.append(el("span", "cost", all.priced ? money(all.dollars) : ""));
+  // laid out as a helper's row is: the name, and beneath it what runs it, how it goes, its cost
+  const about = el("span", "meta");
+  about.append(el("span", "state", modelName(turn ? turn.model : $("model").value)));
+  if (busy) about.append(el("span", "state working", "working"));
+  about.append(el("span", "cost", all.priced ? money(all.dollars) : ""));
+  own.append(el("span", "who", "This session"), about);
   list.append(own);
   for (const helper of camp.helpers.values()) {
     // the task gets the row's width; what ran it, how it went and its cost sit beneath
@@ -3327,25 +3330,17 @@ $("model").onchange = () => {
 };
 showModel();
 
-// the browser switch. off closes the browser; on takes effect with the next message.
+// whether the agent has a browser. switched in Settings, with the other things the agent can
+// be given: under the message box it was a mark with no name. off closes the browser; on takes
+// effect with the next message. refused, it throws, and Settings says why beside the switches.
+let browserOn = false;
 async function setBrowser(on) {
-  const button = $("browser");
-  try {
-    await invoke("browser", { on });
-  } catch (problem) {
-    // said beside the switch, which stays as it was. the line in the corner of the window is
-    // written over by the next thing the app does, and this has to stay readable.
-    $("browser-note").textContent = String(problem);
-    $("browser-note").hidden = false;
-    return;
-  }
-  $("browser-note").hidden = true;
-  button.setAttribute("aria-pressed", String(on));
+  await invoke("browser", { on });
+  browserOn = on;
   localStorage.setItem("browser", on ? "on" : "off");
   // a yes to the network was given before there was a browser to drive. the engine asks again.
   if (on) showGate("network", false);
 }
-$("browser").onclick = () => setBrowser($("browser").getAttribute("aria-pressed") !== "true");
 // ------------------------------------------------------------ modes
 // how the next message is worked on. one at a time, picked from one button under the message
 // box: four buttons in a row there, and a form for a climb, were more than the row could hold.
@@ -3406,7 +3401,8 @@ for (const line of ["until-line", "climb-line", "climb-extra"]) {
     $("message").focus();
   };
 }
-if (localStorage.getItem("browser") === "on") setBrowser(true);
+// one that cannot start now is off, and Settings says why when it is switched on there
+if (localStorage.getItem("browser") === "on") setBrowser(true).catch(() => {});
 // the tool servers of the settings file: one starting, or what went wrong. empty when all is well.
 listen("ibexx-servers", (message) => {
   if (message.payload) $("state").textContent = message.payload;
@@ -3528,6 +3524,7 @@ const PREFS = [
   ["delegate", "Editing helpers", "The agent can hand a change to a second agent.", "A small model never used one in 60 test runs."],
   ["scripting", "Script tool", "The agent can make many tool calls from one Python script.", "A small model used it in 3 of 60 test runs."],
   ["lookup", "Name lookup", "The agent can ask your language server where a name is defined and used.", "A small model never called it in 60 test runs."],
+  ["browser", "Browser", "The agent can open web pages, click and type.", ""],
 ];
 // the fifth of a row is a figure the switch goes by, kept the moment it is typed: `always` where
 // it counts whichever way the switch stands, as the map's size does for the helpers and the picture
@@ -3650,7 +3647,8 @@ function serverRow(server) {
   return row;
 }
 function drawPrefs(now) {
-  prefs = now;
+  // the browser is this window's own to switch. the rest is what the settings file says
+  prefs = now = { ...now, browser: browserOn };
   const rows = $("prefs-switches");
   rows.replaceChildren();
   for (const [name, what, says, measured, amount] of PREFS) {
@@ -3696,7 +3694,11 @@ function drawPrefs(now) {
     row.onclick = async (event) => {
       if (event.target.closest(".info, .tip, .amount")) return;
       try {
-        drawSwitches(await invoke("set_pref", { name, on: flip.getAttribute("aria-checked") !== "true" }));
+        const on = flip.getAttribute("aria-checked") !== "true";
+        if (name === "browser") {
+          await setBrowser(on);
+          drawSwitches(prefs);
+        } else drawSwitches(await invoke("set_pref", { name, on }));
         prefsSaid("Counts from your next message.", "ok");
       } catch (problem) {
         prefsSaid(String(problem), "problem");
@@ -3742,7 +3744,7 @@ function fallbackMenu() {
 }
 // only the switches: a list being typed in is left as the person has it
 function drawSwitches(now) {
-  prefs = now;
+  prefs = now = { ...now, browser: browserOn };
   [...$("prefs-switches").children].forEach((row, at) => {
     const [name, , , , amount] = PREFS[at];
     row.querySelector(".switch").setAttribute("aria-checked", String(!!now[name]));

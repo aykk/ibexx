@@ -292,7 +292,6 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 /* a mode other than chat is marked on its button */
 #mode-button.on .icon.dim:first-child { color: var(--peach); }
 /* the browser is one picture: its name is in its hover text */
-#browser { width: 34px; padding: 0; justify-content: center; }
 /* what a mode needs, on one line under the message: the checks, or the command that scores a climb */
 .mode-line { display: flex; align-items: center; gap: 12px; margin: 6px 0 2px; padding: 9px 2px 0; border-top: 1px solid var(--line); }
 .mode-line[hidden] { display: none; }
@@ -315,12 +314,6 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 .mode-line .more:hover, .mode-line .more:focus-visible { background: var(--hover); color: var(--bright); outline: none; }
 .mode-line .more[aria-expanded="true"] .icon { transform: rotate(180deg); }
 .composer .row { margin-top: 10px; }
-.toggle { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 10px; border-radius: 8px; background: none; box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; font-weight: 600; color: var(--label); cursor: pointer; }
-.toggle .icon { color: var(--label); }
-.toggle:hover, .toggle:focus-visible { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--body); outline: none; }
-.toggle[aria-pressed="true"] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--bright); }
-.toggle[aria-pressed="true"] .icon { color: var(--blue); }
-.toggle:disabled { opacity: 0.4; cursor: default; }
 .round { margin: 6px 0 0 2px; font-size: 12.5px; color: var(--label); }
 .round.failed { color: var(--yellow); }
 .round.passed { color: var(--blue); }
@@ -529,11 +522,12 @@ button.map-row:hover .path, button.map-row:focus-visible .path { color: var(--br
 #map-large-facts { flex: none; width: 310px; overflow-y: auto; scrollbar-gutter: stable; padding: 0 12px 0 6px; }
 
 /* agents: the session's own, and the helpers it sent */
-.agents li { display: flex; gap: 10px; padding: 4px 0; font-size: 13px; }
-.agents .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bright); }
-.agents .helper { flex-direction: column; gap: 1px; margin-left: 7px; padding-left: 15px; border-left: 1px solid var(--line-strong); }
-.agents .helper .who { flex: none; white-space: normal; }
-.agents .meta { display: flex; gap: 10px; font-size: 12.5px; }
+/* a name on its own line, and what runs it, how it goes and its cost beneath: on one line a
+   long model name left the name no room, and the three ran into each other */
+.agents li { display: flex; flex-direction: column; gap: 1px; padding: 4px 0; font-size: 13px; }
+.agents .who { display: block; color: var(--bright); overflow-wrap: anywhere; }
+.agents .helper { margin-left: 7px; padding-left: 15px; border-left: 1px solid var(--line-strong); }
+.agents .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: 12.5px; }
 .agents .own .who { font-weight: 600; }
 .agents .helper .who { color: var(--body); }
 .agents .helper.finished .who, .agents .helper.finished .state { color: var(--label); }
