@@ -48,7 +48,7 @@ const modes = [
   ["Chat", "The agent answers and does what you ask."],
   ["Plan", "The agent only reads until you start the work."],
   ["Until done", "It keeps going until the checks pass and a reviewer agrees."],
-  ["Climb", "It tries one change at a time and keeps it only if the score improves."],
+  ["Climb", "It tries one change at a time and keeps it only if the score improves. With Score left blank, a reviewer decides."],
 ];
 
 const inChat = [
@@ -78,7 +78,7 @@ const climbing = [
   ["--score", "The command that prints the score as a number on its last line."],
   ["--holdout", "A second scoring command the agent never sees. Measured at the start and for each kept attempt."],
   ["--judge", "In place of --score, for a goal with no number. A fresh reviewer that can only read compares each attempt with the best so far. It is asked twice with the two versions swapped, and the attempt is kept only when both answers name it. Not yet measured against one round of work."],
-  ["--hide", "A path the agent may not read or change. Its shell then runs in the OS sandbox, so a command cannot read the path either; with no sandbox the shell is off."],
+  ["--hide", "A path the agent may not read or change. Its shell and the scoring command then run in the OS sandbox, so a command cannot read the path either; the held-out command can. With no sandbox on the computer a climb with a score command does not start, and one with --judge runs with the shell off."],
   ["--protect", "A path the agent may read but not change."],
   ["--sandbox", "Run the scoring commands and an outside agent (--agent) in the OS sandbox: bubblewrap on Linux, sandbox-exec on macOS, an account of its own on Windows after `ibexx sandbox setup`."],
   ["--attempts", "How many attempts to make. 8 unless you say."],
@@ -182,6 +182,7 @@ ibexx chat --provider chatgpt --model <one it lists>`}</pre>
           <p>Every tool call has one of four effects. Some run by themselves and the rest wait for your yes: for once, for the session, or for good in that project.</p>
           <Table head={["Effect", "What it covers", "Unless you say otherwise"]} rows={effects} />
           <pre>{`ibexx run "fix the failing test" --allow read,write`}</pre>
+          <p>With commands allowed, a command that names a path outside the project folder still asks first. A run with nobody to ask is not stopped.</p>
 
           <h2 id="undo">Undo</h2>
           <p>A save point of the folder is taken before the first change of every turn. An undo keeps what was there as a save point too, so an undo can be undone.</p>
@@ -196,7 +197,7 @@ ibexx undo --all    # back to where the whole conversation began`}</pre>
           <pre>{`ibexx run "fix the failing test" --until "cargo test" --review`}</pre>
 
           <h2 id="climb">Climb</h2>
-          <p>Give it a task and a command that prints a score. Each attempt starts from the best version so far and is kept only if it scores better.</p>
+          <p>Give it a task and a command that prints a score. Each attempt starts from the best version so far and is kept only if it scores better. In the app a climb is a turn of the chat it is started in: its tries start from the conversation, and what came of it is told to the conversation.</p>
           <pre>{climb.command.replace(/ --/g, " \\\n  --")}</pre>
           <Table head={["Flag", "What it does"]} rows={climbing} />
 
@@ -248,7 +249,7 @@ data/heldout/
   "model": "claude-opus-5-5",
   "allow": ["read", "write"],
   "fallback": ["claude-sonnet-5-5"],
-  "shorten_at": 100000,
+  "shorten_at": 500000,
   "topo": true,
   "topo_files": 20000
 }`}</pre>

@@ -1,6 +1,6 @@
 // the one place the site's links and figures come from. change a release here.
 const repo = "https://github.com/aykk/ibexx";
-const version = "0.9.5";
+const version = "0.9.6";
 const files = `${repo}/releases/download/v${version}`;
 
 export const release = {

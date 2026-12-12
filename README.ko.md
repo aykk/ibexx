@@ -26,7 +26,7 @@
 </p>
 
 - Claude Code나 Pi 같은 코딩 에이전트 하네스입니다. 프로젝트 폴더에서, 고른 모델로 일합니다. 데스크톱 앱과 명령줄이 같은 세션을 함께 씁니다.
-  - 데스크톱 앱: [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.5/Ibexx-0.9.5-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.5/Ibexx-0.9.5-macos.dmg)
+  - 데스크톱 앱: [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.6/Ibexx-0.9.6-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.6/Ibexx-0.9.6-macos.dmg)
   - Mac과 Linux 명령줄: `curl -fsSL https://www.ibexx.dev/install.sh | sh`
   - Windows 명령줄: PowerShell에서 `irm https://www.ibexx.dev/install.ps1 | iex`
   - `ibexx update`로 새 버전을 설치합니다. 새 버전이 나오면 하루에 한 번 알려 주며, 설정에 `"update_check": false`를 넣으면 알리지 않습니다
@@ -88,6 +88,6 @@
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'`은 토큰을 보내며, 토큰은 해당 환경 변수에서 읽습니다
 - 벤치마크: 실제 버그 수정 30개를 Opus 5.5로 두 번씩 돌렸을 때 Ibexx는 60개 중 49개, Claude Code는 52개를 고쳤고, 이 차이로는 우열을 가릴 수 없습니다. 수정 하나의 비용은 Ibexx $0.12, Claude Code $0.18이었습니다.
   - 테스트와 스크립트, 모든 결과는 Ibexx가 진 것까지 [benchmarks](benchmarks/README.md)에 있습니다
-- Windows에서 **47 ms** 만에 시작 · Rust **28,000**줄 · 의존성 **26**개 · Windows · macOS · Linux
+- Windows에서 **47 ms** 만에 시작 · Rust **28,300**줄 · 의존성 **26**개 · Windows · macOS · Linux
 
 문서: [ibexx.dev/docs](https://www.ibexx.dev/docs)
