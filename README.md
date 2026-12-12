@@ -47,8 +47,8 @@
 - Climbs to a goal: it only keeps code that beats your benchmark (accuracy, speed, tests passed), checked on tests the agent never sees.
   - `ibexx climb "raise the accuracy of train.py" --score "python score.py dev" --holdout "python score.py heldout"`
   - `--score` prints the number to beat, `--holdout` scores on data the agent never sees
-  - `--hide data/heldout` keeps a folder out of the agent's sight, `--protect score.py` stops it editing the scorer
-  - `--sandbox` runs the scorer and an `--agent` command in an OS sandbox; on Windows run `ibexx sandbox setup` once first
+  - `--hide data/heldout` keeps a folder out of the agent's sight and the scorer's, in an OS sandbox; on Windows run `ibexx sandbox setup` once first. `--protect score.py` stops it editing the scorer
+  - `--sandbox` runs the held-out command and an `--agent` command in the sandbox too
   - `--judge` in place of `--score`, for a goal with no number: a fresh reviewer compares each attempt with the best so far, asked twice with the two swapped, and it is kept only when both answers name it; not yet measured against one round of work
   - the agent can read its earlier attempts whole, and `--no-attempts` leaves that out; on 9 small tasks it read them in most attempts and ended no higher ([test A](benchmarks/README.md))
   - in the app, Climb is a mode under the message box: a note typed while it climbs reaches the try that is running and every try after it
@@ -84,7 +84,7 @@
   - `ibexx skills` lists the skills it found
   - `--mcp name=command` starts an MCP server; `--mcp name=https://...` reaches one over HTTP
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` sends a token, read from that environment variable
-- Benchmarks, every run counted: on 30 real bug fixes run twice on Opus 5.5, Ibexx fixed 49 of 60, Pi 48 and Claude Code 52, too close to call; one fix cost $0.12 with Ibexx, $0.11 with Pi and $0.18 with Claude Code.
+- Benchmarks: on 30 real bug fixes run twice on Opus 5.5, Ibexx fixed 49 of 60 and Claude Code 52, too close to call; one fix cost $0.12 with Ibexx and $0.18 with Claude Code.
   - the tests, their scripts and every result, the ones Ibexx lost included: [benchmarks](benchmarks/README.md)
 - Starts in **47 ms** on Windows · **28,000** lines of Rust · **26** dependencies · Windows · macOS · Linux
 

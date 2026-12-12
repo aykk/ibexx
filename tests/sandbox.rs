@@ -53,6 +53,39 @@ fn a_hidden_file_is_unreadable_to_the_score_command() {
 }
 
 #[test]
+fn the_held_out_command_reads_what_the_scoring_command_is_kept_from() {
+    if skip_without_backend() {
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let ws = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(ws.join("heldout")).unwrap();
+    fs::write(ws.join("heldout/answers.txt"), "TOPSECRET\n").unwrap();
+    let probe = "cat heldout/answers.txt 2>&1; echo 1";
+
+    let mut score = Scorer::new(probe);
+    score.sandbox = Some(Sandbox {
+        hidden: vec![ws.join("heldout")],
+        ..Sandbox::default()
+    });
+    let mut held = Scorer::new(probe);
+    held.sandbox = Some(Sandbox {
+        open: vec![ws.join("heldout")],
+        ..Sandbox::default()
+    });
+    // in the order a climb runs them: the score, the held-out check, the next score
+    let first = score.measure(&ws).unwrap();
+    assert!(!first.tail.contains("TOPSECRET"), "{}", first.tail);
+    // on Windows what one command was kept from, the account was kept from
+    // until Ibexx ended: the held-out command could not read its own data
+    let checked = held.measure(&ws).unwrap();
+    assert!(checked.tail.contains("TOPSECRET"), "{}", checked.tail);
+    // and what it was let into is shut again for the command after it
+    let next = score.measure(&ws).unwrap();
+    assert!(!next.tail.contains("TOPSECRET"), "{}", next.tail);
+}
+
+#[test]
 fn a_protected_file_cannot_be_written_by_the_score_command() {
     if skip_without_backend() {
         return;
@@ -246,6 +279,7 @@ fn the_seatbelt_profile_refuses_and_never_allows() {
         hidden: vec![ws.join("holdout")],
         protected: vec![ws.join("grader.py")],
         masked: vec![ws.join(".ibexx")],
+        open: vec![],
         writable: vec![],
     };
     let profile = sandbox.profile(&ws);

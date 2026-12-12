@@ -47,8 +47,8 @@
 - 목표를 향해 오릅니다. 벤치마크 점수를 넘는 코드만 남기고(정확도, 속도, 통과한 테스트 수), 에이전트가 볼 수 없는 테스트로 다시 확인합니다.
   - `ibexx climb "raise the accuracy of train.py" --score "python score.py dev" --holdout "python score.py heldout"`
   - `--score`는 넘어야 할 점수를 출력하고, `--holdout`은 에이전트가 볼 수 없는 데이터로 채점합니다
-  - `--hide data/heldout`은 폴더를 에이전트에게서 숨기고, `--protect score.py`는 채점 스크립트를 고치지 못하게 합니다
-  - `--sandbox`는 채점 명령과 `--agent` 명령을 OS 샌드박스에서 실행합니다. Windows에서는 먼저 `ibexx sandbox setup`을 한 번 실행하세요
+  - `--hide data/heldout`은 OS 샌드박스로 폴더를 에이전트와 채점 명령에게서 숨깁니다. Windows에서는 먼저 `ibexx sandbox setup`을 한 번 실행하세요. `--protect score.py`는 채점 스크립트를 고치지 못하게 합니다
+  - `--sandbox`는 held-out 명령과 `--agent` 명령도 샌드박스에서 실행합니다
   - 숫자가 없는 목표에는 `--score` 대신 `--judge`를 씁니다. 새 검토자가 각 시도를 지금까지의 최선과 비교하고, 두 버전의 자리를 바꿔 두 번 물어 두 답이 모두 그 시도를 고를 때만 남깁니다. 한 번에 끝낸 작업보다 나은지는 아직 측정하지 않았습니다
   - 에이전트는 이전 시도를 통째로 읽을 수 있고, `--no-attempts`로 뺍니다. 작은 과제 9개에서 대부분의 시도에서 읽었지만 최종 점수가 더 높지는 않았습니다 ([테스트 A](benchmarks/README.md))
   - 앱에서는 메시지 상자 아래의 모드에서 Climb을 고릅니다. 오르는 동안 적은 메모는 지금 실행 중인 시도와 그 뒤의 모든 시도에 전달됩니다
@@ -84,7 +84,7 @@
   - `ibexx skills`는 찾은 스킬을 보여 줍니다
   - `--mcp name=command`는 MCP 서버를 시작하고, `--mcp name=https://...`는 HTTP로 연결합니다
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'`은 토큰을 보내며, 토큰은 해당 환경 변수에서 읽습니다
-- 벤치마크는 모든 실행을 셉니다. 실제 버그 수정 30개를 Opus 5.5로 두 번씩 돌렸을 때 Ibexx는 60개 중 49개, Pi는 48개, Claude Code는 52개를 고쳤고, 이 차이로는 우열을 가릴 수 없습니다. 수정 하나의 비용은 Ibexx $0.12, Pi $0.11, Claude Code $0.18이었습니다.
+- 벤치마크: 실제 버그 수정 30개를 Opus 5.5로 두 번씩 돌렸을 때 Ibexx는 60개 중 49개, Claude Code는 52개를 고쳤고, 이 차이로는 우열을 가릴 수 없습니다. 수정 하나의 비용은 Ibexx $0.12, Claude Code $0.18이었습니다.
   - 테스트와 스크립트, 모든 결과는 Ibexx가 진 것까지 [benchmarks](benchmarks/README.md)에 있습니다
 - Windows에서 **47 ms** 만에 시작 · Rust **28,000**줄 · 의존성 **26**개 · Windows · macOS · Linux
 
