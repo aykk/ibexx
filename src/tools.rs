@@ -7,6 +7,7 @@ use crate::snapshot::STORE_DIR;
 use anyhow::{anyhow, bail, Context, Result};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{sinks::Lossy, BinaryDetection, SearcherBuilder};
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::{WalkBuilder, WalkState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -220,6 +221,13 @@ pub struct ToolCtx {
     /// consult helper's map, made in a session that has the map turned off,
     /// put its line into that session's edit answers from then on.
     pub code_map: bool,
+    /// The person's `.ibexxignore`: what it lists, the file tools and the
+    /// code map keep out of. A helper's copy of the folder keeps its
+    /// sender's.
+    pub ignore_file: IgnoreFile,
+    /// The most files the code map keeps, where a caller says it. Left out,
+    /// it is what the person's settings say.
+    pub map_files: Option<usize>,
 }
 
 /// See [`ToolCtx::gate`].
@@ -242,6 +250,8 @@ impl ToolCtx {
             gate: None,
             code_map: false,
             together: false,
+            ignore_file: IgnoreFile::of(&workspace),
+            map_files: None,
             workspace,
             rules: PathRules::default(),
             stop: None,
@@ -275,6 +285,19 @@ impl ToolCtx {
     pub fn with_diagnostics(mut self, lsp: Option<Arc<crate::lsp::Lsp>>) -> Self {
         self.diagnostics = lsp;
         self
+    }
+
+    /// The person's ignore rules as they stand now, or None when their
+    /// `.ibexxignore` is not there or lists nothing.
+    pub(crate) fn ignoring(&self) -> Option<Ignoring> {
+        self.ignore_file.ignoring(&self.workspace)
+    }
+
+    /// Whether the person's `.ibexxignore` keeps `path` from the agent, by
+    /// how it is spelt or by where it leads.
+    pub fn ignores(&self, path: &Path) -> bool {
+        self.ignoring()
+            .is_some_and(|ignoring| ignoring.keeps_out(path))
     }
 
     /// What a language server finds the change of `path` brought, as lines
@@ -321,6 +344,187 @@ impl ToolCtx {
             })
             .unwrap_or_default()
     }
+}
+
+/// The file a person lists paths in that the agent is kept from, at the top
+/// of a project.
+pub const IGNORE_FILE: &str = ".ibexxignore";
+
+/// The person's `.ibexxignore`: paths the file tools and the code map are
+/// kept from, written as a `.gitignore` is, `!` lines included.
+///
+/// A path it covers cannot be read, listed, searched, written or mapped. It
+/// binds the file tools only, as [`PathRules`] do, and unlike a hidden path
+/// it does not take the shell away or put it in a sandbox: a command can
+/// still read what is listed here. Save points cover these files as they
+/// cover any other.
+///
+/// This is only where the file is. What it says is read when it is asked
+/// for, and again once the file has changed, so a line added while a
+/// session runs counts from the next call. A helper's copy of the folder is
+/// given its sender's file, and the paths in the copy are judged by it.
+#[derive(Debug, Clone)]
+pub struct IgnoreFile {
+    file: PathBuf,
+}
+
+/// A file's size and time of change, when it is there.
+type Seen = Option<(u64, u128)>;
+
+/// What each ignore file said when it was last read, and how the file stood
+/// then. One for the program: every context of a folder reads the same file.
+static IGNORES: LazyLock<Mutex<BTreeMap<PathBuf, Listed>>> = LazyLock::new(Default::default);
+
+/// How an ignore file stood when it was read, and the rules it held.
+type Listed = (Seen, Option<Arc<Gitignore>>);
+
+impl IgnoreFile {
+    /// The ignore file of the project at `workspace`, whether or not there is one.
+    pub fn of(workspace: &Path) -> Self {
+        IgnoreFile {
+            file: workspace.join(IGNORE_FILE),
+        }
+    }
+
+    /// What the file says now, to judge the paths of the folder at
+    /// `workspace` by: the project itself, or a copy of it.
+    fn ignoring(&self, workspace: &Path) -> Option<Ignoring> {
+        let rules = self.rules()?;
+        let real = resolved(workspace);
+        let mut tops = vec![workspace.to_path_buf()];
+        if real != workspace {
+            tops.push(real);
+        }
+        Some(Ignoring { rules, tops })
+    }
+
+    /// What the file says now. None when it is not there or lists nothing.
+    fn rules(&self) -> Option<Arc<Gitignore>> {
+        let now: Seen = fs::metadata(&self.file)
+            .ok()
+            .filter(|meta| meta.is_file())
+            .map(|meta| {
+                let changed = meta
+                    .modified()
+                    .ok()
+                    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |since| since.as_nanos());
+                (meta.len(), changed)
+            });
+        let mut seen = IGNORES.lock().unwrap_or_else(|held| held.into_inner());
+        let known = match seen.get(&self.file) {
+            Some((then, rules)) if *then == now => return rules.clone(),
+            Some(_) => true,
+            None => false,
+        };
+        let rules = match now.map(|_| read_ignore(&self.file)) {
+            None => None,
+            Some(Ok(rules)) => rules,
+            // the list is there and cannot be read, so what it keeps out is
+            // not known: nothing is let through. not kept, so the next call
+            // reads it again. taken as empty, a file an editor held open for
+            // a moment left every listed path open until it changed again
+            Some(Err(())) => return Some(UNREAD.clone()),
+        };
+        seen.insert(self.file.clone(), (now, rules.clone()));
+        drop(seen);
+        // the code map kept of this folder was made by what the file said
+        // before: it may name what is kept out now
+        if let (true, Some(top)) = (known, self.file.parent()) {
+            crate::topo::forget(top);
+        }
+        rules
+    }
+}
+
+/// Whether the `.ibexxignore` of the project at `workspace` keeps `path`
+/// from the agent. For what is read of a project before any tool is given
+/// a context: its rules file, its skills.
+pub fn ignored_in(workspace: &Path, path: &Path) -> bool {
+    IgnoreFile::of(workspace)
+        .ignoring(workspace)
+        .is_some_and(|ignoring| ignoring.keeps_out(path))
+}
+
+/// The rules an ignore file holds. A line that is no pattern keeps nothing
+/// out, and that is said: taken in silence, a slip would guard nothing.
+/// Rules that keep every path out: what stands in for an ignore file that
+/// is there and could not be read.
+static UNREAD: LazyLock<Arc<Gitignore>> = LazyLock::new(|| {
+    let mut all = GitignoreBuilder::new("");
+    let _ = all.add_line(None, "*");
+    Arc::new(all.build().expect("one plain line builds"))
+});
+
+/// The rules an ignore file holds, None when it lists nothing. `Err` when
+/// the file could not be read or its rules not made.
+fn read_ignore(file: &Path) -> std::result::Result<Option<Arc<Gitignore>>, ()> {
+    let text = crate::standing::decoded(&fs::read(file).map_err(|_| ())?);
+    // rooted nowhere: a path is put to the rules as it lies below the
+    // project's top, so the same rules judge a helper's copy of the folder
+    let mut builder = GitignoreBuilder::new("");
+    // where the file system takes no notice of case, neither do the rules:
+    // `SECRET.TXT` is the `secret.txt` they name
+    let _ = builder.case_insensitive(cfg!(any(windows, target_os = "macos")));
+    for line in text.lines() {
+        if let Err(problem) = builder.add_line(None, line) {
+            eprintln!(
+                "ibexx: a line of {IGNORE_FILE} was not understood and keeps nothing out: {line} ({problem})"
+            );
+        }
+    }
+    let rules = builder.build().map_err(|_| ())?;
+    Ok((!rules.is_empty()).then(|| Arc::new(rules)))
+}
+
+/// The person's ignore rules as they stand, and the spellings of the
+/// project's top a path may come under: as the project was named, and where
+/// that really is.
+pub(crate) struct Ignoring {
+    rules: Arc<Gitignore>,
+    tops: Vec<PathBuf>,
+}
+
+impl Ignoring {
+    /// Whether the rules cover `path` as it is spelt: itself, or a folder
+    /// it lies in. `is_dir` for a path that is a folder, which a line ending
+    /// in `/` asks for.
+    pub(crate) fn covers(&self, path: &Path, is_dir: bool) -> bool {
+        self.tops.iter().any(|top| match below(path, top) {
+            Some(rel) if !rel.as_os_str().is_empty() => self
+                .rules
+                .matched_path_or_any_parents(&rel, is_dir)
+                .is_ignore(),
+            _ => false,
+        })
+    }
+
+    /// Whether the rules cover `path`, by how it is spelt or by where it
+    /// leads: a link, a short name or other capitals reach the same file.
+    pub(crate) fn keeps_out(&self, path: &Path) -> bool {
+        let real = resolved(path);
+        self.covers(path, path.is_dir()) || self.covers(&real, real.is_dir())
+    }
+
+    /// The ignore file is there and could not be read: every path is kept
+    /// out until it can be.
+    pub(crate) fn unread(&self) -> bool {
+        Arc::ptr_eq(&self.rules, &UNREAD)
+    }
+}
+
+/// `path` as it lies below `base`, each name as the file system here takes
+/// it. None when it is not below it.
+fn below(path: &Path, base: &Path) -> Option<PathBuf> {
+    if !under(path, base) {
+        return None;
+    }
+    Some(
+        path.components()
+            .skip(base.components().count())
+            .map(|part| folded(part.as_os_str()))
+            .collect(),
+    )
 }
 
 /// Paths the agent is kept away from during a run.
@@ -731,6 +935,14 @@ pub fn resolve_read(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     {
         bail!("path `{rel}` is hidden from the agent for this run");
     }
+    if let Some(ignoring) = ctx.ignoring().filter(|ignoring| ignoring.keeps_out(&path)) {
+        if ignoring.unread() {
+            // said as what it is: told the path is on the list, a model
+            // gives up on a file the person never listed
+            bail!("{IGNORE_FILE} is there but could not be read just now, so no file is opened until it can be: try `{rel}` again");
+        }
+        bail!("path `{rel}` is kept from the agent by {IGNORE_FILE}");
+    }
     Ok(path)
 }
 
@@ -744,6 +956,15 @@ pub fn resolve_write(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
         && (ctx.rules.is_protected(&path) || ctx.rules.is_protected(&real))
     {
         bail!("path `{rel}` is read-only for this run");
+    }
+    // the list of what the agent is kept from is the person's: an agent that
+    // could change it could let itself back in
+    let lists =
+        |at: &Path, top: &Path| below(at, top).is_some_and(|rel| rel == Path::new(IGNORE_FILE));
+    if lists(&path, &ctx.workspace) || lists(&real, &resolved(&ctx.workspace)) {
+        bail!(
+            "path `{rel}` says what the agent is kept from, and the file tools do not write to it"
+        );
     }
     // git runs what it finds in its own folder: a hook, a command named in
     // its config. a file written there would be a command run later without
@@ -1227,14 +1448,22 @@ pub(crate) fn rel_display(ctx: &ToolCtx, path: &Path) -> String {
 }
 
 /// Whether the file tools pass an entry over when they list or search: the
-/// store, git's folder, a hidden path, the person's own Ibexx folder. `at`
-/// is where the entry really is, not a spelling that leads there.
-fn kept_out(ctx: &ToolCtx, home: Option<&Path>, at: &Path) -> bool {
+/// store, git's folder, a hidden path, the person's own Ibexx folder, what
+/// their `.ibexxignore` lists. `at` is where the entry really is, not a
+/// spelling that leads there.
+fn kept_out(
+    ctx: &ToolCtx,
+    home: Option<&Path>,
+    ignoring: Option<&Ignoring>,
+    at: &Path,
+    is_dir: bool,
+) -> bool {
     let name = at.file_name().map(folded).unwrap_or_default();
     name == ".git"
         || name == STORE_DIR
         || ctx.rules.is_hidden(at)
         || home.is_some_and(|home| under(at, home))
+        || ignoring.is_some_and(|ignoring| ignoring.covers(at, is_dir))
 }
 
 /// A walk for the list and search tools. It starts from where `root` really
@@ -1243,6 +1472,9 @@ fn kept_out(ctx: &ToolCtx, home: Option<&Path>, at: &Path) -> bool {
 /// spelling the rules did not know.
 pub(crate) fn walker(root: &Path, ctx: &ToolCtx) -> WalkBuilder {
     let (ctx, home) = (ctx.clone(), ctx.home.as_deref().map(resolved));
+    // read once for the walk: asked at every entry, the ignore file was
+    // looked at as often as the folder has files
+    let ignoring = ctx.ignoring();
     let mut builder = WalkBuilder::new(resolved(root));
     builder
         .hidden(false)
@@ -1250,7 +1482,16 @@ pub(crate) fn walker(root: &Path, ctx: &ToolCtx) -> WalkBuilder {
         .git_global(false)
         .git_exclude(false)
         .parents(false)
-        .filter_entry(move |entry| !kept_out(&ctx, home.as_deref(), entry.path()));
+        .filter_entry(move |entry| {
+            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+            !kept_out(
+                &ctx,
+                home.as_deref(),
+                ignoring.as_ref(),
+                entry.path(),
+                is_dir,
+            )
+        });
     builder
 }
 
@@ -1370,14 +1611,22 @@ impl Tool for ListDir {
         // listed from where the folder really is, as a search is walked
         let path = resolved(&resolve_read(ctx, rel)?);
         let home = ctx.home.as_deref().map(resolved);
+        let ignoring = ctx.ignoring();
         let mut names = Vec::new();
         for dent in fs::read_dir(&path).with_context(|| format!("listing {rel}"))? {
             let dent = dent?;
             let name = dent.file_name().to_string_lossy().into_owned();
-            if kept_out(ctx, home.as_deref(), &dent.path()) {
+            let is_dir = dent.file_type()?.is_dir();
+            if kept_out(
+                ctx,
+                home.as_deref(),
+                ignoring.as_ref(),
+                &dent.path(),
+                is_dir,
+            ) {
                 continue;
             }
-            if dent.file_type()?.is_dir() {
+            if is_dir {
                 names.push(format!("{name}/"));
             } else {
                 names.push(name);

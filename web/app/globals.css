@@ -297,6 +297,16 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
   align-items: center;
 }
 .band.stacked { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+/* a band with a tall picture of the side panel: the words get the wider column */
+.band.slim { grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.62fr); }
+/* a picture of the app, in the frame the demo's window has */
+picture { display: block; }
+.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--well); }
+h2.minor { margin-top: 18px; font-size: clamp(19px, 2.3vw, 24px); }
+@media (max-width: 760px) {
+  .band.slim { grid-template-columns: minmax(0, 1fr); }
+  .band.slim .shot { max-width: 320px; }
+}
 .band > * { min-width: 0; }
 .band-text p { margin: 0 0 18px; max-width: 520px; text-shadow: 0 0 10px var(--backdrop); }
 .band-text p.how { margin: 0; }
@@ -390,6 +400,23 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
   .docs { grid-template-columns: 1fr; }
   .docs-nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 6px 16px; }
   .docs-body td:first-child { white-space: normal; }
+  /* nothing runs off the side of a phone: the bar gives way before it is cut, a block of
+     code breaks onto a second line, and the pictures show what can be read */
+  .nav nav { min-width: 0; }
+  .nav .star { flex: none; }
+  .docs-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* a command stays on one line, moved sideways by a finger, and so does the window: each
+     fades at the edge it runs on from, so it reads as more to come and not as cut short */
+  .command code { font-size: 13px; -webkit-mask-image: linear-gradient(90deg, #000 86%, transparent); mask-image: linear-gradient(90deg, #000 86%, transparent); }
+  .demo-picture { -webkit-mask-image: linear-gradient(90deg, #000 82%, transparent); mask-image: linear-gradient(90deg, #000 82%, transparent); }
+}
+@media (max-width: 430px) {
+  .nav { gap: 10px; }
+  .nav .version { display: none; }
+  .nav nav { gap: 11px; font-size: 13px; }
+}
+@media (max-width: 345px) {
+  .nav nav a:last-child { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

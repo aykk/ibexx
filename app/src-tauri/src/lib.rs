@@ -27,6 +27,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod climbing;
+mod map;
 mod models;
 mod past;
 mod servers;
@@ -36,6 +37,7 @@ mod window;
 mod work;
 
 use climbing::*;
+use map::*;
 use models::*;
 use past::*;
 use servers::*;
@@ -513,6 +515,9 @@ pub fn run() {
             keep_skills,
             prefs,
             set_pref,
+            set_shorten_at,
+            set_topo_files,
+            code_map,
             set_fallback,
             set_servers,
             sessions,
@@ -656,6 +661,47 @@ mod tests {
     }
 
     #[test]
+    fn a_file_the_persons_ignore_file_lists_is_kept_from_a_climbs_tries_and_their_shell_stays() {
+        let dir = Scratch::new("ignored-try");
+        let folder = dir.path().canonicalize().unwrap();
+        fs::write(folder.join(".ibexxignore"), "notes/\n").unwrap();
+        fs::create_dir(folder.join("notes")).unwrap();
+        fs::write(folder.join("notes/plan.txt"), "the plan\n").unwrap();
+        fs::write(folder.join("model.py"), "x = 1\n").unwrap();
+        // nothing hidden or read-only was named for the climb
+        let rules = climbing::guard_of(&folder, &[], &[]).unwrap();
+        let mut tools = Registry::builtin();
+        let sandbox = climbing::hold_shell(&folder, &rules, &mut tools);
+        let stop = Arc::new(AtomicBool::new(false));
+        let ctx = climbing::ctx_of_try(
+            &folder,
+            &folder.join("data"),
+            &stop,
+            &rules,
+            sandbox.as_ref(),
+        );
+        let refused = tools
+            .get("read_file")
+            .unwrap()
+            .run(&ctx, &serde_json::json!({"path": "notes/plan.txt"}))
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("kept from the agent by .ibexxignore"),
+            "{refused:#}"
+        );
+        let found = tools
+            .get("search")
+            .unwrap()
+            .run(&ctx, &serde_json::json!({"pattern": "the plan"}))
+            .unwrap_or_default();
+        assert!(!found.contains("plan.txt"), "{found}");
+        // an ignore file is not a hidden path: the tries keep their shell,
+        // and no sandbox is put round it
+        assert!(tools.get("shell").is_some());
+        assert!(sandbox.is_none() && ctx.sandbox.is_none());
+    }
+
+    #[test]
     fn a_hidden_file_of_a_climb_is_kept_from_the_tools_of_its_tries() {
         let dir = Scratch::new("hidden");
         let folder = dir.path().canonicalize().unwrap();
@@ -780,6 +826,132 @@ mod tests {
         assert!(keep_pref(home, "shorten", true).unwrap().shorten);
         assert_eq!(ibexx::settings::load(Some(home)).unwrap().shorten_at, None);
         assert!(keep_pref(home, "everything", true).is_err());
+    }
+
+    #[test]
+    fn the_settings_screen_keeps_the_mark_long_conversations_are_shortened_at() {
+        let dir = Scratch::new("shorten-at");
+        let home = dir.path();
+        // nothing set: on, at the mark it has when nothing is said
+        let now = prefs_of(&ibexx::settings::load(Some(home)).unwrap(), home);
+        assert!(now.shorten);
+        assert_eq!(now.shorten_at, 100_000);
+        // the person's own mark is kept, and is what the engine reads
+        let now = keep_shorten_at(home, 60_000).unwrap();
+        assert!(now.shorten);
+        assert_eq!(now.shorten_at, 60_000);
+        let set = ibexx::settings::load(Some(home)).unwrap();
+        assert_eq!(set.shorten_at, Some(60_000));
+        assert_eq!(
+            ibexx::settings::shorten_at(None, set.shorten_at),
+            Some(60_000)
+        );
+        // a mark a few steps of work would fill is refused, and the one kept stays
+        for few in [0, 1, 4_999] {
+            let said = format!("{:#}", keep_shorten_at(home, few).unwrap_err());
+            assert_eq!(said, "Shorten at 5,000 tokens or more.", "{few}");
+        }
+        assert_eq!(
+            ibexx::settings::load(Some(home)).unwrap().shorten_at,
+            Some(60_000)
+        );
+        assert_eq!(keep_shorten_at(home, 5_000).unwrap().shorten_at, 5_000);
+        // switched off: the screen shows the usual mark beside a switch that is off
+        let off = keep_pref(home, "shorten", false).unwrap();
+        assert!(!off.shorten);
+        assert_eq!(off.shorten_at, 100_000);
+        // a mark typed while it is off turns it on
+        let on = keep_shorten_at(home, 80_000).unwrap();
+        assert!(on.shorten);
+        assert_eq!(on.shorten_at, 80_000);
+        // the switch leaves the person's mark as it is
+        assert_eq!(keep_pref(home, "shorten", true).unwrap().shorten_at, 80_000);
+        // a file that does not read is left as it is
+        fs::write(home.join("settings.json"), "{ not json").unwrap();
+        assert!(keep_shorten_at(home, 60_000).is_err());
+        assert_eq!(
+            fs::read_to_string(home.join("settings.json")).unwrap(),
+            "{ not json"
+        );
+    }
+
+    #[test]
+    fn the_settings_screen_keeps_how_many_files_the_code_map_holds() {
+        let dir = Scratch::new("topo-files");
+        let home = dir.path();
+        let now = prefs_of(&ibexx::settings::load(Some(home)).unwrap(), home);
+        assert_eq!(now.topo_files, 20_000);
+        let now = keep_topo_files(home, 2_000).unwrap();
+        assert_eq!(now.topo_files, 2_000);
+        let set = ibexx::settings::load(Some(home)).unwrap();
+        assert_eq!(set.topo_files, Some(2_000));
+        assert_eq!(ibexx::settings::topo_files(set.topo_files), 2_000);
+        for (files, kept) in [
+            (100, true),
+            (100_000, true),
+            (99, false),
+            (0, false),
+            (100_001, false),
+        ] {
+            match keep_topo_files(home, files) {
+                Ok(now) => assert!(kept && now.topo_files == files, "{files}"),
+                Err(said) => {
+                    assert!(!kept, "{files}: {said:#}");
+                    assert_eq!(
+                        format!("{said:#}"),
+                        "The code map keeps from 100 to 100,000 files."
+                    );
+                }
+            }
+        }
+        // the last one that was allowed stays, and the other settings with it
+        let set = ibexx::settings::load(Some(home)).unwrap();
+        assert_eq!(set.topo_files, Some(100_000));
+        assert_eq!(set.topo, None);
+        // a number written by hand outside what is allowed is shown as what the map goes by
+        fs::write(home.join("settings.json"), r#"{"topo_files": 7}"#).unwrap();
+        let now = prefs_of(&ibexx::settings::load(Some(home)).unwrap(), home);
+        assert_eq!(now.topo_files, 100);
+    }
+
+    #[test]
+    fn the_picture_of_the_code_map_is_its_best_files_and_leaves_out_what_is_ignored() {
+        let dir = Scratch::new("map-picture");
+        let folder = dir.path().canonicalize().unwrap();
+        let put = |rel: &str, text: &str| {
+            let path = folder.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        put("src/zcore.rs", "pub fn shared_helper() {}\n");
+        put("src/a.rs", "pub fn a_user() { shared_helper(); }\n");
+        put("src/b.rs", "pub fn b_user() { shared_helper(); }\n");
+        put(
+            "gen/made.rs",
+            "pub fn made_by_a_tool() { shared_helper(); }\n",
+        );
+        // no Ibexx folder of the person's: the test's own settings and data
+        let mut ctx = ToolCtx::new(&folder).with_data(folder.join("kept"));
+        ctx.home = None;
+        let graph = map::graph_of(&ctx).unwrap();
+        assert_eq!((graph.files, graph.cut, graph.left_out), (4, 0, 0));
+        assert_eq!(graph.nodes[0].path, "src/zcore.rs");
+        assert_eq!(graph.nodes[0].used_by, 3);
+        assert_eq!(graph.edges.len(), 3);
+        assert!(graph.edges.iter().all(|&(_, to)| to == 0));
+        // as the window is handed it
+        let json = serde_json::to_value(&graph).unwrap();
+        assert_eq!(json["nodes"][0]["path"], "src/zcore.rs");
+        assert_eq!(json["edges"][0][1], 0);
+        // a folder the person's ignore file lists is not in the picture
+        put(".ibexxignore", "gen/\n");
+        let graph = map::graph_of(&ctx).unwrap();
+        assert_eq!(graph.files, 3);
+        assert!(graph.nodes.iter().all(|node| node.path != "gen/made.rs"));
+        // and the limit of the map shows as what was cut
+        ctx.map_files = Some(2);
+        let graph = map::graph_of(&ctx).unwrap();
+        assert_eq!((graph.files, graph.cut, graph.limit), (2, 1, 2));
     }
 
     #[test]

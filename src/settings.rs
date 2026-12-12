@@ -97,6 +97,11 @@ pub struct Settings {
     /// no agent called one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topo_tools: Option<bool>,
+    /// The most files the code map keeps: 20000 unless set, from 100 to
+    /// 100000. In a folder with more source files than this, the best
+    /// ranked stay and the rest are cut.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topo_files: Option<u64>,
     /// Give the agent the `lookup` tool, which asks the project's language
     /// server where a name is defined, where it is used, and what it is.
     /// Off unless set, until a test shows what it is worth.
@@ -157,6 +162,20 @@ pub fn topo_on(set: Option<bool>) -> bool {
 /// itself the map stays something to ask for.
 pub fn consult_map(set: Option<bool>) -> bool {
     set != Some(false)
+}
+
+/// The most files the code map keeps when nothing else is said.
+pub const TOPO_FILES: u64 = 20_000;
+/// The fewest and the most that can be asked for. Under a hundred files a
+/// map says little; past a hundred thousand, reading them takes minutes.
+pub const TOPO_FILES_LEAST: u64 = 100;
+pub const TOPO_FILES_MOST: u64 = 100_000;
+
+/// The most files the code map keeps: what the settings say, held to what
+/// can be asked for, or 20,000.
+pub fn topo_files(set: Option<u64>) -> usize {
+    set.unwrap_or(TOPO_FILES)
+        .clamp(TOPO_FILES_LEAST, TOPO_FILES_MOST) as usize
 }
 
 /// Whether the code map's four tools are given too: only where asked for.

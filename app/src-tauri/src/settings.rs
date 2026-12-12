@@ -120,6 +120,11 @@ pub(crate) struct Prefs {
     pub(crate) diagnostics: bool,
     /// long conversations shortened
     pub(crate) shorten: bool,
+    /// the size in tokens past which they are, while that is on: the
+    /// person's own or 100,000. 100,000 while it is off
+    pub(crate) shorten_at: u64,
+    /// the most files the code map keeps
+    pub(crate) topo_files: u64,
     /// helpers that change things
     pub(crate) delegate: bool,
     /// the script tool
@@ -149,6 +154,9 @@ pub(crate) fn prefs_of(set: &ibexx::settings::Settings, home: &Path) -> Prefs {
         topo_helpers: ibexx::settings::consult_map(set.topo),
         diagnostics: ibexx::settings::diagnostics_on(None, set.diagnostics, false),
         shorten: ibexx::settings::shorten_at(None, set.shorten_at).is_some(),
+        shorten_at: ibexx::settings::shorten_at(None, set.shorten_at)
+            .unwrap_or(ibexx::settings::SHORTEN_AT),
+        topo_files: ibexx::settings::topo_files(set.topo_files) as u64,
         delegate: set.delegate == Some(true),
         scripting: set.scripting == Some(true),
         lookup: set.lookup == Some(true),
@@ -226,6 +234,45 @@ pub(crate) fn keep_pref(home: &Path, name: &str, on: bool) -> Result<Prefs> {
         "scripting" => set.scripting = Some(on),
         _ => set.lookup = Some(on),
     })?;
+    Ok(prefs_of(&set, home))
+}
+
+/// The fewest tokens a conversation may be shortened at from this screen.
+/// Under it a few steps of work fill the conversation, and it would be
+/// shortened at every turn.
+const SHORTEN_AT_LEAST: u64 = 5_000;
+
+/// Keep the size, in tokens, past which a long conversation is shortened.
+/// Counts from the next message, and turns shortening on.
+#[tauri::command]
+pub(crate) fn set_shorten_at(tokens: u64) -> Result<Prefs, String> {
+    settings_home()
+        .and_then(|home| keep_shorten_at(&home, tokens))
+        .map_err(|error| format!("{error:#}"))
+}
+
+pub(crate) fn keep_shorten_at(home: &Path, tokens: u64) -> Result<Prefs> {
+    if tokens < SHORTEN_AT_LEAST {
+        bail!("Shorten at 5,000 tokens or more.");
+    }
+    let set = ibexx::settings::change(home, |set| set.shorten_at = Some(tokens))?;
+    Ok(prefs_of(&set, home))
+}
+
+/// Keep the most files the code map holds. Counts from the next map made.
+#[tauri::command]
+pub(crate) fn set_topo_files(files: u64) -> Result<Prefs, String> {
+    settings_home()
+        .and_then(|home| keep_topo_files(&home, files))
+        .map_err(|error| format!("{error:#}"))
+}
+
+pub(crate) fn keep_topo_files(home: &Path, files: u64) -> Result<Prefs> {
+    let allowed = ibexx::settings::TOPO_FILES_LEAST..=ibexx::settings::TOPO_FILES_MOST;
+    if !allowed.contains(&files) {
+        bail!("The code map keeps from 100 to 100,000 files.");
+    }
+    let set = ibexx::settings::change(home, |set| set.topo_files = Some(files))?;
     Ok(prefs_of(&set, home))
 }
 

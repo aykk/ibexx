@@ -850,10 +850,13 @@ fn a_pasted_screenshot_goes_with_the_message_and_can_be_taken_off_first() {
           for (const item of items) data.items.add(item);
           return box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
         };
-        // a picture is read off the clipboard in its own time: wait for it to show, not for a clock
+        // a picture is read off the clipboard in its own time: wait for it to show, not for a clock.
+        // the page's clock is not the machine's here, and runs ahead of a read on a busy one: many
+        // short waits give the read as many turns as a few long ones gave it, in a quarter of the
+        // clock's time. on a loaded Mac the picture had not shown when 400 waits were over
         const pictures = () => document.querySelectorAll("#pasted .picture").length;
         const until = async (count) => {
-          for (let n = 0; n < 400 && pictures() !== count; n++) await new Promise((done) => setTimeout(done, 10));
+          for (let n = 0; n < 2500 && pictures() !== count; n++) await new Promise((done) => setTimeout(done, 1));
         };
         // words pasted as words are left to the box
         const words = paste([]);
@@ -2390,7 +2393,15 @@ fn a_part_the_person_hides_stays_hidden_after_a_restart() {
     // a part added since the order was kept comes at its end
     assert_eq!(
         result["order"],
-        serde_json::json!(["done", "now", "choices", "agents", "history", "dashboard"])
+        serde_json::json!([
+            "done",
+            "now",
+            "choices",
+            "agents",
+            "history",
+            "dashboard",
+            "map"
+        ])
     );
     // now cannot be hidden, even by an old setting that says so
     assert_eq!(result["hidden"], serde_json::json!(["agents"]));
@@ -2401,7 +2412,15 @@ fn a_part_the_person_hides_stays_hidden_after_a_restart() {
     );
     assert_eq!(
         result["moved"],
-        serde_json::json!(["now", "done", "choices", "agents", "history", "dashboard"])
+        serde_json::json!([
+            "now",
+            "done",
+            "choices",
+            "agents",
+            "history",
+            "dashboard",
+            "map"
+        ])
     );
     assert_eq!(result["kept"]["order"], result["moved"]);
 }
@@ -4012,6 +4031,7 @@ fn a_tip_the_card_would_cut_off_under_its_i_opens_over_it() {
 const PREFS: &str = r##"
         replies.prefs = {
           topo: true, diagnostics: true, shorten: true, delegate: false, scripting: false, lookup: false,
+          shorten_at: 100000, topo_files: 20000,
           fallback: ["claude-sonnet-5-5"],
           servers: [
             { name: "relay", target: "http://127.0.0.1:8787/mcp", headers: [["Authorization", "Bearer ${RELAY_TOKEN}"]] },
@@ -4020,7 +4040,9 @@ const PREFS: &str = r##"
           file: "C:/home/.ibexx/settings.json",
         };
         replies.set_pref = (asked) => ({ ...replies.prefs, [asked.name]: asked.on });
-        replies.set_fallback = () => replies.prefs;
+        replies.set_fallback = (asked) => (replies.prefs = { ...replies.prefs, fallback: asked.models });
+        replies.set_shorten_at = (asked) => (replies.prefs = { ...replies.prefs, shorten_at: asked.tokens });
+        replies.set_topo_files = (asked) => (replies.prefs = { ...replies.prefs, topo_files: asked.files });
         replies.set_servers = () => replies.prefs;
 "##;
 
@@ -4128,17 +4150,22 @@ fn a_setting_keeps_its_sentence_behind_an_i_and_shows_it_when_asked() {
         result["lists"],
         serde_json::json!(["About Fallback models", "About Tool servers"])
     );
-    // one short sentence each: the screen is not where a thing is explained at length
-    for says in result["says"].as_array().unwrap() {
+    // one short sentence each: the screen is not where a thing is explained at length. the
+    // code map's says what the map is as well as what it is for, so it has two
+    for (at, says) in result["says"].as_array().unwrap().iter().enumerate() {
         let says = says.as_str().unwrap();
-        assert!(says.len() <= 80, "too long for an (i): {says}");
-        assert_eq!(
-            says.matches(". ").count(),
-            0,
-            "more than one sentence: {says}"
+        let (longest, sentences) = if at == 0 { (220, 2) } else { (80, 1) };
+        assert!(says.len() <= longest, "too long for an (i): {says}");
+        assert!(
+            says.matches(". ").count() < sentences,
+            "too many sentences: {says}"
         );
         assert!(says.ends_with('.'), "{says}");
     }
+    assert!(result["says"][0]
+        .as_str()
+        .unwrap()
+        .starts_with("A graph of your code"));
     // a number is said only where a test gave one: shortening has had none
     let measured = result["measured"].as_array().unwrap();
     assert!(measured[0].as_str().unwrap().contains('%'));
@@ -4157,7 +4184,7 @@ fn the_settings_card_opens_from_the_keyboard_and_keeps_a_switch_the_moment_it_is
         rows[3].click();
         for (let n = 0; n < 4; n++) await tick();
         const flipped = rows[3].querySelector(".switch").getAttribute("aria-checked");
-        const typed = document.getElementById("prefs-fallback").value;
+        const typed = document.getElementById("prefs-fallback-name").textContent;
         press(document, "Escape");
         await tick();
         return {{ shown, asked: made("set_pref"), flipped, typed, said: document.getElementById("prefs-said").textContent, closed: document.getElementById("prefs").hidden }};
@@ -4182,7 +4209,7 @@ fn the_settings_card_opens_from_the_keyboard_and_keeps_a_switch_the_moment_it_is
         serde_json::json!([{"name": "delegate", "on": true}])
     );
     assert_eq!(result["flipped"], "true");
-    assert_eq!(result["typed"], "claude-sonnet-5-5");
+    assert_eq!(result["typed"], "Sonnet 5.5");
     assert_eq!(result["said"], "Counts from your next message.");
     assert_eq!(result["closed"], true);
 }
@@ -4193,7 +4220,6 @@ fn done_keeps_the_lists_as_typed_and_a_list_that_is_refused_keeps_the_card_open(
         r##"{PREFS}
         document.getElementById("prefs-open").click();
         for (let n = 0; n < 4; n++) await tick();
-        document.getElementById("prefs-fallback").value = "claude-sonnet-5-5, claude-haiku-5-5";
         // a third server, added and filled in
         document.getElementById("prefs-add").click();
         const fresh = [...document.querySelectorAll("#prefs-servers .prefs-server")].pop().querySelectorAll("input");
@@ -4216,10 +4242,8 @@ fn done_keeps_the_lists_as_typed_and_a_list_that_is_refused_keeps_the_card_open(
     )) else {
         return;
     };
-    assert_eq!(
-        result["fallback"],
-        serde_json::json!([{"models": ["claude-sonnet-5-5", " claude-haiku-5-5"]}])
-    );
+    // the fallback models are kept when one is picked, not with Done
+    assert_eq!(result["fallback"], serde_json::json!([]));
     assert_eq!(
         result["servers"],
         serde_json::json!([{"servers": [
@@ -4231,6 +4255,439 @@ fn done_keeps_the_lists_as_typed_and_a_list_that_is_refused_keeps_the_card_open(
     assert_eq!(result["open"], true);
     assert_eq!(result["said"], "two tool servers are called relay");
     assert_eq!(result["kind"], "problem");
+}
+
+#[test]
+fn the_fallback_models_are_picked_from_a_list_and_kept_the_moment_one_is_picked() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const name = () => document.getElementById("prefs-fallback-name").textContent;
+        const row = (words) => [...document.querySelectorAll("#prefs-fallback-menu .menu-item")].find((row) => row.querySelector(".words").textContent === words);
+        const before = name();
+        document.getElementById("prefs-fallback").click();
+        await tick();
+        const offered = [...document.querySelectorAll("#prefs-fallback-menu .menu-item .words")].map((words) => words.textContent);
+        // a second one, tried after the first
+        row("Haiku 5.5").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const two = name();
+        document.getElementById("prefs-fallback").click();
+        await tick();
+        const order = [...document.querySelectorAll("#prefs-fallback-menu .menu-item.current")].map((row) => [row.querySelector(".words").textContent, row.querySelector(".sub")?.textContent || ""]);
+        row("None").click();
+        for (let n = 0; n < 4; n++) await tick();
+        return {{ before, offered, two, order, none: name(), asked: made("set_fallback"), boxes: document.querySelectorAll("input#prefs-fallback").length, open: !document.getElementById("prefs").hidden }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(result["before"], "Sonnet 5.5");
+    // no line to type model ids into: the models of what is connected, and none
+    assert_eq!(result["boxes"], 0);
+    assert_eq!(
+        result["offered"],
+        serde_json::json!(["None", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2"])
+    );
+    assert_eq!(result["two"], "Sonnet 5.5, Haiku 5.5");
+    // which is tried first is said beside each
+    assert_eq!(
+        result["order"],
+        serde_json::json!([["Sonnet 5.5", "1"], ["Haiku 5.5", "2"]])
+    );
+    assert_eq!(result["none"], "None");
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{"models": ["claude-sonnet-5-5", "claude-haiku-5-5"]}, {"models": []}])
+    );
+    assert_eq!(result["open"], true);
+}
+
+#[test]
+fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        replies.set_pref = (asked) => (replies.prefs = {{ ...replies.prefs, [asked.name]: asked.on }});
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const row = document.querySelectorAll("#prefs-switches .pref")[2];
+        const box = row.querySelector(".amount input");
+        const shown = () => [getComputedStyle(row.querySelector(".amount")).display !== "none", box.value, row.querySelector(".amount span").textContent];
+        const on = shown();
+        // a click in the figure is not a flip of the switch
+        box.click();
+        for (let n = 0; n < 4; n++) await tick();
+        const flips = made("set_pref").length;
+        box.value = "60,000";
+        box.dispatchEvent(new Event("change"));
+        for (let n = 0; n < 4; n++) await tick();
+        const typed = shown();
+        // one the engine refuses is said, and the figure goes back to what counts
+        replies.set_shorten_at = () => {{ throw "Shorten at 5,000 tokens or more."; }};
+        box.value = "12";
+        box.dispatchEvent(new Event("change"));
+        for (let n = 0; n < 4; n++) await tick();
+        const refused = [box.value, document.getElementById("prefs-said").textContent, document.getElementById("prefs-said").className];
+        row.click();
+        for (let n = 0; n < 4; n++) await tick();
+        const off = shown();
+        // the map's size counts whichever way its switch stands: the helpers and the picture use it
+        const map = document.querySelectorAll("#prefs-switches .pref")[0];
+        map.click();
+        for (let n = 0; n < 4; n++) await tick();
+        const files = [getComputedStyle(map.querySelector(".amount")).display !== "none", map.querySelector(".amount input").value, map.querySelector(".amount span").textContent, map.querySelector(".switch").getAttribute("aria-checked")];
+        map.querySelector(".amount input").value = "2000";
+        map.querySelector(".amount input").dispatchEvent(new Event("change"));
+        for (let n = 0; n < 4; n++) await tick();
+        return {{ on, flips, typed, refused, off, files, asked: made("set_shorten_at"), sized: made("set_topo_files"), amounts: document.querySelectorAll("#prefs-switches .amount").length }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(result["on"], serde_json::json!([true, "100,000", "tokens"]));
+    assert_eq!(result["flips"], 0);
+    assert_eq!(
+        result["typed"],
+        serde_json::json!([true, "60,000", "tokens"])
+    );
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{"tokens": 60000}, {"tokens": 12}])
+    );
+    assert_eq!(
+        result["refused"],
+        serde_json::json!(["60,000", "Shorten at 5,000 tokens or more.", "problem"])
+    );
+    assert_eq!(result["off"][0], false);
+    assert_eq!(
+        result["files"],
+        serde_json::json!([true, "20,000", "files", "false"])
+    );
+    assert_eq!(result["sized"], serde_json::json!([{"files": 2000}]));
+    // only the two switches that go by a figure have one
+    assert_eq!(result["amounts"], 2);
+}
+
+/// A small folder's map as the engine hands it over: four files in two folders.
+const GROUND: &str = r##"
+        replies.code_map = {
+          files: 4, cut: 0, left_out: 0, limit: 20000,
+          nodes: [
+            { path: "src/tools.rs", rank: 0.5, used_by: 2, uses: 0, defs: 30, recent: false },
+            { path: "src/agent.rs", rank: 0.3, used_by: 1, uses: 1, defs: 12, recent: true },
+            { path: "src/main.rs", rank: 0.15, used_by: 0, uses: 2, defs: 4, recent: false },
+            { path: "tests/agent.rs", rank: 0.05, used_by: 0, uses: 1, defs: 2, recent: false },
+          ],
+          edges: [[1, 0], [2, 0], [2, 1], [3, 1]],
+        };
+"##;
+
+#[test]
+fn the_code_map_is_drawn_as_ground_with_a_peak_for_each_file() {
+    let Some(result) = page(&format!(
+        r##"{GROUND}
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        const chart = document.getElementById("map-chart");
+        const peaks = () => [...chart.querySelectorAll(".peak")];
+        const peak = (path) => chart.querySelector(`.peak[data-path="${{path}}"]`);
+        const rows = () => [document.getElementById("map-file").textContent, ...[...document.querySelectorAll("#map-rows dt, #map-rows dd")].map((cell) => cell.textContent)];
+        const drawn = {{
+          asked: made("code_map"),
+          shown: !document.getElementById("map-shown").hidden,
+          peaks: peaks().map((one) => one.dataset.path).sort(),
+          lines: chart.querySelectorAll(".contour").length > 2,
+          named: [...chart.querySelectorAll("text")].map((text) => text.textContent),
+          count: document.getElementById("map-count").textContent,
+          rows: rows(),
+        }};
+        // the most used file stands highest
+        const height = (path) => peak(path).querySelector(".hit").getAttribute("r");
+        const taller = Number(height("src/tools.rs")) >= Number(height("tests/agent.rs"));
+        // a peak picked: its facts, and a trail to each file it uses or is used by
+        peak("src/agent.rs").dispatchEvent(new Event("click"));
+        await tick();
+        const picked = {{ rows: rows(), trails: chart.querySelectorAll(".trail").length, on: peak("src/agent.rs").classList.contains("on"), near: peaks().filter((one) => one.classList.contains("near")).map((one) => one.dataset.path).sort(), off: peaks().filter((one) => one.classList.contains("off")).length }};
+        // picked again, it is let go
+        peak("src/agent.rs").dispatchEvent(new Event("click"));
+        await tick();
+        // the same code is the same ground
+        const where = () => peaks().map((one) => one.querySelector(".hit").getAttribute("cx") + "," + one.querySelector(".hit").getAttribute("cy")).join(" ");
+        const first = where();
+        document.querySelector('#parts [data-part="now"]').click();
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        return {{ drawn, taller, picked, let_go: rows(), same: where() === first, asks: made("code_map").length }};
+        "##
+    )) else {
+        return;
+    };
+    let drawn = &result["drawn"];
+    assert_eq!(
+        drawn["asked"],
+        serde_json::json!([{"workspace": "C:/work"}])
+    );
+    assert_eq!(drawn["shown"], true);
+    assert_eq!(
+        drawn["peaks"],
+        serde_json::json!([
+            "src/agent.rs",
+            "src/main.rs",
+            "src/tools.rs",
+            "tests/agent.rs"
+        ])
+    );
+    assert_eq!(drawn["lines"], true);
+    assert_eq!(drawn["named"][0], "tools.rs");
+    // nothing was cut and every file is drawn: nothing to say of it
+    assert_eq!(drawn["count"], "");
+    assert_eq!(
+        drawn["rows"],
+        serde_json::json!(["", "Files", "4", "Links", "4"])
+    );
+    assert_eq!(result["taller"], true);
+    assert_eq!(
+        result["picked"]["rows"],
+        serde_json::json!(["src/agent.rs", "Used by", "1", "Uses", "1", "Defines", "12"])
+    );
+    // it uses tools.rs, and main.rs and its test use it
+    assert_eq!(result["picked"]["trails"], 3);
+    assert_eq!(result["picked"]["on"], true);
+    assert_eq!(
+        result["picked"]["near"],
+        serde_json::json!(["src/main.rs", "src/tools.rs", "tests/agent.rs"])
+    );
+    assert_eq!(result["picked"]["off"], 0);
+    assert_eq!(result["let_go"][0], "");
+    assert_eq!(result["same"], true);
+    // a folder already drawn is not asked for again
+    assert_eq!(result["asks"], 1);
+}
+
+#[test]
+fn the_code_map_says_how_many_files_were_cut_and_lights_the_files_the_agent_is_in() {
+    let Some(result) = page(&format!(
+        r##"{GROUND}
+        replies.code_map = {{ ...replies.code_map, files: 2000, cut: 13214, limit: 2000 }};
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        const chart = document.getElementById("map-chart");
+        const count = document.getElementById("map-count");
+        const said = [count.textContent, count.title, getComputedStyle(count).display !== "none"];
+        const lit = () => [...chart.querySelectorAll(".peak.lit")].map((one) => one.dataset.path).sort();
+        const before = [lit(), chart.querySelectorAll(".here").length];
+        // the agent reads one file and changes another
+        await begin("Speed up the agent loop");
+        emit("ibexx-event", {{ tab: 0, type: "model_response", text: null, tool_calls: [{{ id: "c1", name: "read_file", args: {{ path: "src/tools.rs" }} }}, {{ id: "c2", name: "edit_file", args: {{ path: ".\\src\\agent.rs", old: "a", new: "b" }} }}, {{ id: "c3", name: "search", args: {{ pattern: "main", path: "src/main.rs" }} }}, {{ id: "c4", name: "read_file", args: {{ path: "c:\\WORK\\tests\\agent.rs" }} }}], usage: {{ input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 }} }});
+        for (let n = 0; n < 4; n++) await tick();
+        const flag = chart.querySelector(".here");
+        const at = chart.querySelector('.peak[data-path="tests/agent.rs"] .hit');
+        return {{ said, before, lit: lit(), flags: chart.querySelectorAll(".here").length, over: Math.abs(Number(flag.getAttribute("x")) - Number(at.getAttribute("cx"))) < 8 }};
+        "##
+    )) else {
+        return;
+    };
+    // where the cut is and how many fell to it, small, in the map's corner
+    assert_eq!(result["said"][0], "4 of 2,000 · 13,214 cut");
+    assert!(
+        result["said"][1]
+            .as_str()
+            .unwrap()
+            .contains("2,000 best ranked"),
+        "{result}"
+    );
+    assert_eq!(result["said"][2], true);
+    assert_eq!(result["before"], serde_json::json!([[], 0]));
+    // a search is not being in a file. a path with backslashes is the same file, and so is one
+    // named whole, from the drive down, in other capitals
+    assert_eq!(
+        result["lit"],
+        serde_json::json!(["src/agent.rs", "src/tools.rs", "tests/agent.rs"])
+    );
+    // one flag, on the file it went into last
+    assert_eq!(result["flags"], 1);
+    assert_eq!(result["over"], true);
+}
+
+#[test]
+fn the_code_map_opens_large_with_a_box_that_finds_a_file() {
+    let Some(result) = page(&format!(
+        r##"{GROUND}
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        document.getElementById("map-grow").click();
+        await tick();
+        const large = document.getElementById("map-large");
+        const chart = document.getElementById("map-large-chart");
+        const open = {{ shown: !large.hidden, peaks: chart.querySelectorAll(".peak").length, ranges: [...chart.querySelectorAll("text.range")].map((text) => text.textContent), focus: document.activeElement.id }};
+        const find = document.getElementById("map-find");
+        find.value = "MAIN";
+        find.dispatchEvent(new Event("input"));
+        await tick();
+        const found = [document.getElementById("map-large-file").textContent, chart.querySelector(".peak.on")?.dataset.path, chart.querySelectorAll(".trail").length];
+        find.value = "";
+        find.dispatchEvent(new Event("input"));
+        await tick();
+        const cleared = document.getElementById("map-large-file").textContent;
+        press(document, "Escape");
+        await tick();
+        return {{ open, found, cleared, closed: large.hidden, asks: made("code_map").length }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(result["open"]["shown"], true);
+    assert_eq!(result["open"]["peaks"], 4);
+    // a range of three files or more carries its folder's name
+    assert_eq!(result["open"]["ranges"], serde_json::json!(["src"]));
+    assert_eq!(result["open"]["focus"], "map-find");
+    assert_eq!(
+        result["found"],
+        serde_json::json!(["src/main.rs", "src/main.rs", 2])
+    );
+    assert_eq!(result["cleared"], "");
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["asks"], 1);
+}
+
+#[test]
+fn a_folders_map_is_drawn_though_another_folders_was_still_on_its_way() {
+    let Some(result) = page(&format!(
+        r##"{GROUND}
+        const first = replies.code_map;
+        const other = {{ ...first, nodes: [{{ path: "lib/only.py", rank: 1, used_by: 0, uses: 0, defs: 3, recent: false }}], edges: [], files: 1 }};
+        let arrive;
+        const slow = new Promise((done) => (arrive = done));
+        // the first folder's map takes its time. the second one's comes at once
+        replies.code_map = (asked) => (asked.workspace === "C:/work" ? slow.then(() => first) : other);
+        const peaks = () => [...document.querySelectorAll("#map-chart .peak")].map((one) => one.dataset.path);
+        const said = () => (document.getElementById("map-none").hidden ? "" : document.getElementById("map-none").textContent);
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 4; n++) await tick();
+        const waiting = said();
+        await useFolder("C:/other");
+        for (let n = 0; n < 6; n++) await tick();
+        const moved = [said(), peaks()];
+        // the first folder's map arrives now, for a window that has left it
+        arrive();
+        for (let n = 0; n < 6; n++) await tick();
+        return {{ waiting, moved, late: [said(), peaks()], asked: made("code_map") }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(result["waiting"], "Mapping");
+    // it stood at "Mapping" for good: the second folder was never asked for
+    assert_eq!(result["moved"], serde_json::json!(["", ["lib/only.py"]]));
+    assert_eq!(result["late"], serde_json::json!(["", ["lib/only.py"]]));
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{"workspace": "C:/work"}, {"workspace": "C:/other"}])
+    );
+}
+
+#[test]
+fn a_map_that_fails_to_come_again_is_taken_off_and_asked_for_anew() {
+    let Some(result) = page(&format!(
+        r##"{GROUND}
+        let errors = 0;
+        window.addEventListener("error", () => (errors += 1));
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        document.getElementById("map-grow").click();
+        await tick();
+        // asked for again after a turn, the engine fails
+        replies.code_map = () => {{ throw "the folder was not found"; }};
+        await loadMap(true);
+        const said = () => [document.getElementById("map-none").textContent, document.getElementById("map-shown").hidden, document.querySelectorAll("#map-chart .peak, #map-large-chart .peak").length];
+        const gone = said();
+        // the box that finds a file has no map to look in, and does not break
+        const find = document.getElementById("map-find");
+        find.value = "agent";
+        find.dispatchEvent(new Event("input"));
+        await tick();
+        // the old map is not drawn again as if it were the answer: the next look asks anew
+        document.querySelector('#parts [data-part="now"]').click();
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        return {{ gone, again: said(), asks: made("code_map").length, errors }};
+        "##
+    )) else {
+        return;
+    };
+    assert_eq!(
+        result["gone"],
+        serde_json::json!(["the folder was not found", true, 0])
+    );
+    assert_eq!(result["again"], result["gone"]);
+    assert_eq!(result["asks"], 3);
+    assert_eq!(result["errors"], 0);
+}
+
+#[test]
+fn a_folder_with_nothing_to_map_says_so_and_a_map_that_fails_says_why() {
+    let Some(result) = page(
+        r##"
+        replies.code_map = { files: 0, cut: 0, left_out: 0, limit: 20000, nodes: [], edges: [] };
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        const said = () => [document.getElementById("map-none").textContent, document.getElementById("map-none").hidden, document.getElementById("map-shown").hidden];
+        const empty = said();
+        replies.code_map = () => { throw "the map's grammars are missing"; };
+        document.querySelector('#parts [data-part="now"]').click();
+        document.querySelector('#parts [data-part="map"]').click();
+        for (let n = 0; n < 6; n++) await tick();
+        return { empty, refused: said() };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["empty"],
+        serde_json::json!(["No source files here that the map reads", false, true])
+    );
+    assert_eq!(
+        result["refused"],
+        serde_json::json!(["the map's grammars are missing", false, true])
+    );
+}
+
+#[test]
+fn basecamps_parts_stand_evenly_across_its_row() {
+    // with every part shown the row is full either way: two are hidden, as a person may keep it
+    let Some(result) = page_after(
+        r#"localStorage.setItem("basecamp", JSON.stringify({ order: [], hidden: ["dashboard", "map"] }));"#,
+        r##"
+        const row = document.getElementById("parts").getBoundingClientRect();
+        const parts = [...document.querySelectorAll("#parts .part[data-part]")].filter((part) => !part.hidden).map((part) => part.getBoundingClientRect());
+        const gaps = parts.slice(1).map((part, at) => Math.round(part.left - parts[at].right));
+        return { count: parts.length, wide: Math.round(parts[0].width), left: Math.round(parts[0].left - row.left), right: Math.round(row.right - parts.at(-1).right), gaps };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["count"], 5);
+    assert!(result["wide"].as_i64().unwrap() > 0, "{result}");
+    // as much room after the last part as before the first: they were all pushed to one side,
+    // with the room that was left over at the other
+    let (left, right) = (
+        result["left"].as_i64().unwrap(),
+        result["right"].as_i64().unwrap(),
+    );
+    assert!((left - right).abs() <= 1, "{result}");
+    let gaps: Vec<i64> = result["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gap| gap.as_i64().unwrap())
+        .collect();
+    assert!(
+        gaps.iter().max().unwrap() - gaps.iter().min().unwrap() <= 1,
+        "{result}"
+    );
+    // and the room between them is the row's spare room, shared out
+    assert!(gaps[0] > 10, "{result}");
 }
 
 #[test]
