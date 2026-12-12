@@ -3834,8 +3834,10 @@ fn a_conversation_the_model_refuses_as_too_long_is_shortened_and_asked_again() {
     let (_guard, ws) = workspace();
     let long = "alpha line\n".repeat(60);
     write(&ws, "a.txt", &long);
-    // ten reads of 660 characters each: past 5,500 characters the model takes no more
-    let model = narrow(10, 5_500, usize::MAX);
+    // ten reads of 660 characters each: the model takes 4,700 characters and no more, beside
+    // what every conversation opens with, so that the room for reads is the same however
+    // long that is
+    let model = narrow(10, SYSTEM_PROMPT.len() + 4_700, usize::MAX);
     let mut rig = rig(
         &ws,
         model.clone(),
@@ -3881,7 +3883,7 @@ fn a_reply_cut_off_because_the_session_filled_the_model_is_shortened_and_asked_a
             "the model's reply was cut off because {} before it was usable",
             ibexx::model::MEMORY_FULL
         ),
-        ..Arc::into_inner(narrow(10, 5_500, usize::MAX)).unwrap()
+        ..Arc::into_inner(narrow(10, SYSTEM_PROMPT.len() + 4_700, usize::MAX)).unwrap()
     });
     let mut on = rig(
         &ws,
@@ -3911,7 +3913,7 @@ fn a_reply_cut_off_because_the_session_filled_the_model_is_shortened_and_asked_a
             "the model's reply was cut off because {} before it was usable",
             ibexx::model::MEMORY_FULL
         ),
-        ..Arc::into_inner(narrow(10, 5_500, usize::MAX)).unwrap()
+        ..Arc::into_inner(narrow(10, SYSTEM_PROMPT.len() + 4_700, usize::MAX)).unwrap()
     });
     let mut off = rig(
         &ws,
@@ -3969,7 +3971,7 @@ fn a_refusal_as_too_long_stands_where_shortening_is_off_or_cannot_help() {
     let long = "alpha line\n".repeat(60);
     write(&ws, "a.txt", &long);
     // the person said never to shorten: the refusal is theirs to read
-    let model = narrow(10, 5_500, usize::MAX);
+    let model = narrow(10, SYSTEM_PROMPT.len() + 4_700, usize::MAX);
     let mut off = rig(
         &ws,
         model.clone(),
