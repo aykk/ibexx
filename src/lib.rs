@@ -34,6 +34,7 @@ pub mod mcp;
 pub mod memory;
 pub mod model;
 pub mod nav;
+pub mod outside;
 pub mod providers;
 pub mod sandbox;
 pub mod script;
