@@ -980,7 +980,7 @@ const MAP_VIEWS = {
   // `most`: how many of the highest are named. `peaks_drawn`: how many are drawn as peaks; the rest
   // are spots, as a map marks the lesser tops. `lines`: how many lines of height. `rows`: how many
   // files a list under the map names
-  small: { svg: "map-chart", count: "map-count", facts: "map-facts", most: 4, peaks_drawn: 48, lines: 7, rows: 5, wide: 260, high: 236 },
+  small: { svg: "map-chart", count: "map-count", facts: "map-facts", most: 4, major: 48, peaks_drawn: MAP_PEAKS, lines: 7, rows: 5, wide: 260, high: 236 },
   // `major`: how many of the best ranked stand as peaks on the whole map. the rest are dots, and
   // more of them rise as the look comes closer: three hundred peaks at once were a thicket
   large: { svg: "map-large-chart", count: "map-large-count", facts: "map-large-facts", most: 24, major: 70, peaks_drawn: MAP_PEAKS, lines: 9, rows: 12, ranges: true, wide: 1100, high: 640, zoom: { k: 1, x: 0, y: 0 } },
@@ -1224,6 +1224,10 @@ function drawMap(view) {
     // three hundred peaks are no Tab stops: with the keys a file is found in the box over the
     // map or picked from the lists beside it
     const peak = shape("g", { class: "peak", tabindex: "-1", role: "button", "aria-pressed": "false", "data-path": nodes[i].path, "aria-label": `${nodes[i].path}, used by ${nodes[i].used_by}` });
+    // where it stands, for the rule that keeps its size on the screen: it is made smaller about
+    // this spot, where its lines end and its ring is drawn, and not about a corner of its box
+    peak.style.setProperty("--x", `${x.toFixed(1)}px`);
+    peak.style.setProperty("--y", `${y.toFixed(1)}px`);
     const foot = `${(y + 0.6 * size).toFixed(1)}`;
     peak.append(
       shape("circle", { class: "hit", cx: x.toFixed(1), cy: y.toFixed(1), r: Math.max(8, size + 3).toFixed(1) }),
@@ -1235,7 +1239,11 @@ function drawMap(view) {
     // with nothing picked the pointer shows a file's links. with a file picked they stay that
     // file's, and the pointer only says which file it is on, here and in the lists
     peak.onmouseenter = () => (ground.picked ? pointAt(nodes[i].path) : showPeak(view, i));
-    peak.onmouseleave = () => (ground.picked ? pointAt("") : showPeak(view, pickedPeak()));
+    // a file may have been picked or let go while the pointer was here: the ring goes either way
+    peak.onmouseleave = () => {
+      pointAt("");
+      if (!ground.picked) showPeak(view, pickedPeak());
+    };
     peak.onfocus = peak.onmouseenter;
     peak.onblur = peak.onmouseleave;
     peak.onclick = () => pickFile(nodes[i].path, true);
@@ -1278,12 +1286,25 @@ function nameMap(view, shown, near) {
   // the letters are wider on the large map, where they are larger
   const letter = view.zoom ? 7.3 : 6.1;
   const over = (box) => taken.some((other) => box[0] < other[2] && other[0] < box[2] && box[1] < other[3] && other[1] < box[3]);
+  const sizeOf = (i) => (view.zoom ? 4 + 7 * view.tall[i] : 3 + 5 * view.tall[i]) / (view.zoom ? k ** 0.6 : 1);
+  // two files of one name, as `src/climb.rs` and `tests/climb.rs`, are told apart by their folder
+  let twice = new Set();
+  const called = (i) => {
+    const path = nodes[i].path;
+    return twice.has(fileName(path)) ? path.split("/").slice(-2).join("/") : fileName(path);
+  };
+  const tell = (files) => {
+    const met = new Set();
+    twice = new Set(files.map((i) => fileName(nodes[i].path)).filter((name) => met.size === met.add(name).size));
+  };
   // a name stands to the right of its peak, or to its left, over it or under it: the first of
-  // those places where it runs over no other name and no peak that is shown
-  const write = (i, on) => {
+  // those places where it runs over no other name and no peak that is shown. `must`: it is
+  // written all the same where none is free, as the picked file's own name is. `kept`: it is one
+  // of the map's names, which later ones keep clear of; the pointer's name is not
+  const write = (i, on, { must = false, kept = true, layer = view.names } = {}) => {
     const [x, y] = view.spot[i];
-    const name = fileName(nodes[i].path);
-    const size = (view.zoom ? 4 + 7 * view.tall[i] : 3 + 5 * view.tall[i]) / (view.zoom ? k ** 0.6 : 1);
+    const name = called(i);
+    const size = sizeOf(i);
     const [wide, high, gap] = [(name.length * letter + 3) / k, 13 / k, 3 / k];
     const places = [
       [x + size + gap, y - 9 / k, "start", x + size + gap],
@@ -1291,37 +1312,51 @@ function nameMap(view, shown, near) {
       [x - wide / 2, y - size - gap - high, "middle", x],
       [x - wide / 2, y + 0.6 * size + gap, "middle", x],
     ];
-    for (const [left, top, anchor, at] of places) {
-      const box = [left, top, left + wide, top + high];
-      if (box[0] < 2 || box[2] > view.wide - 2 || box[1] < 2 || box[3] > view.high - 2 || over(box)) continue;
-      taken.push(box);
-      const text = shape("text", { x: at.toFixed(1), y: (top + 10 / k).toFixed(1), "text-anchor": anchor });
-      if (on) text.setAttribute("class", "on");
-      text.textContent = name;
-      view.names.append(text);
+    const inside = (box) => box[0] >= 2 && box[2] <= view.wide - 2 && box[1] >= 2 && box[3] <= view.high - 2;
+    const boxes = places.map(([left, top]) => [left, top, left + wide, top + high]);
+    let at = boxes.findIndex((box) => inside(box) && !over(box));
+    if (at < 0 && must) at = Math.max(0, boxes.findIndex(inside));
+    if (at < 0) return false;
+    const [, top, anchor, from] = places[at];
+    const text = shape("text", { x: from.toFixed(1), y: (top + 10 / k).toFixed(1), "text-anchor": anchor });
+    if (on) text.setAttribute("class", "on");
+    text.textContent = name;
+    layer.append(text);
+    if (kept) {
+      taken.push(boxes[at]);
       view.named.add(i);
-      return;
     }
+    return true;
   };
+  // the pointer's name is placed as the map's own are, clear of them and inside the frame
+  view.point = (i) => write(i, true, { kept: false, layer: view.pointer });
   // a folder's name under its range is spaced wide, and is no place for a file's name
   for (const [x, y, letters] of view.rangeNames || []) taken.push([x - (letters * 4.4) / k, y - 10 / k, x + (letters * 4.4) / k, y + 3 / k]);
-  const linked = [...near].filter((i) => view.peaks[i]).sort((a, b) => a - b).slice(0, view.most > 10 ? 14 : 3);
-  // the peaks that are shown keep their own ground clear of names
-  for (const i of shown >= 0 ? [shown, ...linked] : linked) {
+  // the file shown is named once: a trace counts it among its own steps
+  const joined = [...near].filter((i) => i !== shown && view.peaks[i]).sort((a, b) => a - b);
+  const linked = joined.slice(0, view.most > 10 ? 14 : 3);
+  // every peak that is shown keeps its own ground clear of names, named or not
+  for (const i of shown >= 0 ? [shown, ...joined] : joined) {
     if (!view.peaks[i]) continue;
     const [x, y] = view.spot[i];
-    const size = (view.zoom ? 4 + 7 * view.tall[i] : 3 + 5 * view.tall[i]) / (view.zoom ? k ** 0.6 : 1);
+    const size = sizeOf(i);
     taken.push([x - 0.9 * size, y - size, x + 0.9 * size, y + 0.6 * size]);
   }
-  if (shown >= 0 && view.peaks[shown]) write(shown, true);
-  for (const i of linked) write(i, true);
-  // with a file shown the names on the map are its own and its links': the rest would only
-  // stand between them
-  if (shown >= 0 || near.size) return;
+  if (shown >= 0 || near.size) {
+    tell(shown >= 0 && view.peaks[shown] ? [shown, ...linked] : linked);
+    if (shown >= 0 && view.peaks[shown]) write(shown, true, { must: true });
+    for (const i of linked) write(i, true);
+    // with a file shown the names on the map are its own and its links': the rest would only
+    // stand between them
+    return;
+  }
   const most = Math.min(nodes.length, Math.round((view.most ?? 0) * k * k));
   // where only some files stand out, the names are theirs
   const out = standingOut();
-  for (let i = 0; i < most; i++) if (view.peaks[i] && out(nodes[i].path)) write(i, false);
+  const best = [];
+  for (let i = 0; i < most; i++) if (view.peaks[i] && out(nodes[i].path)) best.push(i);
+  tell(best);
+  for (const i of best) write(i, false);
 }
 
 // which files stand out on the map: all of them, the ones the agent read or changed in this
@@ -1344,6 +1379,8 @@ function showPeak(view, i) {
   const graph = ground.graph;
   if (!graph || !view.peaks) return;
   view.trails.replaceChildren();
+  // what the pointer ringed belongs to the marks as they were
+  view.pointer?.replaceChildren();
   const near = new Set();
   const line = (from, to, cls) => view.peaks[from] && view.peaks[to] && view.trails.append(shape("path", { class: cls, d: `M${view.spot[from][0].toFixed(1)} ${view.spot[from][1].toFixed(1)}L${view.spot[to][0].toFixed(1)} ${view.spot[to][1].toFixed(1)}` }));
   // how many steps away a change reaches each file, where a reach is on the map
@@ -1385,8 +1422,10 @@ function showPeak(view, i) {
   if (view === MAP_VIEWS.large) {
     // the key says what is on the map now: the marks, the two ways a link goes, or a reach
     const links = !reaching && i >= 0 && view.trails.querySelector(".trail.in, .trail.out") !== null;
-    $("map-key").hidden = reaching || links;
+    const way = !reaching && view.trails.querySelector(".trail.way") !== null;
+    $("map-key").hidden = reaching || links || way;
     $("map-key-links").hidden = !links;
+    $("map-key-trace").hidden = !way;
     $("map-key-reach").hidden = !reaching;
   }
   const out = standingOut();
@@ -1554,11 +1593,8 @@ function pointAt(path) {
     const [x, y] = view.spot[i];
     const k = view.zoom?.k || 1;
     view.pointer.append(shape("circle", { class: "ring", cx: x.toFixed(1), cy: (y - 1 / k).toFixed(1), r: (12 / k).toFixed(1) }));
-    if (!view.named?.has(i)) {
-      const name = shape("text", { class: "on", x: (x + 15 / k).toFixed(1), y: (y + 3 / k).toFixed(1) });
-      name.textContent = fileName(path);
-      view.pointer.append(name);
-    }
+    // named here only if the map has not named it, and where the name runs over no other
+    if (!view.named?.has(i)) view.point?.(i);
   }
   if (!path) return;
   for (const row of document.querySelectorAll(".map-row")) if (row.dataset.path === path) row.classList.add("point");
@@ -1594,7 +1630,8 @@ function showFacts(view) {
   const same = (one) => one.className === held.className && (one.dataset.path ?? one.textContent) === (held.dataset.path ?? held.textContent);
   writeFacts(view, box);
   if (!held) return;
-  const pressable = [...box.querySelectorAll("button")];
+  // one that can be seen: a page that shows the map alone hides what it has no use for
+  const pressable = [...box.querySelectorAll("button")].filter((one) => one.getClientRects().length);
   (pressable.find(same) || pressable[0])?.focus();
 }
 function writeFacts(view, box) {
