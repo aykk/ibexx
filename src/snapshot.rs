@@ -1463,6 +1463,66 @@ impl Store {
         Ok(out)
     }
 
+    /// Of `keys`, the files an ignore file leaves out: one in the folder as
+    /// it is now, or one that save point `id` held. Each side of a change
+    /// has its own. A cache folder that brings its own ignore file, as
+    /// pytest's does, is gone from the folder once the version before it is
+    /// put back, and then only the save point still says what it was.
+    pub fn left_out(&self, id: &str, workspace: &Path, keys: &[&str]) -> Result<HashSet<String>> {
+        let mut then = self.ignored_then(&self.manifest(id)?, workspace)?;
+        let mut now = Vec::new();
+        let mut looked: HashSet<PathBuf> = HashSet::new();
+        for key in keys {
+            // every folder above it, up to the workspace itself
+            let mut above = Path::new(key).parent();
+            while let Some(below) = above {
+                let dir = match below.as_os_str().is_empty() {
+                    true => workspace.to_path_buf(),
+                    false => workspace.join(below),
+                };
+                // the folders above one already looked at were looked at with it
+                if !looked.insert(dir.clone()) {
+                    break;
+                }
+                for name in [".ignore", ".gitignore"] {
+                    let file = dir.join(name);
+                    if file.is_file() {
+                        let (rules, _) = ignore::gitignore::Gitignore::new(&file);
+                        now.push((dir.clone(), rules));
+                    }
+                }
+                above = below.parent();
+            }
+        }
+        // the nearest ignore file that speaks of a path decides, as in a walk
+        let nearest_first = |rules: &mut Vec<(PathBuf, ignore::gitignore::Gitignore)>| {
+            rules.sort_by_key(|(root, _)| std::cmp::Reverse(root.components().count()));
+        };
+        nearest_first(&mut then);
+        nearest_first(&mut now);
+        let leaves_out = |files: &[(PathBuf, ignore::gitignore::Gitignore)], path: &Path| {
+            for (root, rules) in files {
+                if !path.starts_with(root) {
+                    continue;
+                }
+                match rules.matched_path_or_any_parents(path, false) {
+                    ignore::Match::Ignore(_) => return true,
+                    ignore::Match::Whitelist(_) => return false,
+                    ignore::Match::None => {}
+                }
+            }
+            false
+        };
+        Ok(keys
+            .iter()
+            .filter(|key| {
+                let path = workspace.join(key);
+                leaves_out(&now, &path) || leaves_out(&then, &path)
+            })
+            .map(|key| key.to_string())
+            .collect())
+    }
+
     /// Clear save points older than [`KEEP_DAYS`], the newest kept whatever
     /// its age, and then the stored files no save point names any more.
     /// Done at most once a day; says how many save points went.

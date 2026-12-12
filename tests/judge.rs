@@ -673,6 +673,92 @@ fn the_reviewer_is_a_fresh_agent_that_reads_and_changes_nothing() {
 
 // ---- the command line -------------------------------------------------------
 
+#[test]
+fn the_judge_is_shown_the_work_and_not_the_caches_a_test_run_left_behind() {
+    let (_guard, ws) = workspace();
+    // the project's own ignore file speaks of one kind of cache
+    fs::write(ws.join(".gitignore"), "__pycache__/\n").unwrap();
+    // a climb's store holds ignored files too: an attempt cannot hide state in one
+    let store = Store::for_workspace(&ws).unwrap().tracking_ignored(true);
+    let rules = PathRules::default();
+    let judge = Says::these(&[
+        SAME,
+        Ok((Closer::A, "It says more.")),
+        Ok((Closer::B, "The other says more.")),
+    ]);
+    let climb = Climb {
+        attempts: 1,
+        ..judged(&ws, &store, &rules, &judge)
+    };
+    let report = climb
+        .run(
+            &mut |n, _| {
+                fs::write(ws.join("value.txt"), format!("try {n}\n")).unwrap();
+                // what running a Python project's tests leaves in the folder
+                for module in 0..300 {
+                    let dir = ws
+                        .join("pkg")
+                        .join(format!("part{}", module % 7))
+                        .join("__pycache__");
+                    fs::create_dir_all(&dir).unwrap();
+                    fs::write(
+                        dir.join(format!("m{module}.cpython-39.pyc")),
+                        [0u8, 159, 146, 150],
+                    )
+                    .unwrap();
+                }
+                // pytest's cache brings its own ignore file, and names every
+                // test: more than the whole of what the judge is handed
+                let cache = ws.join(".pytest_cache");
+                fs::create_dir_all(cache.join("v").join("cache")).unwrap();
+                fs::write(cache.join(".gitignore"), "# Created by pytest.\n*\n").unwrap();
+                let ids: String = (0..4000)
+                    .map(|i| format!("tests/test_all.py::test_case_number_{i}\n"))
+                    .collect();
+                fs::write(cache.join("v").join("cache").join("nodeids"), ids).unwrap();
+                // and a file that is not text, which no ignore file speaks of
+                fs::write(ws.join("logo.bin"), [0u8, 1, 2, 3]).unwrap();
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(report.attempts[0].verdict, Verdict::Kept);
+
+    let shown = judge.shown();
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    // with the attempt in the folder, and then with the version before it
+    // there: by then pytest's cache is gone, its ignore file with it, and
+    // only the attempt's save point still says that it was one
+    for ((_, change), (lines, logo)) in shown[1..].iter().zip([
+        (
+            ["-start", "+try 1"],
+            "logo.bin: added, not text or too long to show",
+        ),
+        (
+            ["-try 1", "+start"],
+            "logo.bin: removed, not text or too long to show",
+        ),
+    ]) {
+        assert!(lines.iter().all(|line| change.contains(line)), "{change}");
+        assert!(!change.contains("cut short"), "{change}");
+        assert!(!change.contains("test_case_number_"), "{change}");
+        assert!(!change.contains(".pyc:"), "{change}");
+        assert!(change.contains(logo), "{change}");
+        let also = change
+            .split_once("Also changed, and not shown line by line:\n")
+            .unwrap_or_else(|| panic!("{change}"))
+            .1;
+        assert_eq!(
+            also,
+            "302 files that an ignore file leaves out, as it does caches and build output:\n\
+             .pytest_cache/: 2 files, .pytest_cache/.gitignore among them\n\
+             pkg/: 300 files, pkg/part0/__pycache__/m0.cpython-39.pyc among them\n",
+            "{change}"
+        );
+    }
+}
+
 fn test_home() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home")
 }
