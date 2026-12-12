@@ -2172,3 +2172,20 @@ Changed before the second start, none of it the question, the arms or the metric
 - The batch reads the free space of the Windows disk before every pair of tasks and starts nothing new under 8 GB.
 - A loop in WSL hands its file cache back every two minutes, and one idle session keeps WSL up.
 The 7 folders of the first start are kept aside as `runs/j-false-start`, without their checkouts.
+
+### Test J, set after the practice and the headroom check and before any counted run (2026-12-12, 12:45)
+
+Not counted, the second start (12:05 to 12:40):
+- Practice, JUDGE on test R's task 31 (django-15695): the climb ran. Attempt 1 kept; attempts 2 and 3 thrown away (the reviewer found a comment added, then only `.pyc` files changed). Graded resolved. 29 minutes (1,761 s), 222 requests, 3.6 cents.
+- Headroom, ONE on test R's first 6 tasks: 5 ran. The sixth (astropy-13398) never started: its image was not on the machine and the pull failed. It is not one of the 30; all 30 images are there. Of the 5, 4 resolved; the one that did not hit the 15-minute cap. Cost 0.2 to 1.1 cents a run.
+- So the model stays: it resolved more than none. It did not resolve all, and 4 of 5 says there is little room above ONE for JUDGE to gain and plenty to lose.
+- The recorder's sum for these 6 runs is 0.0646 dollars; the address's own count of the key's spending rose by 0.0646 (0.008269 to 0.072832). They agree.
+
+My prediction (ONE 18 to 34 of 60) looks too low beside 4 of 5. It stands as written; it was made before any run. The cost prediction (JUDGE 3 to 6 times ONE) also looks low: the practice climb cost about 7 times a headroom run.
+
+Fixed now:
+- The caps stay: 15 minutes for ONE, 45 for JUDGE.
+- Three tasks at a time, so six runs side by side, each on 4 cores of its own. The entry did not say how many.
+- A run's save points are deleted with its checkout, except in a climb that kept a later attempt than its first: those are the only runs where an earlier version is worth grading again (the exploratory line above).
+- Money: about 0.4 dollars for the 60 ONE runs and 2.2 for the 60 climbs by the practice. The limit stays 4.00, practice and headroom included.
+- Time: about 10 hours by the practice.
