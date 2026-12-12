@@ -417,7 +417,8 @@ body.no-panel #panel { display: none; }
 .map-chart .peak .hit { fill: transparent; }
 .map-chart .peak .face { fill: #5f5f6a; }
 .map-chart .peak.high .face { fill: var(--body); }
-.map-chart .peak.lit .face { fill: var(--peach); }
+/* while a reach is on the map the colour says how far a change gets, not where the agent was */
+.map-chart:where(:not(.reaching)) .peak.lit .face { fill: var(--peach); }
 .map-chart .peak:hover .face, .map-chart .peak:focus-visible .face, .map-chart .peak.on .face { fill: var(--bright); }
 .map-chart .peak.near .face { fill: var(--bright); }
 .map-chart .peak.off { opacity: 0.35; }
@@ -433,16 +434,67 @@ body.no-panel #panel { display: none; }
 .map-frame .map-count { position: absolute; left: 10px; top: 8px; }
 .map-count:empty { display: none; }
 #map-grow { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; }
-.map-file { margin: 0 0 8px; font: 13px var(--mono); color: var(--bright); overflow-wrap: anywhere; }
-.map-file:empty { display: none; }
-.setup-card.map-card { display: flex; flex-direction: column; width: min(1180px, calc(100vw - 48px)); height: min(760px, calc(100vh - 92px)); padding: 14px 16px 16px; }
+/* a name keeps its size on the screen however near the look: --near is how far the map is zoomed in */
+.map-chart text { font-size: calc(10px / var(--near, 1)); stroke-width: calc(3px / var(--near, 1)); }
+.map-chart text.range { font-size: calc(10px / var(--near, 1)); }
+.map-chart .contour, .map-chart .trail { vector-effect: non-scaling-stroke; }
+.map-chart .trail.guess { stroke-opacity: 0.4; }
+.map-chart .trail.way { stroke-dasharray: none; stroke-width: 1.6; stroke-opacity: 0.95; }
+.map-chart .trail.way.over { stroke-dasharray: 2 4; }
+.map-chart .peak.faint { opacity: 0.22; }
+.map-chart .peak { transform-box: fill-box; transform-origin: 50% 80%; transform: scale(calc(1 / var(--grow, 1))); }
+/* how far a change reaches: nearer steps brighter */
+.map-chart .peak.step1 .face { fill: var(--peach); }
+.map-chart .peak.step2 .face { fill: #c98a63; }
+.map-chart .peak.step3 .face { fill: #9c7460; }
+.map-chart .peak.step4 .face { fill: #7a665e; }
+#map-large-chart { cursor: grab; touch-action: none; }
+#map-large-chart.held { cursor: grabbing; }
+
+/* what the map says of a file: its name, one line of what it is, what can be done with it, and
+   lists of the files it is joined to. a row of a list is a file to go to */
+.map-facts { display: flex; flex-direction: column; min-width: 0; }
+.map-facts h3 { display: flex; align-items: baseline; gap: 8px; margin: 12px 0 4px; font-size: 13px; font-weight: 400; color: var(--label); }
+.map-facts h3:first-child { margin-top: 0; }
+.map-facts h3 .count { font: 12.5px var(--mono); color: var(--bright); }
+.map-facts h3 .through { margin-left: auto; font-size: 12px; color: var(--label); }
+.map-file { margin: 0 0 2px; font: 13px var(--mono); color: var(--bright); overflow-wrap: anywhere; }
+.map-said { margin: 0 0 8px; font-size: 12.5px; color: var(--label); }
+.map-hint { margin: 6px 0 0; font-size: 12.5px; color: var(--label); }
+.map-facts .problem { margin: 6px 0 0; font-size: 12.5px; color: var(--red); }
+.map-acts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 2px; }
+.map-act { font-size: 12.5px; color: var(--body); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.map-act:hover, .map-act:focus-visible { color: var(--bright); outline: none; }
+.map-act[aria-pressed="true"] { color: var(--peach); text-decoration-color: var(--peach); }
+/* one column no wider than the box, so a long name is cut with dots and not by the box's edge */
+.map-rows { display: grid; grid-template-columns: minmax(0, 1fr); }
+.map-row { display: flex; align-items: center; gap: 10px; height: 24px; margin: 0 -6px; padding: 0 6px; border-radius: 6px; text-align: left; }
+.map-row:hover, .map-row:focus-visible { background: var(--hover); outline: none; }
+.map-row .path { flex: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px var(--mono); color: var(--body); }
+.map-row .in { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px var(--mono); color: #5f5f6a; }
+.map-row:hover .path, .map-row:focus-visible .path { color: var(--bright); }
+.map-row .with { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--label); text-align: right; }
+.map-rows .more, .map-defs .more { margin: 2px 0 0; font-size: 12px; color: var(--label); }
+.map-defs { display: flex; flex-wrap: wrap; gap: 3px 10px; }
+.map-defs .def { font: 12px var(--mono); color: var(--body); }
+
+/* the large map: a bar to find and to choose what stands out, the ground, and the facts beside it */
+.setup-card.map-card { display: flex; flex-direction: column; width: min(1240px, calc(100vw - 48px)); height: min(780px, calc(100vh - 92px)); padding: 14px 16px 16px; }
 .map-head { display: flex; align-items: center; gap: 14px; min-height: 36px; margin-bottom: 10px; }
-.map-head .setup-field { width: 220px; margin: 0; }
-.map-head .map-file { margin: 0; }
-.map-facts { display: flex; gap: 14px; margin: 0; }
-.map-facts dt { font-size: 13px; color: var(--label); }
-.map-facts dd { margin: 0 0 0 -8px; font: 13px var(--mono); color: var(--bright); }
-.map-card .map-chart { flex: 1; min-height: 0; border-radius: 8px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); }
+.map-head .setup-field { width: 230px; margin: 0; }
+.map-show { display: inline-flex; gap: 2px; }
+.map-show button { height: 28px; padding: 0 10px; border-bottom: 2px solid transparent; font-size: 13px; color: var(--label); }
+.map-show button:hover, .map-show button:focus-visible { color: var(--bright); outline: none; }
+.map-show button[aria-checked="true"] { color: var(--bright); border-bottom-color: var(--peach); }
+.map-body { flex: 1; min-height: 0; display: flex; gap: 16px; }
+.map-stage { position: relative; flex: 1; min-width: 0; border-radius: 8px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.map-stage .map-chart { width: 100%; height: 100%; }
+.map-key { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 10px; border-radius: 6px; background: rgba(7, 8, 10, 0.86); font-size: 12px; color: var(--label); pointer-events: none; }
+.map-key[hidden] { display: none; }
+.map-key .icon { color: #8a8a96; }
+.map-key .icon:not(:first-child) { margin-left: 10px; }
+.map-key .icon.lit { color: var(--peach); }
+#map-large-facts { flex: none; width: 310px; overflow-y: auto; scrollbar-gutter: stable; padding: 0 12px 0 6px; }
 
 /* agents: the session's own, and the helpers it sent */
 .agents li { display: flex; gap: 10px; padding: 4px 0; font-size: 13px; }
