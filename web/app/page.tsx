@@ -24,7 +24,7 @@ export default function Page() {
             <Mark size={124} />
           </div>
           <h1>ibexx</h1>
-          <p className="tagline">A coding agent harness for long sessions and for climbing to a goal</p>
+          <p className="tagline">A coding agent harness built for long sessions and hill-climbing</p>
           <Choices />
           <p className="meta">
             <span>Fully open-source and written in Rust</span>

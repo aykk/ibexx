@@ -3,7 +3,7 @@ import "./globals.css";
 
 // what a link to the site shows in a chat or a feed: the name, one line, and a picture of the
 // first screen (public/og.png, drawn from the page itself at 1200 by 630)
-const title = "Ibexx: a coding agent harness for long sessions and for climbing to a goal";
+const title = "Ibexx: a coding agent harness built for long sessions and hill-climbing";
 const description = "Open-source coding agent harness in Rust. See what the agent is doing, steer it mid-task, revert to any point, and give it a score to climb.";
 
 export const metadata: Metadata = {

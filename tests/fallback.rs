@@ -121,6 +121,7 @@ fn what_counts_as_a_failure_waiting_might_mend() {
         "Anthropic broke off the reply: overloaded",
         "calling model endpoint: connection reset",
         "OpenAI returned HTTP 502: bad gateway",
+        "model endpoint returned HTTP 520: <!DOCTYPE html>",
     ] {
         assert!(passing(&anyhow!("{mends}")), "{mends}");
     }

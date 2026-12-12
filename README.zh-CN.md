@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>为长会话和朝目标攀登而打造的编程智能体框架。</strong>
+  <strong>为长会话和爬山式优化而打造的编程智能体框架。</strong>
 </p>
 
 <p align="center">
