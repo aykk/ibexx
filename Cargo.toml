@@ -1,6 +1,6 @@
 [package]
 name = "ibexx"
-version = "0.9.3"
+version = "0.9.4"
 edition = "2021"
 # the oldest rust the dependencies build with: ripgrep's search crates need 1.96
 rust-version = "1.96"

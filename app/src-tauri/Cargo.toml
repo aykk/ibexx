@@ -1,6 +1,6 @@
 [package]
 name = "ibexx-app"
-version = "0.9.3"
+version = "0.9.4"
 description = "The Ibexx desktop app: the same engine as the command line, in a window."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/aykk/ibexx"
