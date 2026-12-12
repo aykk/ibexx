@@ -26,7 +26,7 @@
 </p>
 
 - 一个编程智能体框架，类似 Claude Code 或 Pi：在你的项目文件夹里，用你选的模型工作。桌面应用和命令行共用同一批会话。
-  - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-macos.dmg)
+  - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.5/Ibexx-0.9.5-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.5/Ibexx-0.9.5-macos.dmg)
   - Mac 和 Linux 命令行：`curl -fsSL https://www.ibexx.dev/install.sh | sh`
   - Windows 命令行：在 PowerShell 中运行 `irm https://www.ibexx.dev/install.ps1 | iex`
   - `ibexx update` 安装更新的版本；有新版本时每天提示一次，在设置中写 `"update_check": false` 即可关闭

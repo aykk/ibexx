@@ -26,7 +26,7 @@
 </p>
 
 - A coding agent harness, like Claude Code or Pi: it works in your project folder with the model you pick. The desktop app and the command line share the same sessions.
-  - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.4/Ibexx-0.9.4-macos.dmg)
+  - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.5/Ibexx-0.9.5-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.5/Ibexx-0.9.5-macos.dmg)
   - `curl -fsSL https://www.ibexx.dev/install.sh | sh` for the command line on Mac and Linux
   - `irm https://www.ibexx.dev/install.ps1 | iex` in PowerShell for the command line on Windows
   - `ibexx update` installs a newer release; it says once a day when one is out, unless `"update_check": false` is in your settings
