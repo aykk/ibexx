@@ -179,6 +179,79 @@ pub(crate) fn scorers(
     (visible, held)
 }
 
+/// What a try starts from: the conversation of the tab the climb was started
+/// in, where there is one in this folder, so that a try knows what the chat
+/// before it found. A try was a new agent that knew the task and no more.
+/// Not while a file is hidden: the chat was not kept from it, and may hold
+/// what it says. Empty: a try starts from the task alone, as it did.
+pub(crate) fn chat_for_tries(
+    conversation: &Conversation,
+    workspace: &Path,
+    rules: &ibexx::tools::PathRules,
+) -> Vec<Message> {
+    if rules.has_hidden() || conversation.workspace.as_deref() != Some(workspace) {
+        return Vec::new();
+    }
+    conversation.messages.clone()
+}
+
+/// The climb, told to the conversation it was started in when it is over:
+/// what was asked for and what came of it, so that the person's next message
+/// is answered by an agent that knows. Kept in the session's folder too, so
+/// that a conversation opened again holds it. A conversation that has not
+/// begun, or is another folder's, is left as it is.
+pub(crate) fn tell_chat(
+    conversation: &mut Conversation,
+    workspace: &Path,
+    asked: &str,
+    came: &str,
+) {
+    if conversation.messages.is_empty() || conversation.workspace.as_deref() != Some(workspace) {
+        return;
+    }
+    conversation.messages.push(Message::user(asked.to_string()));
+    conversation
+        .messages
+        .push(Message::assistant(Some(came.to_string()), Vec::new()));
+    let Some(dir) = &conversation.session_dir else {
+        return;
+    };
+    // should this fail, the next message's first step writes it again
+    let _ = save_conversation(dir, &conversation.messages);
+    // and in the record the conversation is drawn from when it is opened again
+    if let Ok(log) = EventLog::open(dir.join("events.jsonl")) {
+        let _ = log.append(Event::UserMessage {
+            text: asked.to_string(),
+            pictures: 0,
+        });
+        let _ = log.append(Event::ModelResponse {
+            text: Some(came.to_string()),
+            tool_calls: Vec::new(),
+            usage: Default::default(),
+            model: None,
+        });
+    }
+}
+
+/// What the conversation is told a climb came to: the climb's closing lines,
+/// and each try with what became of it and why.
+pub(crate) fn what_came(closing: &str, attempts: &[ibexx::climb::Attempt]) -> String {
+    let mut came = closing.to_string();
+    for attempt in attempts {
+        let why = attempt
+            .note
+            .as_deref()
+            .or(attempt.reason.as_deref())
+            .unwrap_or_default();
+        came.push_str(&format!(
+            "\nTry {}: {}. {why}",
+            attempt.attempt,
+            format!("{:?}", attempt.verdict).to_lowercase()
+        ));
+    }
+    came
+}
+
 /// Who decides in a climb with no scoring command: a reviewer that reads the
 /// folder as a try does, kept from the same files, on the tab's model. It
 /// only reads. Each try it is asked twice, the two versions swapped, and the
@@ -372,6 +445,22 @@ pub(crate) fn climb_in(
     let sandbox = hold_shell(&workspace, &rules)?;
     // the Score left blank: no command decides, a reviewer does
     let judged = asked.score.is_empty();
+    // the tab's conversation so far: what each try starts from, and what is told the climb when it ends
+    let chat = chat_for_tries(
+        &shared.conversation.lock().expect("conversation lock"),
+        &workspace,
+        &rules,
+    );
+    let asked_for = format!(
+        "[The person started a climb in this folder. Goal: {}\n{}, {} tries. What follows is what came of it.]",
+        asked.task,
+        if judged {
+            "Each try judged by a reviewer".to_string()
+        } else {
+            format!("Scored by `{}`", asked.score)
+        },
+        asked.attempts
+    );
     let (visible, held) = scorers(asked.score, asked.holdout, sandbox.as_ref(), &rules, &data);
     // the agent can run the scoring command itself: a try that cannot check its change works blind
     if !judged {
@@ -529,7 +618,12 @@ pub(crate) fn climb_in(
                 ctx_of_try(&workspace, &data, &shared.stop, &rules, sandbox.as_ref()),
             )
         };
-        let outcome = agent.run(&prompt);
+        // from the chat the climb was started in, where there is one: it knows what was found there
+        let outcome = if chat.is_empty() {
+            agent.run(&prompt)
+        } else {
+            agent.follow_up(&mut chat.clone(), &prompt)
+        };
         // a job the try left running is its work, and ends with it
         ibexx::jobs::end_in(&workspace);
         // a note that came too late for this try waits for the next
@@ -564,10 +658,16 @@ pub(crate) fn climb_in(
             .take()
             .and_then(|notes| notes.unread())
     };
+    let closing = ibexx::climb::closing_lines(&report, ibexx::climb::Goal::Max, &record).join("\n");
+    // the conversation the climb was started in is told what came of it
+    tell_chat(
+        &mut shared.conversation.lock().expect("conversation lock"),
+        &workspace,
+        &asked_for,
+        &what_came(&closing, &report.attempts),
+    );
     Ok(Finished {
-        text: Some(
-            ibexx::climb::closing_lines(&report, ibexx::climb::Goal::Max, &record).join("\n"),
-        ),
+        text: Some(closing),
         stop: if report.ended == ibexx::climb::Ended::Stopped {
             "stopped".to_string()
         } else {

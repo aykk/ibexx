@@ -683,6 +683,69 @@ mod tests {
     }
 
     #[test]
+    fn a_climb_starts_its_tries_from_the_chat_and_tells_the_chat_what_came_of_it() {
+        let dir = Scratch::new("climb-chat");
+        let folder = dir.path().canonicalize().unwrap();
+        fs::create_dir(folder.join("heldout")).unwrap();
+        let session = folder.join("session");
+        fs::create_dir(&session).unwrap();
+        let chat = |workspace: &Path| Conversation {
+            workspace: Some(workspace.to_path_buf()),
+            session_dir: Some(session.clone()),
+            messages: vec![
+                Message::system("You are a coding agent."),
+                Message::user("the slow part is in parse.rs"),
+            ],
+            held: None,
+            aside: Vec::new(),
+            shortening: Shortening::default(),
+        };
+        let open = climbing::guard_of(&folder, &[], &[]).unwrap();
+        // a try starts from what the chat it was started in found
+        let from = climbing::chat_for_tries(&chat(&folder), &folder, &open);
+        assert_eq!(from.len(), 2);
+        assert_eq!(from[1].content, "the slow part is in parse.rs");
+        // not while a file is hidden: the chat was not kept from it and may hold what it says
+        let hidden = climbing::guard_of(&folder, &["heldout".to_string()], &[]).unwrap();
+        assert!(climbing::chat_for_tries(&chat(&folder), &folder, &hidden).is_empty());
+        // and not another folder's conversation
+        assert!(
+            climbing::chat_for_tries(&chat(&folder.join("heldout")), &folder, &open).is_empty()
+        );
+
+        // over, the climb is told to the conversation: what was asked, and what came of it
+        let mut conversation = chat(&folder);
+        climbing::tell_chat(
+            &mut conversation,
+            &folder,
+            "[A climb. Goal: faster]",
+            "Best: attempt 1.",
+        );
+        let said: Vec<&str> = conversation
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect();
+        assert_eq!(said[2..], ["[A climb. Goal: faster]", "Best: attempt 1."]);
+        assert_eq!(conversation.messages[3].role, ibexx::model::Role::Assistant);
+        // kept in the session's folder, for a conversation opened again
+        let kept = fs::read_to_string(session.join("messages.json")).unwrap();
+        assert!(kept.contains("Best: attempt 1."), "{kept}");
+        let record = fs::read_to_string(session.join("events.jsonl")).unwrap();
+        assert!(
+            record.contains("[A climb. Goal: faster]") && record.contains("Best: attempt 1."),
+            "{record}"
+        );
+        // a conversation that has not begun is left as it is: its opening words are not written yet
+        let mut none = Conversation {
+            messages: Vec::new(),
+            ..chat(&folder)
+        };
+        climbing::tell_chat(&mut none, &folder, "asked", "came");
+        assert!(none.messages.is_empty());
+    }
+
+    #[test]
     fn a_note_left_during_a_climb_reaches_the_try_running_and_every_try_after_it() {
         let dir = Scratch::new("climb-notes");
         let inbox = |n: usize| dir.path().join(format!("inbox-{n}"));
