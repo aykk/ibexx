@@ -4780,7 +4780,7 @@ fn the_reach_of_a_change_is_shown_step_by_step() {
         camp.lit.add("docs/gen.py");
         lightMaps();
         const colour = () => getComputedStyle(peak("docs/gen.py", "map-large-chart").querySelector(".face")).fill;
-        const key = () => ["map-key", "map-key-reach"].filter((id) => getComputedStyle(document.getElementById(id)).display !== "none");
+        const key = () => ["map-key", "map-key-links", "map-key-reach"].filter((id) => getComputedStyle(document.getElementById(id)).display !== "none");
         const before = [colour(), key()];
         await act("Reach");
         const steps = (n) => [...chart.querySelectorAll(`.peak.step${n}`)].map((one) => one.dataset.path).sort();
@@ -4835,7 +4835,7 @@ fn the_reach_of_a_change_is_shown_step_by_step() {
     assert_eq!(result["lit"], serde_json::json!([true, false, true]));
     assert_eq!(
         result["key"],
-        serde_json::json!([["map-key"], ["map-key-reach"], ["map-key"]])
+        serde_json::json!([["map-key-links"], ["map-key-reach"], ["map-key-links"]])
     );
 }
 
@@ -5828,6 +5828,109 @@ fn the_large_map_does_not_stay_open_over_another_folder_or_a_map_that_failed() {
         result["broke"],
         serde_json::json!([true, "the folder was not found"])
     );
+}
+
+#[test]
+fn a_picked_files_links_are_told_apart_by_the_way_they_go_and_named_alone() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const settled = async () => {
+          for (let n = 0; n < 4; n++) await tick();
+        };
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const box = document.getElementById("map-large-facts");
+        const names = () => [...chart.querySelectorAll("text:not(.range)")].map((text) => text.textContent).sort();
+        const key = () => ["map-key", "map-key-links", "map-key-reach"].filter((id) => getComputedStyle(document.getElementById(id)).display !== "none");
+        const lines = () => [chart.querySelectorAll(".trail.in").length, chart.querySelectorAll(".trail.out").length, chart.querySelectorAll(".trail.guess").length];
+        const rest = [names().length, key(), chart.classList.contains("showing")];
+        await pickPeak("src/agent.rs", "map-large-chart");
+        // two files use it and it uses one: the links are told apart by the way they go, on the
+        // map and in the lists, and the names on the map are its own and its links' alone
+        const picked = { lines: lines(), names: names(), key: key(), stepsBack: chart.classList.contains("showing"), heads: [...box.querySelectorAll("h3")].map((head) => head.className) };
+        // the pointer on a row of a list rings that file on the map, and the links stay as they are
+        const row = [...box.querySelectorAll("button.map-row")].find((one) => one.dataset.path === "src/tools.rs");
+        row.dispatchEvent(new MouseEvent("mouseenter"));
+        const pointed = [chart.querySelectorAll(".ring").length, row.classList.contains("point"), lines()];
+        row.dispatchEvent(new MouseEvent("mouseleave"));
+        // and the pointer on a peak marks its row, without the links becoming that file's
+        peak("src/main.rs", "map-large-chart").dispatchEvent(new MouseEvent("mouseenter"));
+        const over = [[...box.querySelectorAll(".map-row.point")].map((one) => one.dataset.path), lines(), chart.querySelector(".peak.on").dataset.path];
+        peak("src/main.rs", "map-large-chart").dispatchEvent(new MouseEvent("mouseleave"));
+        const left = [chart.querySelectorAll(".ring").length, box.querySelectorAll(".map-row.point").length];
+        // a reach is told by colour alone
+        await pickPeak("src/tools.rs", "map-large-chart");
+        await act("Reach");
+        return { rest, picked, pointed, over, left, reach: [chart.querySelectorAll(".trail").length, chart.querySelectorAll(".peak.step1").length, key()] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    // at rest the best ranked are named and the key says what the marks are
+    assert_eq!(result["rest"], serde_json::json!([4, ["map-key"], false]));
+    let picked = &result["picked"];
+    // two in, one out, and the one that is only inferred from a name is broken
+    assert_eq!(picked["lines"], serde_json::json!([2, 1, 1]));
+    assert_eq!(
+        picked["names"],
+        serde_json::json!(["agent.rs", "main.rs", "tools.rs"])
+    );
+    assert_eq!(picked["key"], serde_json::json!(["map-key-links"]));
+    assert_eq!(picked["stepsBack"], true);
+    // the lists of links are headed in the colours the links have on the map
+    assert_eq!(picked["heads"], serde_json::json!(["in", "out", "", ""]));
+    assert_eq!(result["pointed"], serde_json::json!([1, true, [2, 1, 1]]));
+    assert_eq!(
+        result["over"],
+        serde_json::json!([["src/main.rs"], [2, 1, 1], "src/agent.rs"])
+    );
+    assert_eq!(result["left"], serde_json::json!([0, 0]));
+    // no line to each of the files a change reaches
+    assert_eq!(
+        result["reach"],
+        serde_json::json!([0, 2, ["map-key-reach"]])
+    );
+}
+
+#[test]
+fn the_lesser_files_are_dots_on_the_whole_map_and_rise_with_a_link_or_a_closer_look() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        // a hundred files, each in a folder of four: the thirty lowest ranked are past the seventy
+        // that stand as peaks on the whole map
+        const nodes = Array.from({ length: 100 }, (_, i) => ({ path: `dir${i % 25}/file${i}.rs`, lang: "Rust", rank: 1 / (i + 1), used_by: 100 - i, uses: 1, defs: 3, recent: false, names: [] }));
+        replies.code_map = { files: 100, cut: 0, left_out: 0, limit: 20000, nodes, edges: [[95, 0, 1], [3, 0, 1]] };
+        replies.code_map_file = ({ path }) => ({ path, lang: "Rust", place: 1, files: 100, recent: false, defines: [], uses: [], used_by: [], uses_count: 0, used_by_count: 0, reach: 0, changes_with: [] });
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const minor = () => chart.querySelectorAll(".peak.minor").length;
+        const shown = (path) => getComputedStyle(peak(path, "map-large-chart").querySelector(".face")).display !== "none";
+        const rest = [minor(), shown("dir0/file0.rs"), shown("dir20/file95.rs"), chart.querySelectorAll(".peak").length];
+        // a lesser file that the picked one is joined to stands up as a peak
+        await pickPeak("dir0/file0.rs", "map-large-chart");
+        const linked = [shown("dir20/file95.rs"), shown("dir21/file96.rs")];
+        press(document, "Escape");
+        for (let n = 0; n < 4; n++) await tick();
+        // and a closer look raises the rest
+        const room = chart.getBoundingClientRect();
+        chart.dispatchEvent(new WheelEvent("wheel", { clientX: room.left + room.width / 2, clientY: room.top + room.height / 2, deltaY: -400, bubbles: true, cancelable: true }));
+        return { rest, linked, closer: [minor(), shown("dir21/file96.rs")] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    // three hundred peaks at once were a thicket: seventy stand, thirty of this hundred are dots
+    assert_eq!(result["rest"], serde_json::json!([30, true, false, 100]));
+    assert_eq!(result["linked"], serde_json::json!([true, false]));
+    assert_eq!(result["closer"], serde_json::json!([0, true]));
 }
 
 #[test]

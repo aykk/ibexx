@@ -421,24 +421,43 @@ body.no-panel #panel { display: none; }
 .map-chart:where(:not(.reaching)) .peak.lit .face { fill: var(--peach); }
 .map-chart .peak:hover .face, .map-chart .peak:focus-visible .face, .map-chart .peak.on .face { fill: var(--bright); }
 .map-chart .peak.near .face { fill: var(--bright); }
-.map-chart .peak.off { opacity: 0.35; }
+.map-chart .peak.off { opacity: 0.2; }
+/* a lesser file is a dot until the look is closer, or something shows it: its links, the agent, a reach */
+.map-chart .peak .dot { display: none; fill: #5f5f6a; }
+.map-chart .peak.minor .face { display: none; }
+.map-chart .peak.minor .dot { display: block; }
+.map-chart .peak.minor.lit .face, .map-chart .peak.minor[class*="step"] .face { display: block; }
+.map-chart .peak.minor.lit .dot, .map-chart .peak.minor[class*="step"] .dot { display: none; }
+/* the ground steps back while links, a trace or a reach are read on it */
+.map-chart.showing .contour { stroke-opacity: 0.08; }
+.map-chart.showing .contour.index { stroke-opacity: 0.14; }
+.map-chart.showing text.range { fill: #45454e; }
+/* the file the pointer is on, in a list or on the map */
+.map-chart .ring { fill: none; stroke: var(--bright); stroke-width: 1.2; vector-effect: non-scaling-stroke; pointer-events: none; }
 .map-chart .peak .shade { opacity: 0.5; }
 /* a name is written over the lines, in the ground's own colour round it, so it reads */
 .map-chart text { font: 10px var(--mono); fill: var(--label); pointer-events: none; paint-order: stroke; stroke: var(--well); stroke-width: 3px; stroke-linejoin: round; }
 .map-chart text.on { fill: var(--bright); }
 .map-chart text.range { font: 10px var(--sans); letter-spacing: 0.14em; text-transform: uppercase; fill: #5f5f6a; }
 .map-chart .spot { fill: #5f5f6a; pointer-events: none; }
-.map-chart .trail { fill: none; stroke: var(--peach); stroke-opacity: 0.75; stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+/* a link is a firm thin line in the colour of the way it goes: out to a file this one uses, in
+   from a file that uses it. only one inferred from a name alone is broken */
+.map-chart .trail { fill: none; stroke: var(--peach); stroke-opacity: 0.62; stroke-width: 1; pointer-events: none; }
+.map-chart .trail.in { stroke: var(--blue); }
 .map-chart .here { color: var(--peach); pointer-events: none; }
 .map-count { font: 11px var(--mono); color: var(--label); white-space: nowrap; }
 .map-frame .map-count { position: absolute; left: 10px; top: 8px; }
 .map-count:empty { display: none; }
 #map-grow { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; }
-/* a name keeps its size on the screen however near the look: --near is how far the map is zoomed in */
+/* a name keeps its size on the screen however near the look: --near is how far the map is zoomed in.
+   on the large map the names are larger, as there is room for them */
 .map-chart text { font-size: calc(10px / var(--near, 1)); stroke-width: calc(3px / var(--near, 1)); }
 .map-chart text.range { font-size: calc(10px / var(--near, 1)); }
+#map-large-chart text { font-size: calc(12px / var(--near, 1)); stroke-width: calc(4px / var(--near, 1)); }
+#map-large-chart text:not(.on):not(.range) { fill: #a3a3ae; }
+#map-large-chart text.range { font-size: calc(10.5px / var(--near, 1)); }
 .map-chart .contour, .map-chart .trail { vector-effect: non-scaling-stroke; }
-.map-chart .trail.guess { stroke-opacity: 0.4; }
+.map-chart .trail.guess { stroke-dasharray: 3 3; stroke-opacity: 0.5; }
 .map-chart .trail.way { stroke-dasharray: none; stroke-width: 1.6; stroke-opacity: 0.95; }
 .map-chart .trail.way.over { stroke-dasharray: 2 4; }
 .map-chart .peak.faint { opacity: 0.22; }
@@ -457,6 +476,9 @@ body.no-panel #panel { display: none; }
 .map-facts h3 { display: flex; align-items: baseline; gap: 8px; margin: 12px 0 4px; font-size: 13px; font-weight: 400; color: var(--label); }
 .map-facts h3:first-child { margin-top: 0; }
 .map-facts h3 .count { font: 12.5px var(--mono); color: var(--bright); }
+/* a list of links is headed by a stroke in the colour those links have on the map */
+.map-facts h3.in::before, .map-facts h3.out::before { content: ""; align-self: center; flex: none; width: 12px; border-top: 2px solid var(--peach); }
+.map-facts h3.in::before { border-color: var(--blue); }
 .map-facts h3 .through { margin-left: auto; font-size: 12px; color: var(--label); }
 .map-file { margin: 0 0 2px; font: 13px var(--mono); color: var(--bright); overflow-wrap: anywhere; }
 .map-said { margin: 0 0 8px; font-size: 12.5px; color: var(--label); }
@@ -469,7 +491,7 @@ body.no-panel #panel { display: none; }
 /* one column no wider than the box, so a long name is cut with dots and not by the box's edge */
 .map-rows { display: grid; grid-template-columns: minmax(0, 1fr); }
 .map-row { display: flex; align-items: center; gap: 10px; height: 24px; margin: 0 -6px; padding: 0 6px; border-radius: 6px; text-align: left; }
-button.map-row:hover, button.map-row:focus-visible { background: var(--hover); outline: none; }
+button.map-row:hover, button.map-row:focus-visible, .map-row.point { background: var(--hover); outline: none; }
 /* the name keeps its width. what stands beside it gives way first, down to the width of a
    count, and then the folder */
 .map-row .path { flex: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px var(--mono); color: var(--body); }
@@ -495,6 +517,8 @@ button.map-row:hover .path, button.map-row:focus-visible .path { color: var(--br
 .map-key { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 10px; border-radius: 6px; background: rgba(7, 8, 10, 0.86); font-size: 12px; color: var(--label); pointer-events: none; }
 .map-key[hidden] { display: none; }
 .map-key .icon { color: #8a8a96; }
+.key-line { display: inline-block; width: 18px; margin: 0 0 0 10px; border-top: 2px solid var(--peach); }
+.key-line.in { border-color: var(--blue); }
 .map-key .icon:not(:first-child) { margin-left: 10px; }
 .map-key .icon.lit { color: var(--peach); }
 #map-large-facts { flex: none; width: 310px; overflow-y: auto; scrollbar-gutter: stable; padding: 0 12px 0 6px; }
