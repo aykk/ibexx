@@ -1795,6 +1795,53 @@ fn each_attempt_is_written_out_whole_and_a_later_attempt_can_read_it() {
 }
 
 #[test]
+fn caches_an_attempt_left_behind_are_counted_after_its_change_and_belong_to_no_file() {
+    let (guard, ws) = workspace();
+    write(&ws, "value.txt", "5\n");
+    write(&ws, ".gitignore", "*.pyc\n");
+    let kept = guard.path().join("attempts");
+    // as in a climb from the command line: ignored files are held too
+    let store = Store::for_workspace(&ws).unwrap().tracking_ignored(true);
+    let rules = PathRules::default();
+    let mut c = climb(&ws, &store, &rules, "cat value.txt");
+    c.attempts = 1;
+    c.attempts_dir = Some(kept.clone());
+    c.agent_reads_attempts = true;
+    c.run(
+        &mut |_, _| {
+            write(&ws, "value.txt", "9\n");
+            for n in 0..40 {
+                write(&ws, &format!("pkg/__pycache__/m{n:02}.pyc"), "\0cache");
+            }
+            Ok(done())
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+
+    let whole = ask_attempts(&kept, &ws, json!({"attempt": 1})).unwrap();
+    assert!(whole.contains("-5") && whole.contains("+9"), "{whole}");
+    assert!(
+        whole.ends_with(
+            "Also changed, and not shown line by line:\n\
+             40 files that an ignore file leaves out, as it does caches and build output:\n\
+             pkg/: 40 files, pkg/__pycache__/m00.pyc among them\n"
+        ),
+        "{whole}"
+    );
+    // one file's change, asked for by itself, is that file's alone
+    let one = ask_attempts(&kept, &ws, json!({"attempt": 1, "file": "value"})).unwrap();
+    assert!(one.contains("+9"), "{one}");
+    assert!(
+        !one.contains("Also changed") && !one.contains("pkg/"),
+        "{one}"
+    );
+    // and what is not a file is not named as one
+    let none = ask_attempts(&kept, &ws, json!({"attempt": 1, "file": "pkg"})).unwrap_err();
+    assert!(none.ends_with("it changed value.txt"), "{none}");
+}
+
+#[test]
 fn before_any_attempt_the_tool_says_so_and_an_agent_without_it_is_not_told_of_it() {
     let (guard, ws) = workspace();
     write(&ws, "value.txt", "5");

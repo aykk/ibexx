@@ -44,6 +44,13 @@ for taste.";
 const REVIEW_TURNS: usize = 24;
 /// The most of the diff the reviewer is handed; it reads the rest itself.
 const DIFF_CHARS: usize = 60_000;
+/// How many files that are not text are named below the changed lines.
+const NOT_TEXT_NAMED: usize = 20;
+/// How many places that hold ignored files are named.
+const IGNORED_PLACES: usize = 20;
+/// Begins what a change holds besides the lines shown. Whoever reads a
+/// change file by file goes by it: nothing below it is one file's change.
+pub(crate) const ALSO_CHANGED: &str = "Also changed, and not shown line by line:";
 /// The most of a failed check's output sent back to the agent.
 const TAIL_LINES: usize = 60;
 const TAIL_CHARS: usize = 6_000;
@@ -649,29 +656,41 @@ pub fn verdict(said: &str) -> (bool, String) {
 }
 
 /// The changes since save point `start`, as a line diff, cut short past a length.
+///
+/// The lines shown are the work: text files that no ignore file leaves out.
+/// A climb's save points hold ignored files too, so that an attempt cannot
+/// hide state in one, and a project's tests leave hundreds behind. In the
+/// first judged climbs on Python projects up to 645 of a diff's 657 lines
+/// named `.pyc` files, and pytest's cache filled the room there is before
+/// the change itself was reached: the reviewer was asked about a change it
+/// was not shown. So those are counted after the work, by where they are,
+/// and files that are not text are named after it.
 pub(crate) fn changes_since(store: &Store, start: &str, workspace: &Path) -> Result<String> {
     let diff = store.changed_since(start, workspace)?;
-    let mut paths: Vec<&String> = diff
+    let mut paths: Vec<&str> = diff
         .changed
         .iter()
         .chain(&diff.added)
         .chain(&diff.removed)
+        .map(String::as_str)
         .collect();
     paths.sort();
     if paths.is_empty() {
         return Ok("Nothing changed.".to_string());
     }
+    let ignored = store.left_out(start, workspace, &paths)?;
     let mut text = String::new();
-    for file in paths {
+    let mut not_text: Vec<String> = Vec::new();
+    for file in paths.iter().filter(|file| !ignored.contains(**file)) {
         let change = store.file_change(start, workspace, file)?;
         if change.binary {
-            text.push_str(&format!(
+            not_text.push(format!(
                 "{file}: {}, not text or too long to show\n",
                 change.state
             ));
-        } else {
-            text.push_str(&crate::diff::unified(file, &change.hunks));
+            continue;
         }
+        text.push_str(&crate::diff::unified(file, &change.hunks));
         if text.len() > DIFF_CHARS {
             let mut cut = DIFF_CHARS;
             while !text.is_char_boundary(cut) {
@@ -680,6 +699,48 @@ pub(crate) fn changes_since(store: &Store, start: &str, workspace: &Path) -> Res
             text.truncate(cut);
             text.push_str("\n[the rest is cut short: read the files]\n");
             break;
+        }
+    }
+    if text.is_empty() && not_text.is_empty() {
+        // said, or a change of caches alone reads as a change of the work
+        text.push_str("No file that the project keeps was changed.\n");
+    }
+    for line in not_text.iter().take(NOT_TEXT_NAMED) {
+        text.push_str(line);
+    }
+    let more = not_text.len().saturating_sub(NOT_TEXT_NAMED);
+    if more == 0 && ignored.is_empty() {
+        return Ok(text);
+    }
+    let files = |n: usize| if n == 1 { "file" } else { "files" };
+    text.push_str(ALSO_CHANGED);
+    text.push('\n');
+    if more > 0 {
+        text.push_str(&format!("{more} more {} that are not text.\n", files(more)));
+    }
+    if !ignored.is_empty() {
+        text.push_str(&format!(
+            "{} {} that an ignore file leaves out, as it does caches and build output:\n",
+            ignored.len(),
+            files(ignored.len())
+        ));
+        // by the folder at the top that holds them: a line for each of
+        // hundreds of files is what took the room of the work. a file of
+        // the folder itself has its own line.
+        let mut places: std::collections::BTreeMap<&str, (usize, &str)> = Default::default();
+        for file in paths.iter().filter(|file| ignored.contains(**file)) {
+            let place = file.split_once('/').map_or(*file, |(top, _)| top);
+            places.entry(place).or_insert((0, *file)).0 += 1;
+        }
+        for (place, (count, one)) in places.iter().take(IGNORED_PLACES) {
+            match count {
+                1 => text.push_str(&format!("{one}\n")),
+                n => text.push_str(&format!("{place}/: {n} files, {one} among them\n")),
+            }
+        }
+        let unnamed = places.len().saturating_sub(IGNORED_PLACES);
+        if unnamed > 0 {
+            text.push_str(&format!("and what is in {unnamed} more places\n"));
         }
     }
     Ok(text)

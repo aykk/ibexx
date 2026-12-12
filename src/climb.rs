@@ -350,7 +350,13 @@ impl AttemptsTool {
                 .strip_suffix(", not text or too long to show")
                 .and_then(|named| named.rsplit_once(": "))
                 .map(|(path, _)| path);
-            match (begins.or(alone), parts.last_mut()) {
+            // what follows the files is no file's change: it is not shown
+            // with the last of them when that one is asked for by itself
+            let begins = match *line == crate::goal::ALSO_CHANGED {
+                true => Some(""),
+                false => begins.or(alone),
+            };
+            match (begins, parts.last_mut()) {
                 (Some(path), _) => parts.push((path.to_string(), format!("{line}\n"))),
                 (None, Some((_, part))) => {
                     part.push_str(line);
@@ -384,7 +390,11 @@ impl AttemptsTool {
         };
         if wanted.is_empty() {
             if let Some(only) = only {
-                let have: Vec<&str> = parts.iter().map(|(path, _)| path.as_str()).collect();
+                let have: Vec<&str> = parts
+                    .iter()
+                    .map(|(path, _)| path.as_str())
+                    .filter(|path| !path.is_empty())
+                    .collect();
                 bail!(
                     "attempt {n} changed no file with `{only}` in its path; it changed {}",
                     match have.is_empty() {
@@ -415,7 +425,7 @@ impl AttemptsTool {
                     "\n[{path} is cut short here: {} more characters. `search` finds a line in it]\n",
                     part.len() - cut
                 );
-            } else {
+            } else if !path.is_empty() {
                 left_out.push(path);
             }
         }
