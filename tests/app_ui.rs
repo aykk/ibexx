@@ -941,6 +941,48 @@ fn a_long_line_of_code_or_a_long_name_does_not_make_the_window_scroll_sideways()
 }
 
 #[test]
+fn a_steps_time_follows_what_it_did_and_the_line_under_a_reply_says_tokens_sent_and_written() {
+    let Some(result) = page(
+        r##"
+        await begin("run it");
+        emit("ibexx-event", { seq: 1, ts_ms: 1000, type: "model_response", text: "", tool_calls: [{ id: "c1", name: "shell", args: { command: "npm test" } }, { id: "c2", name: "job_output", args: {} }], usage: { input_tokens: 44000, output_tokens: 1400 } });
+        await tick();
+        emit("ibexx-event", { seq: 2, ts_ms: 2000, type: "tool_result", call_id: "c1", tool: "shell", ok: true, output: "ok", ms: 25200 });
+        emit("ibexx-event", { seq: 3, ts_ms: 2000, type: "tool_result", call_id: "c2", tool: "job_output", ok: true, output: "ok", ms: 15000 });
+        await tick();
+        const rows = [...document.querySelectorAll("#transcript .step")];
+        const at = (node) => node.getBoundingClientRect();
+        // from the end of a short command to its time: at the far edge of the row it was hundreds of
+        // pixels, and a time could not be told from the one above it
+        const gap = Math.round(at(rows[0].querySelector(".took")).left - at(rows[0].querySelector(".target")).right);
+        const steps = rows.map((row) => [row.querySelector(".verb").textContent, row.querySelector(".took").textContent, Math.round(at(row).height)]);
+        emit("ibexx-event", { seq: 4, ts_ms: 3000, type: "model_response", text: "Done.", tool_calls: [], usage: { input_tokens: 47000, output_tokens: 1800 } });
+        // 27 seconds of waiting for the model, as a clock would have counted them
+        turn.modelMs = 27000;
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        const line = document.querySelector("#transcript .tally");
+        return { gap, steps, figures: [...line.querySelectorAll("b")].slice(1, 4).map((one) => one.textContent), words: line.textContent };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["gap"], 10);
+    // "Job output" on one line: its row is as high as any other
+    assert_eq!(
+        result["steps"],
+        serde_json::json!([["Shell", "25.2 s", 30], ["Job output", "15.0 s", 30]])
+    );
+    // sent, written, and written a second: 3,200 tokens in 27 seconds
+    assert_eq!(result["figures"], serde_json::json!(["91k", "3k", "119"]));
+    let words = result["words"].as_str().unwrap();
+    assert!(
+        words.contains("tokens") && words.contains("tokens/s") && !words.contains("tok "),
+        "{words}"
+    );
+}
+
+#[test]
 fn a_pasted_screenshot_goes_with_the_message_and_can_be_taken_off_first() {
     let Some(result) = page(
         r##"

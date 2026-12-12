@@ -200,13 +200,16 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 /* one line per step, on a thin rail that the dots sit on */
 .steps { position: relative; margin: 10px 0 0 9px; padding: 0 0 0 23px; list-style: none; }
 .steps::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--line-strong); }
-.step { position: relative; display: grid; grid-template-columns: 16px 64px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 30px; }
+/* the name's column holds the longest name on one line: "Job output" broke in two. how long a
+   step took follows what it did, not the far edge of the row: with a short command the gap was
+   so wide that a time could not be told from the one above or below it */
+.step { position: relative; display: grid; grid-template-columns: 16px 84px minmax(0, max-content) auto; justify-content: start; align-items: center; gap: 10px; min-height: 30px; }
 .step::before { content: ""; position: absolute; left: -27px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: var(--read); box-shadow: 0 0 0 3px var(--window); }
 .step.write::before { background: var(--yellow); }
 .step.irreversible::before { background: var(--red); }
 .step.network::before { background: var(--blue); }
 .step .icon { color: var(--label); }
-.step .verb { font-size: 14px; color: var(--bright); }
+.step .verb { font-size: 14px; color: var(--bright); white-space: nowrap; }
 .step .target { font: 13px var(--mono); color: var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .step .took { font: 12.5px var(--mono); color: var(--label); }
 .step.failed .took, .step.declined .took { color: var(--red); }
@@ -230,7 +233,8 @@ a.link:hover, a.link:focus-visible { text-decoration-color: var(--blue); outline
 
 .tally { display: flex; align-items: center; gap: 18px; margin: 12px 0 0 32px; padding-top: 10px; border-top: 1px solid var(--line); font: 12.5px var(--mono); color: var(--label); }
 .tally b { font-weight: 400; color: var(--bright); }
-.tally .first { display: inline-flex; align-items: center; gap: 6px; }
+.tally .first, .tally .pair { display: inline-flex; align-items: center; gap: 6px; }
+.tally .pair .icon { color: var(--label); }
 .tally .icon-button { width: 28px; height: 28px; margin: -6px 0; }
 
 /* ------------------------------------------------------------ what you type */

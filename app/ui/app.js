@@ -2290,7 +2290,14 @@ function tally() {
     part.title = title;
     line.append(part);
   };
-  figure(short(t.input + t.output), "tok", "Tokens sent and received for this reply");
+  // sent and written apart, as at the top of the window, and the word in full
+  const tokens = el("span", "pair");
+  tokens.append(icon("i-up", "small"), el("b", "", short(t.input)), icon("i-downarrow", "small"), el("b", "", short(t.output)), document.createTextNode("tokens"));
+  tokens.title = "Tokens sent to the model and tokens it wrote, for this reply";
+  line.append(tokens);
+  // how fast it wrote: what it wrote over the time it was being waited for, its tools' time
+  // left out. a session drawn again from its record has no such time, and shows no rate
+  if (t.output && t.modelMs >= 1000) figure(Math.round((1000 * t.output) / t.modelMs).toLocaleString(), "tokens/s", "Tokens the model wrote for each second it was being waited for. The time it took to read what was sent counts, so this is lower than the speed it writes at");
   if (t.input) figure(Math.round((100 * t.read) / t.input) + "%", "cached", "Share of the tokens sent that came from the cache, at a tenth of the price or less");
   if (t.dollars !== null) figure(money(t.dollars), "", "Tokens at list price, not a bill");
   if (t.replyText) {
@@ -2381,7 +2388,7 @@ function open(text, pictures = [], logged = 0, at = 0, ranOn = null) {
   const model = ranOn === null ? $("model").value : ranOn;
   plan.from.clear();
   // `since` is the save point the folder was at when the request began, for its card in basecamp
-  turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "", said: text, since: all.saves.at(-1)?.id || null };
+  turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), asked: Date.now(), modelMs: 0, input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "", said: text, since: all.saves.at(-1)?.id || null };
   camp.said.push(text);
   setBusy(true);
   showPanel();
@@ -2764,6 +2771,9 @@ function onEvent(event) {
   }
   if (!turn) return;
   if (event.type === "model_response") {
+    // the model was asked when the message went, or when its last tool came back
+    turn.modelMs += Date.now() - turn.asked;
+    turn.asked = Date.now();
     turn.replyStart = turn.facts.length;
     const usage = event.usage;
     // a fallback that answered in place of the model picked is paid at its own price
@@ -2854,6 +2864,7 @@ function onEvent(event) {
     closeAsk();
     if (busy) $("state").textContent = "Working";
   } else if (event.type === "tool_result") {
+    turn.asked = Date.now();
     const helper = camp.helpers.get(event.call_id);
     if (helper) {
       helper.state = event.ok ? "done" : "failed";
