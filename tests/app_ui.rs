@@ -983,6 +983,63 @@ fn a_steps_time_follows_what_it_did_and_the_line_under_a_reply_says_tokens_sent_
 }
 
 #[test]
+fn a_climb_with_the_score_left_blank_is_judged_by_a_reviewer_and_shows_no_numbers() {
+    let Some(result) = page(
+        r##"
+        const box = document.getElementById("message");
+        const held = document.getElementById("climb-holdout");
+        pickMode("Climb");
+        box.value = "Make the README easier to follow";
+        // a held-out check has no score to stand beside
+        held.value = "python ../holdout.py";
+        press(box, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        const refused = { said: document.getElementById("climb-problem").textContent, started: made("start_climb").length, at: document.activeElement.id };
+        held.value = "";
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
+        const asked = made("start_climb")[0];
+        const meta = document.querySelector("#transcript .climb-meta").textContent;
+        // what the engine sends: a reviewer decided, and its figures only count the tries kept
+        emit("ibexx-climb", { tab: 0, type: "start", judged: true, score: { value: 0, runs: [0], ms: 0 } });
+        emit("ibexx-climb", { tab: 0, type: "attempt", attempt: 1, verdict: "kept", reason: "Closer to the task: the steps are numbered now", score: { value: 1, runs: [1], ms: 0 } });
+        emit("ibexx-climb", { tab: 0, type: "attempt", attempt: 2, verdict: "rejected", reason: "No closer: it only moved a heading", score: { value: 1, runs: [1], ms: 0 } });
+        await tick();
+        const rows = [...document.querySelectorAll("#transcript .attempts li")].map((row) => [row.querySelector(".n").textContent, row.querySelector(".note").textContent, row.querySelector(".verdict").textContent, row.querySelector(".score").textContent]);
+        return { refused, score: asked.score, meta, rows };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["refused"],
+        serde_json::json!({"said": "A held-out check needs a command that prints the score.", "started": 0, "at": "climb-holdout"})
+    );
+    assert_eq!(result["score"], "");
+    let meta = result["meta"].as_str().unwrap();
+    assert!(meta.starts_with("judged by a reviewer"), "{meta}");
+    // what became of each try and why, and no figure: a count of tries kept is not a score
+    assert_eq!(
+        result["rows"],
+        serde_json::json!([
+            ["start", "as the folder is now", "", ""],
+            [
+                "try 1",
+                "Closer to the task: the steps are numbered now",
+                "kept",
+                ""
+            ],
+            [
+                "try 2",
+                "No closer: it only moved a heading",
+                "not better",
+                ""
+            ]
+        ])
+    );
+}
+
+#[test]
 fn a_pasted_screenshot_goes_with_the_message_and_can_be_taken_off_first() {
     let Some(result) = page(
         r##"
@@ -3589,10 +3646,6 @@ fn a_climb_is_asked_for_in_the_message_box_runs_in_the_engine_and_its_tries_come
         const score = document.getElementById("climb-score");
         pickMode("Climb");
         box.value = "Raise the number";
-        // no score command: said on the line, nothing starts, and what was typed stays
-        press(box, "Enter");
-        for (let n = 0; n < 4; n++) await tick();
-        const refused = { said: document.getElementById("climb-problem").textContent, started: made("start_climb").length, kept: box.value };
         score.value = "cat value.txt";
         press(box, "Enter");
         for (let n = 0; n < 6; n++) await tick();
@@ -3620,15 +3673,11 @@ fn a_climb_is_asked_for_in_the_message_box_runs_in_the_engine_and_its_tries_come
         const second = made("start_climb")[1];
         document.querySelector("#tab-list .tab:not(.on)").click();
         await tick();
-        return { refused, asked, tab, working, after, rows, said, title, idle, tabs, second, left: box.value };
+        return { asked, tab, working, after, rows, said, title, idle, tabs, second, left: box.value };
         "##,
     ) else {
         return;
     };
-    assert_eq!(
-        result["refused"],
-        serde_json::json!({"said": "A climb needs a command that prints the score.", "started": 0, "kept": "Raise the number"})
-    );
     assert_eq!(result["asked"][0]["task"], "Raise the number");
     assert_eq!(result["asked"][0]["score"], "cat value.txt");
     assert_eq!(result["asked"][0]["holdout"], serde_json::Value::Null);

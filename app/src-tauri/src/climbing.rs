@@ -27,12 +27,14 @@ pub(crate) fn start_climb(
     if task.is_empty() {
         return Err("Say what the climb is for.".to_string());
     }
-    if score.is_empty() {
-        return Err("A climb needs a command that prints the score.".to_string());
-    }
     let holdout = holdout
         .map(|command| command.trim().to_string())
         .filter(|command| !command.is_empty());
+    // no command that prints a score: a reviewer compares each try with the
+    // best so far, and a held-out command has no score to stand beside
+    if score.is_empty() && holdout.is_some() {
+        return Err("A held-out check needs a command that prints the score.".to_string());
+    }
     // as for a message: what the menu picked, else what the settings file says
     let effort = effort.or_else(|| {
         ibexx::settings::load(ibexx::home::dir().as_deref())
@@ -175,6 +177,31 @@ pub(crate) fn scorers(
         ..ibexx::climb::Scorer::new(command)
     });
     (visible, held)
+}
+
+/// Who decides in a climb with no scoring command: a reviewer that reads the
+/// folder as a try does, kept from the same files, on the tab's model. It
+/// only reads. Each try it is asked twice, the two versions swapped, and the
+/// try is kept only when both answers name it: two more requests a try.
+pub(crate) fn reviewer_of(
+    workspace: &Path,
+    data: &Path,
+    stop: &Arc<AtomicBool>,
+    rules: &ibexx::tools::PathRules,
+    model: &Arc<dyn Model>,
+    tools: &Registry,
+    deadline: Option<std::time::Instant>,
+) -> ibexx::judge::Reviewer {
+    ibexx::judge::Reviewer {
+        model: model.clone(),
+        ctx: ToolCtx::new(workspace)
+            .with_data(data.to_path_buf())
+            .with_rules(rules.clone()),
+        with_map: tools.get("topo").is_some(),
+        budget: ibexx::budget::Budget::unlimited(),
+        deadline,
+        stop: Some(stop.clone()),
+    }
 }
 
 /// What a try's tools work in: the folder, and the files of it they are kept
@@ -343,12 +370,16 @@ pub(crate) fn climb_in(
     let mut tools = Registry::builtin();
     let rules = guard_of(&workspace, &asked.hide, &asked.protect)?;
     let sandbox = hold_shell(&workspace, &rules)?;
+    // the Score left blank: no command decides, a reviewer does
+    let judged = asked.score.is_empty();
     let (visible, held) = scorers(asked.score, asked.holdout, sandbox.as_ref(), &rules, &data);
     // the agent can run the scoring command itself: a try that cannot check its change works blind
-    tools.register(Arc::new(ibexx::climb::ScoreTool {
-        scorer: visible.clone(),
-        goal: ibexx::climb::Goal::Max,
-    }));
+    if !judged {
+        tools.register(Arc::new(ibexx::climb::ScoreTool {
+            scorer: visible.clone(),
+            goal: ibexx::climb::Goal::Max,
+        }));
+    }
     // and read what the tries before it did, each whole, from a folder beside
     // the record that holds nothing of the held-out check
     let attempts_dir = record
@@ -390,6 +421,18 @@ pub(crate) fn climb_in(
     let deadline = asked
         .minutes
         .map(|minutes| std::time::Instant::now() + Duration::from_secs(minutes * 60));
+    // the reviewer of a climb with no scoring command, as on the command line
+    let reviewer = judged.then(|| {
+        reviewer_of(
+            &workspace,
+            &data,
+            &shared.stop,
+            &rules,
+            &engine,
+            &tools,
+            deadline,
+        )
+    });
     let climb = ibexx::climb::Climb {
         workspace: &workspace,
         store: &store,
@@ -409,7 +452,9 @@ pub(crate) fn climb_in(
         stop: Some(shared.stop.clone()),
         attempts_dir: Some(attempts_dir),
         agent_reads_attempts: true,
-        judge: None,
+        judge: reviewer
+            .as_ref()
+            .map(|reviewer| reviewer as &dyn ibexx::judge::Judge),
     };
     // from here a note the person leaves is the climb's
     *shared.climb.lock().expect("climb lock") = Some(Notes::default());
