@@ -164,6 +164,26 @@ impl Policy {
         }
     }
 
+    /// As [`Policy::decide`], for a call that reaches outside the project
+    /// folder: that its effect runs without asking does not cover it, and the
+    /// person is asked. What they allowed for good still stands. Where there
+    /// is nobody to ask, as in a run with no terminal, it is decided as any
+    /// other call: a run that was allowed everything is not stopped by it.
+    pub fn decide_outside(&self, tool: &str, args: &Value, effect: Effect) -> Decision {
+        if self
+            .allowed
+            .as_ref()
+            .is_some_and(|allowed| allowed.covers(tool, args))
+        {
+            return Decision::Remembered;
+        }
+        match &self.approver {
+            Some(ask) if ask(tool, args, effect) => Decision::Approved,
+            Some(_) => Decision::Denied,
+            None => self.decide(tool, args, effect),
+        }
+    }
+
     pub fn decide(&self, tool: &str, args: &Value, effect: Effect) -> Decision {
         if self.auto_allows(effect) {
             return Decision::AutoAllowed;

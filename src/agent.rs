@@ -1730,6 +1730,11 @@ impl Agent {
         let decision = match before.decision {
             Some(crate::hooks::Verdict::Allow) => crate::effects::Decision::Approved,
             Some(crate::hooks::Verdict::Ask) => self.policy.ask(&call.name, &call.args, effect),
+            // a command that names a path outside the project folder: the
+            // person is asked, though the shell runs without asking
+            _ if crate::outside::of_call(&self.ctx.workspace, &call.name, &call.args).is_some() => {
+                self.policy.decide_outside(&call.name, &call.args, effect)
+            }
             _ => self.policy.decide(&call.name, &call.args, effect),
         };
         self.log.append(Event::GateDecision {

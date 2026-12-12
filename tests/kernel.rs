@@ -972,6 +972,62 @@ fn shell_needs_approval_even_when_writes_are_allowed() {
 }
 
 #[test]
+fn a_command_that_leaves_the_project_folder_is_asked_about_though_the_shell_runs_unasked() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", "in the project\n");
+    let steps = json!([
+        {"tool_calls": [{"name": "shell", "args": {"command": "cat a.txt"}}]},
+        {"tool_calls": [{"name": "shell", "args": {"command": "ls ~/.ssh 2>/dev/null; echo looked"}}]},
+        {"text": "Done."}
+    ]);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    // everything runs without asking, as with the gate's switches all on
+    let policy = Policy::allowing([
+        Effect::Read,
+        Effect::Write,
+        Effect::Network,
+        Effect::Irreversible,
+    ])
+    .with_approver(Arc::new(move |_tool, args, _effect| {
+        seen.lock()
+            .unwrap()
+            .push(args["command"].as_str().unwrap_or_default().to_string());
+        false
+    }));
+    let rig = rig(
+        &ws,
+        script(steps),
+        policy,
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    rig.agent.run("look around").unwrap();
+    // the command in the project ran with nobody asked. the one that names
+    // the person's home folder was asked about, and did not run
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["ls ~/.ssh 2>/dev/null; echo looked"]
+    );
+    let log = events(&rig.log_path);
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::ToolResult { ok: true, output, .. } if output == "in the project\n"
+    )));
+    assert!(!log.iter().any(|e| matches!(
+        e,
+        Event::ToolResult { output, .. } if output.contains("looked")
+    )));
+    assert!(log.iter().any(|e| matches!(
+        e,
+        Event::GateDecision {
+            decision: Decision::Denied,
+            ..
+        }
+    )));
+}
+
+#[test]
 fn the_tool_call_allowance_stops_a_runaway_turn() {
     let (_guard, ws) = workspace();
     write(&ws, "a.txt", "a");
