@@ -469,14 +469,17 @@ body.no-panel #panel { display: none; }
 /* one column no wider than the box, so a long name is cut with dots and not by the box's edge */
 .map-rows { display: grid; grid-template-columns: minmax(0, 1fr); }
 .map-row { display: flex; align-items: center; gap: 10px; height: 24px; margin: 0 -6px; padding: 0 6px; border-radius: 6px; text-align: left; }
-.map-row:hover, .map-row:focus-visible { background: var(--hover); outline: none; }
+button.map-row:hover, button.map-row:focus-visible { background: var(--hover); outline: none; }
+/* the name keeps its width. what stands beside it gives way first, down to the width of a
+   count, and then the folder */
 .map-row .path { flex: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px var(--mono); color: var(--body); }
 .map-row .in { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px var(--mono); color: #5f5f6a; }
-.map-row:hover .path, .map-row:focus-visible .path { color: var(--bright); }
-.map-row .with { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--label); text-align: right; }
+button.map-row:hover .path, button.map-row:focus-visible .path { color: var(--bright); }
+.map-row.plain .path { color: var(--label); }
+.map-row .with { flex: 0 1000 auto; min-width: 10ch; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--label); text-align: right; }
 .map-rows .more, .map-defs .more { margin: 2px 0 0; font-size: 12px; color: var(--label); }
 .map-defs { display: flex; flex-wrap: wrap; gap: 3px 10px; }
-.map-defs .def { font: 12px var(--mono); color: var(--body); }
+.map-defs .def { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--mono); color: var(--body); }
 
 /* the large map: a bar to find and to choose what stands out, the ground, and the facts beside it */
 .setup-card.map-card { display: flex; flex-direction: column; width: min(1240px, calc(100vw - 48px)); height: min(780px, calc(100vh - 92px)); padding: 14px 16px 16px; }

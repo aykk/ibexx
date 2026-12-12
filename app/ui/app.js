@@ -970,8 +970,11 @@ const thousands = (n) => Number(n || 0).toLocaleString("en-US");
 // engine said of it. `asking`: the folder whose map is on its way, so it is not asked for twice.
 // `tracing`: the next file picked is where a trace ends. `trace` and `impact`: what was last
 // asked of the picked file. `show`: which files stand out: all, touched or changed
-const noGround = (of = "", asking = "") => ({ folder: of, graph: null, at: [], picked: "", facts: null, asking, tracing: false, trace: null, impact: null, show: "all" });
+// `sign`: the files and links `at` was worked out for. `index`: where each drawn file is in the graph
+const noGround = (of = "", asking = "") => ({ folder: of, graph: null, at: [], sign: "", index: new Map(), picked: "", facts: null, asking, tracing: false, trace: null, impact: null, show: "all" });
 let ground = noGround();
+// folders worked in since their map was made, by a tab that was not on screen then
+const movedGround = new Set();
 // the map is drawn twice: small in basecamp, and large over the window
 const MAP_VIEWS = {
   // `most`: how many of the highest are named. `peaks_drawn`: how many are drawn as peaks; the rest
@@ -999,25 +1002,34 @@ function placePeaks(graph) {
     return ((h >>> 0) % 100003) / 100003;
   };
   // set a few things apart that stand too close, by pushing each pair to `room` between them
+  // the places are kept as plain rows of numbers while they are worked on: every pair is
+  // looked at in every round, some millions of looks for three hundred ranges
   const spread = (spots, room, rounds, hold) => {
+    const n = spots.length;
+    const [xs, ys, mx, my] = [new Float64Array(n), new Float64Array(n), new Float64Array(n), new Float64Array(n)];
+    spots.forEach((spot, k) => ([xs[k], ys[k]] = spot));
     for (let round = 0; round < rounds; round++) {
-      const move = spots.map(() => [0, 0]);
-      for (let a = 0; a < spots.length; a++) {
-        for (let b = a + 1; b < spots.length; b++) {
-          const [dx, dy] = [spots[b][0] - spots[a][0], spots[b][1] - spots[a][1]];
+      mx.fill(0);
+      my.fill(0);
+      for (let a = 0; a < n; a++) {
+        for (let b = a + 1; b < n; b++) {
+          const dx = xs[b] - xs[a];
+          const dy = ys[b] - ys[a];
           const far = Math.sqrt(dx * dx + dy * dy) || 1e-6;
           const pull = hold(a, b, far, room(a, b));
-          move[a][0] += (pull * dx) / far;
-          move[a][1] += (pull * dy) / far;
-          move[b][0] -= (pull * dx) / far;
-          move[b][1] -= (pull * dy) / far;
+          if (!pull) continue;
+          mx[a] += (pull * dx) / far;
+          my[a] += (pull * dy) / far;
+          mx[b] -= (pull * dx) / far;
+          my[b] -= (pull * dy) / far;
         }
       }
-      spots.forEach((spot, k) => {
-        spot[0] += move[k][0] - 0.012 * spot[0];
-        spot[1] += move[k][1] - 0.012 * spot[1];
-      });
+      for (let k = 0; k < n; k++) {
+        xs[k] += mx[k] - 0.012 * xs[k];
+        ys[k] += my[k] - 0.012 * ys[k];
+      }
     }
+    spots.forEach((spot, k) => ([spot[0], spot[1]] = [xs[k], ys[k]]));
   };
   const ranges = new Map();
   nodes.forEach((node, i) => ranges.set(range(node.path), [...(ranges.get(range(node.path)) || []), i]));
@@ -1027,13 +1039,17 @@ function placePeaks(graph) {
   names.forEach((name, k) => ranges.get(name).forEach((i) => of.set(i, k)));
   // how far a range reaches, counted in steps from one file to the next
   const girth = names.map((name) => 0.7 + Math.sqrt(ranges.get(name).length));
-  const ties = new Map();
-  // the files of one range that use each other
+  // how many links join two ranges, and the files of one range that use each other. both are
+  // kept by number: a pair is looked at millions of times, and a name made for each look took
+  // two seconds where every file had a folder of its own
+  const many = names.length;
+  const ties = new Uint8Array(many * many);
   const kin = new Set();
   for (const [a, b] of graph.edges) {
+    if (!of.has(a) || !of.has(b)) continue;
     const [p, q] = [Math.min(of.get(a), of.get(b)), Math.max(of.get(a), of.get(b))];
-    if (p !== q) ties.set(`${p},${q}`, (ties.get(`${p},${q}`) || 0) + 1);
-    else kin.add(`${Math.min(a, b)},${Math.max(a, b)}`);
+    if (p !== q) ties[p * many + q] = Math.min(ties[p * many + q] + 1, 8);
+    else kin.add(Math.min(a, b) * nodes.length + Math.max(a, b));
   }
   const whole = Math.sqrt(girth.reduce((sum, r) => sum + r * r, 0));
   const centre = names.map((name) => {
@@ -1045,7 +1061,7 @@ function placePeaks(graph) {
     // a valley's width is kept between two ranges
     (a, b) => girth[a] + girth[b] + 1.6,
     260,
-    (a, b, far, room) => (far < room ? -(room - far) * 0.5 : Math.min(far - room, 2) * 0.015 * Math.min(ties.get(`${a},${b}`) || 0, 8)),
+    (a, b, far, room) => (far < room ? -(room - far) * 0.5 : Math.min(far - room, 2) * 0.015 * ties[a * many + b]),
   );
   const at = [];
   names.forEach((name, k) => {
@@ -1056,7 +1072,13 @@ function placePeaks(graph) {
       const [far, turn] = [reach * Math.sqrt(spin(nodes[i].path, 3)), spin(nodes[i].path, 4) * 6.2832];
       return [far * Math.cos(turn), far * Math.sin(turn)];
     });
-    const linked = (a, b) => kin.has(`${Math.min(files[a], files[b])},${Math.max(files[a], files[b])}`);
+    const joined = new Uint8Array(files.length * files.length);
+    if (kin.size) {
+      for (let a = 0; a < files.length; a++) {
+        for (let b = a + 1; b < files.length; b++) joined[a * files.length + b] = kin.has(Math.min(files[a], files[b]) * nodes.length + Math.max(files[a], files[b])) ? 1 : 0;
+      }
+    }
+    const linked = (a, b) => joined[a * files.length + b];
     // drawn together gently, then set apart again: pulled alone, a range's files ended in a heap
     spread(spots, () => 1.15, 40, (a, b, far, room) => (far < room ? -(room - far) * 0.5 : linked(a, b) ? Math.min(far - room, 1.5) * 0.006 : 0));
     spread(spots, () => 1.15, 30, (a, b, far, room) => (far < room ? -(room - far) * 0.5 : 0));
@@ -1145,7 +1167,7 @@ function nameRanges(view, layer) {
 }
 
 // where a file stands among the drawn ones, or -1: a file past the ones drawn has facts and no peak
-const peakOf = (path) => (ground.graph && path ? ground.graph.nodes.findIndex((node) => node.path === path) : -1);
+const peakOf = (path) => (ground.graph && path ? (ground.index.get(path) ?? -1) : -1);
 const pickedPeak = () => peakOf(ground.picked);
 const mapShown = (view) => !!$(view.svg).getClientRects().length;
 const shownViews = () => Object.values(MAP_VIEWS).filter(mapShown);
@@ -1194,7 +1216,9 @@ function drawMap(view) {
       continue;
     }
     const size = (wide > 600 ? 4 : 3) + (wide > 600 ? 7 : 5) * view.tall[i];
-    const peak = shape("g", { class: "peak", tabindex: "0", role: "button", "data-path": nodes[i].path, "aria-label": `${nodes[i].path}, used by ${nodes[i].used_by}` });
+    // three hundred peaks are no Tab stops: with the keys a file is found in the box over the
+    // map or picked from the lists beside it
+    const peak = shape("g", { class: "peak", tabindex: "-1", role: "button", "aria-pressed": "false", "data-path": nodes[i].path, "aria-label": `${nodes[i].path}, used by ${nodes[i].used_by}` });
     const foot = `${(y + 0.6 * size).toFixed(1)}`;
     peak.append(
       shape("circle", { class: "hit", cx: x.toFixed(1), cy: y.toFixed(1), r: Math.max(8, size + 3).toFixed(1) }),
@@ -1217,6 +1241,7 @@ function drawMap(view) {
   view.here = shape("g");
   view.names = shape("g");
   view.scene.append(view.here, view.names);
+  view.pressed = -1;
   const dropped = graph.cut + graph.left_out;
   // how many of the map's files are drawn, and how many the map itself left out
   const drawn = nodes.length < graph.files ? `${thousands(nodes.length)} of ${thousands(graph.files)}` : dropped ? `${thousands(graph.files)} files` : "";
@@ -1255,7 +1280,8 @@ function nameMap(view, shown, near) {
   for (const i of [...near].filter((i) => view.peaks[i]).sort((a, b) => a - b).slice(0, view.most > 10 ? 14 : 3)) write(i, true);
   const most = Math.min(nodes.length, Math.round((view.most ?? 0) * k * k));
   // where only some files stand out, the names are theirs
-  for (let i = 0; i < most; i++) if (i !== shown && !near.has(i) && view.peaks[i] && standsOut(nodes[i].path)) write(i, false);
+  const out = standingOut();
+  for (let i = 0; i < most; i++) if (i !== shown && !near.has(i) && view.peaks[i] && out(nodes[i].path)) write(i, false);
 }
 
 // which files stand out on the map: all of them, the ones the agent read or changed in this
@@ -1263,10 +1289,13 @@ function nameMap(view, shown, near) {
 // a file changed since the conversation began, as the list of changed files spells it: while a
 // turn runs that list holds paths as the agent wrote them, backslashes and all
 const changedAs = (path) => [...all.files].find((file) => mapPath(file) === path);
-function standsOut(path) {
-  if (ground.show === "touched") return camp.lit.has(path);
-  if (ground.show === "changed") return changedAs(path) !== undefined;
-  return true;
+// asked once for a pass over the peaks: the changed files are spelled as the map spells them
+// once, not once for every peak
+function standingOut() {
+  if (ground.show === "touched") return (path) => camp.lit.has(path);
+  if (ground.show !== "changed") return () => true;
+  const changed = new Set([...all.files].map(mapPath));
+  return (path) => changed.has(path);
 }
 
 // one peak shown: trails to the files it uses and the files that use it. with a trace on the
@@ -1314,15 +1343,25 @@ function showPeak(view, i) {
     $("map-key").hidden = reaching;
     $("map-key-reach").hidden = !reaching;
   }
+  const out = standingOut();
   view.peaks.forEach((peak, at) => {
     if (!peak) return;
     peak.classList.toggle("on", at === i);
     peak.classList.toggle("near", near.has(at));
     peak.classList.toggle("off", i >= 0 && at !== i && !near.has(at));
     peak.classList.toggle("high", i < 0 && at < view.most);
-    peak.classList.toggle("faint", !standsOut(graph.nodes[at].path));
+    peak.classList.toggle("faint", !out(graph.nodes[at].path));
     for (const ring of [1, 2, 3, 4]) peak.classList.toggle(`step${ring}`, step.get(at) === ring);
   });
+  // which peak is the picked one, said for a screen reader too
+  const pressed = pickedPeak();
+  if (view.pressed !== pressed) {
+    view.peaks[view.pressed]?.setAttribute("aria-pressed", "false");
+    view.peaks[pressed]?.setAttribute("aria-pressed", "true");
+    view.pressed = pressed;
+  }
+  // kept for a closer look, which writes the names anew and changes nothing else
+  [view.shown, view.near] = [i, near];
   nameMap(view, i, near);
 }
 function showPeaks() {
@@ -1333,11 +1372,12 @@ function showPeaks() {
 function lightMap(view) {
   if (!ground.graph || !view.peaks) return;
   view.here.replaceChildren();
+  const out = standingOut();
   view.peaks.forEach((peak, i) => {
     if (!peak) return;
     const path = ground.graph.nodes[i].path;
     peak.classList.toggle("lit", camp.lit.has(path));
-    peak.classList.toggle("faint", !standsOut(path));
+    peak.classList.toggle("faint", !out(path));
     if (path !== camp.at) return;
     const [x, y] = view.spot[i];
     const size = 3 + 5 * view.tall[i];
@@ -1366,56 +1406,80 @@ async function pickFile(path, toggle = false) {
   ground.facts = null;
   showPeaks();
   showAllFacts();
-  if (!ground.picked) return;
-  const [asked, of] = [ground.picked, ground.folder];
+  await askFacts();
+}
+// what the engine holds on the picked file. asked again when the map is made again, and then a
+// trace or a reach on the map stays where it is
+async function askFacts() {
+  const on = ground;
+  const asked = on.picked;
+  if (!asked) return;
+  // the last asking is the one whose answer counts
+  const mine = (on.wanted = {});
+  let facts;
   try {
-    const facts = await invoke("code_map_file", { workspace: of, path: asked });
-    // an answer for a file that is no longer the one picked is nobody's
-    if (ground.folder !== of || ground.picked !== asked) return;
-    ground.facts = { path: asked, ...facts };
+    facts = { ...(await invoke("code_map_file", { workspace: on.folder, path: asked })) };
   } catch (problem) {
-    if (ground.folder !== of || ground.picked !== asked) return;
-    ground.facts = { path: asked, problem: String(problem) };
+    facts = { problem: String(problem) };
   }
+  // an answer for a file that is no longer the one picked is nobody's
+  if (ground !== on || on.wanted !== mine || on.picked !== asked) return;
+  // the engine spells the path as the map does. the agent may have written it in other capitals,
+  // and the file picked is then the map's
+  if (facts.path && facts.path !== asked) on.picked = facts.path;
+  on.facts = { ...facts, path: on.picked };
+  showPeaks();
   showAllFacts();
 }
 
 // the chain of links from the picked file to another, drawn on the map and listed beside it
-async function traceTo(path) {
-  const [from, of] = [ground.picked, ground.folder];
-  ground.tracing = false;
-  ground.impact = null;
-  ground.trace = { from, to: path, hops: [], way: "", asking: true };
+// `again`: the map was made again, and the trace on it stays drawn until the new one is here
+async function traceTo(path, again = false) {
+  const on = ground;
+  const from = on.picked;
+  const mine = again && on.trace ? { ...on.trace } : { from, to: path, hops: [], way: "", asking: true };
+  on.tracing = false;
+  on.impact = null;
+  on.trace = mine;
+  showPeaks();
   showAllFacts();
+  let found;
   try {
-    const found = await invoke("code_map_trace", { workspace: of, from, to: path });
-    if (ground.folder !== of || ground.picked !== from) return;
-    ground.trace = { from, to: path, hops: found.hops || [], way: found.way || "" };
+    const said = await invoke("code_map_trace", { workspace: on.folder, from, to: path });
+    found = { hops: said.hops || [], way: said.way || "" };
   } catch (problem) {
-    if (ground.folder !== of || ground.picked !== from) return;
-    ground.trace = { from, to: path, hops: [], way: "", problem: String(problem) };
+    found = { hops: [], way: "", problem: String(problem) };
   }
+  // only the trace still asked for takes its answer: one given up since, or asked for anew, or
+  // of a folder the window has left, is not it
+  if (ground !== on || on.trace !== mine) return;
+  on.trace = { from, to: path, ...found };
   showPeaks();
   showAllFacts();
 }
 
 // how far a change to the picked file reaches: the files that use it, the files that use
 // those, and so on
-async function reachOf() {
-  const [path, of] = [ground.picked, ground.folder];
+async function reachOf(again = false) {
+  const on = ground;
+  const path = on.picked;
   if (!path) return;
-  ground.tracing = false;
-  ground.trace = null;
-  ground.impact = { path, rings: [], all: 0, asking: true };
+  const mine = again && on.impact ? { ...on.impact } : { path, rings: [], counts: [], all: 0, asking: true };
+  on.tracing = false;
+  on.trace = null;
+  on.impact = mine;
+  showPeaks();
   showAllFacts();
+  let found;
   try {
-    const found = await invoke("code_map_impact", { workspace: of, path });
-    if (ground.folder !== of || ground.picked !== path) return;
-    ground.impact = { path, rings: found.rings || [], all: found.all || 0 };
+    const said = await invoke("code_map_impact", { workspace: on.folder, path });
+    // `counts`: how many files each ring holds. the rings themselves name no more than sixty
+    found = { rings: said.rings || [], counts: said.counts || [], all: said.all || 0 };
   } catch (problem) {
-    if (ground.folder !== of || ground.picked !== path) return;
-    ground.impact = { path, rings: [], all: 0, problem: String(problem) };
+    found = { rings: [], counts: [], all: 0, problem: String(problem) };
   }
+  if (ground !== on || on.impact !== mine) return;
+  on.impact = { path, ...found };
   showPeaks();
   showAllFacts();
 }
@@ -1429,15 +1493,17 @@ function fileToMessage(words) {
 }
 
 // a row of a list: a file by its name, what goes with it beside it, and a click picks it
-function fileRow(path, beside) {
-  const row = el("button", "map-row");
-  row.type = "button";
-  row.title = path;
+// a file the map does not hold, as one git's history names that is no source file, is named
+// and cannot be gone to
+function fileRow(path, beside, mapped = true) {
+  const row = el(mapped ? "button" : "div", mapped ? "map-row" : "map-row plain");
+  if (mapped) row.type = "button";
+  row.title = mapped ? path : `${path}: not on the map`;
   row.dataset.path = path;
   // the file's own name first, then the folder it is in: two files of one name are told apart
   const at = path.lastIndexOf("/");
   row.append(el("span", "path", fileName(path)), el("span", "in", at > 0 ? path.slice(0, at) : ""), el("span", "with", beside || ""));
-  row.onclick = () => pickFile(path);
+  if (mapped) row.onclick = () => pickFile(path);
   return row;
 }
 
@@ -1445,6 +1511,16 @@ function fileRow(path, beside) {
 // with a file picked, what the engine says of it, and what can be done with it
 function showFacts(view) {
   const box = $(view.facts);
+  // the list is written anew each time. the button the keyboard was on is found again in it,
+  // and where it is gone, the first thing to press stands in for it
+  const held = box.contains(document.activeElement) ? document.activeElement : null;
+  const same = (one) => one.className === held.className && (one.dataset.path ?? one.textContent) === (held.dataset.path ?? held.textContent);
+  writeFacts(view, box);
+  if (!held) return;
+  const pressable = [...box.querySelectorAll("button")];
+  (pressable.find(same) || pressable[0])?.focus();
+}
+function writeFacts(view, box) {
   box.replaceChildren();
   const graph = ground.graph;
   if (!graph) return;
@@ -1500,14 +1576,16 @@ function showFacts(view) {
   const changed = changedAs(path);
   if (changed !== undefined) act("Diff", "What changed in it since this conversation began", () => (closeMapLarge(), showDiff(changed)));
   if (view.zoom) {
+    // a trace is begun again from the one on the map, and given up while it waits for its end.
+    // a reach is given up by the button that asked for it
     act("Trace", "The chain of links from this file to another", () => {
-      ground.tracing = true;
+      ground.tracing = !ground.tracing;
       ground.trace = null;
       ground.impact = null;
       showPeaks();
       showAllFacts();
-    }).setAttribute("aria-pressed", String(ground.tracing));
-    act("Reach", "How far a change to this file can reach", reachOf).setAttribute("aria-pressed", String(!!ground.impact));
+    }).setAttribute("aria-pressed", String(ground.tracing || !!ground.trace));
+    act("Reach", "How far a change to this file can reach", () => (ground.impact ? stepBackOnMap() : reachOf())).setAttribute("aria-pressed", String(!!ground.impact));
   }
   box.append(acts);
   if (ground.tracing) return void box.append(el("p", "map-hint", "Pick the file to trace to"));
@@ -1524,13 +1602,16 @@ function showFacts(view) {
   }
   if (ground.impact) {
     const impact = ground.impact;
-    head("A change here reaches", impact.all);
+    // no number before the engine has given one
+    head("A change here reaches", impact.asking || impact.problem ? undefined : impact.all);
     if (impact.asking) return;
     if (impact.problem) return void box.append(el("p", "problem", impact.problem));
     if (!impact.rings.length) return void box.append(el("p", "map-hint", "No other file uses it"));
     impact.rings.forEach((ring, at) => {
-      head(at ? `${at + 1} steps away` : "The files that use it", ring.length);
-      list(ring.map((file) => fileRow(file, "")), ring.length);
+      // a ring names sixty files at most. the count is of all that are in it
+      const count = impact.counts?.[at] ?? ring.length;
+      head(at ? `${at + 1} steps away` : "The files that use it", count);
+      list(ring.map((file) => fileRow(file, "")), count);
     });
     box.append(el("p", "map-hint", "As far as the map sees: a use it cannot read is not here"));
     return;
@@ -1548,17 +1629,19 @@ function showFacts(view) {
   list((facts.uses || []).map((other) => fileRow(other.path, names(other.names))), facts.uses_count);
   if (facts.changes_with?.length) {
     head("Changes with");
-    list(facts.changes_with.map((other) => fileRow(other.path, `${thousands(other.times)}×`)), 0);
+    list(facts.changes_with.map((other) => fileRow(other.path, `${thousands(other.times)}×`, other.mapped !== false)), 0);
   }
   if (facts.defines?.length) {
-    head("Defines", facts.defines.length);
+    // the engine names forty at most, and says how many there are
+    const count = facts.defines_count ?? facts.defines.length;
+    head("Defines", count);
     const holder = el("div", "map-defs");
     for (const def of facts.defines.slice(0, view.rows * 2)) {
       const chip = el("span", "def", def.name);
-      chip.title = `${def.kind}, line ${def.line}`;
+      chip.title = `${def.name}: ${def.kind}, line ${def.line}`;
       holder.append(chip);
     }
-    if (facts.defines.length > view.rows * 2) holder.append(el("span", "more", `and ${thousands(facts.defines.length - view.rows * 2)} more`));
+    if (count > view.rows * 2) holder.append(el("span", "more", `and ${thousands(count - view.rows * 2)} more`));
     box.append(holder);
   }
 }
@@ -1575,7 +1658,13 @@ function mapNone(words) {
 // the map of the folder on screen, asked of the engine. `again` asks anew for a folder already
 // drawn, after work that may have moved the ground
 async function loadMap(again = false) {
-  if (!folder) return mapNone("Open a folder to map it");
+  if (!folder) {
+    closeMapLarge();
+    ground = noGround();
+    return mapNone("Open a folder to map it");
+  }
+  // a tab that was not on screen worked in this folder since its map was made
+  if (movedGround.delete(folder)) again = true;
   if (ground.folder === folder && ground.graph && !again) {
     $("map-none").hidden = true;
     $("map-shown").hidden = false;
@@ -1586,6 +1675,8 @@ async function loadMap(again = false) {
   if (ground.asking === folder) return;
   const asked = folder;
   if (ground.folder !== asked) {
+    // the large map is of the folder that was left: it does not stay open over another's
+    closeMapLarge();
     ground = noGround(asked, asked);
     mapNone("Mapping");
   } else ground.asking = asked;
@@ -1594,18 +1685,28 @@ async function loadMap(again = false) {
     // an answer that came after the window moved on belongs to the folder it left
     if (folder !== asked) return;
     if (!graph?.nodes?.length) {
+      closeMapLarge();
       ground.graph = null;
       return mapNone("No source files here that the map reads");
     }
     ground.graph = graph;
-    ground.at = placePeaks(graph);
+    ground.index = new Map(graph.nodes.map((node, i) => [node.path, i]));
+    // the same files joined the same way stand where they stood: nothing is worked out again
+    const sign = graph.nodes.map((node) => node.path).join("\n") + "\n\n" + graph.edges.map(([a, b]) => a * MAP_PEAKS + b).join(",");
+    if (sign !== ground.sign) [ground.sign, ground.at] = [sign, placePeaks(graph)];
     $("map-none").hidden = true;
     $("map-shown").hidden = false;
     for (const view of shownViews()) drawMap(view);
-    // the picked file's facts are of the map as it was: asked for again of the new one
-    if (ground.picked) pickFile(ground.picked);
+    // what was asked of the picked file is of the map as it was: asked again of the new one,
+    // and a trace or a reach on the map stays drawn meanwhile
+    if (ground.picked) {
+      askFacts();
+      if (ground.trace && !ground.trace.asking) traceTo(ground.trace.to, true);
+      if (ground.impact && !ground.impact.asking) reachOf(true);
+    }
   } catch (problem) {
     if (folder !== asked) return;
+    closeMapLarge();
     // the map that was drawn is not shown as if it were this answer: the next look asks again
     ground.graph = null;
     for (const view of Object.values(MAP_VIEWS)) {
@@ -1637,24 +1738,32 @@ function zoomMap(view, k, px, py) {
   zoom.x = px - ((px - zoom.x) / zoom.k) * next;
   zoom.y = py - ((py - zoom.y) / zoom.k) * next;
   zoom.k = next;
-  holdScene(view);
+  holdScene(view, true);
 }
-// the ground never leaves the frame: zoomed all the way out it fills it
-function holdScene(view) {
+// the ground never leaves the frame: zoomed all the way out it fills it. `closer`: the look came
+// closer or went further, and the names are written for it. a move leaves every name where it is
+function holdScene(view, closer) {
   const zoom = view.zoom;
   zoom.x = Math.min(0, Math.max(view.wide * (1 - zoom.k), zoom.x));
   zoom.y = Math.min(0, Math.max(view.high * (1 - zoom.k), zoom.y));
   moveScene(view);
-  showPeak(view, pickedPeak());
+  if (closer && view.names && ground.graph) nameMap(view, view.shown ?? -1, view.near ?? new Set());
 }
 function fitMap() {
   const view = MAP_VIEWS.large;
   Object.assign(view.zoom, { k: 1, x: 0, y: 0 });
-  holdScene(view);
+  holdScene(view, true);
 }
-// a place on the screen as a place on the map's own sheet
+// a place on the screen as a place on the map's own sheet. asked of the drawing itself: after the
+// window changed size the sheet no longer fills its box, and a sum from the box's sides was off
 function sheetPoint(view, event) {
-  const box = $(view.svg).getBoundingClientRect();
+  const svg = $(view.svg);
+  const turned = svg.getScreenCTM?.();
+  if (turned) {
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(turned.inverse());
+    return [point.x, point.y];
+  }
+  const box = svg.getBoundingClientRect();
   return [((event.clientX - box.left) * view.wide) / box.width, ((event.clientY - box.top) * view.high) / box.height];
 }
 $("map-large-chart").addEventListener(
@@ -1691,6 +1800,8 @@ $("map-large-chart").addEventListener("pointerdown", (event) => {
   const view = MAP_VIEWS.large;
   if (!view.scene || event.button !== 0 || event.target.closest?.(".peak")) return;
   const svg = $(view.svg);
+  // one drag at a time: a second finger down does not move the ground twice
+  if (svg.classList.contains("held")) return;
   let [lastX, lastY] = sheetPoint(view, event);
   let went = 0;
   const move = (now) => {
@@ -1699,7 +1810,7 @@ $("map-large-chart").addEventListener("pointerdown", (event) => {
     view.zoom.x += x - lastX;
     view.zoom.y += y - lastY;
     [lastX, lastY] = [x, y];
-    holdScene(view);
+    holdScene(view, false);
   };
   const end = (last) => {
     svg.removeEventListener("pointermove", move);
@@ -1731,22 +1842,33 @@ for (const button of document.querySelectorAll("#map-show button")) {
   };
 }
 
-function openMapLarge() {
-  if (!ground.graph) return;
-  $("map-large").hidden = false;
+// the large map drawn to the size it is given, so a name is as large here as anywhere in the window
+function sizeMapLarge() {
   const view = MAP_VIEWS.large;
-  // drawn to the size it is given, so a name is as large here as anywhere in the window
   const box = $(view.svg).getBoundingClientRect();
   if (box.width > 200 && box.height > 200) [view.wide, view.high] = [Math.round(box.width), Math.round(box.height)];
   Object.assign(view.zoom, { k: 1, x: 0, y: 0 });
   drawMap(view);
+}
+function openMapLarge() {
+  if (!ground.graph) return;
+  $("map-large").hidden = false;
+  sizeMapLarge();
   showStandingOut();
   $("map-find").value = "";
   $("map-find").focus();
 }
+// the window's size changed under the large map: drawn again for the room it now has
+let mapSized = 0;
+window.addEventListener("resize", () => {
+  if ($("map-large").hidden || !ground.graph) return;
+  clearTimeout(mapSized);
+  mapSized = setTimeout(() => !$("map-large").hidden && ground.graph && sizeMapLarge(), 120);
+});
 function closeMapLarge() {
   if ($("map-large").hidden) return;
   $("map-large").hidden = true;
+  clearTimeout(mapFound);
   ground.tracing = false;
   if (mapShown(MAP_VIEWS.small)) {
     showPeak(MAP_VIEWS.small, pickedPeak());
@@ -1763,18 +1885,39 @@ function findOnMap(typed) {
   const has = (text) => String(text).toLowerCase().includes(typed);
   return nodes.find((node) => has(fileName(node.path))) || nodes.find((node) => has(node.path)) || nodes.find((node) => (node.names || []).some(has)) || null;
 }
-$("map-find").oninput = () => {
-  if (!ground.graph) return;
+const foundOnMap = () => {
   const typed = $("map-find").value.trim().toLowerCase();
-  const found = typed ? findOnMap(typed) : null;
-  if (found) pickFile(found.path);
-  else if (ground.picked && !ground.tracing) pickFile(ground.picked, true);
+  return typed && ground.graph ? findOnMap(typed) : null;
 };
+// the file that fits is shown on the map at each letter, and picked when the typing stops or at
+// Enter: the engine is not asked about every file a half typed name fits. while a trace waits
+// for its end only Enter picks, or the first letter would end it
+let mapFound = 0;
+$("map-find").oninput = () => {
+  clearTimeout(mapFound);
+  if (!ground.graph) return;
+  const found = foundOnMap();
+  if (!$("map-find").value.trim()) {
+    if (ground.picked && !ground.tracing) pickFile(ground.picked, true);
+    else showPeaks();
+    return;
+  }
+  showPeak(MAP_VIEWS.large, found ? peakOf(found.path) : pickedPeak());
+  if (found && !ground.tracing && found.path !== ground.picked) mapFound = setTimeout(() => pickFile(found.path), 250);
+};
+$("map-find").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  clearTimeout(mapFound);
+  const found = foundOnMap();
+  if (found && found.path !== ground.picked) pickFile(found.path);
+});
 // Esc steps back: out of a trace or a reach, then off the file picked, then out of the map
 document.addEventListener(
   "keydown",
   (event) => {
-    if ($("map-large").hidden) return;
+    // settings opened over the map take their own keys first
+    if ($("map-large").hidden || setup || !$("prefs").hidden) return;
     const typing = event.target instanceof Element && event.target.closest("input, textarea");
     if (event.key === "Escape") {
       event.preventDefault();
@@ -2786,8 +2929,12 @@ function onFinished(finished) {
   // the session just worked in now heads the list
   if (!replaying) showSessions();
   refreshFiles();
-  // the work may have moved the ground: files made, links changed
-  if (camp.part === "map" && !replaying) loadMap(true);
+  // the work may have moved the ground: files made, links changed. the map on screen is asked
+  // for again only if it is this folder's; a tab at work behind another has its own
+  if (!replaying) {
+    movedGround.add(folder);
+    if (!offScreen && camp.part === "map") loadMap();
+  }
 }
 
 // the reply while it is being written, a piece at a time
@@ -3019,8 +3166,9 @@ $("message").addEventListener("keydown", (event) => {
   }
 });
 document.addEventListener("keydown", (event) => {
-  // a question behind the setup card waits for the card to close
-  if (!asked || setup || !$("prefs").hidden) return;
+  // a question behind the setup card waits for the card to close, and one under the large map
+  // for the map to close: a number pressed there is not an answer
+  if (!asked || setup || !$("prefs").hidden || !$("map-large").hidden) return;
   // a key pressed in a text box is text, never an answer. a note such as "use port 2" allowed the
   // network for the whole conversation, because its 2 was taken as the second choice.
   if (event.target instanceof Element && event.target.closest("textarea, input, select, [contenteditable]")) return;
@@ -4068,20 +4216,26 @@ function take(tab) {
 
 // what the engine sent for a tab off screen: handled as for the one on screen, in its state and
 // its pane, and the page is the shown tab's again before anything is drawn
+// more than nothing while news of a tab that is not on screen is handled as if it were
+let offScreen = 0;
 function withTab(tab, handle) {
   const shown = current;
   keep(shown);
   current = tab;
   take(tab);
+  offScreen += 1;
   try {
     handle();
   } finally {
+    offScreen -= 1;
     keep(tab);
     current = shown;
     take(shown);
     showPanel();
     showCards();
     showAgents();
+    // the tab on screen may be in the folder the other one just worked in
+    if (camp.part === "map" && movedGround.has(folder)) loadMap();
   }
 }
 
@@ -4203,7 +4357,8 @@ async function closeTab(id) {
 $("fresh").onclick = () => newTab();
 // Ctrl+T a new tab, Ctrl+W closes the one on screen, Ctrl+Tab and Ctrl+Shift+Tab go to the next and the one before
 document.addEventListener("keydown", (event) => {
-  if (!event.ctrlKey || event.altKey || event.metaKey || atHome() || setup) return;
+  // not under the large map, which is of the tab on screen
+  if (!event.ctrlKey || event.altKey || event.metaKey || atHome() || setup || !$("map-large").hidden) return;
   const ids = [...tabs.keys()];
   const at = ids.indexOf(current.id);
   if (event.key.toLowerCase() === "t" && !event.shiftKey) newTab();
