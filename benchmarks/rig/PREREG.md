@@ -2158,3 +2158,17 @@ Prediction, before any run: no difference by the rule. ONE resolves 18 to 34 of 
 Money: at this model's prices a run is expected to cost well under a cent and a climb under five. The recorder's total for test J is read before every task and nothing new starts at 4.00 dollars. If the model is changed to kimi-k3.1-pro the limit is 12.00 and the batch is priced by the practice first.
 
 Limits: one small model through a reseller; Python bug fixes in famous projects; 3 attempts; the reviewer is the same model as the agent; 2 passes.
+
+### Test J, the first start (2026-12-12, 11:58; nothing counted, no model reached, no money spent)
+
+The practice and the headroom check were started together. All 7 runs ended at once with `--web-model works with --provider anthropic only`: the run script named a web model, and the program refuses that flag for any other provider. No request left the machine.
+
+A minute later the Windows disk under WSL was full (0 bytes free; the page file had grown to 12 GB while WSL held 9 GB of memory). WSL's own disk got write errors and went read-only, and nothing could be started in it. WSL was shut down and started again; its disk recovered its journal and is writable. 24 GB were freed on the Windows disk by clearing two build caches. I had not checked the free space before starting, which the notes for this machine say to do.
+
+Changed before the second start, none of it the question, the arms or the metric:
+- `--web-model` is no longer named; `--consult-model` still is.
+- The jail the agent's commands run in no longer shows the home folder, only the program's own folder: the key file and other tools' logins are in the home folder, and this model is a third party's. Tests R to M2 showed it read-only.
+- A run's checkout is deleted once its diff is taken.
+- The batch reads the free space of the Windows disk before every pair of tasks and starts nothing new under 8 GB.
+- A loop in WSL hands its file cache back every two minutes, and one idle session keeps WSL up.
+The 7 folders of the first start are kept aside as `runs/j-false-start`, without their checkouts.
