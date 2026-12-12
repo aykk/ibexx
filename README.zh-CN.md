@@ -26,7 +26,7 @@
 </p>
 
 - 一个编程智能体框架，类似 Claude Code 或 Pi：在你的项目文件夹里，用你选的模型工作。桌面应用和命令行共用同一批会话。
-  - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.5/Ibexx-0.9.5-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.5/Ibexx-0.9.5-macos.dmg)
+  - 桌面应用：[Windows](https://github.com/aykk/ibexx/releases/download/v0.9.6/Ibexx-0.9.6-windows-x64-setup.exe) 或 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.6/Ibexx-0.9.6-macos.dmg)
   - Mac 和 Linux 命令行：`curl -fsSL https://www.ibexx.dev/install.sh | sh`
   - Windows 命令行：在 PowerShell 中运行 `irm https://www.ibexx.dev/install.ps1 | iex`
   - `ibexx update` 安装更新的版本；有新版本时每天提示一次，在设置中写 `"update_check": false` 即可关闭
@@ -88,6 +88,6 @@
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` 发送令牌，令牌从该环境变量读取
 - 基准测试：30 个真实缺陷修复在 Opus 5.5 上各跑两次，Ibexx 修好 60 个里的 49 个，Claude Code 52 个，差距太小，分不出高下；修一个缺陷的花费是 Ibexx $0.12、Claude Code $0.18。
   - 测试、脚本和全部结果（包括 Ibexx 输掉的）都在 [benchmarks](benchmarks/README.md)
-- Windows 上 **47 ms** 启动 · **28,000** 行 Rust · **26** 个依赖 · Windows · macOS · Linux
+- Windows 上 **47 ms** 启动 · **28,300** 行 Rust · **26** 个依赖 · Windows · macOS · Linux
 
 文档：[ibexx.dev/docs](https://www.ibexx.dev/docs)
