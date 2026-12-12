@@ -154,7 +154,13 @@ ibexx undo --all    # back to where the whole conversation began`}</pre>
 
           <h2 id="map">Code map</h2>
           <p>
-            Ibexx reads your code into a graph: every file is a point, joined to the files whose names it uses and ranked by how much of the rest leans on it. <code>ibexx topo</code> prints it. In the app it is a part of Basecamp, drawn as ground with the most used files highest.
+            Ibexx reads your code into a graph: every file is a point, joined to the files it imports and ranked by how much of the rest leans on it. <code>ibexx topo</code> prints it. In the app it is a part of Basecamp, drawn as ground with the most used files highest.
+          </p>
+          <p>
+            Pick a file on the map and the list beside it names the files that use it and the files it uses, with the names that join them, the files that change with it, and what it defines. <strong>Add to chat</strong> puts its path in your message, <strong>Ask</strong> starts a question about it. On the large map, <strong>Trace</strong> shows the chain of links to another file you pick, and <strong>Reach</strong> shows how far a change to it gets, step by step. Type in the box to find a file by its name, its folder or a name it defines, and press Enter. The wheel looks closer, a drag moves the map, F fits it again, and Esc steps back.
+          </p>
+          <p>
+            A link comes from an import. A name no import accounts for links by its spelling only where one file defines it. Types are not worked out, so a method called on a value links nothing.
           </p>
           <pre>{`ibexx topo           # print the map
 ibexx chat --topo    # put it at the top of the agent's prompt`}</pre>
