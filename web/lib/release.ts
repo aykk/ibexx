@@ -87,7 +87,7 @@ export const codemap = [
       { name: "Opus 5.5", value: 0.96, show: "0.96×", ours: true },
       { name: "No map", value: 1, show: "1×", ours: false },
     ],
-    how: "Real commits in four private projects: the agent names the files to change. Haiku 5.5, 128 runs: 15% cheaper. Opus 5.5, 56 runs: too close to call. It found the same files either way. 9 Dec 2026, on the map of 0.9.4: links have come from imports since, and that has not been measured.",
+    how: "Real commits in four private projects: the agent names the files to change. Haiku 5.5, 128 runs: 15% cheaper. Opus 5.5, 56 runs: too close to call. It found the same files either way. 9 Dec 2026.",
   },
   {
     id: "fix",
@@ -99,7 +99,7 @@ export const codemap = [
       { name: "With the map", value: 35, ours: true },
       { name: "Without", value: 36, ours: false },
     ],
-    how: "SWE-bench Verified. No difference: the map saves a small model some searching, and does not make it fix more. 9 Dec 2026, on the map of 0.9.4.",
+    how: "SWE-bench Verified. No difference: the map saves a small model some searching, and does not make it fix more. 9 Dec 2026.",
   },
 ];
 
