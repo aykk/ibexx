@@ -409,8 +409,17 @@ html:not(.held) #map-large-facts { overflow: hidden; }
 #map-large-facts .map-act:nth-child(-n+2) { display: none; }
 </style>`;
 let mapPage = fs.readFileSync(path.join(ui, "index.html"), "utf8");
-mapPage = mapPage.replace(marker, `<script>${mapStub}</script>${marker}<script>${mapAfter}</script>`).replace("</head>", `${mapLook}</head>`);
-fs.writeFileSync(path.join(demo, "map.html"), mapPage);
+// a page of its own folder, as the demo's is: a host that serves plain files answers a folder's
+// address, and Vercel answers a 404 for a page asked for by its file's name. the script and the
+// stylesheet are the demo's, one folder up
+const sheet = 'href="style.css"';
+if (!mapPage.includes(sheet)) throw new Error("the app's page no longer loads its stylesheet the way this expects");
+mapPage = mapPage
+  .replace(marker, `<script>${mapStub}</script><script src="../app.js"></script><script>${mapAfter}</script>`)
+  .replace(sheet, 'href="../style.css"')
+  .replace("</head>", `${mapLook}</head>`);
+fs.mkdirSync(path.join(demo, "map"), { recursive: true });
+fs.writeFileSync(path.join(demo, "map", "index.html"), mapPage);
 
 // figures the page shows beside the recording, taken from the recording itself
 const data = JSON.parse(session);
