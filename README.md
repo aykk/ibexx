@@ -55,15 +55,16 @@
 - Keeps working until your checks pass and a fresh reviewer agrees it is done.
   - `ibexx run "<task>" --until "cargo test" --review`
   - `--until auto` uses the project's own tests; a round that breaks a passing check is undone
-- Maps your code as a graph: every file is a point, joined to the files whose names it uses and ranked by how much of the rest leans on it. The agent reads it to find where things are defined and used.
+- Maps your code as a graph: every file is a point, joined to the files it imports and ranked by how much of the rest leans on it. The agent reads it to find where things are defined and used.
   - the app draws it as ground, the most used files highest; `ibexx topo` prints it
+  - pick a file on it to see what uses it and what it uses, by name; trace the links from one file to another; see how far a change reaches
   - `--topo`, or `"topo": true` in your settings, puts the map at the top of the agent's prompt; the helpers it sends to look things up have it unless you set `"topo": false`
   - `"topo_files": 5000` in your settings keeps the 5,000 best ranked files of a large project, and the map says how many were cut
   - `--topo-tools` adds four look-up tools: what a change reaches, unused code, several look-ups in one call
   - measured: with the map a small model found the same files for 15% less (128 runs) and a large model for no less (56 runs); a small model fixed 35 of 60 bugs with it and 36 without ([tests F, F2 and M2](benchmarks/README.md))
 
 <p align="center">
-  <img src="assets/codemap.png" alt="The code map of Ibexx's own code: each file a peak, the most used highest, and dashed trails from src/climb.rs to the files it uses and the files that use it">
+  <img src="assets/codemap.png" alt="The code map of Ibexx's own code with src/climb.rs picked: beside the map, the seven files that use it and the nine it uses, each with the names that join them">
 </p>
 
 - A `.ibexxignore` file at the top of your project keeps files away from the agent: its file tools cannot read, list, search or change them, and they stay out of the code map.
@@ -85,6 +86,6 @@
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` sends a token, read from that environment variable
 - Benchmarks, every run counted: on 30 real bug fixes run twice on Opus 5.5, Ibexx fixed 49 of 60, Pi 48 and Claude Code 52, too close to call; one fix cost $0.12 with Ibexx, $0.11 with Pi and $0.18 with Claude Code.
   - the tests, their scripts and every result, the ones Ibexx lost included: [benchmarks](benchmarks/README.md)
-- Starts in **47 ms** on Windows · **25,200** lines of Rust · **26** dependencies · Windows · macOS · Linux
+- Starts in **47 ms** on Windows · **28,000** lines of Rust · **26** dependencies · Windows · macOS · Linux
 
 Docs: [ibexx.dev/docs](https://www.ibexx.dev/docs)

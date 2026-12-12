@@ -6,6 +6,8 @@ import { Mark } from "@/components/Icons";
 import { Nav, StarButton } from "@/components/Nav";
 import { Route } from "@/components/Route";
 import { Summit } from "@/components/Summit";
+import { Topo } from "@/components/Topo";
+import map from "@/demo/map.json";
 import { climb, codemap, release } from "@/lib/release";
 
 export default function Page() {
@@ -31,52 +33,98 @@ export default function Page() {
 
         <Demo />
 
-        <section className="band slim" id="basecamp">
-          <div className="band-text">
-            <h2>See what it is doing</h2>
-            <p>Basecamp is the panel beside the chat. It checks the agent&apos;s plan against what actually ran, lists the choices it made on its own, and shows what changed and what it cost.</p>
-            <p>Type while it works and it reads your note at its next step. Every change has a save point to go back to. Past 100,000 tokens a long session drops old tool output and keeps your messages word for word.</p>
+        <section className="block" id="basecamp">
+          <div className="sheet readings">
+            <header className="block-head">
+              <h2>Basecamp: see what your agents are doing live</h2>
+              <p>Basecamp is the panel beside the chat. It fills in while the agent works, from what actually ran. These are its parts, from the session above.</p>
+            </header>
+            <figure className="reading plan">
+              <figcaption>
+                <h3>Plan</h3>
+                <p>The agent&apos;s plan, step by step. A tick is taken back when the tool call beside it failed.</p>
+              </figcaption>
+              <img src="/basecamp-plan.png" alt="The plan of a session: the goal, four steps each ticked, and under two of them a choice the agent made" width={506} height={685} loading="lazy" />
+            </figure>
+            <figure className="reading cost">
+              <figcaption>
+                <h3>Cost</h3>
+                <p>Time, tokens, cache hits and dollars so far.</p>
+              </figcaption>
+              <img src="/basecamp-cost.png" alt="This session: 4 minutes 44 seconds, 95k tokens, 90% from cache, $0.18" width={506} height={349} loading="lazy" />
+            </figure>
+            <figure className="reading context">
+              <figcaption>
+                <h3>Context</h3>
+                <p>How full the context is. Past 100,000 tokens old tool output is dropped. Your messages stay word for word.</p>
+              </figcaption>
+              <img src="/basecamp-context.png" alt="The context meter: under 1% full, 90k tokens in, 5k out" width={536} height={61} loading="lazy" />
+            </figure>
+            <figure className="reading choices">
+              <figcaption>
+                <h3>Choices</h3>
+                <p>Every decision the agent made without asking you. Keep it or reject it. A file it changed that the plan never named is flagged.</p>
+              </figcaption>
+              <img src="/basecamp-choices.png" alt="Two choices the agent made on its own, each with a tick and a cross, and under them a file that changed and is not in the plan" width={506} height={514} loading="lazy" />
+            </figure>
+            <figure className="reading saves">
+              <figcaption>
+                <h3>Save points</h3>
+                <p>One before every change. Restore puts the whole folder back.</p>
+              </figcaption>
+              <img src="/basecamp-saves.png" alt="Eleven save points of one session, each with its time, and a Restore button" width={506} height={725} loading="lazy" />
+            </figure>
           </div>
-          <img className="shot" src="/basecamp.png" alt="Basecamp beside a session: the plan with each step ticked, time, tokens, cost, the changed file and what runs without asking" width={599} height={1492} />
         </section>
 
-        <section className="band stacked" id="climb">
-          <div className="band-text">
-            <h2>Give your agent a score to climb</h2>
-            <p>A change is kept only if the score goes up. The check it never sees says whether the gain is real.</p>
+        <section className="block" id="map">
+          <div className="sheet">
+            <header className="block-head split">
+              <div>
+                <h2>Topo: an ever-evolving map of your code</h2>
+                <p>Topo reads the imports of every file and keeps a graph of your project: which file uses which, and which files the rest of the code depends on most. It is made again as the code changes.</p>
+              </div>
+              <dl className="for">
+                <div>
+                  <dt>For the agent</dt>
+                  <dd>The helpers it sends to look things up read the map before they search. With <code>--topo</code> the agent has it at the top of its own prompt too.</dd>
+                </div>
+                <div>
+                  <dt>For you</dt>
+                  <dd>The app draws it as terrain, the most used files highest. Pick one to see what uses it.</dd>
+                </div>
+              </dl>
+            </header>
+            <Topo files={map.files} />
+          </div>
+        </section>
+
+        <section className="block" id="climb">
+          <div className="sheet climbing">
+            <header className="block-head">
+              <h2>Give your agent a score to climb</h2>
+              <p>A change is kept only if the score goes up. A second check the agent never sees says whether the gain is real.</p>
+              <p className="how">{climb.how}</p>
+              <p className="how">
+                No number for the goal? <code>--judge</code> has a fresh reviewer compare each try with the best so far.
+              </p>
+            </header>
             <pre className="well">{climb.command.replace(/ --/g, " \\\n  --")}</pre>
-            <p className="how">{climb.how}</p>
-            <p className="how">
-              No number for the goal? <code>--judge</code> has a fresh reviewer compare each try with the best so far.
-            </p>
           </div>
         </section>
 
-        <section className="band stacked" id="map">
-          <div className="band-text">
-            <h2>A map of your code</h2>
-            <p>Ibexx reads your code into a graph: every file is a point, joined to the files whose names it uses and ranked by how much of the rest leans on it. The agent reads it to find where things are defined and used. The app draws it as ground, the most used files highest.</p>
+        <section className="block" id="benchmarks">
+          <div className="sheet measured">
+            <header className="block-head">
+              <h2>Benchmarks</h2>
+              <p>Against Claude Code and Pi on Opus 5.5, same prompt for each, every run counted.</p>
+            </header>
+            <Benchmarks />
+            <header className="block-head">
+              <h2 className="minor">Topo, measured</h2>
+            </header>
+            <Charts charts={codemap} />
           </div>
-          <picture>
-            {/* on a phone, the middle of the map at a size its names can be read */}
-            <source media="(max-width: 760px)" srcSet="/codemap-close.png" />
-            <img className="shot" src="/codemap.png" alt="The code map of Ibexx's own code: each file a peak, the most used highest, with dashed trails from src/climb.rs to the files it uses and the files that use it" width={2360} height={1416} />
-          </picture>
-          <p className="how">
-            Ibexx&apos;s own code, 201 files. A <code>.ibexxignore</code> file keeps files out of the map and away from the agent&apos;s file tools.
-          </p>
-        </section>
-
-        <section className="band stacked" id="benchmarks">
-          <div className="band-text">
-            <h2>Benchmarks</h2>
-            <p>Against Claude Code and Pi on Opus 5.5, same prompt for each, every run counted.</p>
-          </div>
-          <Benchmarks />
-          <div className="band-text">
-            <h2 className="minor">The code map, measured</h2>
-          </div>
-          <Charts charts={codemap} />
         </section>
 
         <section className="get" id="download">

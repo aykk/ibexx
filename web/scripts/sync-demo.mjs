@@ -265,6 +265,153 @@ if (!html.includes(marker)) throw new Error("the app's page no longer loads its 
 html = html.replace(marker, `<script>${stub}</script>${marker}<script>${after}</script>`);
 fs.writeFileSync(path.join(demo, "index.html"), html);
 
+// ---- the code map, to pick at: the app's own large map over a recording of Ibexx's own code.
+// what the engine said of each file was recorded by scripts/record-map.mjs; the chain between
+// two files and the reach of a change are worked out here from the same links, as the engine
+// works them out, since every file of the recording is on the graph.
+const recorded = path.join(here, "..", "demo", "map.json");
+for (const name of ["function openMapLarge(", "function closeMapLarge(", "function pickFile(", "function fileToMessage(", "function loadMap(", "function stepBackOnMap("]) {
+  if (!script.includes(name)) throw new Error(`the app's page no longer has \`${name}\`, which the map on the site is shown through`);
+}
+const mapStub = `
+const MAP = ${fs.readFileSync(recorded, "utf8").replace(/</g, "\\u003c")};
+localStorage.clear();
+localStorage.setItem("folder", "C:/Users/you/dev/ibexx");
+const paths = MAP.graph.nodes.map((node) => node.path);
+const at = new Map(paths.map((file, i) => [file, i]));
+// uses[i]: the files file i uses. users[i]: the files that use it
+const uses = paths.map(() => []);
+const users = paths.map(() => []);
+for (const [from, to] of MAP.graph.edges) { uses[from].push(to); users[to].push(from); }
+// the fewest links from one file to another, each using the next
+const chain = (from, to) => {
+  const came = new Map([[from, -1]]);
+  const next = [from];
+  for (let n = 0; n < next.length; n++) {
+    for (const other of uses[next[n]]) {
+      if (came.has(other)) continue;
+      came.set(other, next[n]);
+      if (other === to) {
+        const hops = [];
+        for (let back = to; back >= 0; back = came.get(back)) hops.unshift(paths[back]);
+        return hops;
+      }
+      next.push(other);
+    }
+  }
+  return null;
+};
+const missing = (file) => Promise.reject(file + " is not in the map");
+const answers = {
+  has_key: () => true,
+  opening: () => null,
+  rules: () => [],
+  sessions: () => [],
+  changed_files: () => [],
+  code_map: () => MAP.graph,
+  code_map_file: ({ path }) => (MAP.facts[path] ? { path, recent: false, ...MAP.facts[path], changes_with: MAP.facts[path].changes_with.map((other) => ({ ...other, mapped: at.has(other.path) })) } : missing(path)),
+  code_map_trace: ({ from, to }) => {
+    if (!at.has(from) || !at.has(to)) return missing(at.has(from) ? to : from);
+    const there = chain(at.get(from), at.get(to));
+    if (there) return { hops: there, way: "uses" };
+    const back = chain(at.get(to), at.get(from));
+    return back ? { hops: back.reverse(), way: "used_by" } : { hops: [], way: "" };
+  },
+  code_map_impact: ({ path }) => {
+    if (!at.has(path)) return missing(path);
+    const seen = new Set([at.get(path)]);
+    const rings = [];
+    const counts = [];
+    let ring = [at.get(path)];
+    let all = 0;
+    while (ring.length) {
+      const next = [];
+      for (const file of ring) for (const user of users[file]) if (!seen.has(user)) (seen.add(user), next.push(user));
+      next.sort((a, b) => a - b);
+      all += next.length;
+      // four rings are named, sixty files of each, as the engine names them
+      if (next.length && rings.length < 4) (rings.push(next.slice(0, 60).map((file) => paths[file])), counts.push(next.length));
+      ring = next;
+    }
+    return { rings, counts, all };
+  },
+};
+window.__TAURI__ = {
+  core: { invoke: async (command, asked) => (answers[command] ? answers[command](asked || {}) : Promise.reject("This is a recording of Ibexx's own code map.")) },
+  event: { listen: async () => () => {} },
+  dialog: { open: async () => null },
+  window: { getCurrentWindow: () => ({ minimize() {}, toggleMaximize() {}, close() {}, isMaximized: async () => false, onResized: async () => () => {} }) },
+};
+// nothing in the map takes the keyboard, or scrolls the page around it, before the visitor has
+// pressed something in it
+let theirs = false;
+const focusOf = HTMLElement.prototype.focus;
+HTMLElement.prototype.focus = function () { if (theirs) focusOf.call(this, { preventScroll: true }); };
+`;
+const mapAfter = `
+(() => {
+// the map fills the frame it is shown in, and is not left by a key or a button
+closeMapLarge = () => {};
+// a file's path has no message box to go to here
+fileToMessage = () => {};
+addEventListener("pointerdown", () => (theirs = true), true);
+addEventListener("keydown", () => (theirs = true), true);
+// the wheel belongs to the page until the map has been pressed, and again once the pointer
+// has left it: a visitor scrolling down the page is not caught zooming a map
+let held = false;
+const chart = document.getElementById("map-large-chart");
+// the press that takes the map in hand is not also a press on its bare ground: the file that is
+// picked stays picked
+let fresh = false;
+const back = stepBackOnMap;
+stepBackOnMap = () => (fresh ? ((fresh = false), true) : back());
+const hold = (on) => {
+  held = on;
+  document.documentElement.classList.toggle("held", on);
+};
+addEventListener("pointerdown", () => { fresh = !held; hold(true); }, true);
+addEventListener("click", () => (fresh = false));
+document.documentElement.addEventListener("pointerleave", () => hold(false));
+// the wheel is the page's too once the look is as far out as it goes: scrolling on past the map
+// is not stopped by it
+chart.addEventListener("wheel", (event) => { if (!held || (MAP_VIEWS.large.zoom.k <= 1 && event.deltaY > 0)) event.stopImmediatePropagation(); }, true);
+// no agent is at work in a recording: the key names the one mark there is
+const key = document.getElementById("map-key");
+key.replaceChildren(key.querySelector("svg"), "a file, higher the more code uses it");
+leaveHome();
+document.querySelector('#parts [data-part="map"]').click();
+const shown = setInterval(() => {
+  if (!ground.graph) return;
+  clearInterval(shown);
+  openMapLarge();
+  pickFile(MAP.shown || "src/climb.rs");
+  window.parent?.postMessage({ ibexxMap: "ready" }, "*");
+}, 30);
+// the page around the map names a file or a look to show
+addEventListener("message", (event) => {
+  const show = event.data && event.data.ibexxMap;
+  if (!show || !ground.graph) return;
+  if (show.pick) pickFile(show.pick);
+});
+})();
+`;
+// the large map alone, as wide and as high as its frame
+const mapLook = `
+<style>
+html, body { background: transparent; }
+body > *:not(#map-large) { display: none !important; }
+#map-large { position: fixed; inset: 0; padding: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+#map-large .map-card { width: 100vw; height: 100vh; max-width: none; max-height: none; border-radius: 10px; box-shadow: none; }
+#map-shrink, #map-show { display: none; }
+/* the lists scroll once the map is in hand: before that the wheel over them is the page's */
+html:not(.held) #map-large-facts { overflow: hidden; }
+/* what puts a file into a message has no message here */
+#map-large-facts .map-act:nth-child(-n+2) { display: none; }
+</style>`;
+let mapPage = fs.readFileSync(path.join(ui, "index.html"), "utf8");
+mapPage = mapPage.replace(marker, `<script>${mapStub}</script>${marker}<script>${mapAfter}</script>`).replace("</head>", `${mapLook}</head>`);
+fs.writeFileSync(path.join(demo, "map.html"), mapPage);
+
 // figures the page shows beside the recording, taken from the recording itself
 const data = JSON.parse(session);
 fs.writeFileSync(
@@ -272,4 +419,4 @@ fs.writeFileSync(
   JSON.stringify({ task: data.task, model: data.model, tools: data.tools, requests: data.requests, tokens: data.tokens, shown: data.shown, files: data.files, scores: data.scores || null, tries: data.tries || null }, null, 2),
 );
 
-console.log(`demo: the app's page with a recording of ${data.tools} tool calls`);
+console.log(`demo: the app's page with a recording of ${data.tools} tool calls, and the code map of ${JSON.parse(fs.readFileSync(recorded, "utf8")).files} files`);
