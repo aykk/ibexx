@@ -2189,3 +2189,39 @@ Fixed now:
 - A run's save points are deleted with its checkout, except in a climb that kept a later attempt than its first: those are the only runs where an earlier version is worth grading again (the exploratory line above).
 - Money: about 0.4 dollars for the 60 ONE runs and 2.2 for the 60 climbs by the practice. The limit stays 4.00, practice and headroom included.
 - Time: about 10 hours by the practice.
+
+## Test H8: shortening at 500,000 tokens, on a session long enough to reach it (2026-12-12, fixed before any model run, pilot included)
+
+Why: on 2026-12-12 the owner set the mark past which a conversation is shortened to 500,000 tokens. Test H7, written for 100,000, was never run, and its 155-message session does not reach 500,000. This asks H7's question of the default as it now stands, and of H7's own mark beside it.
+
+What shortening does (0.9.6): once a request's prompt passes the mark, the output of tool calls before the six latest replies is replaced by a line naming the tool, its file or command and its length. No model is asked; the person's messages and the agent's replies stay word for word. A summary is written only when nothing is left to drop.
+
+Question: in a session that passes 500,000 tokens when sent whole, does shortening at the default mark keep the work and the rules as well as sending it whole? And what does each mark cost?
+
+Session: the recipe of tests H5 to H7 (`gen_project.py`: one growing project, standing rules, 12 rule changes, questions, asides), made longer by `gen_project_long.py`: each module gets `extra` more jobs that add one test, a kind of job the checker already counts. Nothing else of the recipe changes. `extra` is fixed after the pilot, so that the whole conversation is projected to end between 700,000 and 850,000 tokens: well past the mark, and under the 1,048,576 the model holds. The counted session is seed 402, never generated before and generated once, after `extra` is fixed.
+
+Arms, one binary (Ibexx 0.9.6 as released), model deepseek-v4.1-flash-fast, all runs side by side:
+- W, whole: `--shorten-at 0`. Twice.
+- D, the default: nothing said, so 500,000. Three times.
+- T, test H7's arm: `--shorten-at 100000`. Three times.
+Each message is one `ibexx run --continue` with `--yes --allow read,write --max-turns 100` and a 7-minute cap, as in H5. The agent's commands run in a jail that shows no home folder.
+
+Count: the lenient reading fixed in test H4 (`LENIENT=1 check_project.py`).
+
+Bars for D, the default:
+1. Work: no message fails, and on the mean at most 2 jobs fewer than W pass.
+2. Rules: D's mean of breaks per 100 is at most W's mean plus the gap between W's two runs, and no single D run is above twice W's worse run or 2.0 per 100, whichever is higher.
+3. Cost: D's mean is not above W's mean by more than the gap between W's two runs.
+Bars for T: H7's. Cost at most 60 per 100 of W's mean; work and rules as bars 1 and 2.
+
+Also reported, no bar: stale breaks; breaks per 100 in the messages after D's first shortening, beside the same messages in W; how many times each run shortened and the largest prompt; requests; how often the agent read a dropped file again; cost from the recorder.
+
+What follows, fixed now: the owner set the default by word, so no result changes it by itself. If D meets its bars, the README may say the default was tested, on which model, with the numbers. If D misses bar 1 or 2, the owner is told first and plainly. T's result says whether a lower mark would be cheaper at the same rule keeping; that is for the owner to weigh.
+
+Pilot, not counted: the development seed 301 with `extra` 4, W only, the first 40 messages, once. It gives tokens a message, seconds a message and how well this model keeps the rules at all. If W breaks more than 10 rules per 100 in the pilot, this model does not keep rules well enough for the question: the test is not run on it, and that is reported.
+
+Prediction, before any run: W's prompts end between 600,000 and 800,000 tokens. D shortens once or twice, late; its cost is 80 to 95 per 100 of W's and its rule keeping is within W's range. T shortens six times or more and costs 25 to 45 per 100 of W; its rule keeping is within W's range, because nothing restates the rules. W itself breaks 1 to 4 per 100 on this model (Haiku 5.5 broke 0.6 to 0.9). All jobs pass in every arm but for one or two. Predicted outcome: D meets its three bars, T meets H7's. How it would fail: with its old tool output gone the agent no longer knows what a module holds, reads it again every job (cost) or guesses (work).
+
+Money: by the session's size and this model's prices, about 0.5 to 3 dollars for a W run, less for the others; priced by the pilot before the counted runs. Nothing new starts at 8.00 dollars.
+
+Limits: one session, one small model through a reseller, two or three runs an arm. The mark is crossed once or twice in D, so D says little about many shortenings in a row; T does.
