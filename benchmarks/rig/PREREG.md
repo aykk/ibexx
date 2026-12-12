@@ -2225,3 +2225,39 @@ Prediction, before any run: W's prompts end between 600,000 and 800,000 tokens. 
 Money: by the session's size and this model's prices, about 0.5 to 3 dollars for a W run, less for the others; priced by the pilot before the counted runs. Nothing new starts at 8.00 dollars.
 
 Limits: one session, one small model through a reseller, two or three runs an arm. The mark is crossed once or twice in D, so D says little about many shortenings in a row; T does.
+
+## Test Z on a cheap model: Ibexx beside Claude Code, Codex and OMP on the same bug fixes (2026-12-12, fixed before any model run of it, practice included)
+
+This takes the place of test Z as written on 2026-12-09 and changed this morning. What is new: the address the owner's credits are at answers in three shapes (chat completions, Responses, Messages), so each tool can be pointed at the same cheap model in the shape it speaks. No gateway is needed for Codex, and Claude Code spends nothing of the owner's Claude plan.
+
+Question: on test M's 30 tasks and one model, how many does each tool resolve, and at what cost counted from the API side?
+
+Tools, each at its newest release today, each headless, each at its own defaults:
+- Ibexx 0.9.6, `ibexx run`, the flags of test J's ONE arm. Speaks chat completions.
+- Claude Code 2.1.346, `claude -p`, flags as in test R. Speaks Messages.
+- Codex 0.177.3, `codex exec`. Speaks Responses.
+- OMP 19.5.1 (oh-my-pi, the fork of Pi the owner named). Speaks chat completions.
+Left out, and why: agy takes Gemini models only and there is no key for it; on a model of its own it would compare tool and model together. Pi itself is not run again; test R measured it.
+How each is pointed at the address is read from its own help and docs and fixed by its practice run. Each gets a fresh settings folder; none sees the home folder; self-update and telemetry are switched off where there is a switch.
+
+Model for all: deepseek-v4.1-flash-fast, through the recorder. Where a tool names a second, smaller model for side work, it is given the same model, so nothing asks the address for a model it does not have.
+
+Said plainly before any run: Claude Code and Codex are built for their makers' models. Here each talks to another maker's small model, through the reseller's version of its API shape. A low count for one of them may be that translation and not the tool. This test says nothing of how they do on their own models; test R measured Claude Code on Opus 5.5.
+
+Practice, not counted: each tool once on test R's task 31. A tool that cannot finish a turn with tool calls on this model through this address is left out, and that is said. Practice runs go one at a time while test J's batch is running on the same machine.
+
+Runs: 30 tasks x the tools that pass practice x 2. The tools of a task side by side, two tasks at a time, each run on 3 cores (not 4 as in test R, so that eight fit), a 15-minute cap, 4 GB for the task's container, test R's task text word for word, pass 1 of every task before pass 2. The batch starts when test J's has ended.
+
+Ibexx's own runs are made again here and not taken from test J. Test J's ONE arm and this test's Ibexx arm are then the same thing run four times: their spread is reported as a check on how much two runs of one tool differ. They are not pooled.
+
+Main metric: resolved runs of 60 per tool, by `swebench eval` 5.0.2. Also reported, every run: cost and requests from the recorder, wall time.
+
+Claim rule, as test R: tools are compared pair by pair over the same 30 tasks. A difference counts only if the 95 percent bootstrap interval over tasks (10,000 resamples, seed 20261212) leaves out 0 and it is larger than the largest gap between any one tool's own two passes. Otherwise: no difference found. "Level" is a result. Cost: "lower" or "higher" only if the bootstrap interval of the ratio (geometric mean over tasks) leaves out 1.
+
+Prediction, before any run: Ibexx resolves 40 to 52 of 60. OMP is within 5 of Ibexx. Claude Code is within 6 of Ibexx and costs 2 to 4 times as much a run, because its prompt is the largest. Codex either fails its practice or ends 8 or more below Ibexx: its edit tool is shaped for its maker's models. No difference by the rule among Ibexx, OMP and Claude Code. Ibexx's cost a run is the lowest or within a fifth of the lowest.
+
+What follows: the README's benchmark line may add this table, said as what it is: a cheap model, not the tools' own. No winner is named unless a difference passes the rule.
+
+Money: under a cent a run for Ibexx by test J; the others unknown until their practice. Nothing new starts at 5.00 dollars.
+
+Limits: one small model through a reseller; Python bug fixes in famous projects; defaults of the day; three API shapes, of which two are the reseller's translations.
