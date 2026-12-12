@@ -307,9 +307,10 @@ pub(crate) struct Climbing {
 /// loop, the same scoring and the same words at the end. Each try is the
 /// tab's agent, which asks the person in the tab as a message does, and
 /// Stop ends the climb as Ctrl-C ends it on the command line. A try has the
-/// built-in tools, the score, the code map, and the person's hooks and
-/// rules. It does not have what a try on the command line also has: skills,
-/// helpers, web lookups and tool servers. What a try does is shown in the
+/// built-in tools, the score, the person's hooks and rules, and what a
+/// message's agent in the tab is given: skills, the web, helpers, a browser
+/// and their tool servers, less what could reach a file kept from it. What a
+/// try does is shown in the
 /// tab as a message's work is, and a note the person leaves meanwhile
 /// reaches the try running and every try after it.
 pub(crate) fn climb_in(
@@ -323,7 +324,10 @@ pub(crate) fn climb_in(
     let workspace = PathBuf::from(workspace)
         .canonicalize()
         .with_context(|| format!("the folder {workspace} was not found"))?;
-    let Models { main: engine, .. } = models_for(model, effort)?;
+    let Models {
+        main: engine,
+        helper,
+    } = models_for(model, effort)?;
     let engine = with_fallbacks(app, shared.id, engine, model, effort)?;
     let home = ibexx::home::dir();
     let kept = Arc::new(Allowed::for_workspace(home.as_deref(), &workspace)?);
@@ -354,13 +358,24 @@ pub(crate) fn climb_in(
     // their hooks, their rules, the code map, how a long try is shortened.
     // without the hooks a guard of theirs did not run in a climb at all
     let set = ibexx::settings::load(home.as_deref())?;
-    if ibexx::settings::topo_tools_on(set.topo_tools) {
-        ibexx::topo::register(&mut tools);
-    }
-    // asking the project's language server about a name, where the settings ask for it
-    if set.lookup.unwrap_or(false) {
-        ibexx::nav::register(&mut tools);
-    }
+    // and what a message's agent in this tab is given: their skills, the web,
+    // helpers, a browser, their tool servers. a try had none of these, and
+    // worked without what the chat it was started from had
+    let only = set
+        .skills_from
+        .as_deref()
+        .and_then(|words| ibexx::skills::sources(words).ok());
+    let extra: Vec<PathBuf> = set.skills_dirs.iter().map(PathBuf::from).collect();
+    let found = ibexx::skills::find_with(
+        &workspace,
+        home.as_deref(),
+        ibexx::home::person().as_deref(),
+        only.as_deref(),
+        &extra,
+    );
+    work::give_tools(
+        app, shared, &workspace, &set, &engine, &helper, &rules, found, &mut tools,
+    )?;
     let shorten_by = set
         .shorten_by
         .as_deref()
