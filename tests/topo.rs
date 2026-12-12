@@ -2625,10 +2625,26 @@ fn a_change_reaches_the_files_that_use_a_file_ring_after_ring() {
 #[test]
 fn a_use_nested_deeper_than_any_code_is_read_and_not_followed_to_the_bottom() {
     // read to its bottom, the stack ran out and took the whole program with
-    // it, and the next map of the same folder too
+    // it, and the next map of the same folder too. a file this deep is
+    // stopped by the count of open brackets, before its `use` is looked at:
+    // the tree's own limit is checked below, and in `imports.rs`
     let deep = format!("use {}{};\n", "{".repeat(16_000), "}".repeat(16_000));
     let read = tags(Lang::Rust, deep.as_bytes());
     assert!(read.imports.is_empty(), "{:?}", read.imports);
+    // a tree nested past what a `use` is read to, in a file that is read:
+    // what is nearer than that is taken, what is deeper is left
+    let past = format!(
+        "use a::{{near, {}far{}}};\n",
+        "c::{".repeat(30),
+        "}".repeat(30)
+    );
+    let read = tags(Lang::Rust, past.as_bytes());
+    let from: Vec<&str> = read
+        .imports
+        .iter()
+        .map(|import| import.from.as_str())
+        .collect();
+    assert_eq!(from, ["a::near"], "{:?}", read.imports);
     // a file nested past what code is, in any language, is not read at all:
     // the grammar would be minutes on it. it is in the map, and says nothing
     let began = std::time::Instant::now();
@@ -2798,6 +2814,41 @@ fn a_project_package_named_as_one_of_pythons_own_is_the_projects_where_the_modul
         "import profile\n\ndef time_it():\n    profile.run('show()')\n",
     );
     assert!(uses(&ws, "shop/slow.py").is_empty());
+
+    // the package in a folder of the project, not at its top: Python finds
+    // it from where the importing file is, upward
+    let (_guard, ws) = places();
+    write(&ws, "backend/profile/__init__.py", "LABEL = 'profile'\n");
+    write(
+        &ws,
+        "backend/profile/models.py",
+        "class Member:\n    pass\n",
+    );
+    write(
+        &ws,
+        "backend/profile/views.py",
+        "from profile.models import Member\n\ndef show():\n    return Member()\n",
+    );
+    assert_eq!(
+        uses(&ws, "backend/profile/views.py"),
+        [link("backend/profile/models.py", &["Member"], 1)]
+    );
+    write(
+        &ws,
+        "backend/shop/admin.py",
+        "from profile import models\n\ndef show():\n    return models.Member()\n",
+    );
+    let admin = uses(&ws, "backend/shop/admin.py");
+    assert_eq!(admin.len(), 1, "{admin:?}");
+    assert_eq!(admin[0].0, "backend/profile/models.py");
+    // a file of another part of the project does not reach it: no folder
+    // above that file holds the package
+    write(
+        &ws,
+        "tools/report.py",
+        "from profile.models import Member\n\ndef show():\n    return Member()\n",
+    );
+    assert!(uses(&ws, "tools/report.py").is_empty());
 }
 
 #[test]
@@ -3013,15 +3064,17 @@ fn a_crate_of_a_workspace_is_led_to_by_the_name_its_manifest_gives_it() {
 #[test]
 fn a_scripts_path_alias_is_followed_through_the_config_it_extends() {
     let (_guard, ws) = places();
+    // the config that says where paths lead is in a folder of its own, not
+    // above the file that imports: it is reached only through `extends`
     write(
         &ws,
-        "web/tsconfig.base.json",
-        "{\n  // kept apart, for every package\n  \"compilerOptions\": {\n    \"baseUrl\": \".\",\n    \"paths\": { \"@lib/*\": [\"src/lib/*\"], },\n  },\n}\n",
+        "config/tsconfig.base.json",
+        "{\n  // kept apart, for every package\n  \"compilerOptions\": {\n    \"baseUrl\": \"../web\",\n    \"paths\": { \"@lib/*\": [\"src/lib/*\"], },\n  },\n}\n",
     );
     write(
         &ws,
         "web/tsconfig.json",
-        "{ \"extends\": \"./tsconfig.base\" }\n",
+        "{ \"extends\": \"../config/tsconfig.base\" }\n",
     );
     write(
         &ws,
@@ -3054,8 +3107,8 @@ fn a_scripts_path_alias_is_followed_through_the_config_it_extends() {
     // the config changed: the same import leads elsewhere in the next map
     write(
         &ws,
-        "web/tsconfig.base.json",
-        "{ \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@lib/*\": [\"src/other/*\"] } } }\n",
+        "config/tsconfig.base.json",
+        "{ \"compilerOptions\": { \"baseUrl\": \"../web\", \"paths\": { \"@lib/*\": [\"src/other/*\"] } } }\n",
     );
     assert_eq!(
         uses(&ws, "web/src/app/user.ts"),
@@ -3064,6 +3117,126 @@ fn a_scripts_path_alias_is_followed_through_the_config_it_extends() {
             link("web/src/other/store.ts", &["saveItem"], 1)
         ]
     );
+}
+
+#[test]
+fn a_script_config_that_extends_itself_over_and_over_is_followed_once() {
+    let (_guard, ws) = places();
+    // a config whose `extends` names itself three hundred times. each was
+    // followed again at every step: three hundred to the fourth configs,
+    // and the program died of it
+    let itself = vec!["\"./tsconfig.json\""; 300].join(", ");
+    write(
+        &ws,
+        "web/tsconfig.json",
+        &format!("{{ \"extends\": [{itself}] }}\n"),
+    );
+    write(&ws, "web/page.ts", "export function page() {}\n");
+    // and two that extend each other, each many times over. the one above
+    // the file still says where its alias leads
+    let base = vec!["\"./tsconfig.base.json\""; 60].join(", ");
+    let back = vec!["\"./tsconfig.json\""; 60].join(", ");
+    write(
+        &ws,
+        "app/tsconfig.json",
+        &format!("{{ \"extends\": [{base}] }}\n"),
+    );
+    write(
+        &ws,
+        "app/tsconfig.base.json",
+        &format!(
+            "{{ \"extends\": [{back}], \"compilerOptions\": {{ \"paths\": {{ \"@lib/*\": [\"src/lib/*\"] }} }} }}\n"
+        ),
+    );
+    write(
+        &ws,
+        "app/src/lib/store.ts",
+        "export function saveItem() {}\n",
+    );
+    write(
+        &ws,
+        "app/src/other/store.ts",
+        "export function saveItem() {}\n",
+    );
+    write(
+        &ws,
+        "app/src/user.ts",
+        "import { saveItem } from '@lib/store';\n\nsaveItem();\n",
+    );
+    let began = std::time::Instant::now();
+    assert_eq!(
+        uses(&ws, "app/src/user.ts"),
+        [link("app/src/lib/store.ts", &["saveItem"], 1)]
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn a_bare_script_import_is_someone_elses_unless_it_may_be_an_alias() {
+    let (_guard, ws) = places();
+    // no `package.json` anywhere: an import map, Deno, a folder of static
+    // files. a package is a package all the same, and a file of the project
+    // that defines a name of its is not what was imported
+    write(&ws, "static/util.js", "export function debounce() {}\n");
+    write(
+        &ws,
+        "static/app.js",
+        "import { debounce } from \"lodash-es\";\n\ndebounce();\n",
+    );
+    assert!(uses(&ws, "static/app.js").is_empty());
+    write(&ws, "static/expect.js", "export function expect() {}\n");
+    write(
+        &ws,
+        "static/spec.js",
+        "import { expect } from \"@jest/globals\";\n\nexpect(1);\n",
+    );
+    assert!(uses(&ws, "static/spec.js").is_empty());
+    // what may be an alias, and led to no file, leaves its name to link by
+    // spelling: `@/`, `~/`, `#`
+    write(&ws, "static/keep.js", "export function keepItem() {}\n");
+    for (file, from) in [
+        ("static/one.js", "@/lib/missing"),
+        ("static/two.js", "~/lib/missing"),
+        ("static/three.js", "#internal/missing"),
+    ] {
+        write(
+            &ws,
+            file,
+            &format!("import {{ keepItem }} from \"{from}\";\n\nkeepItem();\n"),
+        );
+        assert_eq!(
+            uses(&ws, file),
+            [link("static/keep.js", &["keepItem"], 0)],
+            "{from}"
+        );
+    }
+    // and a pattern that a config above the file names
+    write(
+        &ws,
+        "web/tsconfig.json",
+        "{ \"compilerOptions\": { \"paths\": { \"lib/*\": [\"src/lib/*\"] } } }\n",
+    );
+    write(&ws, "web/hold.ts", "export function holdItem() {}\n");
+    write(
+        &ws,
+        "web/user.ts",
+        "import { holdItem } from 'lib/gone';\n\nholdItem();\n",
+    );
+    assert_eq!(
+        uses(&ws, "web/user.ts"),
+        [link("web/hold.ts", &["holdItem"], 0)]
+    );
+    // the same words where no config names them are a package
+    write(
+        &ws,
+        "tools/user.ts",
+        "import { holdItem } from 'lib/gone';\n\nholdItem();\n",
+    );
+    assert!(uses(&ws, "tools/user.ts").is_empty());
 }
 
 #[test]

@@ -899,6 +899,10 @@ fn is_script_config(name: &str) -> bool {
 
 /// How many configs one is followed through by what it `extends`.
 const EXTENDS_STEPS: usize = 3;
+/// The most configs followed from one in all. Each is followed once: a
+/// config that named itself three hundred times was read three hundred to
+/// the fourth times over, and the program died of it.
+const EXTENDS_MOST: usize = 32;
 
 /// The modules of Python's own library: `sys.stdlib_module_names` of
 /// Python 3.14. An import of one leads to no file of the project.
@@ -1459,7 +1463,14 @@ impl Roots {
             let (mut base, mut paths) = own_aliases(dir, json);
             // what it does not say itself, the config it extends may: a
             // step at a time, each config's paths from where that one is
-            let mut at: Vec<String> = extended(dir, json, &configs);
+            let mut seen: BTreeSet<String> = BTreeSet::from([path.clone()]);
+            let mut fresh = |named: Vec<String>| -> Vec<String> {
+                named
+                    .into_iter()
+                    .filter(|one| seen.len() <= EXTENDS_MOST && seen.insert(one.clone()))
+                    .collect()
+            };
+            let mut at: Vec<String> = fresh(extended(dir, json, &configs));
             for _ in 0..EXTENDS_STEPS {
                 let mut next = Vec::new();
                 for parent in &at {
@@ -1469,7 +1480,7 @@ impl Roots {
                     let (parent_base, parent_paths) = own_aliases(dir, json);
                     base = base.or(parent_base);
                     paths = paths.or(parent_paths);
-                    next.extend(extended(dir, json, &configs));
+                    next.extend(fresh(extended(dir, json, &configs)));
                 }
                 if next.is_empty() || (base.is_some() && paths.is_some()) {
                     break;
@@ -1519,10 +1530,15 @@ impl Roots {
         self.crate_dirs.contains(dir) || (self.crate_dirs.is_empty() && dir.is_empty())
     }
 
-    /// Whether what a script imports by a name that is not a path is someone
-    /// else's for sure: one of Node's own modules, anything named with a
-    /// scheme (`node:fs`, `bun:test`), or a package a `package.json` above
-    /// the file says it depends on.
+    /// Whether what a script imports by a name that is not a path, and that
+    /// led to no file, is someone else's. One of Node's own modules is,
+    /// anything named with a scheme (`node:fs`, `bun:test`), and a package a
+    /// `package.json` above the file says it depends on. Of the rest, only
+    /// what may be an alias this pass could not lead anywhere is left to
+    /// link by spelling: `@/x`, `~/x`, `#x`, and a pattern that a config
+    /// above the file names. Any other bare name is a package, listed or
+    /// not: with no `package.json` at all, `lodash-es` linked to the one
+    /// file of the project that defined a name of its.
     fn script_outside(&self, path: &str, from: &str) -> bool {
         static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z][A-Za-z0-9+.-]*:"));
         if SCHEME.is_match(from) {
@@ -1546,9 +1562,26 @@ impl Roots {
         {
             return false;
         }
-        self.packages
+        if self
+            .packages
             .iter()
             .any(|known| under(path, &known.dir) && known.needs.contains(&package))
+        {
+            return true;
+        }
+        let alias = from.starts_with("@/")
+            || from.starts_with("~/")
+            || from.starts_with('#')
+            || self
+                .scripts
+                .iter()
+                .filter(|aliases| under(path, &aliases.dir))
+                .flat_map(|aliases| &aliases.paths)
+                .any(|(pattern, _)| match pattern.split_once('*') {
+                    Some((before, _)) => from.starts_with(before),
+                    None => pattern == from,
+                });
+        !alias
     }
 }
 
@@ -1666,6 +1699,9 @@ impl<'a> Index<'a> {
             inits: HashMap::new(),
             python_dirs: HashSet::new(),
         };
+        // the folders already listed: asked of the list itself, ten thousand
+        // folders of one name were gone through for every file
+        let mut go_seen: HashSet<&'a str> = HashSet::new();
         for (i, unit) in units.iter().enumerate() {
             let (dir, family) = (folder(unit.path), unit.lang.family());
             index.at.insert(unit.path, i);
@@ -1695,9 +1731,8 @@ impl<'a> Index<'a> {
             index.sets_of[i].dedup();
             match unit.lang {
                 Lang::Go => {
-                    let dirs = index.go_dirs.entry(file_name(dir)).or_default();
-                    if !dirs.contains(&dir) {
-                        dirs.push(dir);
+                    if go_seen.insert(dir) {
+                        index.go_dirs.entry(file_name(dir)).or_default().push(dir);
                     }
                 }
                 Lang::Python => {
@@ -2105,12 +2140,10 @@ fn rust_reach(index: &Index, roots: &Roots, unit: &Unit, reach: &mut Reach) {
 
 const PY: [&str; 3] = [".py", "/__init__.py", ".pyi"];
 
-/// The file of a Python module named from the top. It is looked for where
-/// Python would find it: from the file's own folder upward to the top of
-/// the project, and in a `src` beside each of those. A path of two parts
-/// or more says enough to be looked for anywhere else too, where one file
-/// alone ends with it; a single name does not, and is then someone else's.
-fn python_module(index: &Index, path: &str, dotted: &str) -> Option<usize> {
+/// The file of a Python module where Python would find it from a file: from
+/// the file's own folder upward to the top of the project, and in a `src`
+/// beside each of those.
+fn python_near(index: &Index, path: &str, dotted: &str) -> Option<usize> {
     let rel = dotted.replace('.', "/");
     let mut dir = Some(folder(path));
     while let Some(at) = dir {
@@ -2123,9 +2156,22 @@ fn python_module(index: &Index, path: &str, dotted: &str) -> Option<usize> {
         }
         dir = (!at.is_empty()).then(|| folder(at));
     }
+    None
+}
+
+/// The file of a Python module named from the top. It is looked for where
+/// Python would find it: from the file's own folder upward to the top of
+/// the project, and in a `src` beside each of those. A path of two parts
+/// or more says enough to be looked for anywhere else too, where one file
+/// alone ends with it; a single name does not, and is then someone else's.
+fn python_module(index: &Index, path: &str, dotted: &str) -> Option<usize> {
+    if let Some(found) = python_near(index, path, dotted) {
+        return Some(found);
+    }
     if !dotted.contains('.') {
         return None;
     }
+    let rel = dotted.replace('.', "/");
     let near = folder(path);
     let module = index.ending(&format!("{rel}.py"), near);
     if let [one] = module.as_slice() {
@@ -2146,31 +2192,27 @@ fn python_led(index: &Index, path: &str, import: &Import) -> Led {
     let dots = from.chars().take_while(|c| *c == '.').count();
     let rest = &from[dots..];
     // Python's own library is no file of the project, unless the project
-    // has the very module asked for under that name at its top or in `src`.
-    // Python looks there first: `from profile.models import Profile` with
-    // a `profile/models.py` is the project's. the bare name stays Python's:
-    // `import logging` inside a package does not mean the `logging.py`
-    // beside the file
+    // has the very module asked for under that name where Python looks
+    // first: from the file's folder upward, and in a `src` beside each of
+    // those. `from profile.models import Profile` with a `profile/models.py`
+    // there is the project's. it is not looked for anywhere else, as a
+    // module of another name is. the bare name stays Python's: `import
+    // logging` inside a package does not mean the `logging.py` beside the
+    // file
     let first = rest.split('.').next().unwrap_or(rest);
     if dots == 0 && PYTHON_STD.binary_search(&first).is_ok() {
-        let at_top = |dotted: &str| -> Option<usize> {
-            let rel = dotted.replace('.', "/");
-            [rel.clone(), format!("src/{rel}")]
-                .iter()
-                .find_map(|base| index.with(base, &PY))
-        };
         let mut found: Vec<usize> = Vec::new();
         if rest.contains('.') {
-            found.extend(at_top(rest));
+            found.extend(python_near(index, path, rest));
         }
-        if found.is_empty() && import.from == rest {
+        if found.is_empty() {
             // `from profile import models`: a module of it taken by name
             found.extend(
                 import
                     .names
                     .iter()
                     .filter(|name| name.as_str() != first)
-                    .filter_map(|name| at_top(&format!("{rest}.{name}"))),
+                    .filter_map(|name| python_near(index, path, &format!("{rest}.{name}"))),
             );
         }
         return Led::files(found);
@@ -2537,6 +2579,24 @@ mod tests {
             "{:?}",
             began.elapsed()
         );
+    }
+
+    #[test]
+    fn a_mark_looked_for_ahead_is_kept_until_it_is_passed() {
+        // the time the test above allows would not tell a mark looked for
+        // again at every asking from one that is kept: this does
+        let text = "a(b)c(d";
+        let mut ahead = Ahead::new(')');
+        assert_eq!(ahead.at(text, 0), Some(3));
+        assert_eq!(ahead.kept, Some((0, Some(3))));
+        // asked from further on, before what was found: it is not looked for again
+        assert_eq!(ahead.at(text, 2), Some(3));
+        assert_eq!(ahead.kept, Some((0, Some(3))));
+        // past it, it is, and that there is none is kept too
+        assert_eq!(ahead.at(text, 4), None);
+        assert_eq!(ahead.kept, Some((4, None)));
+        assert_eq!(ahead.at(text, 6), None);
+        assert_eq!(ahead.kept, Some((4, None)));
     }
 
     #[test]
