@@ -47,8 +47,8 @@
 - 朝目标攀登：只保留能超过你基准分数的代码（准确率、速度、通过的测试数），再用智能体永远看不到的测试复查。
   - `ibexx climb "raise the accuracy of train.py" --score "python score.py dev" --holdout "python score.py heldout"`
   - `--score` 输出要超过的分数，`--holdout` 用智能体看不到的数据打分
-  - `--hide data/heldout` 让智能体看不到这个文件夹，`--protect score.py` 不让它改评分脚本
-  - `--sandbox` 让评分命令和 `--agent` 命令在系统沙箱里运行；Windows 上先运行一次 `ibexx sandbox setup`
+  - `--hide data/heldout` 用系统沙箱让智能体和评分命令都看不到这个文件夹；Windows 上先运行一次 `ibexx sandbox setup`。`--protect score.py` 不让它改评分脚本
+  - `--sandbox` 让 held-out 命令和 `--agent` 命令也在沙箱里运行
   - 没有数字的目标用 `--judge` 代替 `--score`：一个全新的评审把每次尝试和目前最好的版本比较，交换两个版本的位置问两次，两次都选中这次尝试才保留；是否比一轮完成的工作更好，尚未测量
   - 智能体可以完整读取之前的尝试，`--no-attempts` 去掉这一项；在 9 个小任务上，它在大多数尝试里都读了，最终分数并没有更高（[测试 A](benchmarks/README.md)）
   - 在应用里，Climb 是消息框下方的一种模式：攀登时写下的备注会送到正在进行的这次尝试，以及之后的每一次尝试

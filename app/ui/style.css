@@ -133,7 +133,6 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 .tab.closing .tab-close { color: var(--red); }
 /* a climb set up in a tab, and its tries as they come */
 .climb-meta { margin: 4px 0 6px; font: 12px var(--mono); color: var(--label); }
-.climb-meta .off { color: var(--peach); cursor: help; }
 .attempts { margin: 6px 0 0; padding: 0; list-style: none; }
 .attempts li { display: grid; grid-template-columns: 64px 1fr 120px 80px; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .attempts .n { font: 12px var(--mono); color: var(--label); }

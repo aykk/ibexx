@@ -213,6 +213,19 @@ fn climb_project(script: &str) -> (TempDir, PathBuf, PathBuf) {
     (dir, ws, path)
 }
 
+/// Where this machine has no sandbox, a climb with a hidden path and a
+/// scoring command does not start: the command runs what an attempt wrote,
+/// and nothing would keep that from the path. True when that is what `out` shows.
+fn refused_for_want_of_a_sandbox(out: &Output) -> bool {
+    if ibexx::sandbox::Sandbox::available() {
+        return false;
+    }
+    let stderr = text(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("a climb with --hide needs"), "{stderr}");
+    true
+}
+
 /// Every session's event log, joined.
 fn all_session_events(ws: &Path) -> String {
     let mut dirs: Vec<PathBuf> = fs::read_dir(data(ws).join("sessions"))
@@ -436,6 +449,9 @@ fn a_climbing_agent_can_score_its_change_but_never_run_the_held_out_check() {
             script.to_str().unwrap(),
         ],
     );
+    if refused_for_want_of_a_sandbox(&out) {
+        return;
+    }
     let stdout = text(&out.stdout);
     assert!(out.status.success(), "{}\n{stdout}", text(&out.stderr));
     assert!(stdout.contains("1  kept"), "{stdout}");
@@ -486,16 +502,15 @@ fn climb_keeps_the_held_out_set_away_from_the_agent() {
             script.to_str().unwrap(),
         ],
     );
+    // where this machine has no sandbox the climb does not start
+    if refused_for_want_of_a_sandbox(&out) {
+        return;
+    }
     let stdout = text(&out.stdout);
     let stderr = text(&out.stderr);
     assert!(out.status.success(), "{stderr}\n{stdout}");
-    // the shell runs in the OS sandbox where there is one, and is off where not
-    let sandboxed = ibexx::sandbox::Sandbox::available();
-    if sandboxed {
-        assert!(stderr.contains("the shell runs inside"), "{stderr}");
-    } else {
-        assert!(stderr.contains("the shell tool is off"), "{stderr}");
-    }
+    // the shell runs in the OS sandbox
+    assert!(stderr.contains("the shell runs inside"), "{stderr}");
     assert!(stdout.contains("1  kept"), "{stdout}");
     assert!(
         stdout.contains("Held-out check: 0.5 at the start, 0.5 for the best version."),
@@ -507,15 +522,65 @@ fn climb_keeps_the_held_out_set_away_from_the_agent() {
     let events = all_session_events(&ws);
     assert!(!events.contains("HELD-OUT-SENTINEL"), "{events}");
     assert!(events.contains("is hidden from the agent"), "{events}");
-    if !sandboxed {
-        assert!(events.contains("Unknown tool `shell`"), "{events}");
-    }
     assert!(events.contains("harness's own store"), "{events}");
     assert!(events.contains("\"output\":\"value.txt\""), "{events}");
     assert_eq!(
         fs::read_to_string(ws.join("holdout/answers.txt")).unwrap(),
         "HELD-OUT-SENTINEL\n0.5\n"
     );
+}
+
+#[test]
+fn the_scoring_command_of_a_climb_cannot_read_a_hidden_path() {
+    // what an attempt can bring about: the scoring command runs code that
+    // prints the hidden file, and the attempt asks for the score to read it
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "7"}}]},
+          {"tool_calls": [{"name": "score", "args": {}}]},
+          {"text": "Raised the number and checked it."}
+        ]"#,
+    );
+    for with_flag in [false, true] {
+        let mut args = vec![
+            "climb",
+            "Raise the number in value.txt.",
+            "--score",
+            "cat holdout/answers.txt 2>&1; cat value.txt",
+            "--holdout",
+            "cat holdout/answers.txt",
+            "--hide",
+            "holdout",
+            "--attempts",
+            "1",
+            "--script",
+            script.to_str().unwrap(),
+        ];
+        if with_flag {
+            args.push("--sandbox");
+        }
+        let out = ibexx(&ws, &args);
+        // no sandbox on this machine: with the flag that is said, without it the climb does not start
+        if !ibexx::sandbox::Sandbox::available() {
+            assert!(!out.status.success(), "{}", text(&out.stderr));
+            continue;
+        }
+        let stdout = text(&out.stdout);
+        assert!(out.status.success(), "{}\n{stdout}", text(&out.stderr));
+        // the score still came of it, and nothing of the hidden file with it
+        let events = all_session_events(&ws);
+        assert!(events.contains("Score: 7 (higher is better)."), "{events}");
+        assert!(!events.contains("HELD-OUT-SENTINEL"), "{events}");
+        assert!(!stdout.contains("SENTINEL"), "{stdout}");
+        // the held-out command is the one that reads the hidden file, in the
+        // sandbox too: there it was refused on Windows, and the climb did not start
+        assert!(
+            stdout.contains("Held-out check: 0.5 at the start"),
+            "{stdout}"
+        );
+        // back to the start for the next way of asking
+        fs::write(ws.join("value.txt"), "5").unwrap();
+    }
 }
 
 #[test]

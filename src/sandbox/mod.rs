@@ -36,6 +36,12 @@ pub struct Sandbox {
     /// a writable path lies beneath one: held-out data kept elsewhere, or the
     /// store a copy of the workspace sits in.
     pub masked: Vec<PathBuf>,
+    /// Paths this command reads although another command of the same run is
+    /// kept from them: the held-out data, for the held-out command. Only
+    /// Windows is told anything by this. Elsewhere each command's sandbox is
+    /// a view of its own; on Windows what one command is kept from, the
+    /// account is kept from until it is let in again.
+    pub open: Vec<PathBuf>,
 }
 
 impl Sandbox {
