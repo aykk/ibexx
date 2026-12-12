@@ -850,10 +850,13 @@ fn a_pasted_screenshot_goes_with_the_message_and_can_be_taken_off_first() {
           for (const item of items) data.items.add(item);
           return box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
         };
-        // a picture is read off the clipboard in its own time: wait for it to show, not for a clock
+        // a picture is read off the clipboard in its own time: wait for it to show, not for a clock.
+        // the page's clock is not the machine's here, and runs ahead of a read on a busy one: many
+        // short waits give the read as many turns as a few long ones gave it, in a quarter of the
+        // clock's time. on a loaded Mac the picture had not shown when 400 waits were over
         const pictures = () => document.querySelectorAll("#pasted .picture").length;
         const until = async (count) => {
-          for (let n = 0; n < 400 && pictures() !== count; n++) await new Promise((done) => setTimeout(done, 10));
+          for (let n = 0; n < 2500 && pictures() !== count; n++) await new Promise((done) => setTimeout(done, 1));
         };
         // words pasted as words are left to the box
         const words = paste([]);
