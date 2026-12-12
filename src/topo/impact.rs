@@ -151,11 +151,13 @@ impl Map {
                 } else {
                     String::new()
                 };
-                out.push_str(&format!(
-                    "  {}: {}{more}\n",
-                    self.files[j].path,
+                // imported, with none of its names matched
+                let taken = if names.is_empty() {
+                    "imported".to_string()
+                } else {
                     list.join(", ")
-                ));
+                };
+                out.push_str(&format!("  {}: {taken}{more}\n", self.files[j].path));
             }
         }
         out.push_str(&self.history_of(&file.path, file.changes, visible));

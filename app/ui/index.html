@@ -44,7 +44,7 @@
   <div class="home-side">
     <div class="home-column">
       <h1 id="home-title">Welcome</h1>
-      <p class="home-tagline">A coding agent harness built for hill-climbing</p>
+      <p class="home-tagline">A coding agent harness for long sessions and for climbing to a goal</p>
       <div id="home-key" class="home-key" hidden>
         <span class="menu-holder">
           <button id="home-provider" class="home-provider" aria-haspopup="menu" aria-expanded="false"><span id="home-provider-name">Anthropic</span><svg class="icon small"><use href="#i-down"/></svg></button>
@@ -278,12 +278,11 @@
       <p id="map-none" class="none">Open a folder to map it</p>
       <div id="map-shown" hidden>
         <div class="map-frame">
-          <svg id="map-chart" class="map-chart" role="img"></svg>
+          <svg id="map-chart" class="map-chart" role="group"></svg>
           <span id="map-count" class="map-count"></span>
           <button id="map-grow" class="icon-button" title="Open large" aria-label="Open the code map large"><svg class="icon"><use href="#i-grow"/></svg></button>
         </div>
-        <p id="map-file" class="map-file"></p>
-        <dl id="map-rows" class="climb-rows"></dl>
+        <div id="map-facts" class="map-facts"></div>
       </div>
     </section>
     </div>
@@ -355,18 +354,50 @@
   </div>
 </div>
 
-<!-- the code map, large: the same ground with room for more names, and a box to find a file in -->
+<!-- the code map, large: the same ground with room for more names, a box to find a file in, and
+     beside it what the map says of the file picked and what can be done with it -->
 <div id="map-large" class="setup" role="dialog" aria-modal="true" aria-label="Code map" hidden>
   <div class="setup-card map-card">
     <div class="map-head">
-      <input id="map-find" class="setup-field" autocomplete="off" spellcheck="false" placeholder="Find a file" aria-label="Find a file">
+      <input id="map-find" class="setup-field" autocomplete="off" spellcheck="false" placeholder="Find a file or a name" aria-label="Find a file or a name">
+      <div id="map-show" class="map-show" role="radiogroup" aria-label="Files that stand out">
+        <button type="button" role="radio" data-show="all" aria-checked="true">All</button>
+        <button type="button" role="radio" data-show="touched" aria-checked="false" title="The files the agent read or changed in this conversation">Touched</button>
+        <button type="button" role="radio" data-show="changed" aria-checked="false" title="The files changed since this conversation began">Changed</button>
+      </div>
       <span id="map-large-count" class="map-count"></span>
       <span class="spacer"></span>
-      <span id="map-large-file" class="map-file"></span>
-      <dl id="map-large-rows" class="map-facts"></dl>
+      <button id="map-fit" class="icon-button" title="Fit the whole map (F)" aria-label="Fit the whole map"><svg class="icon"><use href="#i-fit"/></svg></button>
       <button id="map-shrink" class="icon-button" title="Close (Esc)" aria-label="Close the code map"><svg class="icon"><use href="#i-cross"/></svg></button>
     </div>
-    <svg id="map-large-chart" class="map-chart" role="img"></svg>
+    <div class="map-body">
+      <div class="map-stage">
+        <svg id="map-large-chart" class="map-chart" role="group"></svg>
+        <!-- what the marks mean, in the map's own marks -->
+        <p id="map-key" class="map-key">
+          <svg class="icon small"><use href="#i-peak"/></svg>a file, higher the more code uses it
+          <svg class="icon small lit"><use href="#i-peak"/></svg>the agent was there
+          <svg class="icon small lit"><use href="#i-flag"/></svg>it is there now
+        </p>
+        <!-- with a file picked: which way each of its links goes -->
+        <p id="map-key-links" class="map-key" hidden>
+          <svg class="icon small"><use href="#i-peak"/></svg>a file
+          <span class="key-line in"></span>uses it
+          <span class="key-line out"></span>it uses
+        </p>
+        <!-- with a trace on the map -->
+        <p id="map-key-trace" class="map-key" hidden>
+          <svg class="icon small"><use href="#i-peak"/></svg>a file
+          <span class="key-line way"></span>the chain of links
+        </p>
+        <!-- what the colour says while a reach is on the map -->
+        <p id="map-key-reach" class="map-key" hidden>
+          <svg class="icon small"><use href="#i-peak"/></svg>a file, higher the more code uses it
+          <svg class="icon small lit"><use href="#i-peak"/></svg>a change reaches it, paler each step away
+        </p>
+      </div>
+      <aside id="map-large-facts" class="map-facts"></aside>
+    </div>
   </div>
 </div>
 
@@ -466,6 +497,8 @@
     <symbol id="i-map" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2.5 6.5 L9 4 L9 17.5 L2.5 20Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M9 4 L15 6.5 L15 20 L9 17.5Z"/><path fill="currentColor" stroke="none" d="M15 6.5 L21.5 4 L21.5 17.5 L15 20Z"/></symbol>
     <symbol id="i-topo" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 3 L15.1 8.5 H8.9Z"/><path fill="currentColor" stroke="none" opacity="0.6" d="M8.1 10 H15.9 L18.4 14.5 H5.6Z"/><path fill="currentColor" stroke="none" opacity="0.32" d="M4.7 16 H19.3 L21.8 20.5 H2.2Z"/></symbol>
     <symbol id="i-grow" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12.5 3.5 H20.5 V11.5Z"/><path fill="currentColor" stroke="none" opacity="0.5" d="M11.5 20.5 H3.5 V12.5Z"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3.5 3.5 H10 V5.3 H5.3 V10 H3.5Z"/><path fill="currentColor" stroke="none" opacity="0.5" d="M20.5 3.5 V10 H18.7 V5.3 H14 V3.5Z"/><path fill="currentColor" stroke="none" d="M20.5 20.5 H14 V18.7 H18.7 V14 H20.5Z"/><path fill="currentColor" stroke="none" opacity="0.5" d="M3.5 20.5 V14 H5.3 V18.7 H10 V20.5Z"/></symbol>
+    <symbol id="i-peak" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 4 L3.5 19 H14.4Z"/><path fill="currentColor" stroke="none" opacity="0.5" d="M12 4 L20.5 19 H14.4Z"/></symbol>
     <symbol id="i-say" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 4.5 H21 V10.5 H3Z"/><path fill="currentColor" stroke="none" opacity="0.42" d="M3 10.5 H21 V16.5 H11.5 L6.5 21 V16.5 H3Z"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M7.5 6.5 L13 12 L7.5 17.5 L2 12Z M7.5 9.8 L5.3 12 L7.5 14.2 L9.7 12Z"/><path fill="currentColor" stroke="none" opacity="0.7" d="M12 11.1 H21.5 V12.9 H12Z"/><path fill="currentColor" stroke="none" d="M16.2 12.9h1.8v3.4h-1.8z"/><path fill="currentColor" stroke="none" d="M19.7 12.9h1.8v2.4h-1.8z"/></symbol>
   </defs>

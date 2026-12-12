@@ -4369,58 +4369,139 @@ fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on()
     assert_eq!(result["amounts"], 2);
 }
 
-/// A small folder's map as the engine hands it over: four files in two folders.
+/// A small folder's map as the engine hands it over: five files in three folders, one of them
+/// joined to nothing, and the engine's answers about a file worked out from the same graph.
 const GROUND: &str = r##"
         replies.code_map = {
-          files: 4, cut: 0, left_out: 0, limit: 20000,
+          files: 5, cut: 0, left_out: 0, limit: 20000,
           nodes: [
-            { path: "src/tools.rs", rank: 0.5, used_by: 2, uses: 0, defs: 30, recent: false },
-            { path: "src/agent.rs", rank: 0.3, used_by: 1, uses: 1, defs: 12, recent: true },
-            { path: "src/main.rs", rank: 0.15, used_by: 0, uses: 2, defs: 4, recent: false },
-            { path: "tests/agent.rs", rank: 0.05, used_by: 0, uses: 1, defs: 2, recent: false },
+            { path: "src/tools.rs", rank: 0.5, used_by: 2, uses: 0, defs: 30, recent: false, lang: "Rust", names: ["ToolCtx", "Registry"] },
+            { path: "src/agent.rs", rank: 0.3, used_by: 2, uses: 1, defs: 12, recent: true, lang: "Rust", names: ["Agent", "run"] },
+            { path: "src/main.rs", rank: 0.12, used_by: 0, uses: 2, defs: 4, recent: false, lang: "Rust", names: ["main"] },
+            { path: "tests/agent.rs", rank: 0.05, used_by: 0, uses: 1, defs: 2, recent: false, lang: "Rust", names: ["a_run_ends"] },
+            { path: "docs/gen.py", rank: 0.03, used_by: 0, uses: 0, defs: 1, recent: false, lang: "Python", names: ["render"] },
           ],
-          edges: [[1, 0], [2, 0], [2, 1], [3, 1]],
+          // the last one is a link inferred from a name, the others read from imports
+          edges: [[1, 0, 1], [2, 0, 1], [2, 1, 1], [3, 1, 0]],
+        };
+        {
+          const G = replies.code_map;
+          const at = (path) => G.nodes.findIndex((node) => node.path === path);
+          const users = (i) => G.edges.filter((edge) => edge[1] === i).map((edge) => edge[0]);
+          const used = (i) => G.edges.filter((edge) => edge[0] === i).map((edge) => edge[1]);
+          const walk = (start, end, step) => {
+            const from = new Map([[start, -1]]);
+            const queue = [start];
+            while (queue.length) {
+              const i = queue.shift();
+              if (i === end) {
+                const hops = [];
+                for (let j = end; j >= 0; j = from.get(j)) hops.unshift(G.nodes[j].path);
+                return hops;
+              }
+              for (const j of step(i)) if (!from.has(j)) (from.set(j, i), queue.push(j));
+            }
+            return [];
+          };
+          replies.code_map_file = ({ path }) => {
+            const i = at(path);
+            if (i < 0) throw `${path} is not in the map`;
+            const seen = new Set([i]);
+            const next = [i];
+            while (next.length) for (const u of users(next.pop())) if (!seen.has(u)) (seen.add(u), next.push(u));
+            return {
+              path, lang: G.nodes[i].lang, place: i + 1, files: G.files, recent: G.nodes[i].recent,
+              defines: G.nodes[i].names.map((name, k) => ({ name, kind: "function", line: 10 + k })),
+              uses: used(i).map((j) => ({ path: G.nodes[j].path, names: G.nodes[j].names, kind: 1 })),
+              used_by: users(i).map((j) => ({ path: G.nodes[j].path, names: G.nodes[i].names.slice(0, 1), kind: 1 })),
+              uses_count: used(i).length, used_by_count: users(i).length, reach: seen.size - 1,
+              changes_with: i === 1 ? [{ path: "tests/agent.rs", times: 9, mapped: true }, { path: "Cargo.lock", times: 4, mapped: false }] : [],
+            };
+          };
+          replies.code_map_trace = ({ from, to }) => {
+            const uses = walk(at(from), at(to), used);
+            if (uses.length) return { hops: uses, way: "uses" };
+            const back = walk(at(from), at(to), users);
+            return back.length ? { hops: back, way: "used_by" } : { hops: [], way: "" };
+          };
+          replies.code_map_impact = ({ path }) => {
+            const seen = new Set([at(path)]);
+            let ring = [at(path)];
+            const rings = [];
+            while (ring.length && rings.length < 4) {
+              const next = [];
+              for (const i of ring) for (const u of users(i)) if (!seen.has(u)) (seen.add(u), next.push(u));
+              if (!next.length) break;
+              rings.push(next.map((j) => G.nodes[j].path));
+              ring = next;
+            }
+            return { rings, all: seen.size - 1 };
+          };
+        }
+        // what a test reads off the map and off the facts beside it
+        window.openMap = async () => {
+          document.querySelector('#parts [data-part="map"]').click();
+          for (let n = 0; n < 6; n++) await tick();
+        };
+        window.openLarge = async () => {
+          await openMap();
+          document.getElementById("map-grow").click();
+          for (let n = 0; n < 2; n++) await tick();
+        };
+        window.peak = (path, chart = "map-chart") => document.querySelector(`#${chart} .peak[data-path="${path}"]`);
+        window.pickPeak = async (path, chart = "map-chart") => {
+          peak(path, chart).dispatchEvent(new Event("click"));
+          for (let n = 0; n < 4; n++) await tick();
+        };
+        window.factsOf = (box = "map-facts") => {
+          const facts = document.getElementById(box);
+          return {
+            file: facts.querySelector(".map-file")?.textContent || "",
+            said: [...facts.querySelectorAll(".map-said, .map-hint")].map((line) => line.textContent),
+            heads: [...facts.querySelectorAll("h3")].map((head) => head.textContent),
+            rows: [...facts.querySelectorAll(".map-row")].map((row) => [...row.children].map((part) => part.textContent)),
+            acts: [...facts.querySelectorAll(".map-act")].map((act) => act.textContent),
+            defs: [...facts.querySelectorAll(".map-defs .def")].map((def) => def.textContent),
+          };
+        };
+        window.act = async (words, box = "map-large-facts") => {
+          [...document.querySelectorAll(`#${box} .map-act`)].find((button) => button.textContent === words).click();
+          for (let n = 0; n < 4; n++) await tick();
         };
 "##;
 
 #[test]
 fn the_code_map_is_drawn_as_ground_with_a_peak_for_each_file() {
-    let Some(result) = page(&format!(
-        r##"{GROUND}
-        document.querySelector('#parts [data-part="map"]').click();
-        for (let n = 0; n < 6; n++) await tick();
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        await openMap();
         const chart = document.getElementById("map-chart");
         const peaks = () => [...chart.querySelectorAll(".peak")];
-        const peak = (path) => chart.querySelector(`.peak[data-path="${{path}}"]`);
-        const rows = () => [document.getElementById("map-file").textContent, ...[...document.querySelectorAll("#map-rows dt, #map-rows dd")].map((cell) => cell.textContent)];
-        const drawn = {{
+        const drawn = {
           asked: made("code_map"),
           shown: !document.getElementById("map-shown").hidden,
           peaks: peaks().map((one) => one.dataset.path).sort(),
           lines: chart.querySelectorAll(".contour").length > 2,
           named: [...chart.querySelectorAll("text")].map((text) => text.textContent),
           count: document.getElementById("map-count").textContent,
-          rows: rows(),
-        }};
+          facts: factsOf(),
+        };
         // the most used file stands highest
-        const height = (path) => peak(path).querySelector(".hit").getAttribute("r");
-        const taller = Number(height("src/tools.rs")) >= Number(height("tests/agent.rs"));
-        // a peak picked: its facts, and a trail to each file it uses or is used by
-        peak("src/agent.rs").dispatchEvent(new Event("click"));
-        await tick();
-        const picked = {{ rows: rows(), trails: chart.querySelectorAll(".trail").length, on: peak("src/agent.rs").classList.contains("on"), near: peaks().filter((one) => one.classList.contains("near")).map((one) => one.dataset.path).sort(), off: peaks().filter((one) => one.classList.contains("off")).length }};
-        // picked again, it is let go
-        peak("src/agent.rs").dispatchEvent(new Event("click"));
-        await tick();
-        // the same code is the same ground
+        const height = (path) => Number(peak(path).querySelector(".hit").getAttribute("r"));
+        const taller = height("src/tools.rs") > height("tests/agent.rs");
+        // the same code is the same ground: worked out twice, every file stands where it stood
         const where = () => peaks().map((one) => one.querySelector(".hit").getAttribute("cx") + "," + one.querySelector(".hit").getAttribute("cy")).join(" ");
         const first = where();
+        const twice = JSON.stringify(placePeaks(ground.graph)) === JSON.stringify(placePeaks(ground.graph)) && JSON.stringify(placePeaks(ground.graph)) === JSON.stringify(ground.at);
         document.querySelector('#parts [data-part="now"]').click();
-        document.querySelector('#parts [data-part="map"]').click();
-        for (let n = 0; n < 6; n++) await tick();
-        return {{ drawn, taller, picked, let_go: rows(), same: where() === first, asks: made("code_map").length }};
-        "##
-    )) else {
+        await openMap();
+        return { drawn, taller, same: where() === first && twice, asks: made("code_map").length };
+        "##,
+        ]
+        .concat(),
+    ) else {
         return;
     };
     let drawn = &result["drawn"];
@@ -4432,6 +4513,7 @@ fn the_code_map_is_drawn_as_ground_with_a_peak_for_each_file() {
     assert_eq!(
         drawn["peaks"],
         serde_json::json!([
+            "docs/gen.py",
             "src/agent.rs",
             "src/main.rs",
             "src/tools.rs",
@@ -4442,54 +4524,376 @@ fn the_code_map_is_drawn_as_ground_with_a_peak_for_each_file() {
     assert_eq!(drawn["named"][0], "tools.rs");
     // nothing was cut and every file is drawn: nothing to say of it
     assert_eq!(drawn["count"], "");
+    // with no file picked, the files the code leans on most, each a row to go to
+    assert_eq!(drawn["facts"]["heads"], serde_json::json!(["Most used"]));
     assert_eq!(
-        drawn["rows"],
-        serde_json::json!(["", "Files", "4", "Links", "4"])
+        drawn["facts"]["rows"][0],
+        serde_json::json!(["tools.rs", "src", "2 use it"])
     );
+    assert_eq!(drawn["facts"]["rows"].as_array().unwrap().len(), 5);
     assert_eq!(result["taller"], true);
-    assert_eq!(
-        result["picked"]["rows"],
-        serde_json::json!(["src/agent.rs", "Used by", "1", "Uses", "1", "Defines", "12"])
-    );
-    // it uses tools.rs, and main.rs and its test use it
-    assert_eq!(result["picked"]["trails"], 3);
-    assert_eq!(result["picked"]["on"], true);
-    assert_eq!(
-        result["picked"]["near"],
-        serde_json::json!(["src/main.rs", "src/tools.rs", "tests/agent.rs"])
-    );
-    assert_eq!(result["picked"]["off"], 0);
-    assert_eq!(result["let_go"][0], "");
     assert_eq!(result["same"], true);
     // a folder already drawn is not asked for again
     assert_eq!(result["asks"], 1);
 }
 
 #[test]
+fn a_file_picked_on_the_map_says_what_it_uses_and_what_uses_it_by_name() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        await openMap();
+        const chart = document.getElementById("map-chart");
+        await pickPeak("src/agent.rs");
+        const picked = {
+          facts: factsOf(),
+          trails: chart.querySelectorAll(".trail").length,
+          guessed: chart.querySelectorAll(".trail.guess").length,
+          on: peak("src/agent.rs").classList.contains("on"),
+          near: [...chart.querySelectorAll(".peak.near")].map((one) => one.dataset.path).sort(),
+          off: [...chart.querySelectorAll(".peak.off")].map((one) => one.dataset.path),
+          asked: made("code_map_file"),
+        };
+        // a file that changes with it and is no file of the map is named, and is nowhere to go
+        const plain = document.querySelector('#map-facts .map-row[data-path="Cargo.lock"]');
+        plain.click();
+        for (let n = 0; n < 4; n++) await tick();
+        const stayed = [plain.tagName, factsOf().file, made("code_map_file").length];
+        // a row of a list is a file to go to
+        [...document.querySelectorAll("#map-facts .map-row")].find((row) => row.dataset.path === "src/tools.rs").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const gone = factsOf();
+        // picked again, it is let go
+        await pickPeak("src/tools.rs");
+        return { picked, stayed, gone, let_go: factsOf().heads, asks: made("code_map_file").length };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    let facts = &result["picked"]["facts"];
+    assert_eq!(facts["file"], "src/agent.rs");
+    assert_eq!(
+        facts["said"],
+        serde_json::json!(["Rust · rank 2 of 5 · changed today"])
+    );
+    assert_eq!(
+        facts["heads"],
+        serde_json::json!(["Used by2", "Uses1", "Changes with", "Defines2"])
+    );
+    // each file by its own name, the folder it is in, and the names that join the two
+    assert_eq!(
+        facts["rows"],
+        serde_json::json!([
+            ["main.rs", "src", "Agent"],
+            ["agent.rs", "tests", "Agent"],
+            ["tools.rs", "src", "ToolCtx, Registry"],
+            ["agent.rs", "tests", "9×"],
+            ["Cargo.lock", "", "4×"]
+        ])
+    );
+    assert_eq!(
+        result["stayed"],
+        serde_json::json!(["DIV", "src/agent.rs", 1])
+    );
+    assert_eq!(facts["defs"], serde_json::json!(["Agent", "run"]));
+    // in the side panel a file can be put to the agent; a trace and a reach need the large map
+    assert_eq!(facts["acts"], serde_json::json!(["Add to chat", "Ask"]));
+    // it uses tools.rs, and main.rs and its test use it: the test's link is only inferred
+    assert_eq!(result["picked"]["trails"], 3);
+    assert_eq!(result["picked"]["guessed"], 1);
+    assert_eq!(result["picked"]["on"], true);
+    assert_eq!(
+        result["picked"]["near"],
+        serde_json::json!(["src/main.rs", "src/tools.rs", "tests/agent.rs"])
+    );
+    assert_eq!(result["picked"]["off"], serde_json::json!(["docs/gen.py"]));
+    assert_eq!(
+        result["picked"]["asked"],
+        serde_json::json!([{"workspace": "C:/work", "path": "src/agent.rs"}])
+    );
+    assert_eq!(result["gone"]["file"], "src/tools.rs");
+    assert_eq!(result["let_go"], serde_json::json!(["Most used"]));
+    assert_eq!(result["asks"], 2);
+}
+
+#[test]
+fn a_picked_file_goes_into_the_message_starts_a_question_and_shows_its_diff_only_if_it_changed() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const box = document.getElementById("message");
+        const large = document.getElementById("map-large");
+        await openLarge();
+        await pickPeak("src/agent.rs", "map-large-chart");
+        const offered = factsOf("map-large-facts").acts;
+        box.value = "look at";
+        await act("Add to chat");
+        const added = [box.value, large.hidden, document.activeElement === box];
+        // a question is started, and nothing is sent before the person sends it
+        box.value = "";
+        document.getElementById("map-grow").click();
+        await tick();
+        await act("Ask");
+        const asked = [box.value, large.hidden, made("send").length];
+        // a file changed in this conversation can show what changed in it
+        all.files.add("src/agent.rs");
+        replies.file_diff = () => ({ state: "changed", binary: false, hunks: [], added: 1, removed: 1 });
+        all.saves.push({ id: "abc1234", label: "start", when: "now" });
+        document.getElementById("map-grow").click();
+        await tick();
+        const changed = factsOf("map-large-facts").acts;
+        await act("Diff");
+        return { offered, added, asked, changed, closed: large.hidden, diff: made("file_diff") };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["offered"],
+        serde_json::json!(["Add to chat", "Ask", "Trace", "Reach"])
+    );
+    assert_eq!(
+        result["added"],
+        serde_json::json!(["look at src/agent.rs", true, true])
+    );
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([
+            "What does src/agent.rs do, what uses it, and what would a change to it reach? Do not change anything.",
+            true,
+            0
+        ])
+    );
+    assert_eq!(
+        result["changed"],
+        serde_json::json!(["Add to chat", "Ask", "Diff", "Trace", "Reach"])
+    );
+    assert_eq!(result["closed"], true);
+    assert_eq!(result["diff"][0]["path"], "src/agent.rs");
+}
+
+#[test]
+fn a_trace_draws_the_chain_of_links_from_one_file_to_another() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const chart = document.getElementById("map-large-chart");
+        const large = document.getElementById("map-large");
+        await openLarge();
+        await pickPeak("tests/agent.rs", "map-large-chart");
+        await act("Trace");
+        const waiting = factsOf("map-large-facts").said;
+        // the next file picked is where the trace ends: the first one stays picked
+        await pickPeak("src/tools.rs", "map-large-chart");
+        const traced = { facts: factsOf("map-large-facts"), way: chart.querySelectorAll(".trail.way").length, near: [...chart.querySelectorAll(".peak.near")].map((one) => one.dataset.path).sort(), asked: made("code_map_trace") };
+        // two files nothing joins
+        await act("Trace");
+        await pickPeak("docs/gen.py", "map-large-chart");
+        const none = factsOf("map-large-facts");
+        // a chain through a file the picture does not draw: the line goes on past it, broken
+        const real = replies.code_map_trace;
+        replies.code_map_trace = () => ({ hops: ["tests/agent.rs", "src/undrawn.rs", "src/main.rs", "src/tools.rs"], way: "uses" });
+        await act("Trace");
+        await pickPeak("src/tools.rs", "map-large-chart");
+        const past = [chart.querySelectorAll(".trail.way").length, chart.querySelectorAll(".trail.way.over").length, factsOf("map-large-facts").rows.map((row) => row[0])];
+        replies.code_map_trace = real;
+        // Esc steps back: out of the trace, off the file, out of the map
+        press(document, "Escape");
+        for (let n = 0; n < 4; n++) await tick();
+        const back = [factsOf("map-large-facts").file, factsOf("map-large-facts").heads[0], chart.querySelectorAll(".trail.way").length, large.hidden];
+        press(document, "Escape");
+        for (let n = 0; n < 4; n++) await tick();
+        const off = [factsOf("map-large-facts").file, factsOf("map-large-facts").heads[0], large.hidden];
+        press(document, "Escape");
+        await tick();
+        return { waiting, traced, none: [none.file, none.heads, none.said], past, back, off, closed: large.hidden };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["waiting"],
+        serde_json::json!(["Rust · rank 4 of 5", "Pick the file to trace to"])
+    );
+    let traced = &result["traced"];
+    assert_eq!(traced["facts"]["file"], "tests/agent.rs");
+    assert_eq!(traced["facts"]["heads"], serde_json::json!(["To tools.rs"]));
+    // each file of the chain, and how it is joined to the one before it
+    assert_eq!(
+        traced["facts"]["rows"],
+        serde_json::json!([
+            ["agent.rs", "tests", ""],
+            ["agent.rs", "src", "uses"],
+            ["tools.rs", "src", "uses"]
+        ])
+    );
+    assert_eq!(traced["way"], 2);
+    assert_eq!(
+        traced["near"],
+        serde_json::json!(["src/agent.rs", "src/tools.rs", "tests/agent.rs"])
+    );
+    assert_eq!(
+        traced["asked"],
+        serde_json::json!([{"workspace": "C:/work", "from": "tests/agent.rs", "to": "src/tools.rs"}])
+    );
+    assert_eq!(
+        result["none"],
+        serde_json::json!([
+            "tests/agent.rs",
+            ["To gen.py"],
+            ["Rust · rank 4 of 5", "No chain of links joins them"]
+        ])
+    );
+    // two lines for three steps, the first of them over the file that is not drawn. the list
+    // names every file of the chain
+    assert_eq!(
+        result["past"],
+        serde_json::json!([2, 1, ["agent.rs", "undrawn.rs", "main.rs", "tools.rs"]])
+    );
+    assert_eq!(
+        result["back"],
+        serde_json::json!(["tests/agent.rs", "Used by0", 0, false])
+    );
+    assert_eq!(result["off"], serde_json::json!(["", "Most used", false]));
+    assert_eq!(result["closed"], true);
+}
+
+#[test]
+fn the_reach_of_a_change_is_shown_step_by_step() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const chart = document.getElementById("map-large-chart");
+        await openLarge();
+        // the agent was in a file the change does not reach
+        camp.lit.add("docs/gen.py");
+        lightMaps();
+        const colour = () => getComputedStyle(peak("docs/gen.py", "map-large-chart").querySelector(".face")).fill;
+        const rest = colour();
+        await pickPeak("src/tools.rs", "map-large-chart");
+        const key = () => ["map-key", "map-key-links", "map-key-reach"].filter((id) => getComputedStyle(document.getElementById(id)).display !== "none");
+        const before = [colour(), key()];
+        await act("Reach");
+        const steps = (n) => [...chart.querySelectorAll(`.peak.step${n}`)].map((one) => one.dataset.path).sort();
+        const facts = factsOf("map-large-facts");
+        const during = [colour(), key()];
+        const reached = getComputedStyle(peak("src/agent.rs", "map-large-chart").querySelector(".face")).fill;
+        const result = { facts, one: steps(1), two: steps(2), off: [...chart.querySelectorAll(".peak.off")].map((one) => one.dataset.path), asked: made("code_map_impact"), pressed: [...document.querySelectorAll("#map-large-facts .map-act")].find((button) => button.textContent === "Reach").getAttribute("aria-pressed") };
+        press(document, "Escape");
+        for (let n = 0; n < 4; n++) await tick();
+        return { ...result, key: [before[1], during[1], key()], lit: [rest === reached, before[0] === reached, during[0] === reached, colour() === reached] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["facts"]["heads"],
+        serde_json::json!([
+            "A change here reaches3",
+            "The files that use it2",
+            "2 steps away1"
+        ])
+    );
+    assert_eq!(
+        result["facts"]["rows"],
+        serde_json::json!([
+            ["agent.rs", "src", ""],
+            ["main.rs", "src", ""],
+            ["agent.rs", "tests", ""]
+        ])
+    );
+    // said as what it is: the map's links, not a proof
+    assert!(result["facts"]["said"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|line| line.as_str().unwrap().starts_with("As far as the map sees")));
+    assert_eq!(
+        result["one"],
+        serde_json::json!(["src/agent.rs", "src/main.rs"])
+    );
+    assert_eq!(result["two"], serde_json::json!(["tests/agent.rs"]));
+    assert_eq!(result["off"], serde_json::json!(["docs/gen.py"]));
+    assert_eq!(
+        result["asked"],
+        serde_json::json!([{"workspace": "C:/work", "path": "src/tools.rs"}])
+    );
+    assert_eq!(result["pressed"], "true");
+    // the file the agent was in has its colour while the map is at rest, and gives it up while a
+    // file's links or a reach are read on the map. the key under it says what the colour means
+    assert_eq!(
+        result["lit"],
+        serde_json::json!([true, false, false, false])
+    );
+    assert_eq!(
+        result["key"],
+        serde_json::json!([["map-key-links"], ["map-key-reach"], ["map-key-links"]])
+    );
+}
+
+#[test]
 fn the_code_map_says_how_many_files_were_cut_and_lights_the_files_the_agent_is_in() {
-    let Some(result) = page(&format!(
-        r##"{GROUND}
-        replies.code_map = {{ ...replies.code_map, files: 2000, cut: 13214, limit: 2000 }};
-        document.querySelector('#parts [data-part="map"]').click();
-        for (let n = 0; n < 6; n++) await tick();
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        // the third file by rank has the most users
+        replies.code_map = { ...replies.code_map, files: 2000, cut: 13214, limit: 2000, nodes: replies.code_map.nodes.map((node) => (node.path === "src/main.rs" ? { ...node, used_by: 7 } : node)) };
+        await openMap();
         const chart = document.getElementById("map-chart");
         const count = document.getElementById("map-count");
         const said = [count.textContent, count.title, getComputedStyle(count).display !== "none"];
         const lit = () => [...chart.querySelectorAll(".peak.lit")].map((one) => one.dataset.path).sort();
-        const before = [lit(), chart.querySelectorAll(".here").length];
+        const before = [lit(), chart.querySelectorAll(".here").length, factsOf().heads[0]];
+        const most = factsOf().rows.map((row) => [row[0], row[2]]).slice(0, 3);
         // the agent reads one file and changes another
         await begin("Speed up the agent loop");
-        emit("ibexx-event", {{ tab: 0, type: "model_response", text: null, tool_calls: [{{ id: "c1", name: "read_file", args: {{ path: "src/tools.rs" }} }}, {{ id: "c2", name: "edit_file", args: {{ path: ".\\src\\agent.rs", old: "a", new: "b" }} }}, {{ id: "c3", name: "search", args: {{ pattern: "main", path: "src/main.rs" }} }}, {{ id: "c4", name: "read_file", args: {{ path: "c:\\WORK\\tests\\agent.rs" }} }}], usage: {{ input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 }} }});
+        emit("ibexx-event", { tab: 0, type: "model_response", text: null, tool_calls: [{ id: "c1", name: "read_file", args: { path: "src/tools.rs" } }, { id: "c2", name: "edit_file", args: { path: ".\\src\\agent.rs", old: "a", new: "b" } }, { id: "c3", name: "search", args: { pattern: "main", path: "src/main.rs" } }, { id: "c4", name: "read_file", args: { path: "c:\\WORK\\tests\\agent.rs" } }], usage: { input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 } });
+        emit("ibexx-event", { tab: 0, type: "tool_result", call_id: "c2", tool: "edit_file", ok: true, output: "ok", ms: 5 });
         for (let n = 0; n < 4; n++) await tick();
         const flag = chart.querySelector(".here");
-        const at = chart.querySelector('.peak[data-path="tests/agent.rs"] .hit');
-        return {{ said, before, lit: lit(), flags: chart.querySelectorAll(".here").length, over: Math.abs(Number(flag.getAttribute("x")) - Number(at.getAttribute("cx"))) < 8 }};
-        "##
-    )) else {
+        const at = peak("tests/agent.rs").querySelector(".hit");
+        const marked = { lit: lit(), flags: chart.querySelectorAll(".here").length, over: Math.abs(Number(flag.getAttribute("x")) - Number(at.getAttribute("cx"))) < 8 };
+        // beside the map, the file it is in, as a row that goes to it
+        const where = [factsOf().heads, factsOf().rows[0].slice(0, 2)];
+        document.querySelector("#map-facts .map-row").click();
+        for (let n = 0; n < 4; n++) await tick();
+        where.push(factsOf().file);
+        // a press on the bare ground lets the file go
+        chart.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        for (let n = 0; n < 4; n++) await tick();
+        where.push(factsOf().file);
+        // on the large map the files it touched, or the ones that changed, can be made to stand out
+        document.getElementById("map-grow").click();
+        await tick();
+        const large = document.getElementById("map-large-chart");
+        const faint = () => [...large.querySelectorAll(".peak.faint")].map((one) => one.dataset.path).sort();
+        const show = async (which) => {
+          document.querySelector(`#map-show [data-show="${which}"]`).click();
+          await tick();
+          return [faint(), document.querySelector('#map-show [aria-checked="true"]').dataset.show];
+        };
+        return { said, before, most, marked, where, all: faint(), touched: await show("touched"), changed: await show("changed"), again: await show("all") };
+        "##,
+        ]
+        .concat(),
+    ) else {
         return;
     };
     // where the cut is and how many fell to it, small, in the map's corner
-    assert_eq!(result["said"][0], "4 of 2,000 · 13,214 cut");
+    assert_eq!(result["said"][0], "5 of 2,000 · 13,214 cut");
     assert!(
         result["said"][1]
             .as_str()
@@ -4498,65 +4902,219 @@ fn the_code_map_says_how_many_files_were_cut_and_lights_the_files_the_agent_is_i
         "{result}"
     );
     assert_eq!(result["said"][2], true);
-    assert_eq!(result["before"], serde_json::json!([[], 0]));
+    assert_eq!(result["before"], serde_json::json!([[], 0, "Most used"]));
+    // the list is in the order of its own numbers, not of the map's rank
+    assert_eq!(
+        result["most"],
+        serde_json::json!([
+            ["main.rs", "7 use it"],
+            ["tools.rs", "2 use it"],
+            ["agent.rs", "2 use it"]
+        ])
+    );
     // a search is not being in a file. a path with backslashes is the same file, and so is one
     // named whole, from the drive down, in other capitals
     assert_eq!(
-        result["lit"],
+        result["marked"]["lit"],
         serde_json::json!(["src/agent.rs", "src/tools.rs", "tests/agent.rs"])
     );
     // one flag, on the file it went into last
-    assert_eq!(result["flags"], 1);
-    assert_eq!(result["over"], true);
+    assert_eq!(result["marked"]["flags"], 1);
+    assert_eq!(result["marked"]["over"], true);
+    // named beside the map too, and pressing the name goes to the file
+    assert_eq!(
+        result["where"],
+        serde_json::json!([
+            ["The agent is in", "Most used"],
+            ["agent.rs", "tests"],
+            "tests/agent.rs",
+            ""
+        ])
+    );
+    assert_eq!(result["all"], serde_json::json!([]));
+    assert_eq!(
+        result["touched"],
+        serde_json::json!([["docs/gen.py", "src/main.rs"], "touched"])
+    );
+    // only the edit changed a file
+    assert_eq!(
+        result["changed"],
+        serde_json::json!([
+            [
+                "docs/gen.py",
+                "src/main.rs",
+                "src/tools.rs",
+                "tests/agent.rs"
+            ],
+            "changed"
+        ])
+    );
+    assert_eq!(result["again"], serde_json::json!([[], "all"]));
 }
 
 #[test]
-fn the_code_map_opens_large_with_a_box_that_finds_a_file() {
-    let Some(result) = page(&format!(
-        r##"{GROUND}
-        document.querySelector('#parts [data-part="map"]').click();
-        for (let n = 0; n < 6; n++) await tick();
-        document.getElementById("map-grow").click();
-        await tick();
+fn the_large_map_finds_a_file_by_its_name_by_a_name_it_defines_or_by_its_folder() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        await openLarge();
         const large = document.getElementById("map-large");
         const chart = document.getElementById("map-large-chart");
-        const open = {{ shown: !large.hidden, peaks: chart.querySelectorAll(".peak").length, ranges: [...chart.querySelectorAll("text.range")].map((text) => text.textContent), focus: document.activeElement.id }};
+        const open = { shown: !large.hidden, peaks: chart.querySelectorAll(".peak").length, ranges: [...chart.querySelectorAll("text.range")].map((text) => text.textContent), focus: document.activeElement.id, key: document.querySelector(".map-key").textContent.replace(/\s+/g, " ").trim() };
         const find = document.getElementById("map-find");
-        find.value = "MAIN";
-        find.dispatchEvent(new Event("input"));
-        await tick();
-        const found = [document.getElementById("map-large-file").textContent, chart.querySelector(".peak.on")?.dataset.path, chart.querySelectorAll(".trail").length];
-        find.value = "";
-        find.dispatchEvent(new Event("input"));
-        await tick();
-        const cleared = document.getElementById("map-large-file").textContent;
-        press(document, "Escape");
-        await tick();
-        return {{ open, found, cleared, closed: large.hidden, asks: made("code_map").length }};
-        "##
-    )) else {
+        const now = () => [factsOf("map-large-facts").file, chart.querySelector(".peak.on")?.dataset.path || ""];
+        const type = async (words) => {
+          find.value = words;
+          find.dispatchEvent(new Event("input"));
+          for (let n = 0; n < 4; n++) await tick();
+          return now();
+        };
+        const enter = async () => {
+          press(find, "Enter");
+          for (let n = 0; n < 4; n++) await tick();
+          return now();
+        };
+        // the file that fits is shown at once and picked with Enter
+        const typed = await type("MAIN");
+        const byFile = await enter();
+        await type("registry");
+        const byName = await enter();
+        // or when the typing stops
+        const half = await type("docs/");
+        await new Promise((done) => setTimeout(done, 320));
+        for (let n = 0; n < 4; n++) await tick();
+        const byFolder = now();
+        // the engine is asked about the file picked, not about every file a half typed name fits
+        const before = made("code_map_file").length;
+        for (const letters of ["m", "ma", "mai", "main"]) await type(letters);
+        const letters = made("code_map_file").length - before;
+        await enter();
+        const picked = made("code_map_file").length - before;
+        const cleared = await type("");
+        return { open, typed, byFile, byName, half, byFolder, letters, picked, cleared, asks: made("code_map").length };
+        "##,
+        ]
+        .concat(),
+    ) else {
         return;
     };
     assert_eq!(result["open"]["shown"], true);
-    assert_eq!(result["open"]["peaks"], 4);
+    assert_eq!(result["open"]["peaks"], 5);
     // a range of three files or more carries its folder's name
     assert_eq!(result["open"]["ranges"], serde_json::json!(["src"]));
     assert_eq!(result["open"]["focus"], "map-find");
+    // what the marks mean is said on the map, in the map's own marks
     assert_eq!(
-        result["found"],
-        serde_json::json!(["src/main.rs", "src/main.rs", 2])
+        result["open"]["key"],
+        "a file, higher the more code uses it the agent was there it is there now"
     );
-    assert_eq!(result["cleared"], "");
-    assert_eq!(result["closed"], true);
+    assert_eq!(result["typed"], serde_json::json!(["", "src/main.rs"]));
+    assert_eq!(
+        result["byFile"],
+        serde_json::json!(["src/main.rs", "src/main.rs"])
+    );
+    assert_eq!(
+        result["byName"],
+        serde_json::json!(["src/tools.rs", "src/tools.rs"])
+    );
+    assert_eq!(
+        result["half"],
+        serde_json::json!(["src/tools.rs", "docs/gen.py"])
+    );
+    assert_eq!(
+        result["byFolder"],
+        serde_json::json!(["docs/gen.py", "docs/gen.py"])
+    );
+    assert_eq!(result["letters"], 0);
+    assert_eq!(result["picked"], 1);
+    assert_eq!(result["cleared"], serde_json::json!(["", ""]));
     assert_eq!(result["asks"], 1);
 }
 
 #[test]
+fn the_large_map_is_looked_at_closer_with_the_wheel_and_moved_by_a_drag() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const box = chart.getBoundingClientRect();
+        const scene = () => chart.firstElementChild.getAttribute("transform");
+        const near = () => Number(chart.style.getPropertyValue("--near"));
+        const start = [scene(), near()];
+        const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, bubbles: true, cancelable: true };
+        // the point under the pointer stays where it is while the map comes closer
+        const under = () => {
+            const [, x, y, k] = scene().match(/translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/).map(Number);
+            return [(MAP_VIEWS.large.wide / 2 - x) / k, (MAP_VIEWS.large.high / 2 - y) / k];
+        };
+        const middle = under();
+        const stopped = !chart.dispatchEvent(new WheelEvent("wheel", { ...at, deltaY: -500 }));
+        // to within the two decimals the scene's place is written with
+        const closer = [near() > 1.5, under().every((place, at) => Math.abs(place - middle[at]) < 0.5)];
+        // a drag on the ground moves it; a press on a peak does not
+        const moved = scene();
+        chart.dispatchEvent(new PointerEvent("pointerdown", { ...at, button: 0, pointerId: 7 }));
+        chart.dispatchEvent(new PointerEvent("pointermove", { ...at, clientX: at.clientX - 60, clientY: at.clientY - 30, pointerId: 7 }));
+        chart.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerId: 7 }));
+        const dragged = scene() !== moved;
+        const after = scene();
+        peak("src/tools.rs", "map-large-chart").dispatchEvent(new PointerEvent("pointerdown", { ...at, button: 0, pointerId: 8 }));
+        chart.dispatchEvent(new PointerEvent("pointermove", { ...at, clientX: at.clientX + 80, pointerId: 8 }));
+        const held = scene() === after;
+        // F fits the whole map again, and so does its button
+        press(document, "f");
+        const fitted = [scene(), near()];
+        chart.dispatchEvent(new WheelEvent("wheel", { ...at, deltaY: -500 }));
+        const again = near() > 1.5;
+        document.getElementById("map-fit").click();
+        const button = [again, scene(), near()];
+        // a drag keeps the file that is picked. a press on the bare ground that goes nowhere lets it go
+        await pickPeak("src/agent.rs", "map-large-chart");
+        const bare = { ...at, clientX: box.left + 6, clientY: box.top + 6 };
+        chart.dispatchEvent(new PointerEvent("pointerdown", { ...bare, button: 0, pointerId: 9 }));
+        chart.dispatchEvent(new PointerEvent("pointermove", { ...bare, clientX: bare.clientX + 40, pointerId: 9 }));
+        chart.dispatchEvent(new PointerEvent("pointerup", { ...bare, clientX: bare.clientX + 40, pointerId: 9 }));
+        for (let n = 0; n < 4; n++) await tick();
+        const kept = factsOf("map-large-facts").file;
+        chart.dispatchEvent(new PointerEvent("pointerdown", { ...bare, button: 0, pointerId: 10 }));
+        chart.dispatchEvent(new PointerEvent("pointerup", { ...bare, pointerId: 10 }));
+        for (let n = 0; n < 4; n++) await tick();
+        return { start, stopped, closer, dragged, held, fitted, button, kept, let_go: factsOf("map-large-facts").file };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["start"],
+        serde_json::json!(["translate(0.00 0.00) scale(1.0000)", 1])
+    );
+    // the page behind the map does not scroll with it
+    assert_eq!(result["stopped"], true);
+    assert_eq!(result["closer"], serde_json::json!([true, true]));
+    assert_eq!(result["dragged"], true);
+    assert_eq!(result["held"], true);
+    assert_eq!(result["fitted"], result["start"]);
+    assert_eq!(
+        result["button"],
+        serde_json::json!([true, "translate(0.00 0.00) scale(1.0000)", 1])
+    );
+    assert_eq!(result["kept"], "src/agent.rs");
+    assert_eq!(result["let_go"], "");
+}
+
+#[test]
 fn a_folders_map_is_drawn_though_another_folders_was_still_on_its_way() {
-    let Some(result) = page(&format!(
-        r##"{GROUND}
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
         const first = replies.code_map;
-        const other = {{ ...first, nodes: [{{ path: "lib/only.py", rank: 1, used_by: 0, uses: 0, defs: 3, recent: false }}], edges: [], files: 1 }};
+        const other = { ...first, nodes: [{ path: "lib/only.py", rank: 1, used_by: 0, uses: 0, defs: 3, recent: false, lang: "Python", names: [] }], edges: [], files: 1 };
         let arrive;
         const slow = new Promise((done) => (arrive = done));
         // the first folder's map takes its time. the second one's comes at once
@@ -4572,9 +5130,11 @@ fn a_folders_map_is_drawn_though_another_folders_was_still_on_its_way() {
         // the first folder's map arrives now, for a window that has left it
         arrive();
         for (let n = 0; n < 6; n++) await tick();
-        return {{ waiting, moved, late: [said(), peaks()], asked: made("code_map") }};
-        "##
-    )) else {
+        return { waiting, moved, late: [said(), peaks()], asked: made("code_map") };
+        "##,
+        ]
+        .concat(),
+    ) else {
         return;
     };
     assert_eq!(result["waiting"], "Mapping");
@@ -4589,18 +5149,18 @@ fn a_folders_map_is_drawn_though_another_folders_was_still_on_its_way() {
 
 #[test]
 fn a_map_that_fails_to_come_again_is_taken_off_and_asked_for_anew() {
-    let Some(result) = page(&format!(
-        r##"{GROUND}
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
         let errors = 0;
         window.addEventListener("error", () => (errors += 1));
-        document.querySelector('#parts [data-part="map"]').click();
-        for (let n = 0; n < 6; n++) await tick();
-        document.getElementById("map-grow").click();
-        await tick();
+        await openLarge();
+        await pickPeak("src/agent.rs", "map-large-chart");
         // asked for again after a turn, the engine fails
-        replies.code_map = () => {{ throw "the folder was not found"; }};
+        replies.code_map = () => { throw "the folder was not found"; };
         await loadMap(true);
-        const said = () => [document.getElementById("map-none").textContent, document.getElementById("map-shown").hidden, document.querySelectorAll("#map-chart .peak, #map-large-chart .peak").length];
+        const said = () => [document.getElementById("map-none").textContent, document.getElementById("map-shown").hidden, document.querySelectorAll("#map-chart .peak, #map-large-chart .peak").length, document.querySelectorAll("#map-facts > *, #map-large-facts > *").length];
         const gone = said();
         // the box that finds a file has no map to look in, and does not break
         const find = document.getElementById("map-find");
@@ -4611,18 +5171,886 @@ fn a_map_that_fails_to_come_again_is_taken_off_and_asked_for_anew() {
         document.querySelector('#parts [data-part="now"]').click();
         document.querySelector('#parts [data-part="map"]').click();
         for (let n = 0; n < 6; n++) await tick();
-        return {{ gone, again: said(), asks: made("code_map").length, errors }};
-        "##
-    )) else {
+        return { gone, again: said(), asks: made("code_map").length, errors };
+        "##,
+        ]
+        .concat(),
+    ) else {
         return;
     };
     assert_eq!(
         result["gone"],
-        serde_json::json!(["the folder was not found", true, 0])
+        serde_json::json!(["the folder was not found", true, 0, 0])
     );
     assert_eq!(result["again"], result["gone"]);
     assert_eq!(result["asks"], 3);
     assert_eq!(result["errors"], 0);
+}
+
+#[test]
+fn a_file_the_engine_cannot_speak_of_says_why_under_its_name() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        replies.code_map_file = () => { throw "src/agent.rs is not in the map"; };
+        await openMap();
+        await pickPeak("src/agent.rs");
+        const facts = document.getElementById("map-facts");
+        return { file: facts.querySelector(".map-file").textContent, problem: facts.querySelector(".problem").textContent, rows: facts.querySelectorAll(".map-row").length };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(result["file"], "src/agent.rs");
+    assert_eq!(result["problem"], "src/agent.rs is not in the map");
+    assert_eq!(result["rows"], 0);
+}
+
+#[test]
+fn an_answer_that_comes_late_is_not_shown_over_what_was_asked_since() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const facts = () => factsOf("map-large-facts");
+        const ways = () => chart.querySelectorAll(".trail.way").length;
+        const pressed = (words) => [...document.querySelectorAll("#map-large-facts .map-act")].find((button) => button.textContent === words).getAttribute("aria-pressed");
+        const settled = async () => {
+          for (let n = 0; n < 4; n++) await tick();
+        };
+        // every trace waits until the test lets it answer
+        const real = replies.code_map_trace;
+        const waiting = [];
+        replies.code_map_trace = (asked) => new Promise((done) => waiting.push(() => done(real(asked))));
+        await pickPeak("tests/agent.rs", "map-large-chart");
+        // given up with Esc while it is asked for
+        await act("Trace");
+        await pickPeak("src/tools.rs", "map-large-chart");
+        const asking = [facts().heads, pressed("Trace")];
+        press(document, "Escape");
+        await settled();
+        waiting.shift()();
+        await settled();
+        const givenUp = [facts().heads[0], ways()];
+        // a reach asked for while a trace is on its way
+        await act("Trace");
+        await pickPeak("src/tools.rs", "map-large-chart");
+        await act("Reach");
+        waiting.shift()();
+        await settled();
+        const reach = [facts().heads[0], pressed("Trace"), pressed("Reach"), ways()];
+        // pressed again, the reach is given up
+        await act("Reach");
+        const off = [facts().heads[0], pressed("Reach")];
+        // a second trace asked for before the first has answered: the first, answering last, is not shown
+        await act("Trace");
+        await pickPeak("src/tools.rs", "map-large-chart");
+        await act("Trace");
+        await pickPeak("src/main.rs", "map-large-chart");
+        const [first, second] = waiting.splice(0);
+        second();
+        await settled();
+        const shown = facts().heads[0];
+        first();
+        await settled();
+        const still = facts().heads[0];
+        press(document, "Escape");
+        await settled();
+        // and the facts of a file that answered late are not put under another file's name
+        const told = replies.code_map_file;
+        const held = [];
+        replies.code_map_file = (asked) => (asked.path === "src/agent.rs" ? new Promise((done) => held.push(() => done(told(asked)))) : told(asked));
+        await pickPeak("src/agent.rs", "map-large-chart");
+        await pickPeak("src/main.rs", "map-large-chart");
+        held.shift()();
+        await settled();
+        return { asking, givenUp, reach, off, shown, still, late: [facts().file, facts().said[0]] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    // while it is asked for, the trace is named and its button is down
+    assert_eq!(
+        result["asking"],
+        serde_json::json!([["To tools.rs"], "true"])
+    );
+    // given up with Esc, it does not come back when its answer arrives
+    assert_eq!(result["givenUp"], serde_json::json!(["Used by0", 0]));
+    // a reach asked for after it is what is shown, and the buttons say so
+    assert_eq!(
+        result["reach"],
+        serde_json::json!(["A change here reaches0", "false", "true", 0])
+    );
+    assert_eq!(result["off"], serde_json::json!(["Used by0", "false"]));
+    // of two traces the one asked for last is shown, whichever answers last
+    assert_eq!(result["shown"], "To main.rs");
+    assert_eq!(result["still"], "To main.rs");
+    assert_eq!(
+        result["late"],
+        serde_json::json!(["src/main.rs", "Rust · rank 3 of 5"])
+    );
+}
+
+#[test]
+fn the_map_made_again_at_a_turns_end_keeps_the_reach_and_the_trace_on_it() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        await begin("Speed up the tools");
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const facts = () => factsOf("map-large-facts");
+        const done = async () => {
+          emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
+          for (let n = 0; n < 8; n++) await tick();
+        };
+        await pickPeak("src/tools.rs", "map-large-chart");
+        await act("Reach");
+        const before = [facts().heads, made("code_map").length, made("code_map_impact").length, made("code_map_file").length];
+        // the turn ends, and the map is made again for what the work may have moved
+        await done();
+        const after = [facts().heads, made("code_map").length, made("code_map_impact").length, made("code_map_file").length, [...chart.querySelectorAll(".peak.step1")].length];
+        // a trace on the map stays too, and is asked for again
+        await act("Reach");
+        await pickPeak("tests/agent.rs", "map-large-chart");
+        await act("Trace");
+        await pickPeak("src/tools.rs", "map-large-chart");
+        await begin("And again");
+        await done();
+        const traced = [facts().heads, chart.querySelectorAll(".trail.way").length, made("code_map_trace").length];
+        // one that still waits for its end goes on waiting
+        await act("Trace");
+        await begin("Once more");
+        await done();
+        return { before, after, traced, waits: facts().said };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    let reach = serde_json::json!([
+        "A change here reaches3",
+        "The files that use it2",
+        "2 steps away1"
+    ]);
+    assert_eq!(result["before"], serde_json::json!([reach, 1, 1, 1]));
+    // the map, the file's facts and the reach are each asked for again, and the reach stays
+    assert_eq!(result["after"], serde_json::json!([reach, 2, 2, 2, 2]));
+    assert_eq!(result["traced"], serde_json::json!([["To tools.rs"], 2, 2]));
+    assert_eq!(
+        result["waits"],
+        serde_json::json!(["Rust · rank 4 of 5", "Pick the file to trace to"])
+    );
+}
+
+#[test]
+fn a_tab_at_work_behind_another_leaves_the_map_on_screen_alone() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const first = replies.code_map;
+        const other = { ...first, nodes: [{ path: "lib/only.py", rank: 1, used_by: 0, uses: 0, defs: 3, recent: false, lang: "Python", names: [] }], edges: [], files: 1 };
+        replies.code_map = (asked) => (asked.workspace === "C:/work" ? first : other);
+        const told = replies.code_map_file;
+        replies.code_map_file = (asked) => (asked.workspace === "C:/work" ? told(asked) : { path: asked.path, lang: "Python", place: 1, files: 1, recent: false, defines: [], uses: [], used_by: [], uses_count: 0, used_by_count: 0, reach: 0, changes_with: [] });
+        const peaks = () => [...document.querySelectorAll("#map-chart .peak")].map((one) => one.dataset.path).sort();
+        const said = () => (document.getElementById("map-none").hidden ? "" : document.getElementById("map-none").textContent);
+        const asks = () => made("code_map").map((asked) => asked.workspace);
+        const settled = async () => {
+          for (let n = 0; n < 8; n++) await tick();
+        };
+        // the first tab works in one folder. a second tab, on screen, is in another and shows its map
+        await begin("first tab's work");
+        document.getElementById("fresh").click();
+        await tick();
+        await useFolder("C:/other");
+        await openMap();
+        await pickPeak("lib/only.py");
+        const before = [said(), peaks(), factsOf().file, asks()];
+        // the first tab ends its turn behind this one
+        emit("ibexx-finished", { tab: 0, text: "Done.", stop: "done", turns: 1, error: null, next: null, unread: null });
+        await settled();
+        const after = [said(), peaks(), factsOf().file, asks()];
+        // back on the first tab its folder's map is made: the work was there
+        document.querySelector('#tab-list .tab[data-tab="0"]').click();
+        await settled();
+        const back = [peaks().length, asks()];
+        // a third tab in the first one's folder shows that folder's map. the first tab works
+        // behind it and ends: the map on screen is this folder's, and is asked for again
+        await begin("more work");
+        document.getElementById("fresh").click();
+        await settled();
+        const third = [document.querySelector("#tab-list .tab.on").dataset.tab, asks().length];
+        emit("ibexx-finished", { tab: 0, text: "Done.", stop: "done", turns: 1, error: null, next: null, unread: null });
+        await settled();
+        return { before, after, back, third, again: [said(), peaks().length, asks().length] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    let shown = serde_json::json!(["", ["lib/only.py"], "lib/only.py", ["C:/other"]]);
+    assert_eq!(result["before"], shown);
+    // it stood at "Mapping" for good, with the picked file let go
+    assert_eq!(result["after"], shown);
+    assert_eq!(
+        result["back"],
+        serde_json::json!([5, ["C:/other", "C:/work"]])
+    );
+    assert_eq!(result["third"], serde_json::json!(["2", 2]));
+    assert_eq!(result["again"], serde_json::json!(["", 5, 3]));
+}
+
+#[test]
+fn keys_pressed_under_the_large_map_go_to_what_stands_over_it_and_to_no_other_tab() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const large = document.getElementById("map-large");
+        const prefs = document.getElementById("prefs");
+        const settled = async () => {
+          for (let n = 0; n < 4; n++) await tick();
+        };
+        // a second tab, so there is one to go to
+        document.getElementById("fresh").click();
+        await tick();
+        await begin("Clean the build");
+        await openLarge();
+        await pickPeak("src/tools.rs", "map-large-chart");
+        // Ctrl+Tab goes nowhere under the map: the map is of the tab on screen
+        press(document, "Tab", { ctrlKey: true });
+        await settled();
+        const tab = [document.querySelector("#tab-list .tab.on").dataset.tab, large.hidden];
+        // settings opened over the map close first, and the map keeps its file
+        // Ctrl on Windows and Linux, the command key on a Mac
+        press(document, ",", { ctrlKey: true, metaKey: true });
+        await settled();
+        const over = !prefs.hidden;
+        press(document, "Escape");
+        await settled();
+        const closed = [prefs.hidden, large.hidden, factsOf("map-large-facts").file];
+        // a question comes while the map is open. a number pressed on the map is not an answer
+        emit("ibexx-ask", { tab: 1, id: 1, effect: "irreversible", tool: "shell", detail: "rm -rf build", forever: null });
+        await settle();
+        peak("src/tools.rs", "map-large-chart").focus();
+        press(document.activeElement, "1");
+        await settled();
+        const under = made("answer");
+        // with the map closed the same key answers
+        press(document, "Escape");
+        press(document, "Escape");
+        await settled();
+        press(document.body, "1");
+        await settled();
+        return { tab, over, closed, under, open: [large.hidden, made("answer").length] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(result["tab"], serde_json::json!(["1", false]));
+    assert_eq!(result["over"], true);
+    // Esc closed the settings, not the map under them, and the file stayed picked
+    assert_eq!(
+        result["closed"],
+        serde_json::json!([true, false, "src/tools.rs"])
+    );
+    assert_eq!(result["under"], serde_json::json!([]));
+    assert_eq!(result["open"], serde_json::json!([true, 1]));
+}
+
+#[test]
+fn a_number_pressed_on_the_large_map_does_not_answer_the_question_under_it() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const large = document.getElementById("map-large");
+        await begin("Clean the build");
+        await openLarge();
+        emit("ibexx-ask", { id: 1, effect: "irreversible", tool: "shell", detail: "rm -rf build", forever: null });
+        await settle();
+        peak("src/tools.rs", "map-large-chart").focus();
+        press(document.activeElement, "1");
+        for (let n = 0; n < 4; n++) await tick();
+        return { under: made("answer"), large: large.hidden };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    // it allowed `rm -rf build`, a question the map was hiding
+    assert_eq!(result["under"], serde_json::json!([]));
+    assert_eq!(result["large"], false);
+}
+
+#[test]
+fn the_box_over_the_large_map_ends_a_trace_only_with_enter() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const find = document.getElementById("map-find");
+        const facts = () => factsOf("map-large-facts");
+        const type = async (words) => {
+          find.value = words;
+          find.dispatchEvent(new Event("input"));
+          for (let n = 0; n < 4; n++) await tick();
+        };
+        const pause = () => new Promise((done) => setTimeout(done, 320));
+        await pickPeak("tests/agent.rs", "map-large-chart");
+        await act("Trace");
+        // a letter typed while the trace waits for its end shows a file and ends nothing
+        await type("t");
+        const letter = [facts().said, chart.querySelector(".peak.on")?.dataset.path || "", made("code_map_trace").length];
+        await type("tools");
+        await pause();
+        const paused = [facts().said, made("code_map_trace").length];
+        press(find, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        return { letter, paused, entered: [facts().file, facts().heads, made("code_map_trace")] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    let waiting = serde_json::json!(["Rust · rank 4 of 5", "Pick the file to trace to"]);
+    // the first letter ended the trace at the first file it fitted
+    assert_eq!(
+        result["letter"],
+        serde_json::json!([waiting, "src/tools.rs", 0])
+    );
+    assert_eq!(result["paused"], serde_json::json!([waiting, 0]));
+    assert_eq!(
+        result["entered"],
+        serde_json::json!([
+            "tests/agent.rs",
+            ["To tools.rs"],
+            [{"workspace": "C:/work", "from": "tests/agent.rs", "to": "src/tools.rs"}]
+        ])
+    );
+}
+
+#[test]
+fn the_map_counts_as_the_engine_counts_and_takes_its_spelling_of_a_file() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const settled = async () => {
+          for (let n = 0; n < 4; n++) await tick();
+        };
+        // the agent names a file in other capitals than the map spells it with, as it may on Windows
+        const told = replies.code_map_file;
+        replies.code_map_file = (asked) => told({ ...asked, path: asked.path.toLowerCase() });
+        await openMap();
+        await begin("Read the agent");
+        emit("ibexx-event", { tab: 0, type: "model_response", text: null, tool_calls: [{ id: "c1", name: "read_file", args: { path: "SRC/Agent.rs" } }], usage: { input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 } });
+        await settled();
+        const row = document.querySelector("#map-facts .map-row");
+        const where = [factsOf().heads[0], row.dataset.path];
+        row.click();
+        await settled();
+        const capitals = [factsOf().file, factsOf().heads[0], peak("src/agent.rs").classList.contains("on")];
+        // the engine names sixty files of a ring and forty definitions at most, and says how many there are
+        replies.code_map_file = (asked) => ({ ...told(asked), defines_count: 57 });
+        let answer;
+        replies.code_map_impact = () => new Promise((done) => (answer = () => done({ rings: [["src/agent.rs", "src/main.rs"]], counts: [75], all: 90 })));
+        await openLarge();
+        await pickPeak("src/tools.rs", "map-large-chart");
+        const facts = () => factsOf("map-large-facts");
+        const more = () => [...document.querySelectorAll("#map-large-facts .more")].map((line) => line.textContent);
+        const defines = [facts().heads.at(-1), more()];
+        await act("Reach");
+        const asking = facts().heads;
+        answer();
+        await settled();
+        return { where, capitals, defines, asking, reached: [facts().heads, more()] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["where"],
+        serde_json::json!(["The agent is in", "SRC/Agent.rs"])
+    );
+    // the file is the map's, whatever capitals the agent wrote it in: its facts are shown
+    assert_eq!(
+        result["capitals"],
+        serde_json::json!(["src/agent.rs", "Used by2", true])
+    );
+    // two definitions named of fifty-seven
+    assert_eq!(
+        result["defines"],
+        serde_json::json!(["Defines57", ["and 33 more"]])
+    );
+    // no number before the engine has given one
+    assert_eq!(
+        result["asking"],
+        serde_json::json!(["A change here reaches"])
+    );
+    assert_eq!(
+        result["reached"],
+        serde_json::json!([
+            ["A change here reaches90", "The files that use it75"],
+            ["and 63 more"]
+        ])
+    );
+}
+
+#[test]
+fn the_map_is_used_with_the_keyboard_without_a_tab_stop_for_every_file() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const settled = async () => {
+          for (let n = 0; n < 4; n++) await tick();
+        };
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const box = document.getElementById("map-large-facts");
+        // the peaks are no Tab stops: the box over the map and the lists beside it are
+        const stops = chart.querySelectorAll('.peak[tabindex="0"]').length;
+        const role = chart.getAttribute("role");
+        const pressedPeaks = () => [...chart.querySelectorAll('.peak[aria-pressed="true"]')].map((one) => one.dataset.path);
+        const none = pressedPeaks();
+        // a row pressed with the keyboard: the keyboard is then on the first thing to do with the file
+        const row = [...box.querySelectorAll("button.map-row")].find((one) => one.dataset.path === "src/tools.rs");
+        row.focus();
+        row.click();
+        await settled();
+        const afterRow = [document.activeElement.tagName, document.activeElement.className, document.activeElement.tagName === "BODY" ? "" : document.activeElement.textContent, pressedPeaks()];
+        // a button pressed stays the one the keyboard is on, though the list was written anew
+        const reach = [...box.querySelectorAll(".map-act")].find((button) => button.textContent === "Reach");
+        reach.focus();
+        reach.click();
+        await settled();
+        const afterReach = [document.activeElement.tagName === "BODY" ? "" : document.activeElement.textContent, document.activeElement.getAttribute("aria-pressed"), box.contains(document.activeElement)];
+        // and a list written anew while the keyboard is elsewhere does not take it
+        document.getElementById("map-find").focus();
+        press(document, "Escape");
+        await settled();
+        return { stops, role, none, afterRow, afterReach, elsewhere: document.activeElement.id };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(result["stops"], 0);
+    assert_eq!(result["role"], "group");
+    assert_eq!(result["none"], serde_json::json!([]));
+    assert_eq!(
+        result["afterRow"],
+        serde_json::json!(["BUTTON", "map-act", "Add to chat", ["src/tools.rs"]])
+    );
+    assert_eq!(
+        result["afterReach"],
+        serde_json::json!(["Reach", "true", true])
+    );
+    assert_eq!(result["elsewhere"], "map-find");
+}
+
+#[test]
+fn a_drag_writes_no_name_anew_and_the_same_files_are_not_set_out_again() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        await begin("Look around");
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const box = chart.getBoundingClientRect();
+        const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, bubbles: true, cancelable: true };
+        const name = () => chart.querySelector("text:not(.range)");
+        // a drag moves the ground and writes nothing anew
+        const first = name();
+        const scene = chart.firstElementChild.getAttribute("transform");
+        chart.dispatchEvent(new WheelEvent("wheel", { ...at, deltaY: -400 }));
+        const zoomed = name();
+        chart.dispatchEvent(new PointerEvent("pointerdown", { ...at, button: 0, pointerId: 7 }));
+        chart.dispatchEvent(new PointerEvent("pointermove", { ...at, clientX: at.clientX - 60, clientY: at.clientY - 30, pointerId: 7 }));
+        chart.dispatchEvent(new PointerEvent("pointerup", { ...at, clientX: at.clientX - 60, clientY: at.clientY - 30, pointerId: 7 }));
+        const dragged = [zoomed.isConnected, chart.firstElementChild.getAttribute("transform") !== scene];
+        // the same files joined the same way are not set out again when the map is made again
+        const stood = ground.at;
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
+        for (let n = 0; n < 8; n++) await tick();
+        const kept = [ground.at === stood, made("code_map").length];
+        // a file more, and the ground is set out for it
+        replies.code_map = { ...replies.code_map, nodes: [...replies.code_map.nodes, { path: "src/new.rs", rank: 0.01, used_by: 0, uses: 0, defs: 1, recent: true, lang: "Rust", names: [] }], files: 6 };
+        await begin("Add a file");
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
+        for (let n = 0; n < 8; n++) await tick();
+        return { named: !!first, dragged, kept, moved: [ground.at !== stood, ground.at.length] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(result["named"], true);
+    assert_eq!(result["dragged"], serde_json::json!([true, true]));
+    assert_eq!(result["kept"], serde_json::json!([true, 2]));
+    assert_eq!(result["moved"], serde_json::json!([true, 6]));
+}
+
+#[test]
+fn a_long_name_leaves_room_for_what_stands_beside_it() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        // a long name in a deep folder, and a definition with a long name
+        const long = "src/network/transport/connection_manager.rs";
+        replies.code_map = { ...replies.code_map, nodes: replies.code_map.nodes.map((node, at) => (at === 0 ? { ...node, path: long, used_by: 137 } : node)) };
+        const told = replies.code_map_file;
+        replies.code_map_file = (asked) => ({ ...told({ ...asked, path: "src/agent.rs" }), path: asked.path, defines: [{ name: "a_definition_with_a_name_that_goes_on_for_sixty_seven_characters_in_all", kind: "function", line: 3 }] });
+        await openMap();
+        const row = document.querySelector(`#map-facts .map-row[data-path="${long}"]`);
+        const beside = row.querySelector(".with");
+        const most = [beside.textContent, beside.getBoundingClientRect().width > 30, beside.scrollWidth <= beside.clientWidth, row.querySelector(".path").getBoundingClientRect().width > 30];
+        await pickPeak(long);
+        const panel = document.getElementById("panel");
+        const chip = document.querySelector("#map-facts .def");
+        return { most, chip: [chip.title.startsWith("a_definition_with"), chip.getBoundingClientRect().right <= document.getElementById("map-facts").getBoundingClientRect().right + 1], sideways: panel.scrollWidth > panel.clientWidth };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    // the count beside a long name in a deep folder was squeezed to nothing
+    assert_eq!(
+        result["most"],
+        serde_json::json!(["137 use it", true, true, true])
+    );
+    assert_eq!(result["chip"], serde_json::json!([true, true]));
+    assert_eq!(result["sideways"], false);
+}
+
+#[test]
+fn the_large_map_keeps_its_place_under_the_pointer_after_the_window_changed_size() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const card = document.querySelector(".map-card");
+        const scene = chart.firstElementChild;
+        // the window is made lower under the open map: the sheet no longer fills its box
+        card.style.height = Math.round(card.getBoundingClientRect().height * 0.85) + "px";
+        const box = chart.getBoundingClientRect();
+        // away from the middle, where the old sum happened to be right
+        const [x, y] = [box.left + box.width * 0.2, box.top + box.height * 0.3];
+        // the place on the ground that is under the pointer stays under it while the look comes closer
+        const under = new DOMPoint(x, y).matrixTransform(scene.getScreenCTM().inverse());
+        chart.dispatchEvent(new WheelEvent("wheel", { clientX: x, clientY: y, deltaY: -500, bubbles: true, cancelable: true }));
+        const now = under.matrixTransform(scene.getScreenCTM());
+        const drift = Math.hypot(now.x - x, now.y - y);
+        // and the map is drawn again for the room it now has
+        const before = chart.getAttribute("viewBox");
+        window.dispatchEvent(new Event("resize"));
+        await new Promise((done) => setTimeout(done, 300));
+        const room = chart.getBoundingClientRect();
+        return { closer: scene.getAttribute("transform").includes("scale(1.0000)") === false, held: drift < 1.5, drift: Math.round(drift * 10) / 10, sized: [before !== chart.getAttribute("viewBox"), chart.getAttribute("viewBox") === `0 0 ${Math.round(room.width)} ${Math.round(room.height)}`] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(result["closer"], true);
+    assert_eq!(result["held"], true, "{result}");
+    assert_eq!(result["sized"], serde_json::json!([true, true]));
+}
+
+#[test]
+fn the_large_map_does_not_stay_open_over_another_folder_or_a_map_that_failed() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const large = document.getElementById("map-large");
+        const first = replies.code_map;
+        const other = { ...first, nodes: [{ path: "lib/only.py", rank: 1, used_by: 0, uses: 0, defs: 3, recent: false, lang: "Python", names: [] }], edges: [], files: 1 };
+        replies.code_map = (asked) => (asked.workspace === "C:/work" ? first : other);
+        const settled = async () => {
+          for (let n = 0; n < 8; n++) await tick();
+        };
+        const shown = () => [large.hidden, [...document.querySelectorAll("#map-chart .peak")].map((one) => one.dataset.path).sort()];
+        // the large map is of the folder on screen: another folder is opened under it
+        await openLarge();
+        await pickPeak("src/tools.rs", "map-large-chart");
+        document.querySelector('#map-show [data-show="touched"]').click();
+        await useFolder("C:/other");
+        await settled();
+        const moved = shown();
+        // opened again it is the new folder's, with every file standing out
+        document.getElementById("map-grow").click();
+        await settled();
+        const again = [large.hidden, [...document.querySelectorAll("#map-large-chart .peak")].map((one) => one.dataset.path), document.querySelector('#map-show [aria-checked="true"]').dataset.show, factsOf("map-large-facts").file];
+        // a map that fails to come again takes the large view with it
+        await begin("Change something");
+        replies.code_map = () => { throw "the folder was not found"; };
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
+        await settled();
+        return { moved, again, broke: [large.hidden, document.getElementById("map-none").textContent] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    // it stayed open with the folder that was left drawn in it
+    assert_eq!(result["moved"], serde_json::json!([true, ["lib/only.py"]]));
+    assert_eq!(
+        result["again"],
+        serde_json::json!([false, ["lib/only.py"], "all", ""])
+    );
+    assert_eq!(
+        result["broke"],
+        serde_json::json!([true, "the folder was not found"])
+    );
+}
+
+#[test]
+fn what_the_pointer_ringed_goes_with_it_and_a_peak_stands_where_it_is_ringed() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const settled = async () => {
+          for (let n = 0; n < 4; n++) await tick();
+        };
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const box = document.getElementById("map-large-facts");
+        const over = (path) => peak(path, "map-large-chart").dispatchEvent(new MouseEvent("mouseenter"));
+        const off = (path) => peak(path, "map-large-chart").dispatchEvent(new MouseEvent("mouseleave"));
+        const names = () => [...chart.querySelectorAll("text:not(.range)")].map((text) => text.textContent).sort();
+        const key = () => ["map-key", "map-key-links", "map-key-trace", "map-key-reach"].filter((id) => getComputedStyle(document.getElementById(id)).display !== "none");
+        const fill = (path) => getComputedStyle(peak(path, "map-large-chart").querySelector(".face")).fill;
+        // where the agent was is coloured while the map is at rest, and gives the colour up to a file's links
+        camp.lit.add("docs/gen.py");
+        lightMaps();
+        const peach = fill("docs/gen.py");
+        const lit = [peach !== fill("src/main.rs")];
+        await pickPeak("src/tools.rs", "map-large-chart");
+        lit.push(fill("docs/gen.py") === peach);
+        // the pointer is on another file when the picked one is let go: its ring goes with it
+        over("docs/gen.py");
+        const ringed = chart.querySelectorAll(".ring").length;
+        press(document, "Escape");
+        await settled();
+        off("docs/gen.py");
+        const left = chart.querySelectorAll(".ring").length;
+        // a file pointed at and then picked is named once
+        await pickPeak("src/tools.rs", "map-large-chart");
+        over("docs/gen.py");
+        await pickPeak("docs/gen.py", "map-large-chart");
+        const once = names().filter((name) => name === "gen.py").length;
+        // two files of one name are told apart by their folders
+        await pickPeak("src/agent.rs", "map-large-chart");
+        const apart = names();
+        // a trace is the bright line, and the key says so
+        await pickPeak("tests/agent.rs", "map-large-chart");
+        await act("Trace");
+        await pickPeak("src/tools.rs", "map-large-chart");
+        const way = [getComputedStyle(chart.querySelector(".trail.way")).stroke === getComputedStyle(document.documentElement).getPropertyValue("--bright").trim() || getComputedStyle(chart.querySelector(".trail.way")).stroke, key()];
+        press(document, "Escape");
+        press(document, "Escape");
+        await settled();
+        // looked at six times closer, a peak still stands where its ring is drawn
+        const room = chart.getBoundingClientRect();
+        for (let n = 0; n < 6; n++) chart.dispatchEvent(new WheelEvent("wheel", { clientX: room.left + room.width / 2, clientY: room.top + room.height / 2, deltaY: -400, bubbles: true, cancelable: true }));
+        await pickPeak("src/tools.rs", "map-large-chart");
+        over("src/agent.rs");
+        const ring = chart.querySelector(".ring").getBoundingClientRect();
+        const face = peak("src/agent.rs", "map-large-chart").querySelector(".face").getBoundingClientRect();
+        const apartBy = Math.abs(ring.top + ring.height / 2 - (face.top + face.height / 2));
+        off("src/agent.rs");
+        // a page that hides the first things to do with a file: the keyboard lands on one that is seen
+        const hide = document.createElement("style");
+        hide.textContent = "#map-large-facts .map-act:nth-child(-n+2) { display: none; }";
+        document.head.append(hide);
+        const row = [...box.querySelectorAll("button.map-row")].find((one) => one.dataset.path === "src/agent.rs");
+        row.focus();
+        row.click();
+        await settled();
+        return { lit, rings: [ringed, left], once, apart, way: [way[0] === true || /253, 253, 254/.test(String(way[0])), way[1]], near: [getComputedStyle(chart).getPropertyValue("--near") > 5, apartBy < 6], focus: document.activeElement.textContent };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    assert_eq!(result["lit"], serde_json::json!([true, false]));
+    // the ring was left on the map when the picked file was let go under the pointer
+    assert_eq!(result["rings"], serde_json::json!([1, 0]));
+    // it was written by the pointer and again by the map, five pixels apart
+    assert_eq!(result["once"], 1);
+    assert_eq!(
+        result["apart"],
+        serde_json::json!(["main.rs", "src/agent.rs", "tools.rs"])
+    );
+    assert_eq!(result["way"], serde_json::json!([true, ["map-key-trace"]]));
+    // six times closer the peak was drawn up to thirty pixels under its ring and its lines
+    assert_eq!(result["near"], serde_json::json!([true, true]));
+    assert_eq!(result["focus"], "Trace");
+}
+
+#[test]
+fn the_side_panels_map_marks_every_file_and_raises_the_one_picked() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        // a hundred files: in the side panel the fifty-two lowest ranked are dots, and one of them
+        // picked stands up as a peak with its name
+        const nodes = Array.from({ length: 100 }, (_, i) => ({ path: `dir${i % 25}/file${i}.rs`, lang: "Rust", rank: 1 / (i + 1), used_by: 100 - i, uses: 1, defs: 3, recent: false, names: [] }));
+        replies.code_map = { files: 100, cut: 0, left_out: 0, limit: 20000, nodes, edges: [[95, 0, 1]] };
+        replies.code_map_file = ({ path }) => ({ path, lang: "Rust", place: 96, files: 100, recent: false, defines: [], uses: [], used_by: [], uses_count: 1, used_by_count: 0, reach: 0, changes_with: [] });
+        await openMap();
+        const chart = document.getElementById("map-chart");
+        const shown = (path) => getComputedStyle(peak(path).querySelector(".face")).display !== "none";
+        const rest = [chart.querySelectorAll(".peak").length, chart.querySelectorAll(".peak.minor").length, shown("dir20/file95.rs")];
+        await pickPeak("dir20/file95.rs");
+        const names = [...chart.querySelectorAll("text")].map((text) => text.textContent);
+        return { rest, picked: [shown("dir20/file95.rs"), peak("dir20/file95.rs").classList.contains("on"), names.includes("file95.rs"), chart.querySelectorAll(".trail.out").length] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    // a file past the forty-eighth had no mark there, and its links lit with no file to start from
+    assert_eq!(result["rest"], serde_json::json!([100, 52, false]));
+    assert_eq!(result["picked"], serde_json::json!([true, true, true, 1]));
+}
+
+#[test]
+fn a_picked_files_links_are_told_apart_by_the_way_they_go_and_named_alone() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        const settled = async () => {
+          for (let n = 0; n < 4; n++) await tick();
+        };
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const box = document.getElementById("map-large-facts");
+        const names = () => [...chart.querySelectorAll("text:not(.range)")].map((text) => text.textContent).sort();
+        const key = () => ["map-key", "map-key-links", "map-key-reach"].filter((id) => getComputedStyle(document.getElementById(id)).display !== "none");
+        const lines = () => [chart.querySelectorAll(".trail.in").length, chart.querySelectorAll(".trail.out").length, chart.querySelectorAll(".trail.guess").length];
+        const rest = [names().length, key(), chart.classList.contains("showing")];
+        await pickPeak("src/agent.rs", "map-large-chart");
+        // two files use it and it uses one: the links are told apart by the way they go, on the
+        // map and in the lists, and the names on the map are its own and its links' alone
+        const picked = { lines: lines(), names: names(), key: key(), stepsBack: chart.classList.contains("showing"), heads: [...box.querySelectorAll("h3")].map((head) => head.className) };
+        // the pointer on a row of a list rings that file on the map, and the links stay as they are
+        const row = [...box.querySelectorAll("button.map-row")].find((one) => one.dataset.path === "src/tools.rs");
+        row.dispatchEvent(new MouseEvent("mouseenter"));
+        const pointed = [chart.querySelectorAll(".ring").length, row.classList.contains("point"), lines()];
+        row.dispatchEvent(new MouseEvent("mouseleave"));
+        // and the pointer on a peak marks its row, without the links becoming that file's
+        peak("src/main.rs", "map-large-chart").dispatchEvent(new MouseEvent("mouseenter"));
+        const over = [[...box.querySelectorAll(".map-row.point")].map((one) => one.dataset.path), lines(), chart.querySelector(".peak.on").dataset.path];
+        peak("src/main.rs", "map-large-chart").dispatchEvent(new MouseEvent("mouseleave"));
+        const left = [chart.querySelectorAll(".ring").length, box.querySelectorAll(".map-row.point").length];
+        // a reach is told by colour alone
+        await pickPeak("src/tools.rs", "map-large-chart");
+        await act("Reach");
+        return { rest, picked, pointed, over, left, reach: [chart.querySelectorAll(".trail").length, chart.querySelectorAll(".peak.step1").length, key()] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    // at rest the best ranked are named and the key says what the marks are
+    assert_eq!(result["rest"], serde_json::json!([4, ["map-key"], false]));
+    let picked = &result["picked"];
+    // two in, one out, and the one that is only inferred from a name is broken
+    assert_eq!(picked["lines"], serde_json::json!([2, 1, 1]));
+    assert_eq!(
+        picked["names"],
+        serde_json::json!(["main.rs", "src/agent.rs", "tools.rs"])
+    );
+    assert_eq!(picked["key"], serde_json::json!(["map-key-links"]));
+    assert_eq!(picked["stepsBack"], true);
+    // the lists of links are headed in the colours the links have on the map
+    assert_eq!(picked["heads"], serde_json::json!(["in", "out", "", ""]));
+    assert_eq!(result["pointed"], serde_json::json!([1, true, [2, 1, 1]]));
+    assert_eq!(
+        result["over"],
+        serde_json::json!([["src/main.rs"], [2, 1, 1], "src/agent.rs"])
+    );
+    assert_eq!(result["left"], serde_json::json!([0, 0]));
+    // no line to each of the files a change reaches
+    assert_eq!(
+        result["reach"],
+        serde_json::json!([0, 2, ["map-key-reach"]])
+    );
+}
+
+#[test]
+fn the_lesser_files_are_dots_on_the_whole_map_and_rise_with_a_link_or_a_closer_look() {
+    let Some(result) = page(
+        &[
+            GROUND,
+            r##"
+        // a hundred files, each in a folder of four: the thirty lowest ranked are past the seventy
+        // that stand as peaks on the whole map
+        const nodes = Array.from({ length: 100 }, (_, i) => ({ path: `dir${i % 25}/file${i}.rs`, lang: "Rust", rank: 1 / (i + 1), used_by: 100 - i, uses: 1, defs: 3, recent: false, names: [] }));
+        replies.code_map = { files: 100, cut: 0, left_out: 0, limit: 20000, nodes, edges: [[95, 0, 1], [3, 0, 1]] };
+        replies.code_map_file = ({ path }) => ({ path, lang: "Rust", place: 1, files: 100, recent: false, defines: [], uses: [], used_by: [], uses_count: 0, used_by_count: 0, reach: 0, changes_with: [] });
+        await openLarge();
+        const chart = document.getElementById("map-large-chart");
+        const minor = () => chart.querySelectorAll(".peak.minor").length;
+        const shown = (path) => getComputedStyle(peak(path, "map-large-chart").querySelector(".face")).display !== "none";
+        const rest = [minor(), shown("dir0/file0.rs"), shown("dir20/file95.rs"), chart.querySelectorAll(".peak").length];
+        // a lesser file that the picked one is joined to stands up as a peak
+        await pickPeak("dir0/file0.rs", "map-large-chart");
+        const linked = [shown("dir20/file95.rs"), shown("dir21/file96.rs")];
+        press(document, "Escape");
+        for (let n = 0; n < 4; n++) await tick();
+        // and a closer look raises the rest
+        const room = chart.getBoundingClientRect();
+        chart.dispatchEvent(new WheelEvent("wheel", { clientX: room.left + room.width / 2, clientY: room.top + room.height / 2, deltaY: -400, bubbles: true, cancelable: true }));
+        return { rest, linked, closer: [minor(), shown("dir21/file96.rs")] };
+        "##,
+        ]
+        .concat(),
+    ) else {
+        return;
+    };
+    // three hundred peaks at once were a thicket: seventy stand, thirty of this hundred are dots
+    assert_eq!(result["rest"], serde_json::json!([30, true, false, 100]));
+    assert_eq!(result["linked"], serde_json::json!([true, false]));
+    assert_eq!(result["closer"], serde_json::json!([0, true]));
 }
 
 #[test]
