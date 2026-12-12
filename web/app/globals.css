@@ -394,18 +394,37 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 .climbing { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: clamp(18px, 3vw, 44px); align-items: center; }
 .climbing pre.well { margin: 0; }
 
-@media (max-width: 980px) {
+/* the map itself where it can be read and pressed, pictures of it elsewhere. shown and hidden
+   here and not by the page's script, with the frame's height held by its shape: the page is
+   laid out once, and nothing under the map moves when the map arrives. the same words are in
+   components/Topo.tsx */
+.topo-live, .topo-live-words { display: none; }
+.topo-frame { aspect-ratio: 1128 / 640; }
+@media (min-width: 1100px) and (pointer: fine) {
+  .topo-live { display: block; }
+  .topo-live-words { display: inline; }
+  .topo-still, .topo-still-words { display: none; }
+}
+
+/* under this width the twelve columns leave a tile's words a column of one word a line: the
+   parts stand two abreast, the plan as tall as the two beside it */
+@media (max-width: 1179px) {
   .readings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .readings .block-head, .reading.plan, .reading.cost, .reading.context, .reading.choices, .reading.saves { grid-column: auto; grid-row: auto; }
-  .readings .block-head { grid-column: 1 / -1; }
-  .reading, .reading.cost, .reading.context, .reading.saves { grid-template-columns: minmax(0, 1fr); padding-right: 18px; }
-  .reading img, .reading.cost img, .reading.plan img { justify-self: start; max-width: 100%; }
-  .reading.saves { min-height: 0; max-height: 330px; }
-  .reading.saves img { position: static; -webkit-mask-image: linear-gradient(#000 62%, transparent); mask-image: linear-gradient(#000 62%, transparent); }
+  .readings .block-head { grid-column: 1 / -1; grid-row: auto; }
+  .reading.plan { grid-column: 1; grid-row: span 2; }
+  .reading.cost, .reading.context, .reading.saves { grid-column: 2; grid-row: auto; }
+  .reading.choices { grid-column: 1; grid-row: auto; }
+  /* a tile as tall as its neighbour keeps its picture under its words, not at its foot */
+  .reading, .reading.cost, .reading.context, .reading.saves, .reading.choices { grid-template-columns: minmax(0, 1fr); align-content: start; padding-right: 18px; }
+  .reading img, .reading.cost img, .reading.plan img { justify-self: start; max-width: 100%; margin-bottom: 14px; }
+  /* every save point and the button under them: there is room for the whole list here */
+  .reading.saves { min-height: 0; }
+  .reading.saves img { position: static; -webkit-mask-image: none; mask-image: none; }
   .block-head.split, .climbing { grid-template-columns: minmax(0, 1fr); align-items: start; }
 }
 @media (max-width: 620px) {
   .readings { grid-template-columns: minmax(0, 1fr); }
+  .reading.plan, .reading.cost, .reading.context, .reading.saves, .reading.choices { grid-column: auto; grid-row: auto; }
 }
 
 /* ------------------------------------------------------------ the last screen and the foot */

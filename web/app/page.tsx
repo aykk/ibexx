@@ -42,7 +42,7 @@ export default function Page() {
             <figure className="reading plan">
               <figcaption>
                 <h3>Plan</h3>
-                <p>The agent&apos;s plan, step by step. A step gets its tick only when a tool call backs it.</p>
+                <p>The agent&apos;s plan, step by step. A tick is taken back when the tool call beside it failed.</p>
               </figcaption>
               <img src="/basecamp-plan.png" alt="The plan of a session: the goal, four steps each ticked, and under two of them a choice the agent made" width={506} height={685} loading="lazy" />
             </figure>
@@ -87,7 +87,7 @@ export default function Page() {
               <dl className="for">
                 <div>
                   <dt>For the agent</dt>
-                  <dd>The map sits at the top of its prompt, so it knows where things are defined before it searches.</dd>
+                  <dd>The helpers it sends to look things up read the map before they search. With <code>--topo</code> the agent has it at the top of its own prompt too.</dd>
                 </div>
                 <div>
                   <dt>For you</dt>

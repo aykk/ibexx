@@ -270,7 +270,7 @@ fs.writeFileSync(path.join(demo, "index.html"), html);
 // two files and the reach of a change are worked out here from the same links, as the engine
 // works them out, since every file of the recording is on the graph.
 const recorded = path.join(here, "..", "demo", "map.json");
-for (const name of ["function openMapLarge(", "function closeMapLarge(", "function pickFile(", "function fileToMessage(", "function loadMap("]) {
+for (const name of ["function openMapLarge(", "function closeMapLarge(", "function pickFile(", "function fileToMessage(", "function loadMap(", "function stepBackOnMap("]) {
   if (!script.includes(name)) throw new Error(`the app's page no longer has \`${name}\`, which the map on the site is shown through`);
 }
 const mapStub = `
@@ -360,9 +360,21 @@ addEventListener("keydown", () => (theirs = true), true);
 // has left it: a visitor scrolling down the page is not caught zooming a map
 let held = false;
 const chart = document.getElementById("map-large-chart");
-addEventListener("pointerdown", () => (held = true), true);
-document.documentElement.addEventListener("pointerleave", () => (held = false));
-chart.addEventListener("wheel", (event) => { if (!held) event.stopImmediatePropagation(); }, true);
+// the press that takes the map in hand is not also a press on its bare ground: the file that is
+// picked stays picked
+let fresh = false;
+const back = stepBackOnMap;
+stepBackOnMap = () => (fresh ? ((fresh = false), true) : back());
+const hold = (on) => {
+  held = on;
+  document.documentElement.classList.toggle("held", on);
+};
+addEventListener("pointerdown", () => { fresh = !held; hold(true); }, true);
+addEventListener("click", () => (fresh = false));
+document.documentElement.addEventListener("pointerleave", () => hold(false));
+// the wheel is the page's too once the look is as far out as it goes: scrolling on past the map
+// is not stopped by it
+chart.addEventListener("wheel", (event) => { if (!held || (MAP_VIEWS.large.zoom.k <= 1 && event.deltaY > 0)) event.stopImmediatePropagation(); }, true);
 // no agent is at work in a recording: the key names the one mark there is
 const key = document.getElementById("map-key");
 key.replaceChildren(key.querySelector("svg"), "a file, higher the more code uses it");
@@ -391,6 +403,8 @@ body > *:not(#map-large) { display: none !important; }
 #map-large { position: fixed; inset: 0; padding: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 #map-large .map-card { width: 100vw; height: 100vh; max-width: none; max-height: none; border-radius: 10px; box-shadow: none; }
 #map-shrink, #map-show { display: none; }
+/* the lists scroll once the map is in hand: before that the wheel over them is the page's */
+html:not(.held) #map-large-facts { overflow: hidden; }
 /* what puts a file into a message has no message here */
 #map-large-facts .map-act:nth-child(-n+2) { display: none; }
 </style>`;
