@@ -3778,7 +3778,10 @@ fn with_no_output_left_to_drop_the_older_turns_are_summarised() {
 #[test]
 fn the_agent_is_told_what_it_runs_in() {
     // asked which harness it was in, a model that was not told went looking on the disk
-    let named = format!("running in Ibexx {}", env!("CARGO_PKG_VERSION"));
+    let named = format!(
+        "The harness you run in is Ibexx, version {}",
+        env!("CARGO_PKG_VERSION")
+    );
     assert!(SYSTEM_PROMPT.contains(&named), "{SYSTEM_PROMPT}");
 }
 

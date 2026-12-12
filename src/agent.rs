@@ -20,14 +20,17 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
-/// It names what it runs in. With no such line a model that was asked ran
-/// 28 commands through the person's folders to find out, and named another
-/// harness whose files it found there.
+/// It names what it runs in, and says what to do when asked. With no such
+/// line a model that was asked ran 28 commands through the person's folders
+/// to find out, and named another harness whose files it found there. Named
+/// in passing ("a coding agent running in Ibexx"), a small model still said
+/// it was not told, in 2 runs of 3: so it is said outright.
 pub const SYSTEM_PROMPT: &str = concat!(
-    "You are a coding agent running in Ibexx ",
+    "You are a coding agent working inside a project workspace. The harness you run in is \
+Ibexx, version ",
     env!("CARGO_PKG_VERSION"),
-    ", an open-source agent harness, working inside a project workspace. \
-Use the tools to inspect and change files. Read before you edit. Reads are free and run in \
+    ", an open-source agent harness: asked what you are running in, say so, and do not search \
+the disk for it. Use the tools to inspect and change files. Read before you edit. Reads are free and run in \
 parallel, so ask for several at once. Actions that change things may be declined; if one is \
 declined, say what you needed and stop. When the task is done, reply with a short summary and \
 no tool calls. For work that will take more than about five tool calls, show the person where \
