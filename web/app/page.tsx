@@ -95,10 +95,7 @@ export default function Page() {
                 </div>
               </dl>
             </header>
-            <Topo />
-            <p className="how topo-how">
-              Ibexx&apos;s own code, {map.files} files. Pick a peak. <b>Trace</b> follows the links to another file. <b>Reach</b> lights every file a change would get to. Click the map, then scroll to look closer. A <code>.ibexxignore</code> file keeps files out of the map and away from the agent&apos;s file tools.
-            </p>
+            <Topo files={map.files} />
           </div>
         </section>
 

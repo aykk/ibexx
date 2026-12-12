@@ -15,7 +15,7 @@ const LOOKS = [
   { file: "app/ui/app.js", line: "the app's window" },
 ];
 
-export function Topo() {
+export function Topo({ files }: { files: number }) {
   const room = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [scale, setScale] = useState(1);
@@ -68,9 +68,23 @@ export function Topo() {
       ) : (
         <div className="topo-still">
           <img className="shot" src="/codemap-close.png" alt="The code map in the app's side panel with src/climb.rs picked: under the map, the files that use it and the files it uses, each with the names that join them" width={598} height={1162} loading="lazy" />
-          <img className="shot" src="/codemap-reach-close.png" alt="The reach of a change to src/tools.rs, lit on the map: the files that use it, then the files that use those" width={1140} height={860} loading="lazy" />
+          <img className="shot" src="/codemap-reach-close.png" alt="The reach of a change to src/tools.rs, lit on the map: the files that use it, then the files that use those" width={890} height={690} loading="lazy" />
         </div>
       )}
+      {/* what can be done with the map is said only where it can be done: on a phone it is a picture */}
+      <p className="how topo-how">
+        Ibexx&apos;s own code, {files} files.{" "}
+        {live ? (
+          <>
+            Pick a peak. <b>Trace</b> follows the links to another file. <b>Reach</b> lights every file a change would get to. Click the map, then scroll to look closer.
+          </>
+        ) : (
+          <>
+            In the app you pick a peak: <b>Trace</b> follows the links to another file, and <b>Reach</b> lights every file a change would get to.
+          </>
+        )}{" "}
+        A <code>.ibexxignore</code> file keeps files out of the map and away from the agent&apos;s file tools.
+      </p>
     </div>
   );
 }
