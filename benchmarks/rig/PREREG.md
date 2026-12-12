@@ -2302,7 +2302,7 @@ Fixed now:
 
 The prediction stands as written. One part of it I now expect to miss, said before the runs: if the capital-letter misreading comes back, W breaks more than the 1 to 4 per 100 I predicted.
 
-### Tests J and H8, seen while the counted runs go (2026-12-12, 15:45; nothing is graded, no bar is looked at, nothing in either plan changes)
+### Tests J and H8, seen while the counted runs go (2026-12-12, looked at 14:25 to 14:50, written 14:58; nothing is graded, no bar is looked at, nothing in either plan changes)
 
 Why I looked: the owner asked where the tests stood. I read the records of the climbs that had finished and the sessions' own logs. No run was graded.
 
@@ -2317,3 +2317,35 @@ Test H8, sessions at messages 142 to 254 of 445:
 - Read in the code (`src/agent.rs`), as the plan says: a summary is written only when nothing is left to drop. Each message is a process of its own and begins at the mark again, so while each message leaves some old output to drop, no summary comes and the prompt goes on growing past the mark. The mark is where dropping begins, not a ceiling.
 - Not in my prediction: I wrote that T shortens six times or more, and did not see that its prompt can stay over the mark for a whole session. The same holds for D past 500,000.
 - 28 of 8,390 requests failed at the address (2 with HTTP 520, 26 with no answer). 26 messages were sent again, none failed for good so far.
+
+### Tests J, H8 and Z: the machine went down at 17:38, and how the runs go on (2026-12-12, written 18:02, before anything is started again; nothing is graded, no bar is looked at)
+
+What happened, read from the Linux machine's own log (`journalctl`, the boot of 12:02 to 17:39):
+- At 17:38:38 the kernel killed one Python program that held 13.3 GB (9.8 GB in memory, 3.5 GB in swap). The machine has 11 GB and 4 GB of swap. Sixteen seconds later WSL shut the Linux machine down (`InitTerminateInstanceInternal`). Why WSL did that after the kill, I did not find. It is the only time in that boot the log speaks of short memory.
+- The program was `_del.py`, written and run by the agent of T-402-r2 in message 374 ("add exactly one more test case"). It deletes each line of the module in turn and runs the tests on what is left. One of those versions does not end and grows. The agent ran it under `timeout`, which bounds time and not memory.
+- The rig gave a session's commands no memory cap. In tests J and Z the project's commands run in a container capped at 4 GB, the agent's own commands beside it are not capped. Ibexx bounds a command's time and, on Linux, not its memory (no such limit in `src/`).
+
+Where the tests stood:
+- H8: five sessions had run to the end (W-402-r1, D-402-r1, D-402-r2, T-402-r1, T-402-r3). Three were cut off: W-402-r2 after message 323, D-402-r3 after 425, T-402-r2 after 373.
+- J: 60 of 120 runs had finished, pass 1 whole. Six runs of pass 2 (tasks 1 to 3, both arms) had begun a minute before.
+- Z: not started.
+- Spent by the recorder: 8.39 dollars on H8, 0.98 on J. The address says 10.79 spent, 15.24 left.
+
+How the runs go on, fixed here:
+- H8: the rig's rule, written before the runs, holds: "a session cannot be taken up again in the middle: a run that broke off is run again from the start." The three cut-off sessions are moved to `runs/h8-broke`, kept and not counted. Each is run again from its first message under a new name: W-402-r3, D-402-r4, T-402-r4. Same driver, same session file, same binary. The bars are read on the eight sessions that ran to the end. W's mean and gap come from W-402-r1 and W-402-r3.
+- T-402-r2's first try is reported beside the bars, whatever they show: a session whose own agent brought the machine down at message 374. W-402-r2 and D-402-r3 were cut off by it and did nothing to cause it.
+- J: the batch takes up where it stopped. The rig does not run a finished run twice. The six runs that had begun are run from the start again, under the recorder name `.try2`, so what the first tries cost is not added to them.
+- Z: starts after J, as planned.
+- Money: H8 stops at 13.40 dollars in all by the recorder (5.00 more than it has spent). J's limit stays 4.00, Z's 5.00.
+
+What differs from before, for every run started from here on:
+- A guard (`rig/memguard.sh`) kills any program of the test user that holds more than 4 GB, and writes down which. No finished run was under it. Whether one would have been stopped by it is not known: a run's own memory record (`mem.txt`) exists for J, not for H8.
+- Load: the three H8 sessions run beside J's six runs, not eight sessions beside six. J's pass 1 ran beside the eight sessions; pass 2 runs beside three, then none. Both arms of a task still run at the same time on cores of their own.
+- The recorder is started again and asks the address for its price list again. If a price differs from the list kept at 12:42, the old list is used for every run and the difference is reported.
+
+Added at 18:10, after the start (still nothing graded, no bar looked at):
+- H8's three sessions started again at 18:04, J at 18:07 with pass 2, tasks 1 to 3. The guard is up.
+- J's first start, at 18:04, was false. The batch found its first round already done, read "cost nothing" as "no model reached" and went on to grading. It was stopped after three minutes. What the grading had left (`runs/j/_eval`) was deleted unread. The check is fixed in `chain_j.sh` and `chain_z.sh`: a round that is all done is passed over.
+- The price list differs. The address now names 0.016, 0.0022 and 0.10 dollars per million tokens (fresh input, cached input, output). At 12:42 it named 0.010, 0.0020 and 0.08. As fixed above, every run is counted at the first list, which was put back at 18:07; the second is kept as `models.second-start.json`. For those three minutes J's log shows its spend at the second list (1.2533).
+- What was paid is not what the recorder counts. The 26,395 answered requests so far come to 9.43 dollars at the first list and 11.18 at the second. The address says 10.83 spent. That fits a change of price at about 14:00, which I did not check with the address. From then on a request cost about 19 per 100 more than its count here.
+- The bars compare arms at one list. They are read at the first list, as fixed, and the same numbers at the second list are given beside them. Money spent is reported from the address's own count.
