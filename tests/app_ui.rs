@@ -3586,6 +3586,116 @@ fn in_a_climb_an_answered_question_goes_and_the_requests_of_its_tries_are_counte
 }
 
 #[test]
+fn a_climb_shows_the_try_that_is_running_and_takes_a_note_for_the_rest_of_it() {
+    let Some(result) = page(
+        r##"
+        const box = document.getElementById("message");
+        const rows = () => [...document.querySelectorAll("#transcript .attempts li")].map((row) => [row.className, ...[...row.children].map((cell) => cell.textContent)]);
+        const steps = () => [...document.querySelectorAll("#transcript .steps:not(.said) .step")].map((line) => [line.querySelector(".verb").textContent, line.querySelector(".target").textContent, line.querySelector(".took").textContent]);
+        const notes = () => [...document.querySelectorAll("#transcript .steps.said .step")].map((line) => [line.querySelector(".target").textContent, line.querySelector(".took").textContent]);
+        const event = (payload) => emit("ibexx-event", { tab: 0, ...payload });
+        pickMode("Climb");
+        box.value = "Raise the number";
+        document.getElementById("climb-score").value = "cat value.txt";
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
+        // while it climbs, what is typed is a note for the climb
+        const hint = box.placeholder;
+        emit("ibexx-climb", { tab: 0, type: "start", score: { value: 5, runs: [5], ms: 3 } });
+        emit("ibexx-climb", { tab: 0, type: "trying", attempt: 1 });
+        const begun = rows();
+        // the try's steps come in as a message's do
+        event({ type: "model_response", text: null, tool_calls: [{ id: "c1", name: "read_file", args: { path: "value.txt" } }, { id: "c2", name: "set_plan", args: { goal: "Raise it", steps: [{ text: "Read the value", state: "doing" }] } }], usage: { input_tokens: 100, output_tokens: 10, cache_read_tokens: 0, cache_write_tokens: 0 } });
+        event({ type: "tool_result", call_id: "c1", tool: "read_file", ok: true, output: "5", ms: 41 });
+        emit("ibexx-status", { tab: 0, goal: "Raise it", steps: [{ text: "Read the value", state: "doing", ms: 0 }], behind: 0, finished: false });
+        const working = { steps: steps(), plan: document.getElementById("panel").textContent.includes("Read the value") };
+        // a note while the try runs: it stays above the tries, and is read when the agent takes it in
+        box.value = "keep it under 10";
+        press(box, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        const queued = notes();
+        event({ type: "user_message", text: "keep it under 10", pictures: 0 });
+        const read = notes();
+        event({ type: "model_response", text: "Raised it to 7.", tool_calls: [], usage: { input_tokens: 120, output_tokens: 8, cache_read_tokens: 0, cache_write_tokens: 0 } });
+        // the try is over: its row says what became of it, and its steps make way
+        emit("ibexx-climb", { tab: 0, type: "attempt", attempt: 1, verdict: "kept", note: "Raised it to 7.", score: { value: 7, runs: [7], ms: 2 } });
+        const over = { rows: rows(), steps: steps(), notes: notes(), replies: document.querySelectorAll("#transcript .reply").length };
+        emit("ibexx-climb", { tab: 0, type: "trying", attempt: 2 });
+        event({ type: "model_response", text: null, tool_calls: [{ id: "c3", name: "edit_file", args: { path: "value.txt" } }], usage: { input_tokens: 90, output_tokens: 6, cache_read_tokens: 0, cache_write_tokens: 0 } });
+        const next = { rows: rows(), steps: steps() };
+        // where the lists stand in the turn: what was said, then the tries, then the steps
+        const order = [...document.querySelector("#transcript .attempts").parentElement.children].map((part) => part.className).filter((name) => /steps|attempts|climb-meta/.test(name));
+        // a note no try took in comes back to the box when the climb is over
+        box.value = "and add a test";
+        press(box, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        emit("ibexx-climb", { tab: 0, type: "attempt", attempt: 2, verdict: "rejected", note: "tried 6", score: { value: 6, runs: [6], ms: 2 } });
+        emit("ibexx-finished", { tab: 0, text: "Best: attempt 1, score 7 (started at 5).", stop: "done", turns: 2, error: null, next: null, unread: "and add a test" });
+        await frame();
+        return { hint, begun, working, queued, read, over, next, order, sent: made("note"), back: box.value, last: notes(), ended: rows() };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["hint"], "Add a note for this climb");
+    // the running try has a row of its own before the engine has a verdict
+    assert_eq!(
+        result["begun"],
+        serde_json::json!([
+            ["start", "start", "as the folder is now", "", "5"],
+            ["now", "try 1", "working", "", ""]
+        ])
+    );
+    assert_eq!(
+        result["working"],
+        serde_json::json!({"steps": [["Read", "value.txt", "41 ms"]], "plan": true})
+    );
+    assert_eq!(
+        result["queued"],
+        serde_json::json!([["keep it under 10", "Queued"]])
+    );
+    assert_eq!(
+        result["read"],
+        serde_json::json!([["keep it under 10", "Read"]])
+    );
+    assert_eq!(result["sent"][0]["text"], "keep it under 10");
+    // one row for the try, not two; its steps and its closing words are gone, the note stays
+    assert_eq!(
+        result["over"],
+        serde_json::json!({
+            "rows": [["start", "start", "as the folder is now", "", "5"], ["", "try 1", "Raised it to 7.", "kept", "7"]],
+            "steps": [],
+            "notes": [["keep it under 10", "Read"]],
+            "replies": 0
+        })
+    );
+    assert_eq!(
+        result["next"]["rows"][2],
+        serde_json::json!(["now", "try 2", "working", "", ""])
+    );
+    assert_eq!(
+        result["next"]["steps"],
+        serde_json::json!([["Edited", "value.txt", ""]])
+    );
+    assert_eq!(
+        result["order"],
+        serde_json::json!(["climb-meta", "steps said", "attempts", "steps"])
+    );
+    // the note nobody read is said so, and is back in the box
+    assert_eq!(result["back"], "and add a test");
+    assert_eq!(
+        result["last"],
+        serde_json::json!([["keep it under 10", "Read"], ["and add a test", "Not read"]])
+    );
+    assert_eq!(
+        result["ended"].as_array().unwrap().len(),
+        3,
+        "{}",
+        result["ended"]
+    );
+}
+
+#[test]
 fn a_climb_names_files_its_tries_may_not_change_and_a_name_not_in_the_folder_starts_nothing() {
     let Some(result) = page(
         r##"

@@ -131,6 +131,23 @@ pub(crate) const MAX_PICTURES: usize = 5;
 /// The efforts a model can be asked to think at.
 pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
+/// What a session's record takes in is shown in its tab as it happens: each
+/// event, and where the work stands by it, for the side panel. A message's
+/// turn is watched this way, and so is each try of a climb.
+pub(crate) fn watch(app: &AppHandle, shared: &Arc<Tab>, log: &EventLog) {
+    log.observe({
+        let (app, shared) = (app.clone(), shared.clone());
+        move |event| {
+            let _ = app.emit("ibexx-event", on_tab(shared.id, event));
+            let at = ibexx::eventlog::now_ms();
+            let mut tracker = shared.status.lock().expect("status lock");
+            if tracker.take(event, at) {
+                let _ = app.emit("ibexx-status", on_tab(shared.id, tracker.status()));
+            }
+        }
+    });
+}
+
 /// Run one message from the person to its end.
 #[allow(clippy::too_many_arguments)] // each is one thing the message came with
 pub(crate) fn turn(
@@ -201,17 +218,7 @@ pub(crate) fn turn(
     for event in std::mem::take(&mut *shared.unwritten.lock().expect("unwritten lock")) {
         log.append(event)?;
     }
-    log.observe({
-        let (app, shared) = (app.clone(), shared.clone());
-        move |event| {
-            let _ = app.emit("ibexx-event", on_tab(shared.id, event));
-            let at = ibexx::eventlog::now_ms();
-            let mut tracker = shared.status.lock().expect("status lock");
-            if tracker.take(event, at) {
-                let _ = app.emit("ibexx-status", on_tab(shared.id, tracker.status()));
-            }
-        }
-    });
+    watch(app, shared, &log);
     // which model this turn runs on, for whoever prices the session later
     log.append(ibexx::eventlog::Event::Model {
         name: model.to_string(),

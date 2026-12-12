@@ -176,6 +176,85 @@ pub(crate) fn climb_guard(
     Ok(rules.has_hidden() && rules.shell_sandbox(&folder).is_none())
 }
 
+/// What the person said while a climb ran. In a chat a note reaches the
+/// agent at its next step. A climb's try is a new agent each time and knows
+/// nothing of the one before, so here a note holds for the rest of the
+/// climb: the try running now reads it at its next step, and every try after
+/// it is told it with the task.
+#[derive(Default)]
+pub(crate) struct Notes {
+    /// every note, in the order they came
+    said: Vec<String>,
+    /// the ones no try has taken in yet
+    unread: Vec<String>,
+    /// the inbox of the try running now. None between tries, while the score is taken
+    inbox: Option<PathBuf>,
+}
+
+impl Notes {
+    /// A note from the person: kept for the tries to come, and left for the
+    /// one running now to read at its next step.
+    pub(crate) fn take(&mut self, text: &str) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.said.push(text.to_string());
+        self.unread.push(text.to_string());
+        if let Some(inbox) = &self.inbox {
+            ibexx::agent::leave_note(inbox, text)?;
+        }
+        Ok(())
+    }
+
+    /// A try begins: `prompt` with the notes so far after it, and from here
+    /// a note goes to `inbox` too. The window marks a note as read when it
+    /// sees its words in a message the agent took in, and the prompt is one.
+    pub(crate) fn begin(&mut self, prompt: &str, inbox: PathBuf) -> String {
+        self.inbox = Some(inbox);
+        self.unread.clear();
+        if self.said.is_empty() {
+            return prompt.to_string();
+        }
+        let mut told = format!(
+            "{prompt}\n\nThe person said this while the climb ran. It holds for this attempt too:\n"
+        );
+        for note in &self.said {
+            told.push_str("- ");
+            told.push_str(note);
+            told.push('\n');
+        }
+        told
+    }
+
+    /// The try is over. What it read of its inbox it has read; a note still
+    /// lying there came too late for it, and waits for the next try.
+    pub(crate) fn end(&mut self) {
+        let left = self
+            .inbox
+            .take()
+            .and_then(|inbox| ibexx::agent::take_note(&inbox).ok().flatten())
+            .unwrap_or_default();
+        self.unread
+            .retain(|note| left.lines().any(|line| line == note));
+    }
+
+    /// The notes no try took in, when the climb is over: handed back to the
+    /// person, as a note is that a stopped chat never read.
+    pub(crate) fn unread(&self) -> Option<String> {
+        (!self.unread.is_empty()).then(|| self.unread.join("\n"))
+    }
+}
+
+/// For the length of a climb, the tab takes notes for it; when the climb
+/// ends, however it ends, the tab's notes are a chat's again.
+struct Noting<'a>(&'a Tab);
+
+impl Drop for Noting<'_> {
+    fn drop(&mut self) {
+        *self.0.climb.lock().expect("climb lock") = None;
+    }
+}
+
 /// What a climb started from the window asked for.
 pub(crate) struct Climbing {
     pub(crate) task: String,
@@ -195,7 +274,9 @@ pub(crate) struct Climbing {
 /// Stop ends the climb as Ctrl-C ends it on the command line. A try has the
 /// built-in tools, the score, the code map, and the person's hooks and
 /// rules. It does not have what a try on the command line also has: skills,
-/// helpers, web lookups and tool servers.
+/// helpers, web lookups and tool servers. What a try does is shown in the
+/// tab as a message's work is, and a note the person leaves meanwhile
+/// reaches the try running and every try after it.
 pub(crate) fn climb_in(
     app: &AppHandle,
     shared: &Arc<Tab>,
@@ -280,30 +361,54 @@ pub(crate) fn climb_in(
         agent_reads_attempts: true,
         judge: None,
     };
-    let mut runner = |_attempt: usize, prompt: &str| -> Result<ibexx::climb::AttemptRun> {
+    // from here a note the person leaves is the climb's
+    *shared.climb.lock().expect("climb lock") = Some(Notes::default());
+    let _noting = Noting(shared);
+    let mut runner = |attempt: usize, prompt: &str| -> Result<ibexx::climb::AttemptRun> {
         let session_dir = stamped(&data.join("sessions"))?;
         ibexx::sessions::claim(home.as_deref(), &workspace, &session_dir)?;
         let log = Arc::new(EventLog::open(session_dir.join("events.jsonl"))?);
-        // what the window needs of a try: a question answered, so its box
-        // goes, and each request, so the session's tokens and cost are
-        // counted. a try's steps stay in its own record
-        log.observe({
-            let (app, tab) = (app.clone(), shared.id);
-            move |event| {
-                if matches!(
-                    event,
-                    Event::GateDecision { .. } | Event::ModelResponse { .. }
-                ) {
-                    let _ = app.emit("ibexx-event", on_tab(tab, event));
-                }
-            }
-        });
+        // the tab is told a try has begun: the engine's record has a line
+        // for a try only once it is over, and the window showed nothing of
+        // one that ran for minutes. the side panel starts over with it,
+        // since a try's plan is its own
+        {
+            let mut tracker = shared.status.lock().expect("status lock");
+            *tracker = Tracker::new();
+            let _ = app.emit("ibexx-status", on_tab(shared.id, tracker.status()));
+        }
+        let _ = app.emit(
+            "ibexx-climb",
+            on_tab(
+                shared.id,
+                serde_json::json!({ "type": "trying", "attempt": attempt }),
+            ),
+        );
+        // what a try does is shown as a message's work is: each step, its
+        // plan in the side panel, a question answered, and what it spent
+        watch(app, shared, &log);
         log.append(Event::Model {
             name: model.to_string(),
         })?;
+        let inbox = session_dir.join("inbox");
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&inbox)?;
+        // the notes so far go with the task, and one left from here on is read at the try's next step
+        let prompt = shared
+            .climb
+            .lock()
+            .expect("climb lock")
+            .as_mut()
+            .map_or_else(
+                || prompt.to_string(),
+                |notes| notes.begin(prompt, inbox.clone()),
+            );
         let budget = ibexx::budget::Budget::unlimited();
         let agent = Agent {
             budget: budget.clone(),
+            inbox: Some(inbox),
             max_turns: 200,
             deadline,
             code_map: ibexx::settings::maps(&set),
@@ -329,9 +434,16 @@ pub(crate) fn climb_in(
                 ctx_of_try(&workspace, &data, &shared.stop, &rules, sandbox.as_ref()),
             )
         };
-        let outcome = agent.run(prompt);
+        let outcome = agent.run(&prompt);
         // a job the try left running is its work, and ends with it
         ibexx::jobs::end_in(&workspace);
+        // a note that came too late for this try waits for the next
+        {
+            let _order = shared.ending.lock().expect("ending lock");
+            if let Some(notes) = shared.climb.lock().expect("climb lock").as_mut() {
+                notes.end();
+            }
+        }
         let outcome = outcome?;
         Ok(ibexx::climb::AttemptRun {
             text: outcome.text,
@@ -347,6 +459,16 @@ pub(crate) fn climb_in(
     let report = climb.run(&mut runner, &mut |event| {
         let _ = app.emit("ibexx-climb", on_tab(shared.id, event));
     })?;
+    // a note no try took in goes back to the person, and is not lost with the climb
+    let unread = {
+        let _order = shared.ending.lock().expect("ending lock");
+        shared
+            .climb
+            .lock()
+            .expect("climb lock")
+            .take()
+            .and_then(|notes| notes.unread())
+    };
     Ok(Finished {
         text: Some(
             ibexx::climb::closing_lines(&report, ibexx::climb::Goal::Max, &record).join("\n"),
@@ -359,7 +481,7 @@ pub(crate) fn climb_in(
         turns: report.attempts.len(),
         error: None,
         next: None,
-        unread: None,
+        unread,
     })
 }
 
