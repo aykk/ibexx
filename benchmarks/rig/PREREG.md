@@ -2108,3 +2108,53 @@ Changed: Empryo is out. Tools: Ibexx, Claude Code, OMP, Codex, agy. The entry's 
 Runs: 30 tasks x the tools that pass the practice task x 2. Question, tasks, grading, what is reported and the claim rule are as written. The prediction is not changed for the tools it named; none is made for Codex or agy until it is known what model each runs on.
 
 Money: unknown until the practice tasks. Nothing starts without the owner's yes.
+
+## Tests on cheap models through Refuseless (2026-12-12, midday; the owner, by multiple choice: "All" three, on about 25 dollars of credits they put there; no run of any of them has been made)
+
+The owner gave a key for Refuseless, a reseller with one address for several makers' models, and asked for tests on its cheap ones. Asked which of three to run first, they chose all three: J, a climb judged by a reviewer against one go; H8, shortening at 500,000 tokens; Z, Ibexx beside other tools. J is written here. H8 and Z are written before their own runs.
+
+What was read from the address itself on 2026-12-12, before anything was written here (`GET /v1/models`, `GET /v1/credits`; no model was asked anything):
+- 10 models, each said to hold 1,048,576 tokens. Prices per million tokens, input / cached input / output: deepseek-v4.1-flash-fast 0.01 / 0.002 / 0.08 dollars; qwen4-35b 0.04 / 0.007 / 0.14; kimi-k3.1-pro 0.25 / 0.15 / 2.50. Reasoning is "low" where nothing is said.
+- The address answers in three shapes: OpenAI's chat completions, OpenAI's Responses and Anthropic's Messages. So Claude Code and Codex may be able to run on the same model as Ibexx; not tried yet.
+- Credits: 26.02 dollars. The key's own spending so far, 0.008 dollars, was this morning's two live checks.
+
+Counting and cost, for all three tests: a recorder of the same kind as test R's, standing in for the address and writing down the usage numbers each reply carries, no message text. Cost is those numbers at the prices above. The address's own count of what the key has spent is read before and after each batch and set beside the recorder's sum; if the two differ by more than a tenth, that is said with the result and the address's count is the one believed.
+
+Limits that hold for all three: these are small, cheap models, served by a reseller whose "fast" variants may not be the makers' own weights or settings. Nothing found here is carried to a large model.
+
+## Test J: does a climb judged by a reviewer end with better work than one go? (2026-12-12, fixed before any model run, practice included)
+
+Why: `ibexx climb --judge` is for a goal with no number. A fresh reviewer that can only read compares each attempt with the best so far, asked twice with the two swapped, and the attempt is kept only when both answers name it. In 0.9.6 the app does the same when Score is left blank. The README says of it: "not yet measured against one round of work". This measures it.
+
+Question: on the same task and the same model, does the version a judged climb ends with pass the task's hidden tests more often than the version one plain run ends with?
+
+Tasks: the 30 of tests M and M2 (`secret/m/tasks.json`, SWE-bench Verified), in the same order. Neither arm sees the tests that grade it. The judge was not built or tuned on any SWE-bench task.
+
+Arms, one binary: Ibexx 0.9.6 as released (`ibexx-0.9.6-linux-x64` from the release page; commit 6e47cb4; its sha256 is written down at the start of the batch). Model for both, and for the reviewer: deepseek-v4.1-flash-fast.
+- ONE: `ibexx run`, as test M2's OFF arm but with 0.9.6's own defaults for the code map: `--allow read,write,irreversible` with nobody to ask, `--max-turns 400`, `--no-diagnostics`, a fresh Ibexx home, a 15-minute cap.
+- JUDGE: `ibexx climb --judge --attempts 3`, the same flags otherwise, `--climb-max-seconds 2700` (three times ONE's cap) and a hard stop two minutes later.
+Both: test R's task text, word for word, with a hash kept per run; 4 cores and 4 GB for the task's container; the consult and web models named as the same model, so nothing asks for a model the address does not have. Both arms of a task side by side, pass 1 of every task before pass 2.
+
+Why 3 attempts and not the default 8: at 8 a climb could take two hours and 60 climbs would not fit in a day. So this measures a short judged climb. How many attempts each climb made and kept is reported.
+
+Said plainly, a difference between the arms that is not the judge: JUDGE asks the model about three times as often as ONE and has three times the time. If JUDGE ends higher, this test cannot say whether the reviewer or the extra attempts did it. If it ends level or lower with three times the work, that needs no such caveat.
+
+Main metric: resolved runs of 60 per arm, by `swebench eval` 5.0.2 on the diff each run leaves in the folder.
+
+Also reported, every run: cost and requests from the recorder, wall time, tool calls; for JUDGE the attempts made and kept. Exploratory, if a climb's record holds the files of each attempt: whether the version after attempt 1 alone would have been graded differently from the final one.
+
+Headroom check, not counted, before the counted runs: ONE alone, once each, on the first 6 tasks of test R's list (none is among the 30). If it resolves none of the 6, the model is too weak for the question and is changed once, to kimi-k3.1-pro, before any counted run; the change and the new cost are written here first. If it resolves all 6 the test goes on, and that the tasks may be too easy for a difference to show is said with the result.
+
+Practice, not counted: one JUDGE run on test R's task 31, to see that a climb runs in this setup at all (the folder is a large git checkout whose environment is in a container) and what one costs and how long it takes. The caps may be changed once after it, before any counted run.
+
+Claim rule, as test M2: a difference in resolved counts only if (a) the 95 percent bootstrap interval over tasks (10,000 resamples, seed 20261212) of the difference leaves out 0 and (b) it is larger than the largest gap between an arm's own two passes. Otherwise: no difference found.
+
+Outcome: JUDGE is better if it resolves more by the rule. It is worse if it resolves fewer by the rule. Otherwise no difference, and then the cost of each is the finding.
+
+What follows, fixed now: only the README's sentence about `--judge` changes, to say what was measured, on which model, with the numbers. No default changes. Nothing is said about large models.
+
+Prediction, before any run: no difference by the rule. ONE resolves 18 to 34 of 60; JUDGE lands within 4 of ONE. The reviewer keeps the first attempt in at least four climbs of five, and keeps a later attempt in fewer than half. JUDGE costs 3 to 6 times what ONE costs on the same task. The climb's result differs from ONE's on at most 6 of the 30 tasks, in both directions. How it would fail for the judge: later attempts "improve" a fix that already passed and break it, and the reviewer, who cannot run anything, keeps them.
+
+Money: at this model's prices a run is expected to cost well under a cent and a climb under five. The recorder's total for test J is read before every task and nothing new starts at 4.00 dollars. If the model is changed to kimi-k3.1-pro the limit is 12.00 and the batch is priced by the practice first.
+
+Limits: one small model through a reseller; Python bug fixes in famous projects; 3 attempts; the reviewer is the same model as the agent; 2 passes.
