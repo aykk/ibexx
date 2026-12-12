@@ -1,4 +1,4 @@
-import { Benchmarks, Charts } from "@/components/Benchmarks";
+import { Benchmarks } from "@/components/Benchmarks";
 import { Demo } from "@/components/Demo";
 import { Choices } from "@/components/Download";
 import { Foot } from "@/components/Foot";
@@ -8,7 +8,7 @@ import { Route } from "@/components/Route";
 import { Summit } from "@/components/Summit";
 import { Topo } from "@/components/Topo";
 import map from "@/demo/map.json";
-import { climb, codemap, release } from "@/lib/release";
+import { climb, release } from "@/lib/release";
 
 export default function Page() {
   return (
@@ -120,10 +120,6 @@ export default function Page() {
               <p>Against Claude Code on Opus 5.5, same prompt for each.</p>
             </header>
             <Benchmarks />
-            <header className="block-head">
-              <h2 className="minor">Topo, measured</h2>
-            </header>
-            <Charts charts={codemap} />
           </div>
         </section>
 
