@@ -781,6 +781,95 @@ mod tests {
     }
 
     #[test]
+    fn the_scoring_of_a_climb_cannot_read_a_file_hidden_from_its_tries() {
+        let dir = Scratch::new("hidden-score");
+        let folder = dir.path().canonicalize().unwrap();
+        fs::create_dir(folder.join("heldout")).unwrap();
+        fs::write(folder.join("heldout/answers.txt"), "the answers\n").unwrap();
+        let data = folder.join("data");
+        fs::create_dir(&data).unwrap();
+        // what a try can bring about: code the scoring command runs, which
+        // prints the hidden file. held in nothing, the command does read it
+        let leaks = "cat heldout/answers.txt; echo 1".to_string();
+        let shown = |scorer: &ibexx::climb::Scorer| match scorer.measure(&folder) {
+            Ok(measured) => measured.tail,
+            Err(why) => why,
+        };
+        let open = ibexx::climb::Scorer::new(leaks.clone());
+        assert!(shown(&open).contains("the answers"), "{}", shown(&open));
+
+        let rules = climbing::guard_of(&folder, &["heldout".to_string()], &[]).unwrap();
+        let mut tools = Registry::builtin();
+        let sandbox = climbing::hold_shell(&folder, &rules, &mut tools);
+        let (visible, held) =
+            climbing::scorers(leaks.clone(), Some(leaks.clone()), sandbox.as_ref(), &data);
+        let held = held.unwrap();
+        // the score that decides is measured for its noise, the held-out one is not
+        assert_eq!((visible.noise_runs, held.noise_runs), (3, 1));
+        match &sandbox {
+            Some(_) => {
+                // the command that scores runs where the hidden file is not
+                let around = visible
+                    .sandbox
+                    .as_ref()
+                    .expect("the scoring command ran in no sandbox");
+                assert!(
+                    around.hidden.iter().any(|path| path.ends_with("heldout")),
+                    "{:?}",
+                    around.hidden
+                );
+                // the held-out command is the one that reads the hidden data:
+                // it is kept from the climb's record, not from the data. on
+                // Windows the account is kept from the data for as long as
+                // Ibexx runs, so there the command runs as the person
+                assert_eq!(
+                    held.sandbox.as_ref().map(|around| around.hidden.clone()),
+                    (!cfg!(windows)).then(|| vec![data.clone()])
+                );
+                match visible.measure(&folder) {
+                    Ok(measured) => {
+                        // the climb's own scoring of a try
+                        assert_eq!(measured.value, 1.0);
+                        assert!(!measured.tail.contains("the answers"), "{}", measured.tail);
+                        // the score a try asks for itself, whose last lines it is shown
+                        let stop = Arc::new(AtomicBool::new(false));
+                        let ctx =
+                            climbing::ctx_of_try(&folder, &data, &stop, &rules, sandbox.as_ref());
+                        let tool = ibexx::climb::ScoreTool {
+                            scorer: visible.clone(),
+                            goal: ibexx::climb::Goal::Max,
+                        };
+                        let said =
+                            ibexx::tools::Tool::run(&tool, &ctx, &serde_json::json!({})).unwrap();
+                        assert!(
+                            said.contains("Score: 1") && !said.contains("the answers"),
+                            "{said}"
+                        );
+                        let said = shown(&held);
+                        assert!(said.contains("the answers"), "{said}");
+                    }
+                    // on Windows a sandboxed command is started by Ibexx
+                    // itself, which a test program does not have beside it
+                    // unless IBEXX_SANDBOX_LAUNCHER names one
+                    Err(why) => {
+                        assert!(cfg!(windows) && !why.contains("the answers"), "{why}");
+                        eprintln!("the sandboxed scoring was not run: {why}");
+                    }
+                }
+            }
+            // no sandbox on this machine: the tries have no shell, and there
+            // is nothing to hold the scoring in
+            None => {
+                assert!(tools.get("shell").is_none());
+                assert!(visible.sandbox.is_none() && held.sandbox.is_none());
+            }
+        }
+        // nothing hidden: both run as they did, in no sandbox
+        let (visible, held) = climbing::scorers(leaks.clone(), Some(leaks), None, &data);
+        assert!(visible.sandbox.is_none() && held.unwrap().sandbox.is_none());
+    }
+
+    #[test]
     fn the_settings_screen_shows_what_holds_with_nothing_set_and_keeps_each_switch() {
         let dir = Scratch::new("switches");
         let home = dir.path();
