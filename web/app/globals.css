@@ -501,3 +501,24 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+
+/* ------------------------------------------------------------ the page coming in */
+/* once, as the page opens: the first screen fades up from the map, and its words settle into
+   place one after another. nothing loops and nothing waits for a scroll. the mark, the summit
+   and the trail only fade, with the whole of the first screen: a part of them moved on its own
+   would be lifted over the words while it moved. backwards, so that nothing is left on an
+   element when it has arrived */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes fade-in { from { opacity: 0; } }
+  @keyframes settle { from { opacity: 0; transform: translateY(10px); } }
+  .nav { animation: fade-in 0.4s ease-out backwards; }
+  .hero { animation: fade-in 0.6s ease-out backwards; }
+  .hero h1, .hero .tagline, .hero .choices, .hero .meta { animation: settle 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+  .hero h1 { animation-delay: 0.06s; }
+  .hero .tagline { animation-delay: 0.12s; }
+  .hero .choices { animation-delay: 0.18s; }
+  .hero .meta { animation-delay: 0.24s; }
+  /* the app under the first screen and the docs page only fade: the app measures its own width */
+  .demo { animation: fade-in 0.6s ease-out 0.3s backwards; }
+  .docs { animation: fade-in 0.5s ease-out backwards; }
+}
