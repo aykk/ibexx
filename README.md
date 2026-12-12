@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>A coding agent harness for long sessions and for climbing to a goal.</strong>
+  <strong>A coding agent harness built for long sessions and hill-climbing.</strong>
 </p>
 
 <p align="center">
