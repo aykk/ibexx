@@ -84,7 +84,7 @@
   - `ibexx skills` lists the skills it found
   - `--mcp name=command` starts an MCP server; `--mcp name=https://...` reaches one over HTTP
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` sends a token, read from that environment variable
-- Benchmarks, every run counted: on 30 real bug fixes run twice on Opus 5.5, Ibexx fixed 49 of 60, Pi 48 and Claude Code 52, too close to call; one fix cost $0.12 with Ibexx, $0.11 with Pi and $0.18 with Claude Code.
+- Benchmarks: on 30 real bug fixes run twice on Opus 5.5, Ibexx fixed 49 of 60 and Claude Code 52, too close to call; one fix cost $0.12 with Ibexx and $0.18 with Claude Code.
   - the tests, their scripts and every result, the ones Ibexx lost included: [benchmarks](benchmarks/README.md)
 - Starts in **47 ms** on Windows · **28,000** lines of Rust · **26** dependencies · Windows · macOS · Linux
 

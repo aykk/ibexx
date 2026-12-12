@@ -84,7 +84,7 @@
   - `ibexx skills`는 찾은 스킬을 보여 줍니다
   - `--mcp name=command`는 MCP 서버를 시작하고, `--mcp name=https://...`는 HTTP로 연결합니다
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'`은 토큰을 보내며, 토큰은 해당 환경 변수에서 읽습니다
-- 벤치마크는 모든 실행을 셉니다. 실제 버그 수정 30개를 Opus 5.5로 두 번씩 돌렸을 때 Ibexx는 60개 중 49개, Pi는 48개, Claude Code는 52개를 고쳤고, 이 차이로는 우열을 가릴 수 없습니다. 수정 하나의 비용은 Ibexx $0.12, Pi $0.11, Claude Code $0.18이었습니다.
+- 벤치마크: 실제 버그 수정 30개를 Opus 5.5로 두 번씩 돌렸을 때 Ibexx는 60개 중 49개, Claude Code는 52개를 고쳤고, 이 차이로는 우열을 가릴 수 없습니다. 수정 하나의 비용은 Ibexx $0.12, Claude Code $0.18이었습니다.
   - 테스트와 스크립트, 모든 결과는 Ibexx가 진 것까지 [benchmarks](benchmarks/README.md)에 있습니다
 - Windows에서 **47 ms** 만에 시작 · Rust **28,000**줄 · 의존성 **26**개 · Windows · macOS · Linux
 
