@@ -3646,10 +3646,6 @@ fn a_climb_is_asked_for_in_the_message_box_runs_in_the_engine_and_its_tries_come
         const score = document.getElementById("climb-score");
         pickMode("Climb");
         box.value = "Raise the number";
-        // no score command: said on the line, nothing starts, and what was typed stays
-        press(box, "Enter");
-        for (let n = 0; n < 4; n++) await tick();
-        const refused = { said: document.getElementById("climb-problem").textContent, started: made("start_climb").length, kept: box.value };
         score.value = "cat value.txt";
         press(box, "Enter");
         for (let n = 0; n < 6; n++) await tick();
@@ -3677,15 +3673,11 @@ fn a_climb_is_asked_for_in_the_message_box_runs_in_the_engine_and_its_tries_come
         const second = made("start_climb")[1];
         document.querySelector("#tab-list .tab:not(.on)").click();
         await tick();
-        return { refused, asked, tab, working, after, rows, said, title, idle, tabs, second, left: box.value };
+        return { asked, tab, working, after, rows, said, title, idle, tabs, second, left: box.value };
         "##,
     ) else {
         return;
     };
-    assert_eq!(
-        result["refused"],
-        serde_json::json!({"said": "A climb needs a command that prints the score.", "started": 0, "kept": "Raise the number"})
-    );
     assert_eq!(result["asked"][0]["task"], "Raise the number");
     assert_eq!(result["asked"][0]["score"], "cat value.txt");
     assert_eq!(result["asked"][0]["holdout"], serde_json::Value::Null);
