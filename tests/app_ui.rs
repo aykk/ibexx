@@ -825,17 +825,161 @@ fn switching_the_browser_on_ends_what_was_allowed_for_the_network() {
         const allowed = document.getElementById("g-network").textContent;
         emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
         await tick();
-        document.getElementById("browser").click();
+        // the browser is switched in Settings, with the other things the agent can be given
+        replies.prefs = { topo: false, diagnostics: true, shorten: true, delegate: false, scripting: false, lookup: false, shorten_at: 500000, topo_files: 20000, fallback: [], servers: [], file: "" };
+        document.getElementById("prefs-open").click();
         for (let n = 0; n < 4; n++) await tick();
-        return { allowed, after: document.getElementById("g-network").textContent, calls: made("browser") };
+        const row = [...document.querySelectorAll("#prefs-switches .pref")].find((one) => one.querySelector(".what").textContent === "Browser");
+        const flip = row.querySelector(".switch");
+        const before = flip.getAttribute("aria-checked");
+        row.click();
+        for (let n = 0; n < 4; n++) await tick();
+        const on = [flip.getAttribute("aria-checked"), flip.dataset.at, document.getElementById("prefs-said")?.textContent || ""];
+        // one that cannot be switched on stays off, and why is said in Settings
+        row.click();
+        for (let n = 0; n < 4; n++) await tick();
+        replies.browser = () => { throw "The browser needs Node.js on this computer (nodejs.org)."; };
+        row.click();
+        for (let n = 0; n < 4; n++) await tick();
+        const refused = [flip.getAttribute("aria-checked"), document.querySelector("#prefs .problem, #prefs-said")?.textContent || ""];
+        return { allowed, after: document.getElementById("g-network").textContent, calls: made("browser"), before, on, refused, under: !!document.getElementById("browser") };
         "##,
     ) else {
         return;
     };
     assert_eq!(result["allowed"], "Allowed");
-    assert_eq!(result["calls"], serde_json::json!([{ "on": true }]));
+    // nothing under the message box switches it: a mark there had no name
+    assert_eq!(result["under"], false);
+    assert_eq!(result["before"], "false");
+    assert_eq!(result["on"][0], "true");
+    assert_eq!(result["on"][1], "on");
+    assert_eq!(
+        result["calls"],
+        serde_json::json!([{ "on": true }, { "on": false }, { "on": true }])
+    );
+    assert_eq!(result["refused"][0], "false");
+    assert!(
+        result["refused"][1].as_str().unwrap().contains("Node.js"),
+        "{}",
+        result["refused"]
+    );
     // a yes to searching the web was also a yes to a browser that did not exist yet
     assert_eq!(result["after"], "Ask");
+}
+
+#[test]
+fn the_sessions_row_under_agents_keeps_its_name_whole_beside_a_long_model_name() {
+    let Some(result) = page(
+        r##"
+        const select = document.getElementById("model");
+        const option = document.createElement("option");
+        option.value = option.textContent = "deepseek-v4.1-flash-fast";
+        select.append(option);
+        select.value = option.value;
+        all.priced = true;
+        all.dollars = 0;
+        document.querySelector('.part[data-part="agents"]').click();
+        showAgents();
+        await tick();
+        const row = document.querySelector("#agent-list li.own");
+        const [who, model, cost] = [row.querySelector(".who"), row.querySelector(".state"), row.querySelector(".cost")];
+        const at = (node) => node.getBoundingClientRect();
+        // two boxes run into each other when each starts before the other ends, across and down
+        const meet = (a, b) => at(a).left < at(b).right && at(b).left < at(a).right && at(a).top < at(b).bottom && at(b).top < at(a).bottom;
+        return {
+          said: [who.textContent, model.textContent, cost.textContent],
+          // on one line the name was cut to what the model's name left it: 37 of its 70 pixels
+          whole: who.scrollWidth <= who.clientWidth,
+          meet: [meet(who, model), meet(who, cost), meet(model, cost)],
+          inside: at(cost).right <= at(row).right + 1 && at(model).right <= at(row).right + 1,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result["said"],
+        serde_json::json!(["This session", "deepseek-v4.1-flash-fast", "$0.0000"])
+    );
+    assert_eq!(result["whole"], true);
+    assert_eq!(result["meet"], serde_json::json!([false, false, false]));
+    assert_eq!(result["inside"], true);
+}
+
+#[test]
+fn a_long_line_of_code_or_a_long_name_does_not_make_the_window_scroll_sideways() {
+    let Some(result) = page(
+        r##"
+        await begin("Show me");
+        const long = "a_really_long_unbroken_name_that_has_no_spaces_in_it_and_keeps_going_and_going_and_going_and_going_and_going.rs";
+        // said between two steps, with a block of code in it whose one line is wider than any window
+        const text = "Like this:\n\n```rust\nfn " + long + long + "() {}\n```\n\n| file | lines |\n|---|---|\n| " + long + " | 12 |";
+        emit("ibexx-event", { seq: 1, ts_ms: 1000, type: "model_response", text, tool_calls: [{ id: "c1", name: "read_file", args: { path: "src/a.rs" } }], usage: { input_tokens: 10, output_tokens: 1 } });
+        for (let n = 0; n < 4; n++) await tick();
+        const transcript = document.getElementById("transcript");
+        const code = transcript.querySelector(".note pre");
+        // the plan's goal names a file
+        const goal = document.getElementById("plan-goal");
+        goal.textContent = "Make " + long + " faster";
+        goal.classList.remove("none");
+        await tick();
+        const panel = document.getElementById("panel");
+        return {
+          // by how much each can be moved sideways: what was to the right of the window was cut off
+          chat: transcript.scrollWidth - transcript.clientWidth,
+          panel: panel.scrollWidth - panel.clientWidth,
+          code: !!code && code.scrollWidth > code.clientWidth && getComputedStyle(code).overflowX,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["chat"], 0);
+    assert_eq!(result["panel"], 0);
+    // the block of code is moved sideways by itself
+    assert_eq!(result["code"], "auto");
+}
+
+#[test]
+fn a_steps_time_follows_what_it_did_and_the_line_under_a_reply_says_tokens_sent_and_written() {
+    let Some(result) = page(
+        r##"
+        await begin("run it");
+        emit("ibexx-event", { seq: 1, ts_ms: 1000, type: "model_response", text: "", tool_calls: [{ id: "c1", name: "shell", args: { command: "npm test" } }, { id: "c2", name: "job_output", args: {} }], usage: { input_tokens: 44000, output_tokens: 1400 } });
+        await tick();
+        emit("ibexx-event", { seq: 2, ts_ms: 2000, type: "tool_result", call_id: "c1", tool: "shell", ok: true, output: "ok", ms: 25200 });
+        emit("ibexx-event", { seq: 3, ts_ms: 2000, type: "tool_result", call_id: "c2", tool: "job_output", ok: true, output: "ok", ms: 15000 });
+        await tick();
+        const rows = [...document.querySelectorAll("#transcript .step")];
+        const at = (node) => node.getBoundingClientRect();
+        // from the end of a short command to its time: at the far edge of the row it was hundreds of
+        // pixels, and a time could not be told from the one above it
+        const gap = Math.round(at(rows[0].querySelector(".took")).left - at(rows[0].querySelector(".target")).right);
+        const steps = rows.map((row) => [row.querySelector(".verb").textContent, row.querySelector(".took").textContent, Math.round(at(row).height)]);
+        emit("ibexx-event", { seq: 4, ts_ms: 3000, type: "model_response", text: "Done.", tool_calls: [], usage: { input_tokens: 47000, output_tokens: 1800 } });
+        // 27 seconds of waiting for the model, as a clock would have counted them
+        turn.modelMs = 27000;
+        emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        const line = document.querySelector("#transcript .tally");
+        return { gap, steps, figures: [...line.querySelectorAll("b")].slice(1, 4).map((one) => one.textContent), words: line.textContent };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["gap"], 10);
+    // "Job output" on one line: its row is as high as any other
+    assert_eq!(
+        result["steps"],
+        serde_json::json!([["Shell", "25.2 s", 30], ["Job output", "15.0 s", 30]])
+    );
+    // sent, written, and written a second: 3,200 tokens in 27 seconds
+    assert_eq!(result["figures"], serde_json::json!(["91k", "3k", "119"]));
+    let words = result["words"].as_str().unwrap();
+    assert!(
+        words.contains("tokens") && words.contains("tokens/s") && !words.contains("tok "),
+        "{words}"
+    );
 }
 
 #[test]
@@ -3186,24 +3330,33 @@ fn closing_while_the_agent_works_asks_first_and_esc_keeps_it_working() {
 }
 
 #[test]
-fn a_folder_too_big_for_save_points_is_said_once_in_a_conversation() {
+fn a_folder_too_big_for_save_points_is_said_in_basecamp_and_not_in_the_conversation() {
     let Some(result) = page(
         r##"
         await begin("tidy the desktop");
         emit("ibexx-event", { type: "save_points_off", files: 31583 });
         emit("ibexx-event", { type: "save_points_off", files: 31583 });
         await tick();
-        return [...document.querySelectorAll("#transcript .saving.off")].map((one) => one.textContent);
+        document.querySelector('.part[data-part="history"]').click();
+        await tick();
+        return {
+          // in the conversation it stayed in sight for the whole session
+          chat: document.getElementById("transcript").textContent.includes("Save points"),
+          saves: [...document.querySelectorAll("#p-saves li")].map((one) => one.textContent),
+          foot: document.getElementById("session").textContent,
+        };
         "##,
     ) else {
         return;
     };
+    assert_eq!(result["chat"], false);
     assert_eq!(
-        result,
+        result["saves"],
         serde_json::json!([
-            "Save points are off here: 31,583 files, more than 20,000. A .gitignore can leave some out."
+            "Off here: 31,583 files, more than 20,000. A .gitignore can leave some out."
         ])
     );
+    assert_eq!(result["foot"], "Save points off");
 }
 
 #[test]
@@ -3888,7 +4041,7 @@ fn the_mode_is_one_button_under_the_message_box_and_what_a_mode_needs_is_on_one_
         setBusy(true);
         const working = text("go-text");
         setBusy(false);
-        return { first, list, put, climb, more, until, back, left, unnamed, working, idle: text("go-text"), browser: document.getElementById("browser").getAttribute("aria-label") };
+        return { first, list, put, climb, more, until, back, left, unnamed, working, idle: text("go-text") };
         "##,
     ) else {
         return;
@@ -3928,8 +4081,6 @@ fn the_mode_is_one_button_under_the_message_box_and_what_a_mode_needs_is_on_one_
     assert_eq!(result["unnamed"], serde_json::json!([]));
     assert_eq!(result["working"], "Stop");
     assert_eq!(result["idle"], "Start climb");
-    // one picture, so its name is said to a screen reader
-    assert_eq!(result["browser"], "Browser");
 }
 
 #[test]
@@ -4094,10 +4245,13 @@ fn the_code_maps_info_says_helpers_still_use_it_only_while_that_is_so() {
         serde_json::json!(["Code map", "", "false", "off"])
     );
     // no other switch has such a state to tell
-    assert_eq!(result["others"], serde_json::json!(["", "", "", "", ""]));
+    assert_eq!(
+        result["others"],
+        serde_json::json!(["", "", "", "", "", ""])
+    );
     assert_eq!(
         result["places"],
-        serde_json::json!(["on", "on", "off", "off", "off"])
+        serde_json::json!(["on", "on", "off", "off", "off", "off"])
     );
 }
 
@@ -4201,7 +4355,9 @@ fn the_settings_card_opens_from_the_keyboard_and_keeps_a_switch_the_moment_it_is
             ["Editing helpers", "false"],
             ["Script tool", "false"],
             // in the settings file it had a key, and on the screen no switch
-            ["Name lookup", "false"]
+            ["Name lookup", "false"],
+            // this window's own: it was a mark under the message box
+            ["Browser", "false"]
         ])
     );
     assert_eq!(
@@ -4305,7 +4461,7 @@ fn the_fallback_models_are_picked_from_a_list_and_kept_the_moment_one_is_picked(
 }
 
 #[test]
-fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on() {
+fn shortening_has_a_figure_beside_its_switch_that_is_greyed_while_it_is_off() {
     let Some(result) = page(&format!(
         r##"{PREFS}
         replies.set_pref = (asked) => (replies.prefs = {{ ...replies.prefs, [asked.name]: asked.on }});
@@ -4313,7 +4469,11 @@ fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on()
         for (let n = 0; n < 4; n++) await tick();
         const row = document.querySelectorAll("#prefs-switches .pref")[2];
         const box = row.querySelector(".amount input");
-        const shown = () => [getComputedStyle(row.querySelector(".amount")).display !== "none", box.value, row.querySelector(".amount span").textContent];
+        // whether it can be typed in, what it says, and its unit
+        const shown = () => [!box.disabled, box.value, row.querySelector(".amount span").textContent];
+        // how far the switch is from the end of its row
+        const fromEnd = () => Math.round(row.getBoundingClientRect().right - row.querySelector(".switch").getBoundingClientRect().right);
+        const end = fromEnd();
         const on = shown();
         // a click in the figure is not a flip of the switch
         box.click();
@@ -4331,7 +4491,9 @@ fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on()
         const refused = [box.value, document.getElementById("prefs-said").textContent, document.getElementById("prefs-said").className];
         row.click();
         for (let n = 0; n < 4; n++) await tick();
-        const off = shown();
+        // off: the figure stays where it was, greyed, and the switch stays at the end of the row.
+        // with the figure taken away the switch slid over to the name
+        const off = shown().concat([getComputedStyle(row.querySelector(".amount")).display !== "none", row.querySelector(".amount").classList.contains("off"), fromEnd() === end]);
         // the map's size counts whichever way its switch stands: the helpers and the picture use it
         const map = document.querySelectorAll("#prefs-switches .pref")[0];
         map.click();
@@ -4359,7 +4521,10 @@ fn shortening_has_a_figure_beside_its_switch_that_is_there_only_while_it_is_on()
         result["refused"],
         serde_json::json!(["60,000", "Shorten at 5,000 tokens or more.", "problem"])
     );
-    assert_eq!(result["off"][0], false);
+    assert_eq!(
+        result["off"],
+        serde_json::json!([false, "60,000", "tokens", true, true, true])
+    );
     assert_eq!(
         result["files"],
         serde_json::json!([true, "20,000", "files", "false"])
@@ -6136,7 +6301,7 @@ fn a_settings_file_that_does_not_read_is_said_and_no_switch_is_shown_as_on() {
         return;
     };
     assert_eq!(result["open"], true);
-    assert_eq!(result["switches"], 6);
+    assert_eq!(result["switches"], 7);
     assert_eq!(result["on"], 0);
     assert!(
         result["said"]
