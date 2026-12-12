@@ -3663,17 +3663,17 @@ fn a_climb_is_asked_for_in_the_message_box_runs_in_the_engine_and_its_tries_come
         const said = document.querySelector("#transcript .reply")?.textContent || "";
         const title = document.querySelector("#tab-list .tab.on .title").textContent;
         const idle = busy;
-        // with a conversation in the tab, a climb gets a tab of its own, and the tab left
-        // behind does not keep the goal as a message half written
+        // with a conversation in the tab, a climb is one more turn of it: no tab of its own,
+        // the tab keeps its name, and the goal is not left in the box half written
         pickMode("Climb");
         box.value = "Raise it again";
         press(box, "Enter");
         for (let n = 0; n < 6; n++) await tick();
         const tabs = document.querySelectorAll("#tab-list .tab").length;
         const second = made("start_climb")[1];
-        document.querySelector("#tab-list .tab:not(.on)").click();
-        await tick();
-        return { asked, tab, working, after, rows, said, title, idle, tabs, second, left: box.value };
+        const climbs = document.querySelectorAll("#transcript .climb-meta").length;
+        const named = document.querySelector("#tab-list .tab.on .title").textContent;
+        return { asked, tab, working, after, rows, said, title, idle, tabs, second, climbs, named, both: tabsOf("start_climb"), left: box.value };
         "##,
     ) else {
         return;
@@ -3713,7 +3713,10 @@ fn a_climb_is_asked_for_in_the_message_box_runs_in_the_engine_and_its_tries_come
     );
     assert_eq!(result["title"], "Climb: Raise the number");
     assert_eq!(result["idle"], false);
-    assert_eq!(result["tabs"], 2);
+    assert_eq!(result["tabs"], 1);
+    assert_eq!(result["climbs"], 2);
+    assert_eq!(result["named"], "Climb: Raise the number");
+    assert_eq!(result["both"], serde_json::json!([0, 0]));
     assert_eq!(result["second"]["task"], "Raise it again");
     assert_eq!(result["second"]["score"], "cat value.txt");
     assert_eq!(result["left"], "");

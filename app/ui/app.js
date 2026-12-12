@@ -4215,8 +4215,8 @@ async function climbFromBox(task) {
     }
     // the goal goes with the climb, not into the draft of the tab left behind
     $("message").value = "";
-    // a tab with a conversation in it keeps it: the climb gets a tab of its own
-    if (transcript.querySelector(".turn")) newTab();
+    // a climb is a turn of the conversation it is started in: its tries know what the chat
+    // found, and what comes of it is told the chat. it went to a tab of its own before
     // a climb is asked for once: the next message is a message again
     setMode("chat");
     await startClimb(asked);
@@ -4226,9 +4226,11 @@ async function climbFromBox(task) {
 }
 
 async function startClimb(asked) {
+  // a tab that holds a conversation keeps its name
+  const fresh = !transcript.querySelector(".turn");
   open(asked.task);
   turn.climb = true;
-  nameTab(`Climb: ${asked.task.split("\n")[0].slice(0, 50)}`);
+  if (fresh) nameTab(`Climb: ${asked.task.split("\n")[0].slice(0, 50)}`);
   const meta = [asked.score ? `score: ${asked.score}` : "judged by a reviewer", asked.holdout ? `held out: ${asked.holdout}` : "", asked.hide.length ? `hidden: ${asked.hide.join(", ")}` : "", asked.protect.length ? `read-only: ${asked.protect.join(", ")}` : "", `${asked.attempts} tries`, asked.minutes ? `${asked.minutes} min` : ""]
     .filter(Boolean)
     .join(" · ");
