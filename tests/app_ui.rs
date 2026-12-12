@@ -5434,7 +5434,8 @@ fn keys_pressed_under_the_large_map_go_to_what_stands_over_it_and_to_no_other_ta
         await settled();
         const tab = [document.querySelector("#tab-list .tab.on").dataset.tab, large.hidden];
         // settings opened over the map close first, and the map keeps its file
-        press(document, ",", { ctrlKey: true });
+        // Ctrl on Windows and Linux, the command key on a Mac
+        press(document, ",", { ctrlKey: true, metaKey: true });
         await settled();
         const over = !prefs.hidden;
         press(document, "Escape");
