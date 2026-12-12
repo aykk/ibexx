@@ -2285,3 +2285,19 @@ Each in the jail of test J (no home folder), a fresh settings folder, one key.
 
 Money: 0.15 to 0.4 cents a run by the practice, so about 0.7 dollars for 240 runs. The limit stays 5.00.
 Time: 3 to 5 hours. The batch starts by itself when test J's batch has ended, so the two never share cores.
+
+### Test H8, set after the pilot and before any counted run (2026-12-12, 13:08)
+
+Pilot, not counted: seed 301 with extra 4, W, the first 40 messages. 18 minutes, 232 requests, 2.2 cents.
+- Size: the prompt grew by about 1,600 tokens a message (51,000 at message 31). Haiku 5.5 grew by about 2,500 in test H5. To end between 700,000 and 850,000 the session needs about 445 messages, so extra is 10 (155 messages and 290 more jobs that add a test).
+- Rules: 18 broken of 358, 5.0 per 100, under the 10 that would have stopped the test. 15 of the 18 are one misreading: told that commit summaries start with a capital letter, the model capitalised the type as well ("Feat: Add ..."), from that message on. A break of that kind is made or not by a whole run, so two runs of one arm may differ widely. The bars are set against W's own gap, which is there for that.
+- Work: the tests passed in 34 of 34 jobs.
+- The address: one request was answered with HTTP 520. Ibexx 0.9.6 tries 500, 502, 503, 504 and 529 again and not 520, so that message failed. The next request was left unanswered and its message ran into the 7-minute cap. The message after that did the two missed jobs along with its own.
+
+Fixed now:
+- extra 10. Seed 402 is generated with it when the batch starts.
+- A message the harness ends with an error on, or runs out of time on, is sent again, up to three sendings, and counts as one message. How many messages needed that is reported for each run. Bar 1's "no message fails" means none after those sendings. This is new against H5 to H7, where no message was sent twice. It is the same for every arm.
+- Money: the cost grows with the square of the length, and the session is longer than I guessed: about 2 dollars for a W run, 1.3 for D and 0.6 for T, about 10 in all. The limit is moved from 8.00 to 12.00 for that reason alone.
+- Time: 2 to 3 hours, the eight runs side by side, while test J's batch runs on cores of its own.
+
+The prediction stands as written. One part of it I now expect to miss, said before the runs: if the capital-letter misreading comes back, W breaks more than the 1 to 4 per 100 I predicted.
