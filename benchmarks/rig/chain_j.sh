@@ -78,6 +78,15 @@ FIRST=1
 for rep in 1 2; do
   pos=1
   while [ $pos -le 30 ]; do
+    # a round that is all done is passed over: a start after a break begins with such rounds, and the
+    # check below would read "cost nothing" as "no model reached" (it did, 2026-12-12 18:04)
+    todo=0
+    for p in $pos $((pos + 1)) $((pos + 2)); do
+      iid=$(task_id "$p")
+      done_already ONE "$iid" "$rep" || todo=$((todo + 1))
+      done_already JUDGE "$iid" "$rep" || todo=$((todo + 1))
+    done
+    if [ $todo -eq 0 ]; then pos=$((pos + 3)); continue; fi
     total=$(python3 -I rig/cost_rl.py total j); code=$?
     if [ $code -ne 0 ]; then STOPPED="a model without a price was seen"; break 2; fi
     if python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$total" "$LIMIT"; then STOPPED="money limit: $total dollars spent"; break 2; fi

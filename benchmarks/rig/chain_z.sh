@@ -44,6 +44,13 @@ FIRST=1
 for rep in 1 2; do
   pos=1
   while [ $pos -le 30 ]; do
+    # a round that is all done is passed over, or a start after a break stops at the check below
+    todo=0
+    for p in $pos $((pos + 1)); do
+      iid=$(task_id "$p")
+      for tool in $TOOLS; do done_already "$tool" "$iid" "$rep" || todo=$((todo + 1)); done
+    done
+    if [ $todo -eq 0 ]; then pos=$((pos + 2)); continue; fi
     total=$(python3 -I rig/cost_rl.py total z); code=$?
     if [ $code -ne 0 ]; then STOPPED="a model without a price was seen"; break 2; fi
     if python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$total" "$LIMIT"; then STOPPED="money limit: $total dollars spent"; break 2; fi
