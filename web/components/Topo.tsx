@@ -6,7 +6,9 @@ import { useEffect, useRef, useState } from "react";
 // drawn at its real size and scaled to the room there is, as the demo's window is
 const WIDE = 1128;
 const HIGH = 640;
-const PAGE = "/demo/map.html";
+// where the map's page is: its folder's address on a host that serves plain files, as the
+// demo's is, and the file by its full name on the dev server, which knows no folder pages
+const PAGE = process.env.NODE_ENV === "development" ? "/demo/map/index.html" : "/demo/map/";
 // where the map can be read and pressed: a wide window and a pointer that can be over it
 // without touching. the same words are in globals.css, which is what shows and hides it, so the
 // page is laid out before any of this runs and nothing moves when it does
