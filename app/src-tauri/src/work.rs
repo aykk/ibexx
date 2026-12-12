@@ -148,6 +148,119 @@ pub(crate) fn watch(app: &AppHandle, shared: &Arc<Tab>, log: &EventLog) {
     });
 }
 
+/// What an agent of a tab is given beyond the built-in tools, from the
+/// person's settings: their skills, the code map's tools, name lookup, the
+/// web, helpers, the script tool, a browser and their tool servers. A
+/// message and a try of a climb are given them by this one function: a try
+/// had the built-in tools alone, and worked without what the chat beside it
+/// had. `rules` are the files a climb keeps from its tries. Where one is
+/// hidden, what could read it past the file tools is left out: the browser
+/// and the tool servers, as the command line refuses `--mcp` with `--hide`.
+/// Where any file is guarded, so are the helpers that change things, whose
+/// copy of the folder would hold it.
+#[allow(clippy::too_many_arguments)] // each is one thing the tools are made from
+pub(crate) fn give_tools(
+    app: &AppHandle,
+    shared: &Arc<Tab>,
+    workspace: &Path,
+    set: &ibexx::settings::Settings,
+    model: &Arc<dyn Model>,
+    helper: &Option<(Arc<dyn Model>, String)>,
+    rules: &ibexx::tools::PathRules,
+    found: Vec<ibexx::skills::Skill>,
+    tools: &mut Registry,
+) -> Result<()> {
+    own_tools(set, model, helper, rules, found, tools);
+    if !may_reach_outside(rules) {
+        return Ok(());
+    }
+    // a browser to drive, when the switch is on. its tools reach the network,
+    // so the gate asks before the first one.
+    if let Some(helper) = browser_for(app, shared, workspace)? {
+        // the app's own helper, switched on by the person for one purpose
+        for tool in mcp::tools_of(&helper, Effect::Network)? {
+            tools.register(tool);
+        }
+    }
+    // the person's own tool servers. a server can do anything its command
+    // can, so each call is asked about, as on the command line.
+    for server in servers_for(app, shared, workspace, &set.mcp, &set.mcp_headers) {
+        match mcp::tools_of(&server, Effect::Irreversible) {
+            Ok(found) => found.into_iter().for_each(|tool| tools.register(tool)),
+            Err(error) => {
+                let _ = app.emit(
+                    "ibexx-servers",
+                    format!("The tool server {} gave no tools: {error:#}", server.name()),
+                );
+                forget_server(&shared.common.servers, workspace, &server);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether an agent kept from `rules` may have the browser and the person's
+/// tool servers: not while a file is hidden, which either could read.
+pub(crate) fn may_reach_outside(rules: &ibexx::tools::PathRules) -> bool {
+    !rules.has_hidden()
+}
+
+/// The part of [`give_tools`] that is the engine's own and starts nothing
+/// outside it: skills, the code map's tools, name lookup, the web, helpers
+/// and the script tool.
+pub(crate) fn own_tools(
+    set: &ibexx::settings::Settings,
+    model: &Arc<dyn Model>,
+    helper: &Option<(Arc<dyn Model>, String)>,
+    rules: &ibexx::tools::PathRules,
+    found: Vec<ibexx::skills::Skill>,
+    tools: &mut Registry,
+) {
+    ibexx::skills::register(tools, rules, found);
+    // the code map, when the person's settings turn it on
+    if ibexx::settings::topo_tools_on(set.topo_tools) {
+        ibexx::topo::register(tools);
+    }
+    // asking the project's language server about a name, where the settings ask for it
+    if set.lookup.unwrap_or(false) {
+        ibexx::nav::register(tools);
+    }
+    // searching the web and reading a page. the gate asks before either.
+    ibexx::web::register(tools, model);
+    // consult agents: helpers that read and report. on the small model, like
+    // lookups: the same answers in our tests, and a consult agent reads a lot.
+    match helper {
+        Some((small, name)) => ibexx::consult::register(
+            tools,
+            small,
+            Some(name.clone()),
+            ibexx::settings::topo_tools_on(set.topo_tools),
+            ibexx::settings::consult_map(set.topo),
+        ),
+        None => ibexx::consult::register(
+            tools,
+            model,
+            None,
+            ibexx::settings::topo_tools_on(set.topo_tools),
+            ibexx::settings::consult_map(set.topo),
+        ),
+    }
+    // helpers that change things, in copies of the folder, when the settings ask for them
+    if set.delegate == Some(true) && rules.is_empty() {
+        ibexx::delegate::register(
+            tools,
+            model,
+            None,
+            ibexx::settings::topo_tools_on(set.topo_tools),
+        );
+    }
+    // the script tool, when the settings ask for it, as on the command line.
+    // a script can do what a shell command can, so it is there where the shell is
+    if set.scripting == Some(true) && tools.get("shell").is_some() {
+        tools.register(Arc::new(ibexx::script::ScriptTool));
+    }
+}
+
 /// Run one message from the person to its end.
 #[allow(clippy::too_many_arguments)] // each is one thing the message came with
 pub(crate) fn turn(
@@ -269,71 +382,19 @@ pub(crate) fn turn(
     );
     let expanded = ibexx::commands::message_for(text, &commands, &found);
     let text = expanded.as_deref().unwrap_or(text);
-    ibexx::skills::register(&mut tools, &ibexx::tools::PathRules::default(), found);
-    // the code map, when the person's settings turn it on
-    if ibexx::settings::topo_tools_on(set.topo_tools) {
-        ibexx::topo::register(&mut tools);
-    }
-    // asking the project's language server about a name, where the settings ask for it
-    if set.lookup.unwrap_or(false) {
-        ibexx::nav::register(&mut tools);
-    }
-    // searching the web and reading a page. the gate asks before either.
-    ibexx::web::register(&mut tools, &model);
-    // consult agents: helpers that read and report. on the small model, like
-    // lookups: the same answers in our tests, and a consult agent reads a lot.
-    match &helper {
-        Some((small, name)) => ibexx::consult::register(
-            &mut tools,
-            small,
-            Some(name.clone()),
-            ibexx::settings::topo_tools_on(set.topo_tools),
-            ibexx::settings::consult_map(set.topo),
-        ),
-        None => ibexx::consult::register(
-            &mut tools,
-            &model,
-            None,
-            ibexx::settings::topo_tools_on(set.topo_tools),
-            ibexx::settings::consult_map(set.topo),
-        ),
-    }
-    // helpers that change things, in copies of the folder, when the settings ask for them
-    if set.delegate == Some(true) {
-        ibexx::delegate::register(
-            &mut tools,
-            &model,
-            None,
-            ibexx::settings::topo_tools_on(set.topo_tools),
-        );
-    }
-    // the script tool, when the settings ask for it, as on the command line.
-    // a script can do what a shell command can, so it is there where the shell is
-    if set.scripting == Some(true) && tools.get("shell").is_some() {
-        tools.register(Arc::new(ibexx::script::ScriptTool));
-    }
-    // a browser to drive, when the switch is on. its tools reach the network,
-    // so the gate asks before the first one.
-    if let Some(helper) = browser_for(app, shared, &workspace)? {
-        // the app's own helper, switched on by the person for one purpose
-        for tool in mcp::tools_of(&helper, Effect::Network)? {
-            tools.register(tool);
-        }
-    }
-    // the person's own tool servers. a server can do anything its command
-    // can, so each call is asked about, as on the command line.
-    for server in servers_for(app, shared, &workspace, &set.mcp, &set.mcp_headers) {
-        match mcp::tools_of(&server, Effect::Irreversible) {
-            Ok(found) => found.into_iter().for_each(|tool| tools.register(tool)),
-            Err(error) => {
-                let _ = app.emit(
-                    "ibexx-servers",
-                    format!("The tool server {} gave no tools: {error:#}", server.name()),
-                );
-                forget_server(&shared.common.servers, &workspace, &server);
-            }
-        }
-    }
+    // skills, the web, helpers, a browser, the person's tool servers: what the
+    // settings give an agent of this tab. nothing is kept from a message's agent
+    give_tools(
+        app,
+        shared,
+        &workspace,
+        &set,
+        &model,
+        &helper,
+        &ibexx::tools::PathRules::default(),
+        found,
+        &mut tools,
+    )?;
     // the language servers this kind of project will want, started behind the
     // work unless the settings turn them off. nobody is asked anything here:
     // one that runs the project's code starts now only where the gate

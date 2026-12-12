@@ -611,6 +611,44 @@ mod tests {
     }
 
     #[test]
+    fn a_try_of_a_climb_is_given_what_a_message_in_the_tab_is_given() {
+        let dir = Scratch::new("try-tools");
+        let folder = dir.path().canonicalize().unwrap();
+        fs::write(folder.join("score.py"), "print(1)\n").unwrap();
+        let model: Arc<dyn Model> = Arc::new(ibexx::model::ScriptedModel::from_json("[]").unwrap());
+        let set = ibexx::settings::Settings {
+            delegate: Some(true),
+            scripting: Some(true),
+            ..Default::default()
+        };
+        let given = |rules: &ibexx::tools::PathRules, shell: bool| {
+            let mut tools = Registry::builtin();
+            if !shell {
+                tools.remove("shell");
+            }
+            work::own_tools(&set, &model, &None, rules, Vec::new(), &mut tools);
+            move |name: &str| tools.get(name).is_some()
+        };
+        // nothing kept from it: helpers that read, helpers that change things,
+        // the script tool. a try had the built-in tools alone
+        let open = climbing::guard_of(&folder, &[], &[]).unwrap();
+        let has = given(&open, true);
+        assert!(has("consult") && has("delegate") && has("script"));
+        // a file it may not change: no helper that works in a copy of the folder, which would hold it
+        let guarded = climbing::guard_of(&folder, &[], &["score.py".to_string()]).unwrap();
+        let has = given(&guarded, true);
+        assert!(has("consult") && !has("delegate") && has("script"));
+        // no shell, no script: a script can do what a command can
+        let has = given(&open, false);
+        assert!(!has("script"));
+        // a hidden file: no browser and no tool server of the person's, which could read it
+        fs::create_dir(folder.join("heldout")).unwrap();
+        let hidden = climbing::guard_of(&folder, &["heldout".to_string()], &[]).unwrap();
+        assert!(!work::may_reach_outside(&hidden));
+        assert!(work::may_reach_outside(&guarded) && work::may_reach_outside(&open));
+    }
+
+    #[test]
     fn a_note_left_during_a_climb_reaches_the_try_running_and_every_try_after_it() {
         let dir = Scratch::new("climb-notes");
         let inbox = |n: usize| dir.path().join(format!("inbox-{n}"));
