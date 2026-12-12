@@ -140,6 +140,41 @@ pub(crate) fn hold_shell(
     sandbox
 }
 
+/// The climb's two scoring commands. Both run the code a try wrote. With a
+/// file hidden they run in a sandbox, as a try's shell does: outside one
+/// that code read the hidden file as the person, and a try had only to ask
+/// for the score to have it copied into view. The command that scores runs
+/// in the shell's own sandbox. The held-out command is the one that reads
+/// the hidden data, so it is kept only from the climb's record, which holds
+/// the held-out numbers, and from changing a read-only file. Not on
+/// Windows: what is kept from the sandbox account there is kept from it for
+/// as long as Ibexx runs, the hidden data too, so the held-out command
+/// could not read what it is for, and runs as the person, as it did.
+pub(crate) fn scorers(
+    score: String,
+    holdout: Option<String>,
+    sandbox: Option<&ibexx::sandbox::Sandbox>,
+    data: &Path,
+) -> (ibexx::climb::Scorer, Option<ibexx::climb::Scorer>) {
+    // only the score that decides is measured for its noise, as on the command line
+    let visible = ibexx::climb::Scorer {
+        noise_runs: 3,
+        sandbox: sandbox.cloned(),
+        ..ibexx::climb::Scorer::new(score)
+    };
+    let held = holdout.map(|command| ibexx::climb::Scorer {
+        sandbox: sandbox
+            .filter(|_| !cfg!(windows))
+            .map(|shell| ibexx::sandbox::Sandbox {
+                hidden: vec![data.to_path_buf()],
+                protected: shell.protected.clone(),
+                ..Default::default()
+            }),
+        ..ibexx::climb::Scorer::new(command)
+    });
+    (visible, held)
+}
+
 /// What a try's tools work in: the folder, and the files of it they are kept
 /// from. The file tools refuse those, and a try's commands run in `sandbox`
 /// when a file is hidden; a command that changes one anyway is found when
@@ -297,12 +332,10 @@ pub(crate) fn climb_in(
     let store = store_of(&workspace)?.tracking_ignored(true);
     let data = ibexx::home::project_data(&workspace);
     let record = stamped(&data.join("climbs"))?.join("climb.jsonl");
-    // only the score that decides is measured for its noise, as on the command line
-    let visible = ibexx::climb::Scorer {
-        noise_runs: 3,
-        ..ibexx::climb::Scorer::new(asked.score)
-    };
     let mut tools = Registry::builtin();
+    let rules = guard_of(&workspace, &asked.hide, &asked.protect)?;
+    let sandbox = hold_shell(&workspace, &rules, &mut tools);
+    let (visible, held) = scorers(asked.score, asked.holdout, sandbox.as_ref(), &data);
     // the agent can run the scoring command itself: a try that cannot check its change works blind
     tools.register(Arc::new(ibexx::climb::ScoreTool {
         scorer: visible.clone(),
@@ -335,8 +368,6 @@ pub(crate) fn climb_in(
         .transpose()
         .map_err(|said: String| anyhow!("in your settings file: {said}"))?
         .unwrap_or_default();
-    let rules = guard_of(&workspace, &asked.hide, &asked.protect)?;
-    let sandbox = hold_shell(&workspace, &rules, &mut tools);
     let deadline = asked
         .minutes
         .map(|minutes| std::time::Instant::now() + Duration::from_secs(minutes * 60));
@@ -346,7 +377,7 @@ pub(crate) fn climb_in(
         rules: &rules,
         task: asked.task,
         score: visible,
-        holdout: asked.holdout.map(ibexx::climb::Scorer::new),
+        holdout: held,
         goal: ibexx::climb::Goal::Max,
         attempts: asked.attempts,
         min_delta: 0.0,
