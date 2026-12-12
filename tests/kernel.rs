@@ -3782,16 +3782,19 @@ struct Narrow {
     most_chars: usize,
     most_messages: usize,
     refused: Mutex<usize>,
+    /// What it says when it refuses.
+    words: String,
 }
+
+/// How Anthropic's API refuses a prompt that is longer than the model takes.
+const TOO_LONG: &str = r#"Anthropic returned HTTP 400: {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}"#;
 
 impl Model for Narrow {
     fn complete(&self, messages: &[Message], tools: &[ToolSpec]) -> anyhow::Result<Completion> {
         let chars: usize = messages.iter().map(|m| m.content.len()).sum();
         if chars > self.most_chars || messages.len() > self.most_messages {
             *self.refused.lock().unwrap() += 1;
-            anyhow::bail!(
-                r#"Anthropic returned HTTP 400: {{"type":"error","error":{{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}}}"#
-            );
+            anyhow::bail!("{}", self.words);
         }
         self.inner.complete(messages, tools)
     }
@@ -3812,6 +3815,7 @@ fn narrow(reads: usize, most_chars: usize, most_messages: usize) -> Arc<Narrow> 
         most_chars,
         most_messages,
         refused: Mutex::new(0),
+        words: TOO_LONG.to_string(),
     })
 }
 
@@ -3854,6 +3858,73 @@ fn a_conversation_the_model_refuses_as_too_long_is_shortened_and_asked_again() {
     assert!(events(&rig.log_path)
         .iter()
         .any(|event| matches!(event, Event::Pruned { .. })));
+}
+
+#[test]
+fn a_reply_cut_off_because_the_session_filled_the_model_is_shortened_and_asked_again() {
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", &"alpha line\n".repeat(60));
+    // the prompt was let in, and the reply then had no room: the API's other
+    // way of saying a session is too long, in the words the reply's error has
+    let model = Arc::new(Narrow {
+        words: format!(
+            "the model's reply was cut off because {} before it was usable",
+            ibexx::model::MEMORY_FULL
+        ),
+        ..Arc::into_inner(narrow(10, 5_500, usize::MAX)).unwrap()
+    });
+    let mut on = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    on.agent.shorten_at = Some(10_000_000);
+    let mut messages = Vec::new();
+    let outcome = on
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap();
+    assert_eq!(outcome.stop, Stop::Done);
+    assert_eq!(outcome.text.as_deref(), Some("Done."));
+    assert!(*model.refused.lock().unwrap() >= 1, "it was never cut off");
+    assert!(messages.iter().any(|m| m
+        .content
+        .starts_with("[dropped to keep the conversation short")));
+
+    // the person said never to shorten: the error is theirs to read
+    let (_guard, ws) = workspace();
+    write(&ws, "a.txt", &"alpha line\n".repeat(60));
+    let model = Arc::new(Narrow {
+        words: format!(
+            "the model's reply was cut off because {} before it was usable",
+            ibexx::model::MEMORY_FULL
+        ),
+        ..Arc::into_inner(narrow(10, 5_500, usize::MAX)).unwrap()
+    });
+    let mut off = rig(
+        &ws,
+        model.clone(),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    off.agent.shorten_at = None;
+    let mut messages = Vec::new();
+    let error = off
+        .agent
+        .start(&mut messages, "Read it many times.")
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains(ibexx::model::MEMORY_FULL),
+        "{error:#}"
+    );
+    assert_eq!(
+        *model.refused.lock().unwrap(),
+        1,
+        "asked again all the same"
+    );
 }
 
 #[test]

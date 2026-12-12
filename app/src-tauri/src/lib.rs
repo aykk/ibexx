@@ -927,7 +927,7 @@ mod tests {
         // nothing set: on, at the mark it has when nothing is said
         let now = prefs_of(&ibexx::settings::load(Some(home)).unwrap(), home);
         assert!(now.shorten);
-        assert_eq!(now.shorten_at, 100_000);
+        assert_eq!(now.shorten_at, 500_000);
         // the person's own mark is kept, and is what the engine reads
         let now = keep_shorten_at(home, 60_000).unwrap();
         assert!(now.shorten);
@@ -951,7 +951,7 @@ mod tests {
         // switched off: the screen shows the usual mark beside a switch that is off
         let off = keep_pref(home, "shorten", false).unwrap();
         assert!(!off.shorten);
-        assert_eq!(off.shorten_at, 100_000);
+        assert_eq!(off.shorten_at, 500_000);
         // a mark typed while it is off turns it on
         let on = keep_shorten_at(home, 80_000).unwrap();
         assert!(on.shorten);

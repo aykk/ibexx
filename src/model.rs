@@ -841,6 +841,11 @@ pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// The most one reply may hold. A reply is read as a stream, so a long one
 /// does not run into a timeout; this only stops a reply that never ends.
 const MAX_REPLY_TOKENS: u64 = 64_000;
+
+/// What is said of a reply the API stopped because the session and the reply
+/// together passed what the model holds. The agent reads a reply cut off so
+/// as a conversation that is too long.
+pub const MEMORY_FULL: &str = "this session has filled the model's memory";
 /// Errors the API can send inside a stream after which asking again helps.
 const PASSING: [&str; 4] = [
     "overloaded_error",
@@ -1419,11 +1424,10 @@ impl Anthropic {
         // session has filled the model's memory.
         let cut = match stop {
             Some("max_tokens") => Some(format!("at {MAX_REPLY_TOKENS} tokens")),
-            Some("model_context_window_exceeded") => Some(
-                "because this session has filled the model's memory. Start a new session, or \
-                 carry this one on with --shorten-at so that its older turns are summarised"
-                    .to_string(),
-            ),
+            Some("model_context_window_exceeded") => Some(format!(
+                "because {MEMORY_FULL}. Start a new session, or carry this one on with \
+                 --shorten-at so that its older turns are summarised"
+            )),
             _ => None,
         };
         let half_a_call = body.get("cut_off_tool_call").is_some();

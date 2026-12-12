@@ -2086,3 +2086,25 @@ What follows, as fixed before the runs: the diary now says F2's saving is checke
 What this does and does not say: on these 32 finding tasks a small model with the map costs about a sixth less than without, and that gap is several times what two runs of one setting differ by. It is one same-against-same run, so it shows a size and not how often the rule errs; test U's false alarm was on other tasks, with few requests a run and an answer that is right or wrong, and stands as it was. It does not touch test M2's "a tenth fewer requests", which stays "maybe". Finding, not fixing; four projects of one team; one small model.
 
 Money: 0.58 dollars. With the four tests owed (1.90), 2.48 of the about 3.30 that were left on 12-09 is spent; about 0.82 is left.
+
+## Changed by the owner's word, before any run (2026-12-12; no run of H7 or of Z has been made)
+
+### Test H7: the default it was to test has moved
+
+On 2026-12-12 the owner set the mark past which a conversation is shortened to 500,000 tokens. It was 100,000. Neither was tested.
+
+H7 as written shortens a 155-message session at 100,000 tokens. That session does not reach 500,000, so H7 as written no longer tests the default. To test it, the session has to pass 500,000 tokens when sent whole, and the cost has to be projected again: the 12 to 15 dollars above was for the short session.
+
+From Anthropic's pricing page, read 2026-12-12, not measured here: on claude-haiku-5-5, H7's model, a request whose prompt is over 100,000 tokens pays five times the price for every token. A session that runs to 500,000 on that model is at the higher price for most of its length, in both arms.
+
+### Test Z: which tools
+
+The owner, 2026-12-12: Empryo is not a comparison that matters. The ones that do are Claude Code, agy (Antigravity), Codex, and OMP or Pi.
+
+Already measured, test R: Ibexx beside Claude Code and Pi on Opus 5.5. Not measured: OMP, Codex, agy.
+
+Changed: Empryo is out. Tools: Ibexx, Claude Code, OMP, Codex, agy. The entry's rule stands: a tool that cannot be run headless with an API key on this model is left out and said so. From their own docs, read 2026-12-12, nothing run: Codex has a headless mode (`codex exec`) and takes another maker's model only through a provider that speaks OpenAI's Responses API, so Claude would need a gateway in between; agy has a headless mode (`agy -p`) that takes a Gemini API key, and no page says it takes a key for Claude. If one runs only on its maker's models, a run of it compares tool and model together: it goes in a table of its own and supports no claim about the harness.
+
+Runs: 30 tasks x the tools that pass the practice task x 2. Question, tasks, grading, what is reported and the claim rule are as written. The prediction is not changed for the tools it named; none is made for Codex or agy until it is known what model each runs on.
+
+Money: unknown until the practice tasks. Nothing starts without the owner's yes.

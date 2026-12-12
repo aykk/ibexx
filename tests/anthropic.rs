@@ -1478,6 +1478,8 @@ fn calls_in_a_reply_that_filled_the_models_memory_are_not_run() {
         text.contains("cut off") && text.contains("new session"),
         "{text}"
     );
+    // the words the agent knows a session that is too long by, and shortens it
+    assert!(text.contains(ibexx::model::MEMORY_FULL), "{text}");
 }
 
 #[test]

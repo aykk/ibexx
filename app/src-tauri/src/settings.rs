@@ -121,7 +121,7 @@ pub(crate) struct Prefs {
     /// long conversations shortened
     pub(crate) shorten: bool,
     /// the size in tokens past which they are, while that is on: the
-    /// person's own or 100,000. 100,000 while it is off
+    /// person's own or 500,000. 500,000 while it is off
     pub(crate) shorten_at: u64,
     /// the most files the code map keeps
     pub(crate) topo_files: u64,

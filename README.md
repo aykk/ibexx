@@ -41,7 +41,7 @@
   - `ibexx fork <id> <dir>` writes a save point out as a new folder
 - You decide what runs without asking: file edits, network, shell commands.
   - `--allow read,write` reads and edits without asking, and still asks before commands and the network
-- Keeps a long session going: past 100,000 tokens it drops the output of old tool calls, and your messages and its replies stay word for word.
+- Keeps a long session going: past 500,000 tokens it drops the output of old tool calls, and your messages and its replies stay word for word.
   - `--shorten-at 60000` moves the mark and `--shorten-at 0` never shortens; in the app, Settings has a box for it
   - a summary is written only when nothing is left to drop
 - Climbs to a goal: it only keeps code that beats your benchmark (accuracy, speed, tests passed), checked on tests the agent never sees.
