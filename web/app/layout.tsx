@@ -1,5 +1,19 @@
 import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
 import "./globals.css";
+
+// the name and the headings are set in Monaspace Xenon, shipped as its makers released it (SIL
+// Open Font License: fonts/Monaspace-LICENSE.txt). the file is the app's own, put in public/fonts
+// by scripts/sync-demo.mjs. loaded this way it is asked for with the page and kept by the browser
+// for good, so a refresh no longer shows the headings in another face for a moment first. the
+// faces to fall back on are the system's, named in globals.css
+const xenon = localFont({
+  src: "../public/fonts/MonaspaceXenon-SemiBold.woff2",
+  weight: "600",
+  display: "swap",
+  variable: "--xenon",
+  adjustFontFallback: false,
+});
 
 // what a link to the site shows in a chat or a feed: the name, one line, and a picture of the
 // first screen (public/og.png, drawn from the page itself at 1200 by 630)
@@ -31,7 +45,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={xenon.variable}>
       <body>{children}</body>
     </html>
   );
