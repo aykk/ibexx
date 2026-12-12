@@ -854,8 +854,10 @@ const PASSING: [&str; 4] = [
     "timeout_error",
 ];
 /// Rate limit, server fault, timeout, overload. 502 and 503 are not
-/// Anthropic's own, but a gateway in between answers with them.
-const RETRYABLE: [u16; 6] = [429, 500, 502, 503, 504, 529];
+/// Anthropic's own, but a gateway in between answers with them. 520 to 524
+/// are Cloudflare's, which stands in front of many gateways: a reseller
+/// answered one request in about a thousand with a 520, and the next passed.
+const RETRYABLE: [u16; 11] = [429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529];
 /// Asks the API to refuse a history that changed under earlier reasoning.
 const STRICT_BETA: &str = "thinking-binding-controls-2026-08-01";
 /// Summaries written by the API, and conversations that carry one.
@@ -2284,6 +2286,11 @@ pub fn passing(error: &anyhow::Error) -> bool {
         "HTTP 502",
         "HTTP 503",
         "HTTP 504",
+        "HTTP 520",
+        "HTTP 521",
+        "HTTP 522",
+        "HTTP 523",
+        "HTTP 524",
         "HTTP 529",
         "overloaded",
         "rate_limit",

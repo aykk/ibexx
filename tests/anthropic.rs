@@ -504,6 +504,12 @@ fn an_overloaded_api_is_asked_again_and_a_bad_request_is_not() {
     assert_eq!(completion.text.as_deref(), Some("Done."));
     assert_eq!(received.try_iter().count(), 2);
 
+    // an error of the proxy in front of a gateway, whose body is a page and not the API's json
+    let (base_url, received) = stub(vec![failure(520, json!("<html>520</html>")), done()]);
+    let completion = model(&base_url).complete(&messages, &tools()).unwrap();
+    assert_eq!(completion.text.as_deref(), Some("Done."));
+    assert_eq!(received.try_iter().count(), 2);
+
     let bad = json!({"type": "error", "error": {"type": "invalid_request_error", "message": "no such field"}});
     let (base_url, _received) = stub(vec![failure(400, bad), done()]);
     let error = model(&base_url).complete(&messages, &tools()).unwrap_err();

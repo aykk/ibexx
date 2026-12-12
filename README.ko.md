@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>긴 세션과 목표를 향한 등반을 위한 코딩 에이전트 하네스.</strong>
+  <strong>긴 세션과 힐 클라이밍을 위해 만든 코딩 에이전트 하네스.</strong>
 </p>
 
 <p align="center">

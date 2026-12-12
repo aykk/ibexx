@@ -36,7 +36,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 #[command(
     name = "ibexx",
     version,
-    about = "An agent harness built for hill-climbing."
+    about = "A coding agent harness built for long sessions and hill-climbing."
 )]
 struct Cli {
     /// Project directory to work in.
