@@ -86,6 +86,6 @@
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'` 发送令牌，令牌从该环境变量读取
 - 基准测试，每次运行都计入：30 个真实缺陷修复在 Opus 5.5 上各跑两次，Ibexx 修好 60 个里的 49 个，Pi 48 个，Claude Code 52 个，差距太小，分不出高下；修一个缺陷的花费是 Ibexx $0.12、Pi $0.11、Claude Code $0.18。
   - 测试、脚本和全部结果（包括 Ibexx 输掉的）都在 [benchmarks](benchmarks/README.md)
-- Windows 上 **47 ms** 启动 · **25,200** 行 Rust · **26** 个依赖 · Windows · macOS · Linux
+- Windows 上 **47 ms** 启动 · **28,000** 行 Rust · **26** 个依赖 · Windows · macOS · Linux
 
 文档：[ibexx.dev/docs](https://www.ibexx.dev/docs)
