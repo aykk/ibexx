@@ -2442,3 +2442,64 @@ What follows, as fixed before the runs: no default changes by this result. The R
 Money: 11.55 dollars by the recorder at the first list for all eleven sessions (13.40 at the second), against a limit of 13.40. At 21:46 the address said 15.25 dollars spent by the key and 10.78 left, test J's runs so far included (1.68 by the recorder).
 
 Limits: one session (seed 402); one small model through a reseller; two or three runs an arm; three sessions run a second time because the machine went down; the memory guard was up for those three only and killed nothing; the price list changed during the day.
+
+### Test J result (runs 2026-12-12, 12:42 to 17:37 and 18:07 to 22:09, graded by 22:42; collected 2026-12-13 02:47, written 02:55)
+
+A judged climb did not end with better work than one go, and it cost about six times as much. Two climbs ended with no change at all on tasks one go resolved.
+
+The main metric, resolved runs of 60:
+- JUDGE 50 (pass 1: 25, pass 2: 25). ONE 51 (26 and 25).
+- JUDGE minus ONE: -1. 95 percent interval over tasks: -7 to +4. Largest gap between one arm's own two passes: 1. By the rule: no difference found.
+- The arms differ on 6 of the 30 tasks, 3 each way.
+
+Cost, from the recorder at the first price list (the second list in brackets):
+- JUDGE: 1.331 dollars for 60 climbs (1.715), mean 2.22 cents, median 1.92.
+- ONE: 0.289 dollars for 60 runs (0.371), mean 0.48 cents, median 0.29.
+- JUDGE over ONE, geometric mean over tasks: 6.37 times, interval 4.94 to 8.42. Higher by the rule. By the totals 4.6 times. Per pair of one task and one pass: median 5.9 times, 1.3 to 147.7; under 3 times in 12 of 60 pairs.
+- Requests a run: mean 173 against 47. Tool calls: mean 144 against 48.
+- Wall time a run: mean 1,081 s against 255 s, median 1,047 against 192.
+
+Every run is in `results/j/bench-j-table.log` and `results/j/results.jsonl`, every attempt in `results/j/attempts.jsonl`.
+
+Runs that ended early or in an error:
+- ONE: 4 of 60 hit the 15-minute cap (django-14034 pass 2, sphinx-9229 pass 1, sympy-16597 both passes). The two sympy-16597 runs were graded resolved on what they had written by then.
+- JUDGE: the climb's 2,700-second limit ended an attempt in 4 of 60 climbs. Three were in their second attempt and ended with "the time limit for the climb is used up" (exit 2): sympy-13877 pass 1 (attempt 1 was kept; resolved), sympy-21612 pass 1 and sympy-16597 pass 2 (nothing kept; empty patch). The fourth, sympy-16597 pass 1, was in its third attempt and ended as a climb that made all its attempts. No climb reached the hard stop.
+- Empty patches: JUDGE 2, ONE 0. Every other run was graded.
+- The address failed 2 requests in each arm, of 13,231.
+
+The six tasks where the arms differ:
+- For JUDGE: django-14034 (ONE's pass 2 hit the cap), sphinx-9229 (ONE's pass 1 hit the cap), pytest-10356 (ONE's pass 2 not resolved).
+- For ONE: sympy-21612 and sympy-16597 (the two climbs that kept nothing), xarray-3993 (JUDGE resolved in neither pass, ONE in both).
+- No run of either arm resolved django-14170, pylint-4604 or requests-2317.
+
+What the reviewer did, 177 attempts in 60 climbs (57 climbs made 3 attempts, 3 made 2):
+- Kept 73, thrown away 68, no verdict 36.
+- Attempt 1: kept 43, thrown away 3, no verdict 14. Attempt 2: 21, 27, 12. Attempt 3: 9, 38, 10.
+- A climb ended with attempt 1 in 32 climbs, attempt 2 in 17, attempt 3 in 9, nothing in 2.
+- No verdict, why: 33 times "the reviewer gave no answer: it was stopped, or ran out of turns or allowance, before it answered" (10 of them on the second asking; 4 in an attempt that the climb's time limit ended). Twice the answer was not A, B or SAME. Once no reason is on file.
+- An attempt with no verdict is thrown away like one that lost. 14 of the 17 first attempts that were not kept had no verdict. So of the 26 climbs that "kept a later attempt", 15 kept it in place of a first attempt that was never judged or was thrown away. In 13 climbs a kept version was replaced by a later kept one.
+- Resolved, by what the climb kept: the first attempt only, 26 of 32 (ONE on the same 32 pairs: 26). A later attempt, 24 of 26 (ONE: 23). Nothing, 0 of 2 (ONE: 2).
+
+Exploratory, read after the grades:
+- In 17 of the 60 pairs the climb left the very same patch as one go, byte for byte: 14 resolved in both arms, 3 in neither. No same patch was graded two ways.
+- Between one arm's own two passes: ONE left the same patch on 15 of 30 tasks, JUDGE on 6. ONE's two passes were graded differently on 3 tasks, JUDGE's on 2.
+- No verdict by how many files an attempt's diff named: up to 20 files, 6 of 49 attempts; 21 to 100, 8 of 36; over 100, 22 of 92. In 0.9.6 a climb's diff lists ignored files (seen at 14:50, fixed in main by PR 179, not in this binary). More files go with more missing verdicts; this test cannot say the clutter is the cause.
+- Pass 1 against pass 2: JUDGE's climbs took 1,256 s on the mean in pass 1 and 906 s in pass 2, and cost 0.765 and 0.566 dollars. Pass 1 ran beside eight H8 sessions, pass 2 beside three and then none. ONE: 242 s and 268 s.
+
+Predictions. No difference by the rule: held. ONE resolves 18 to 34 of 60: wrong, 51; I said at 12:45 it looked too low. JUDGE within 4 of ONE: held, 1 below. The reviewer keeps the first attempt in at least four climbs of five: wrong, 43 of 60. A later attempt kept in fewer than half: held, 26 of 60 climbs. JUDGE costs 3 to 6 times ONE: 6.37 by the measure the rule names, just over; 4.6 by the totals. The arms differ on at most 6 tasks, both ways: held, 6. The failure I named, a later attempt breaking a fix that already passed: not read from these numbers; the exploratory grading below asks it. What I did not predict: one attempt in five gets no verdict, and a climb can end with nothing.
+
+What it means: on this model and these tasks, three attempts and a reviewer bought nothing. The same number resolved, at six times the cost and four times the wait. The caveat written before the runs, that JUDGE has three times the work, does not come into it: with three times the work it ended level.
+
+How much this test could have shown: ONE resolved 51 of 60, and 6 of its 9 misses are on the three tasks no run of either arm resolved. That left 3 runs for JUDGE to gain. It gained those 3 and lost 4: two climbs that kept nothing and both passes of xarray-3993. A gain on harder work is not ruled out by this; a gain here was nearly out of reach. The loss is not a ceiling effect: a climb whose reviewer gives no verdict throws work away, and twice it threw away all of it.
+
+What follows, as fixed before the runs: the README's sentence about `--judge` says what was measured, in its three languages. No default changes. Nothing is said about large models.
+
+Exploratory, fixed now and not yet graded: what each attempt would have been graded. The entry named the version after attempt 1; the save points hold every attempt, so all three are read. This is for the 26 climbs that kept a later attempt, the only ones whose save points were kept, so it says nothing of the 32 that kept their first attempt only.
+- `explore_j.py build` puts each attempt's files over a fresh checkout and takes the diff as `run_j.sh` does. Check of the method, done: the rebuilt last kept attempt is the run's own patch, byte for byte, in 26 of 26.
+- `eval_swe.sh j-attempts 4` grades the 78 versions. 26 of them are a run's own patch graded a second time, which says how far two gradings of one patch agree.
+- Read: attempt 1's version against the climb's end; each kept attempt that took the place of an earlier kept one (15 of them), before and after; thrown-away and unjudged attempts, how many were resolved.
+- Prediction: attempt 1's version is graded as the climb's end in 22 or more of the 26. Of the 15 replacements at most 1 turns an unresolved version into a resolved one and at most 1 the other way. Of the attempts thrown away or left unjudged, three in four or more are resolved: the reviewer mostly chooses between versions that all pass.
+
+Money: test J spent 1.69 dollars by the recorder at the first list: 1.620 on the 120 counted runs, 0.004 on the six runs cut off at 17:38, 0.065 on practice and headroom. The limit was 4.00. At the second list the counted runs come to 2.086. At 22:42 the address said 15.26 dollars spent by the key and 10.76 left, test H8 included.
+
+Limits: one small model through a reseller, the same model as agent and reviewer; 3 attempts, not the default 8; Python bug fixes in famous projects, whose fixes this model very likely knows; 0.9.6 as released, with the cluttered diff the reviewer is handed; 2 passes, run under different load; the machine went down between them, six runs were made again from the start, and the memory guard was up for pass 2 only (it killed nothing); the price list changed during the day.

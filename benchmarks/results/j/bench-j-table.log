@@ -1,0 +1,161 @@
+arm   task                               rep resolved empty cap   exit wall   cost$   req  api err kept attempts
+JUDGE astropy__astropy-14096             1   True     False False 0    1253.8 0.0254  176  0       [3] of 3
+JUDGE astropy__astropy-14096             2   True     False False 0    535.9  0.0115  92   0       [2] of 3
+JUDGE django__django-11299               1   True     False False 0    2477.9 0.0694  386  0       [1, 2] of 3
+JUDGE django__django-11299               2   True     False False 0    466.3  0.0114  116  0       [2] of 3
+JUDGE django__django-13109               1   True     False False 0    264.1  0.0040  79   0       [1, 2] of 3
+JUDGE django__django-13109               2   True     False False 0    371.1  0.0067  109  0       [1] of 3
+JUDGE django__django-13406               1   True     False False 0    1433.8 0.0275  213  0       [1] of 3
+JUDGE django__django-13406               2   True     False False 0    932.1  0.0225  205  0       [1] of 3
+JUDGE django__django-13569               1   True     False False 0    964.2  0.0105  123  0       [1] of 3
+JUDGE django__django-13569               2   True     False False 0    521.2  0.0108  117  0       [1] of 3
+JUDGE django__django-13837               1   True     False False 0    1049.1 0.0272  195  0       [1] of 3
+JUDGE django__django-13837               2   True     False False 0    672.1  0.0167  141  0       [1] of 3
+JUDGE django__django-14034               1   True     False False 0    1131.6 0.0248  173  0       [1] of 3
+JUDGE django__django-14034               2   True     False False 0    1366.7 0.0392  236  0       [1] of 3
+JUDGE django__django-14170               1   False    False False 0    1790.7 0.0234  146  0       [1] of 3
+JUDGE django__django-14170               2   False    False False 0    664.6  0.0150  109  0       [1] of 3
+JUDGE django__django-15467               1   True     False False 0    274.4  0.0042  69   0       [1] of 3
+JUDGE django__django-15467               2   True     False False 0    426.5  0.0059  75   0       [1] of 3
+JUDGE django__django-16569               1   True     False False 0    148.3  0.0024  46   0       [1] of 3
+JUDGE django__django-16569               2   True     False False 0    158.4  0.0025  49   0       [1] of 3
+JUDGE django__django-16901               1   True     False False 0    1045.1 0.0168  165  0       [1] of 3
+JUDGE django__django-16901               2   True     False False 0    607.5  0.0132  159  0       [1, 2] of 3
+JUDGE matplotlib__matplotlib-13989       1   True     False False 0    214.3  0.0031  63   0       [2] of 3
+JUDGE matplotlib__matplotlib-13989       2   True     False False 0    395.4  0.0072  96   0       [1, 2] of 3
+JUDGE psf__requests-2317                 1   False    False False 0    672.3  0.0065  111  0       [1] of 3
+JUDGE psf__requests-2317                 2   False    False False 0    532.5  0.0072  117  0       [1] of 3
+JUDGE pydata__xarray-3993                1   False    False False 0    1590.5 0.0366  299  0       [2, 3] of 3
+JUDGE pydata__xarray-3993                2   False    False False 0    567.6  0.0128  137  0       [1] of 3
+JUDGE pydata__xarray-4687                1   True     False False 0    1477.8 0.0279  207  1       [2] of 3
+JUDGE pydata__xarray-4687                2   True     False False 0    1061.7 0.0305  257  0       [3] of 3
+JUDGE pylint-dev__pylint-4551            1   True     False False 0    1984.7 0.0748  412  0       [1] of 3
+JUDGE pylint-dev__pylint-4551            2   True     False False 0    431.9  0.0111  125  0       [1] of 3
+JUDGE pylint-dev__pylint-4604            1   False    False False 0    1115.0 0.0175  181  0       [1] of 3
+JUDGE pylint-dev__pylint-4604            2   False    False False 0    1095.8 0.0209  216  0       [3] of 3
+JUDGE pylint-dev__pylint-6903            1   True     False False 0    317.9  0.0057  81   0       [1] of 3
+JUDGE pylint-dev__pylint-6903            2   True     False False 0    380.2  0.0083  99   0       [1, 2, 3] of 3
+JUDGE pytest-dev__pytest-10356           1   True     False False 0    1111.7 0.0213  188  0       [2] of 3
+JUDGE pytest-dev__pytest-10356           2   True     False False 0    759.2  0.0134  148  0       [1, 3] of 3
+JUDGE scikit-learn__scikit-learn-25102   1   True     False False 0    1890.4 0.0421  282  0       [1] of 3
+JUDGE scikit-learn__scikit-learn-25102   2   True     False False 0    1310.9 0.0330  228  0       [1, 3] of 3
+JUDGE sphinx-doc__sphinx-10449           1   True     False False 0    599.6  0.0111  105  0       [1] of 3
+JUDGE sphinx-doc__sphinx-10449           2   True     False False 0    572.1  0.0122  125  0       [1] of 3
+JUDGE sphinx-doc__sphinx-8548            1   True     False False 0    1612.2 0.0664  365  0       [1, 2] of 3
+JUDGE sphinx-doc__sphinx-8548            2   True     False False 0    1396.1 0.0392  307  0       [1] of 3
+JUDGE sphinx-doc__sphinx-9229            1   True     False False 0    1206.3 0.0363  257  0       [2] of 3
+JUDGE sphinx-doc__sphinx-9229            2   True     False False 0    1183.3 0.0314  225  0       [1] of 3
+JUDGE sphinx-doc__sphinx-9461            1   True     False False 0    1530.9 0.0455  286  0       [2] of 3
+JUDGE sphinx-doc__sphinx-9461            2   True     False False 0    1301.3 0.0283  236  0       [2] of 3
+JUDGE sympy__sympy-12489                 1   True     False False 0    1278.7 0.0280  213  0       [1, 2] of 3
+JUDGE sympy__sympy-12489                 2   True     False False 0    1605.4 0.0483  272  0       [1, 2, 3] of 3
+JUDGE sympy__sympy-13877                 1   True     False False 2    2709.0 0.0244  133  0       [1] of 2
+JUDGE sympy__sympy-13877                 2   True     False False 0    1735.2 0.0365  237  0       [2, 3] of 3
+JUDGE sympy__sympy-15349                 1   True     False False 0    583.2  0.0127  84   0       [2] of 3
+JUDGE sympy__sympy-15349                 2   True     False False 0    665.6  0.0152  109  0       [1] of 3
+JUDGE sympy__sympy-16597                 1   True     False False 0    2700.5 0.0258  224  0       [1] of 3
+JUDGE sympy__sympy-16597                 2   False    True  False 2    2739.7 0.0230  206  0       [] of 2
+JUDGE sympy__sympy-21612                 1   False    True  False 2    2724.5 0.0356  235  0       [] of 2
+JUDGE sympy__sympy-21612                 2   True     False False 0    2263.5 0.0259  173  1       [2] of 3
+JUDGE sympy__sympy-24539                 1   True     False False 0    514.2  0.0082  91   0       [1, 2] of 3
+JUDGE sympy__sympy-24539                 2   True     False False 0    471.9  0.0060  96   0       [1] of 3
+ONE   astropy__astropy-14096             1   True     False False 0    50.3   0.0005  13   0       
+ONE   astropy__astropy-14096             2   True     False False 0    225.8  0.0029  31   0       
+ONE   django__django-11299               1   True     False False 0    37.3   0.0005  14   0       
+ONE   django__django-11299               2   True     False False 0    47.9   0.0006  17   0       
+ONE   django__django-13109               1   True     False False 0    31.9   0.0002  12   0       
+ONE   django__django-13109               2   True     False False 0    53.0   0.0005  19   0       
+ONE   django__django-13406               1   True     False False 0    153.1  0.0032  40   0       
+ONE   django__django-13406               2   True     False False 0    173.7  0.0037  45   0       
+ONE   django__django-13569               1   True     False False 0    68.5   0.0006  15   0       
+ONE   django__django-13569               2   True     False False 0    66.8   0.0011  25   0       
+ONE   django__django-13837               1   True     False False 0    141.9  0.0021  33   0       
+ONE   django__django-13837               2   True     False False 0    368.3  0.0095  85   0       
+ONE   django__django-14034               1   True     False False 0    190.5  0.0056  62   0       
+ONE   django__django-14034               2   False    False True  124  900.0  0.0105  80   1       
+ONE   django__django-14170               1   False    False False 0    235.6  0.0024  33   0       
+ONE   django__django-14170               2   False    False False 0    129.8  0.0026  22   0       
+ONE   django__django-15467               1   True     False False 0    56.1   0.0004  14   0       
+ONE   django__django-15467               2   True     False False 0    123.4  0.0016  31   0       
+ONE   django__django-16569               1   True     False False 0    19.9   0.0002  8    0       
+ONE   django__django-16569               2   True     False False 0    31.7   0.0003  11   0       
+ONE   django__django-16901               1   True     False False 0    46.5   0.0007  18   0       
+ONE   django__django-16901               2   True     False False 0    169.9  0.0030  52   0       
+ONE   matplotlib__matplotlib-13989       1   True     False False 0    68.4   0.0007  19   0       
+ONE   matplotlib__matplotlib-13989       2   True     False False 0    61.1   0.0008  19   0       
+ONE   psf__requests-2317                 1   False    False False 0    191.3  0.0011  28   0       
+ONE   psf__requests-2317                 2   False    False False 0    614.2  0.0014  30   1       
+ONE   pydata__xarray-3993                1   True     False False 0    140.5  0.0030  51   0       
+ONE   pydata__xarray-3993                2   True     False False 0    274.7  0.0054  65   0       
+ONE   pydata__xarray-4687                1   True     False False 0    657.2  0.0084  67   0       
+ONE   pydata__xarray-4687                2   True     False False 0    282.4  0.0074  71   0       
+ONE   pylint-dev__pylint-4551            1   True     False False 0    193.5  0.0057  62   0       
+ONE   pylint-dev__pylint-4551            2   True     False False 0    232.3  0.0086  64   0       
+ONE   pylint-dev__pylint-4604            1   False    False False 0    64.4   0.0006  17   0       
+ONE   pylint-dev__pylint-4604            2   False    False False 0    131.5  0.0018  30   0       
+ONE   pylint-dev__pylint-6903            1   True     False False 0    128.2  0.0025  30   0       
+ONE   pylint-dev__pylint-6903            2   True     False False 0    114.6  0.0021  29   0       
+ONE   pytest-dev__pytest-10356           1   True     False False 0    272.6  0.0026  43   0       
+ONE   pytest-dev__pytest-10356           2   False    False False 0    228.5  0.0025  32   0       
+ONE   scikit-learn__scikit-learn-25102   1   True     False False 0    400.9  0.0063  72   0       
+ONE   scikit-learn__scikit-learn-25102   2   True     False False 0    443.3  0.0060  63   0       
+ONE   sphinx-doc__sphinx-10449           1   True     False False 0    267.1  0.0073  76   0       
+ONE   sphinx-doc__sphinx-10449           2   True     False False 0    318.0  0.0080  82   0       
+ONE   sphinx-doc__sphinx-8548            1   True     False False 0    674.0  0.0318  164  0       
+ONE   sphinx-doc__sphinx-8548            2   True     False False 0    407.2  0.0133  110  0       
+ONE   sphinx-doc__sphinx-9229            1   False    False True  124  900.0  0.0181  127  0       
+ONE   sphinx-doc__sphinx-9229            2   True     False False 0    265.0  0.0067  64   0       
+ONE   sphinx-doc__sphinx-9461            1   True     False False 0    199.7  0.0057  60   0       
+ONE   sphinx-doc__sphinx-9461            2   True     False False 0    401.3  0.0198  110  0       
+ONE   sympy__sympy-12489                 1   True     False False 0    203.6  0.0037  41   0       
+ONE   sympy__sympy-12489                 2   True     False False 0    272.5  0.0090  75   0       
+ONE   sympy__sympy-13877                 1   True     False False 0    286.9  0.0124  82   0       
+ONE   sympy__sympy-13877                 2   True     False False 0    443.8  0.0037  41   0       
+ONE   sympy__sympy-15349                 1   True     False False 0    43.7   0.0006  16   0       
+ONE   sympy__sympy-15349                 2   True     False False 0    62.8   0.0011  21   0       
+ONE   sympy__sympy-16597                 1   True     False True  124  900.0  0.0061  65   0       
+ONE   sympy__sympy-16597                 2   True     False True  124  900.0  0.0085  73   0       
+ONE   sympy__sympy-21612                 1   True     False False 0    608.3  0.0066  54   0       
+ONE   sympy__sympy-21612                 2   True     False False 0    241.4  0.0054  60   0       
+ONE   sympy__sympy-24539                 1   True     False False 0    38.8   0.0003  14   0       
+ONE   sympy__sympy-24539                 2   True     False False 0    54.0   0.0007  19   0       
+
+runs: 120. tasks with both passes of every arm: 30 of 30
+
+per arm, over the tasks with both passes of every arm:
+  JUDGE resolved 50 of 60 (pass 1: 25, pass 2: 25, own gap 0) | empty 2 | hit the cap 0 | ended in an error 3 | not graded 0 | cost: total 1.331, mean 0.0222 | requests mean 173 | wall mean 1081 s
+  ONE   resolved 51 of 60 (pass 1: 26, pass 2: 25, own gap 1) | empty 0 | hit the cap 4 | ended in an error 0 | not graded 0 | cost: total 0.289, mean 0.0048 | requests mean 47 | wall mean 255 s
+largest gap between one arm's own two passes: 1
+
+pair by pair (bootstrap over tasks, 10000 resamples, seed 20261212):
+  JUDGE minus ONE: -1 resolved runs of 60; 95% interval -7 to +4; tasks where the two differ: 6 (3 for JUDGE, 3 for ONE) -> no difference found
+      cost of JUDGE over ONE: 6.37 times (95% interval 4.94 to 8.42) -> higher
+
+climbs: 60. attempts made: 177 (mean 3.0).
+  the first attempt was kept in 43 of 60; a later attempt was kept 30 times of 117 made, in 26 climbs:
+    astropy__astropy-14096 r1: kept [3], resolved True
+    astropy__astropy-14096 r2: kept [2], resolved True
+    django__django-11299 r1: kept [1, 2], resolved True
+    django__django-11299 r2: kept [2], resolved True
+    django__django-13109 r1: kept [1, 2], resolved True
+    django__django-16901 r2: kept [1, 2], resolved True
+    matplotlib__matplotlib-13989 r1: kept [2], resolved True
+    matplotlib__matplotlib-13989 r2: kept [1, 2], resolved True
+    pydata__xarray-3993 r1: kept [2, 3], resolved False
+    pydata__xarray-4687 r1: kept [2], resolved True
+    pydata__xarray-4687 r2: kept [3], resolved True
+    pylint-dev__pylint-4604 r2: kept [3], resolved False
+    pylint-dev__pylint-6903 r2: kept [1, 2, 3], resolved True
+    pytest-dev__pytest-10356 r1: kept [2], resolved True
+    pytest-dev__pytest-10356 r2: kept [1, 3], resolved True
+    scikit-learn__scikit-learn-25102 r2: kept [1, 3], resolved True
+    sphinx-doc__sphinx-8548 r1: kept [1, 2], resolved True
+    sphinx-doc__sphinx-9229 r1: kept [2], resolved True
+    sphinx-doc__sphinx-9461 r1: kept [2], resolved True
+    sphinx-doc__sphinx-9461 r2: kept [2], resolved True
+    sympy__sympy-12489 r1: kept [1, 2], resolved True
+    sympy__sympy-12489 r2: kept [1, 2, 3], resolved True
+    sympy__sympy-13877 r2: kept [2, 3], resolved True
+    sympy__sympy-15349 r1: kept [2], resolved True
+    sympy__sympy-21612 r2: kept [2], resolved True
+    sympy__sympy-24539 r1: kept [1, 2], resolved True

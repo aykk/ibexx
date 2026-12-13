@@ -1,0 +1,13 @@
+batch started Sat Dec 12 12:42:54 EST 2026, caps 900 s for ONE and 2700 s for JUDGE, model deepseek-v4.1-flash-fast
+ibexx: ibexx 0.9.6 at 6e47cb4, binary sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba
+recorder: Mitmproxy: 12.3.1
+credits at the start: {"key_spent": 0.072832, "available": 25.954838}
+batch started Sat Dec 12 18:04:31 EST 2026, caps 900 s for ONE and 2700 s for JUDGE, model deepseek-v4.1-flash-fast
+ibexx: ibexx 0.9.6 at 6e47cb4, binary sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba
+recorder: Mitmproxy: 12.3.1
+credits at the start: {"key_spent": 10.78903, "available": 15.23864}
+batch started Sat Dec 12 18:07:53 EST 2026, caps 900 s for ONE and 2700 s for JUDGE, model deepseek-v4.1-flash-fast
+ibexx: ibexx 0.9.6 at 6e47cb4, binary sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba
+recorder: Mitmproxy: 12.3.1
+credits at the start: {"key_spent": 10.808449, "available": 15.138869}
+credits at the end: {"key_spent": 15.26441, "available": 10.76326}
