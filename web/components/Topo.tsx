@@ -71,14 +71,8 @@ export function Topo({ files }: { files: number }) {
       </div>
       {/* what can be done with the map is said only where it can be done: elsewhere it is a picture */}
       <p className="how topo-how">
-        Ibexx&apos;s own code, {files} files.{" "}
-        <span className="topo-live-words">
-          Click a peak to pick a file. <b>Trace</b> follows its links to another file, and <b>Reach</b> lights up the files a change would reach, up to four steps away. Click the map and scroll to zoom in.
-        </span>
-        <span className="topo-still-words">
-          In the app you can click a peak: <b>Trace</b> follows its links to another file, and <b>Reach</b> lights up the files a change would reach, up to four steps away.
-        </span>{" "}
-        A <code>.ibexxignore</code> file keeps files out of the map and away from the agent&apos;s file tools.
+        Ibexx&apos;s own code, {files} files.
+        <span className="topo-live-words"> Click a file.</span>
       </p>
     </div>
   );

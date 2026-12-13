@@ -37,7 +37,7 @@ export default function Page() {
           <div className="sheet readings">
             <header className="block-head">
               <h2>Basecamp: see what your agents are doing live</h2>
-              <p>Basecamp is the panel next to the chat. While the agent works, it shows the plan, the cost so far, how full the context is, the choices the agent made on its own and a save point before every change.</p>
+              <p>The panel next to the chat. It updates as the agent works.</p>
             </header>
             <figure className="reading plan">
               <figcaption>
@@ -77,16 +77,16 @@ export default function Page() {
             <header className="block-head split">
               <div>
                 <h2>Topo: an ever-evolving map of your code</h2>
-                <p>Topo reads the imports of every file and keeps a graph of your project: which file uses which, and which files the rest of the code depends on most. It updates as the code changes.</p>
+                <p>A graph of which files use which. It updates as the code changes.</p>
               </div>
               <dl className="for">
                 <div>
                   <dt>For the agent</dt>
-                  <dd>Its helper agents read the map before they search. With <code>--topo</code>, the agent gets the map in its own prompt too.</dd>
+                  <dd>Its helpers read the map before they search.</dd>
                 </div>
                 <div>
                   <dt>For you</dt>
-                  <dd>The app draws the map as terrain, with the most-used files highest. Click a file to see what uses it.</dd>
+                  <dd>Click a file to see what uses it.</dd>
                 </div>
               </dl>
             </header>
@@ -98,10 +98,10 @@ export default function Page() {
           <div className="sheet climbing">
             <header className="block-head">
               <h2>Give your agent a score to climb</h2>
-              <p>Ibexx keeps a change only if the score goes up, and a second check that the agent never sees tells you whether the gain is real.</p>
+              <p>Keeps a change only if the score goes up, and confirms the gain on data the agent never sees.</p>
               <p className="how">{climb.how}</p>
               <p className="how">
-                If the goal has no number, <code>--judge</code> has a reviewer compare each try with the best so far.
+                No score? <code>--judge</code> uses a reviewer.
               </p>
             </header>
             <pre className="well">{climb.command.replace(/ --/g, " \\\n  --")}</pre>
@@ -112,7 +112,7 @@ export default function Page() {
           <div className="sheet measured">
             <header className="block-head">
               <h2>Benchmarks</h2>
-              <p>Ibexx and Claude Code on Opus 5.5, given the same prompt.</p>
+              <p>Ibexx vs Claude Code on Opus 5.5, same prompt.</p>
             </header>
             <Benchmarks />
           </div>
