@@ -215,6 +215,9 @@ impl Scorer {
                     self.timeout.as_secs()
                 ));
             }
+            if let Some(why) = out.over_memory_words() {
+                return Err(format!("it was {why}"));
+            }
             let stdout = String::from_utf8_lossy(&out.stdout);
             let value = parse_score(&stdout).map_err(|why| {
                 let stderr = String::from_utf8_lossy(&out.stderr);
