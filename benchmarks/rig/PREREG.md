@@ -2676,3 +2676,37 @@ What follows, fixed now: if bars 1 to 4 are met, the carried climb stays the def
 Money: about 2.3 dollars at the first price list (ONE 0.3, FRESH 1.3, CARRIED 0.7). Nothing new starts at 4.00. It starts when test Z2's batch has ended, so the two never share cores.
 
 Limits: as test J. One small model, the same for agent and reviewer; 3 attempts; bug fixes this model very likely knows, so little room to gain and the question here is cost and loss.
+
+### Test Z2 result (runs 2026-12-13, 03:49 to 04:32 and 13:37 to 17:22, graded by 18:29, collected 18:30, written 18:31)
+
+My guess was wrong. Asked for reasoning, Ibexx did not get cheaper or faster: it made more requests, cost half again as much and took half again as long, for the same fixes. The setting is not why plain Ibexx costs more than OMP.
+
+Resolved runs of 60: IB 54 (27 and 27), IBL 53 (26 and 27), IBH 54 (26 and 28), OMP 54 (27 and 27). Largest gap between one arm's own two passes: 2. Every pair: no difference found.
+
+Bars for IBH:
+1. Against IB: cost lower by the rule. Missed, and the other way: IBH costs 1.5 times IB (IB over IBH 0.67, interval 0.58 to 0.76). Resolved not lower: held (54 and 54).
+2. Against OMP: IBH's cost over OMP's 2.45 times (1.99 to 3.01), wholly above 1. Missed.
+3. Wall time: IBH's mean 323 s against at most 160 (1.5 times OMP's 107). Missed.
+
+Every run is in `results/z2/bench-z2-table.log` and `results/z2/results.jsonl`. A run, by arm:
+- Cost at the first price list: OMP 0.20 cents, IBL 0.42, IB 0.45, IBH 0.64. In all 0.119, 0.251, 0.271 and 0.381 dollars (0.147, 0.343, 0.370 and 0.512 at the second list).
+- Requests, mean: OMP 24, IBL 40, IB 43, IBH 53. IBH over IB 1.25 times (1.13 to 1.38).
+- Wall, mean: OMP 107 s, IB 231, IBL 237, IBH 323. IBH over IB 1.47 times (1.18 to 1.85).
+- Output tokens: OMP 7,441, IB 14,288, IBL 14,688, IBH 21,408.
+- Hit the 15-minute cap: OMP 0, IB 3, IBL 4, IBH 7 of 60. No run ended with an error of its own or left an empty patch. The address failed 1, 4, 5 and 1 requests (IB, IBL, IBH, OMP).
+- Tasks where the arms differ: django-14170 (IBH 1 of 2, the others 0), sympy-13877 (IBH 1, the others 2), sympy-16597 (IBL 1, the others 2).
+
+IB against OMP, the gap this test was about: cost 1.63 times (1.28 to 2.08), requests 1.60 times (1.38 to 1.86), wall 1.75 times (1.36 to 2.25), the same 54 resolved. In test Z it was 1.69 times the cost and 50 against 54.
+
+Checks of the batch:
+- IB and IBL are alike: cost 1.03 times (0.88 to 1.22), 54 and 53 resolved. So "nothing said" is "low" at this address, as its list says, and that is how far two runs of one setting differ here.
+- IB here beside IB in test Z: 54 against 50 resolved, 0.45 against 0.44 cents, 43 against 47 requests, 231 against 263 s. OMP: 54 and 54, 0.20 against 0.18 cents, 24 against 23 requests, 107 against 86 s. The second day was a little slower for both.
+- Made again under `.try2`: the eight runs of the first start's first round and the two cut off at 04:32. The first start, the cut-off runs and practice cost 0.02 dollars beside the counted 1.02.
+
+Predictions. IBH 24 to 32 requests and 0.20 to 0.32 cents: wrong, 53 and 0.64. IB 42 to 50 requests and 0.40 to 0.50 cents: held. IBH resolves 50 to 56: held. IBL like IB: held. Bar 1 met: wrong. Bar 2 met narrowly: wrong. Bar 3 missed: held, by more than I said. The way I said it could fail was the second one: the model reasons and still goes round the loop, and the reasoning is paid for on top.
+
+What it means: with the same model, the same tasks and the same reasoning setting, OMP needs half the requests Ibexx does. What is left that differs is what each tool tells the model and which tools it hands it: OMP's first prompt is 10,298 tokens, Ibexx's 2,676, and Ibexx's says nothing on how to go about a change (read at 04:52). As fixed before the runs, next is reading the loops themselves, and then a test of its own with its bars written first. No default changes: `--effort` stays unset by default, and on this model setting it high buys nothing.
+
+Money: test Z2 spent 1.04 dollars by the recorder at the first list (limit 2.50). At 18:30 the address said 17.73 dollars spent by the key and 8.30 left.
+
+Limits: as test Z. One model at one address; what the setting does on another model is not measured. Ibexx's replies from this address do not name reasoning tokens, so that the model reasoned more under IBH is read from its 21,408 output tokens a run against 14,288, not counted directly.

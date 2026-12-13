@@ -1,0 +1,15 @@
+batch started Sun Dec 13 03:49:52 EST 2026, cap 900 s, tools IB IBL IBH OMP, model deepseek-v4.1-flash-fast
+ibexx: ibexx 0.9.6 at 6e47cb4, binary sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba
+claude code: 2.1.346 (Claude Code)
+codex: codex-cli 0.177.3
+omp: omp/19.5.1
+recorder: Mitmproxy: 12.3.1
+credits at the start: {"key_spent": 16.345583, "available": 9.682087}
+batch started Sun Dec 13 13:37:12 EST 2026, cap 900 s, tools IB IBL IBH OMP, model deepseek-v4.1-flash-fast
+ibexx: ibexx 0.9.6 at 6e47cb4, binary sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba
+claude code: 2.1.346 (Claude Code)
+codex: codex-cli 0.177.3
+omp: omp/19.5.1
+recorder: Mitmproxy: 12.3.1
+credits at the start: {"key_spent": 16.503251, "available": 9.524419}
+credits at the end: {"key_spent": 17.72837, "available": 8.2993}
