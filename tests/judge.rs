@@ -7,7 +7,7 @@ use ibexx::climb::{
     closing_lines, describe, read_unfinished, AttemptRun, Climb, ClimbEvent, Ended, Goal, Scorer,
     Verdict,
 };
-use ibexx::judge::{answer_of, Answer, Asked, Closer, Judge, Reviewer, JUDGE_BRIEF};
+use ibexx::judge::{answer_of, Answer, Asked, Closer, Judge, Reviewer, ANSWER_NOW, JUDGE_BRIEF};
 use ibexx::model::{Completion, Message, Model, ScriptedModel, ToolSpec};
 use ibexx::snapshot::Store;
 use ibexx::tools::{PathRules, ToolCtx};
@@ -669,6 +669,59 @@ fn the_reviewer_is_a_fresh_agent_that_reads_and_changes_nothing() {
 
     // with the script used up the model fails, and that is no answer
     assert!(reviewer.compare(&asked).is_err());
+}
+
+#[test]
+fn a_reviewer_out_of_reading_turns_is_asked_once_for_its_answer() {
+    let (guard, ws) = workspace();
+    let data = guard.path().canonicalize().unwrap().join("data");
+    let reads = || json!({"tool_calls": [{"name": "read_file", "args": {"path": "value.txt"}}], "usage": {"input_tokens": 3, "output_tokens": 1}});
+    // every turn it has goes on reading. told to answer, it does
+    let mut steps: Vec<serde_json::Value> = (0..24).map(|_| reads()).collect();
+    steps.push(
+        json!({"text": "A\nIt has the heading.", "usage": {"input_tokens": 3, "output_tokens": 1}}),
+    );
+    // a second asking, of a reviewer that reads on even when told to answer
+    steps.extend((0..25).map(|_| reads()));
+    let model = Arc::new(Heard {
+        script: ScriptedModel::from_json(&json!(steps).to_string()).unwrap(),
+        sent: Mutex::new(Vec::new()),
+    });
+    let mut ctx = ToolCtx::new(&ws).with_data(data.clone());
+    ctx.home = None;
+    let budget = Budget::new(None, None);
+    let reviewer = Reviewer {
+        model: model.clone(),
+        ctx,
+        with_map: false,
+        budget: budget.clone(),
+        deadline: None,
+        stop: None,
+    };
+    let asked = Asked {
+        task: "Give value.txt a heading.",
+        folder: &ws,
+        change: "--- value.txt\n+# Value\n start\n",
+    };
+    let answer = reviewer.compare(&asked).unwrap();
+    assert_eq!(answer.closer, Closer::A);
+    assert_eq!(answer.why, "It has the heading.");
+    let sent = model.sent.lock().unwrap().clone();
+    // one request more than its turns, and that one carries the call for an answer
+    assert_eq!(sent.len(), 25);
+    assert!(!sent[23].0.iter().any(|m| m.content == ANSWER_NOW));
+    assert!(sent[24].0.iter().any(|m| m.content == ANSWER_NOW));
+    // it answers from what it read: the reading is still in front of it
+    assert!(sent[24].0.len() > sent[23].0.len());
+    // the extra turn is counted with the rest, and the asking has one record
+    assert_eq!(answer.tokens, 100);
+    assert_eq!(budget.tokens_used(), 100);
+    assert_eq!(fs::read_dir(data.join("judgings")).unwrap().count(), 1);
+
+    // told to answer and still reading: no answer, and it is not asked a third time
+    let why = reviewer.compare(&asked).unwrap_err();
+    assert!(why.contains("before it answered"), "{why}");
+    assert_eq!(model.sent.lock().unwrap().len(), 50);
 }
 
 // ---- the command line -------------------------------------------------------
