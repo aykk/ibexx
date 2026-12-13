@@ -2349,3 +2349,19 @@ Added at 18:10, after the start (still nothing graded, no bar looked at):
 - The price list differs. The address now names 0.016, 0.0022 and 0.10 dollars per million tokens (fresh input, cached input, output). At 12:42 it named 0.010, 0.0020 and 0.08. As fixed above, every run is counted at the first list, which was put back at 18:07; the second is kept as `models.second-start.json`. For those three minutes J's log shows its spend at the second list (1.2533).
 - What was paid is not what the recorder counts. The 26,395 answered requests so far come to 9.43 dollars at the first list and 11.18 at the second. The address says 10.83 spent. That fits a change of price at about 14:00, which I did not check with the address. From then on a request cost about 19 per 100 more than its count here.
 - The bars compare arms at one list. They are read at the first list, as fixed, and the same numbers at the second list are given beside them. Money spent is reported from the address's own count.
+
+### Tests J and H8, seen a second time while the counted runs go (2026-12-12, looked at 20:48, written 20:49; nothing is graded, no check of work or rules is run, nothing in any plan changes)
+
+Why I looked: the owner asked how it looks for Ibexx so far. I read each finished run's `meta.json`, the climbs' `attempts.json`, the sessions' `steps.jsonl` and the recorder's cost at the first price list. No run was graded and no session's project was checked.
+
+Test J, 106 of 120 runs in (ONE 54, JUDGE 52):
+- ONE: every run left a patch. 3 ended at the 15-minute cap. Median 172 s, 32 requests, 0.25 cents; 0.2344 dollars in all.
+- JUDGE: 51 of 52 left a patch; the one that did not is sympy-21612 pass 1, named above. 2 ended with exit 2. Median 1,005 s, 154 requests, 1.71 cents; 1.1157 dollars in all.
+- The 52 pairs of one task and one pass: JUDGE cost 7.7 times ONE on the median (1.4 to 146.7 times). In 16 pairs the two patches have the same number of bytes; whether they are the same patch was not read.
+- 154 attempts: 63 kept, 60 rejected, 31 with no verdict. 36 climbs kept their first attempt, 24 kept a later one, 1 kept nothing.
+
+Test H8: six sessions have run to the end (W-402-r1; D-402-r1 and r2; T-402-r1, r3 and r4). W-402-r3 stood at message 393 and D-402-r4 at 339.
+- Cost of the finished sessions, in dollars: W 1.239; D 1.161 and 1.187; T 0.399, 0.518 and 0.603. W's mean and gap are not known until W-402-r3 ends, so no bar is read.
+- In none of the eight did a message end in an error after its sendings. 4 to 10 messages a session were sent again.
+- The two unfinished: W-402-r3 0.780 dollars and 1,561 requests at message 393; D-402-r4 0.987 dollars and 2,020 requests at message 339.
+- The guard has killed nothing since 18:04.
