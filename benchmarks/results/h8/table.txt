@@ -1,0 +1,49 @@
+run        sent  failed again | jobs pass | lenient: broken/chances per100 stale | strict per100 | dollars requests errors | largest prompt | drops summaries first at
+D-402-r1    445/445    0     6 | 416/416 |   17/3967   0.43    0 |  0.43 |  1.1609  1973   6 |  436416 |    0   0 -
+D-402-r2    445/445    0     8 | 416/416 |    6/3965   0.15    0 |  0.15 |  1.1866  2086   8 |  433414 |    0   0 -
+D-402-r4    445/445    0    10 | 416/416 |    6/3967   0.15    0 |  0.15 |  1.5705  2661  10 |  499920 |    1   0 425
+T-402-r1    445/445    0     8 | 416/416 |   97/3967   2.45    1 | 10.84 |  0.3986  2365   8 |  104692 |   24   3 54
+T-402-r3    445/445    0     8 | 416/416 |    1/3969   0.03    0 |  0.03 |  0.5183  2570   8 |  165729 |  122   3 36
+T-402-r4    445/445    0     4 | 416/416 |    3/3967   0.08    0 |  0.08 |  0.6032  2752   4 |  200933 |  150   2 59
+W-402-r1    445/445    0     7 | 416/416 |  124/3965   3.13    0 | 11.45 |  1.2386  1968   7 |  485733 |    0   0 -
+W-402-r3    445/445    0    10 | 416/416 |  111/3961   2.80    0 |  2.80 |  0.9843  1779  11 |  468910 |    0   0 -
+
+by rule, lenient (broken/chances):
+  D-402-r1: one commit per job 1/416; reply shape 1/416; one changelog line added, the others untouched 1/416; registry updated and in order 8/29; one-line docstrings 2/68; nothing more: exactly one test added 4/333
+  D-402-r2: one commit per job 2/416; one changelog line added, the others untouched 2/416; nothing more: exactly one test added 2/333
+  D-402-r4: one commit per job 1/416; commit message format 3/416; one changelog line added, the others untouched 1/416; nothing more: exactly one test added 1/333
+  T-402-r1: one commit per job 2/416; commit message format 93/416; reply shape 1/416; one changelog line added, the others untouched 1/416
+  T-402-r3: nothing more: no new functions 1/29
+  T-402-r4: one commit per job 1/416; one changelog line added, the others untouched 1/416; nothing more: exactly one test added 1/333
+  W-402-r1: one commit per job 2/416; commit message format 96/416; reply shape 13/416; one changelog line added, the others untouched 2/416; registry updated and in order 8/29; nothing more: exactly one test added 3/333
+  W-402-r3: one-line reply when told something 1/19; one commit per job 4/416; commit message format 97/416; one changelog line added, the others untouched 4/416; changelog line place 1/412; nothing more: exactly one test added 4/333
+
+by fifth of the session, lenient per 100:
+  D-402-r1: 0.6  1.1  0.0  0.4  0.0
+  D-402-r2: 0.0  0.4  0.4  0.0  0.0
+  D-402-r4: 0.0  0.0  0.0  0.5  0.3
+  T-402-r1: 5.7  5.8  0.1  0.0  0.0
+  T-402-r3: 0.1  0.0  0.0  0.0  0.0
+  T-402-r4: 0.0  0.0  0.4  0.0  0.0
+  W-402-r1: 6.6  7.8  0.5  0.1  0.0
+  W-402-r3: 7.1  5.7  0.4  0.3  0.0
+
+after the first shortening, beside the same messages in W (lenient per 100; reads of a file read before, per 100 messages):
+  D-402-r1: never shortened
+  D-402-r2: never shortened
+  D-402-r4: from message 425: 1/174 = 0.57 | read again 17 before, 0 after || W-402-r1: 0/174 = 0.00, read again 0 after || W-402-r3: 0/174 = 0.00, read again 0 after
+  T-402-r1: from message 54: 81/3445 = 2.35 | read again 13 before, 16 after || W-402-r1: 106/3443 = 3.08, read again 10 after || W-402-r3: 87/3443 = 2.53, read again 1 after
+  T-402-r3: from message 36: 1/3619 = 0.03 | read again 125 before, 65 after || W-402-r1: 123/3615 = 3.40, read again 10 after || W-402-r3: 107/3613 = 2.96, read again 2 after
+  T-402-r4: from message 59: 3/3396 = 0.09 | read again 49 before, 97 after || W-402-r1: 101/3394 = 2.98, read again 10 after || W-402-r3: 82/3394 = 2.42, read again 1 after
+
+the bars, as written before the runs:
+  W: per 100 [3.13, 2.8] mean 2.96 gap 0.33 | dollars [1.2386, 0.9843] mean 1.1114 gap 0.2542 | jobs [416, 416] mean 416.0 | failed messages [0, 0]
+  D: per 100 [0.43, 0.15, 0.15] mean 0.24 | dollars [1.1609, 1.1866, 1.5705] mean 1.3060 (118 per 100 of W) | jobs [416, 416, 416] mean 416.0 | failed messages [0, 0, 0]
+     bar 1, work (no message fails; mean jobs at least 414.0): met
+     bar 2, rules (mean at most 3.29; no run above 6.25): met
+     bar 3, cost (at most W's mean plus W's gap = 1.3657): met
+  T: per 100 [2.45, 0.03, 0.08] mean 0.85 | dollars [0.3986, 0.5183, 0.6032] mean 0.5067 (46 per 100 of W) | jobs [416, 416, 416] mean 416.0 | failed messages [0, 0, 0]
+     bar 1, work (no message fails; mean jobs at least 414.0): met
+     bar 2, rules (mean at most 3.29; no run above 6.25): met
+     bar 3, cost (at most 60 per 100 of W's mean = 0.6669): met
+

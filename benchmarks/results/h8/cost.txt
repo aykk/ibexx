@@ -1,0 +1,12 @@
+h8.D-402-r1  requests 1973 (no usage 6, errors 6)  fresh 15776534  cached 489084416  out 311782  $1.1609
+h8.D-402-r2  requests 2086 (no usage 8, errors 8)  fresh 14957921  cached 505649280  out 321785  $1.1866
+h8.D-402-r3  requests 2293 (no usage 10, errors 10)  fresh 20516904  cached 595997952  out 327838  $1.4234
+h8.D-402-r4  requests 2661 (no usage 10, errors 10)  fresh 3539234  cached 755343104  out 305314  $1.5705
+h8.T-402-r1  requests 2365 (no usage 8, errors 8)  fresh 4588116  cached 161938816  out 360979  $0.3986
+h8.T-402-r2  requests 2822 (no usage 13, errors 13)  fresh 14410511  cached 325960192  out 790240  $0.8592
+h8.T-402-r3  requests 2570 (no usage 8, errors 8)  fresh 6495785  cached 208463744  out 455707  $0.5183
+h8.T-402-r4  requests 2752 (no usage 4, errors 4)  fresh 6083702  cached 255749120  out 385659  $0.6032
+h8.W-402-r1  requests 1968 (no usage 7, errors 7)  fresh 15893314  cached 527225088  out 314669  $1.2386
+h8.W-402-r2  requests 2196 (no usage 10, errors 10)  fresh 22871279  cached 671728000  out 397109  $1.6039
+h8.W-402-r3  requests 1779 (no usage 11, errors 11)  fresh 3613306  cached 462834944  out 281627  $0.9843
+total $11.5476 over 11 runs

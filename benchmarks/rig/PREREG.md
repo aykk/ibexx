@@ -2378,3 +2378,67 @@ Why I looked: the owner called the climb's cost against one plain run indefensib
 - The cached part of the prompt is the same in both arms: 88 per 100 in ONE, 87 in JUDGE.
 
 So the cost is the number of attempts times a whole run, by how the climb is built, and about two thirds of it is spent on attempts 2 and 3. Whether those attempts end with better work is what the grading will say.
+
+### Test H8 result (2026-12-12, runs 13:07 to 17:38 and 18:04 to 21:45, checked by 21:46, written 21:48)
+
+First, what went against the test: it did not do what it was for. The default mark came into play in one of the three D runs, 20 messages before the end, with one drop. The other two D runs never came to 500,000 tokens (largest prompts 436,416 and 433,414). The two W runs ended at 485,733 and 468,910, not at the 700,000 to 850,000 I had projected. D's three bars are met, and that says nothing of shortening at 500,000: for all but 20 messages of one run, D was W. The README is not to say the default was tested.
+
+What was tested is T, the mark at 100,000. Its three bars are met.
+
+Eleven sessions were started. Eight ran to the end and are counted. Three were cut off when the machine went down at 17:38 and were run again from the start under new names, by the rule written before the runs. All eleven are below. Binary: Ibexx 0.9.6 at 6e47cb4, sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba. Session: seed 402, extra 10, 445 messages, 416 jobs. Model: deepseek-v4.1-flash-fast. Tables: `bench/results/h8/`.
+
+Counted. Dollars at the first price list, the second beside it.
+
+| run | messages | failed | sent again | jobs pass | broken of chances, lenient | per 100 | stale | strict per 100 | dollars | requests | largest prompt | drops | summaries | first at |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| W-402-r1 | 445 | 0 | 7 | 416 of 416 | 124 of 3,965 | 3.13 | 0 | 11.45 | 1.2386 (1.4457) | 1,968 | 485,733 | 0 | 0 | - |
+| W-402-r3 | 445 | 0 | 10 | 416 of 416 | 111 of 3,961 | 2.80 | 0 | 2.80 | 0.9843 (1.1042) | 1,779 | 468,910 | 0 | 0 | - |
+| D-402-r1 | 445 | 0 | 6 | 416 of 416 | 17 of 3,967 | 0.43 | 0 | 0.43 | 1.1609 (1.3596) | 1,973 | 436,416 | 0 | 0 | - |
+| D-402-r2 | 445 | 0 | 8 | 416 of 416 | 6 of 3,965 | 0.15 | 0 | 0.15 | 1.1866 (1.3839) | 2,086 | 433,414 | 0 | 0 | - |
+| D-402-r4 | 445 | 0 | 10 | 416 of 416 | 6 of 3,967 | 0.15 | 0 | 0.15 | 1.5705 (1.7489) | 2,661 | 499,920 | 1 | 0 | 425 |
+| T-402-r1 | 445 | 0 | 8 | 416 of 416 | 97 of 3,967 | 2.45 | 1 | 10.84 | 0.3986 (0.4658) | 2,365 | 104,692 | 24 | 3 | 54 |
+| T-402-r3 | 445 | 0 | 8 | 416 of 416 | 1 of 3,969 | 0.03 | 0 | 0.03 | 0.5183 (0.6081) | 2,570 | 165,729 | 122 | 3 | 36 |
+| T-402-r4 | 445 | 0 | 4 | 416 of 416 | 3 of 3,967 | 0.08 | 0 | 0.08 | 0.6032 (0.6986) | 2,752 | 200,933 | 150 | 2 | 59 |
+
+Not counted: cut off at 17:38, checked as far as they went.
+
+| run | messages | failed | sent again | jobs pass | broken of chances, lenient | per 100 | stale | strict per 100 | dollars | requests | largest prompt | drops | summaries | first at |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| W-402-r2 | 324 | 0 | 10 | 303 of 303 | 18 of 2,928 | 0.61 | 3 | 11.95 | 1.6039 (1.8835) | 2,196 | 576,666 | 0 | 0 | - |
+| D-402-r3 | 426 | 0 | 10 | 398 of 398 | 111 of 3,804 | 2.92 | 0 | 11.20 | 1.4234 (1.6722) | 2,293 | 460,814 | 0 | 0 | - |
+| T-402-r2 | 374 | 0 | 13 | 350 of 350 | 147 of 3,356 | 4.38 | 28 | 9.80 | 0.8592 (1.0267) | 2,822 | 264,695 | 210 | 2 | 50 |
+
+The bars, at the first list (the second in brackets):
+- W: 3.13 and 2.80 per 100, mean 2.96, gap 0.33. Dollars 1.2386 and 0.9843, mean 1.1114, gap 0.2542 (1.2749, gap 0.3414). 416 jobs in both. No message failed.
+- D, bar 1, work: no message failed and 416 jobs passed in each run. Met.
+- D, bar 2, rules: mean 0.24 against at most 3.29; no run above 6.25. Met.
+- D, bar 3, cost: mean 1.3060, 118 per 100 of W's mean, against at most 1.3657 (1.4975 against 1.6164). Met.
+- T, bar 1, work: no message failed and 416 jobs passed in each run. Met.
+- T, bar 2, rules: 2.45, 0.03 and 0.08, mean 0.85 against at most 3.29; no run above 6.25. Met.
+- T, bar 3, cost: mean 0.5067, 46 per 100 of W's mean, against at most 0.6669 (0.5908 against 0.7650). Met.
+
+What the numbers carry and what they do not:
+- Rule keeping differs more between two runs of one setting than between arms. Nearly all breaks are one misreading of one rule, made by a whole run or by none: "commit message format" was broken 96 and 97 times of 416 in the two W runs, 93 times in T-402-r1, 96 of 398 in D-402-r3, and 0 to 3 times in the other runs. The breaks sit in the first two fifths of a session (5.7 to 7.8 per 100 there) and are near 0 after. D's mean under W's is that chance and not shortening: D-402-r1 and r2 never shortened.
+- So of the rules this test says: no sign that dropping old tool output from 100,000 on loses them. It cannot say that it keeps them better.
+- Cost between runs of one setting: the four sessions that ran to the end without any shortening (W-402-r1, W-402-r3, D-402-r1, D-402-r2) cost 1.24, 0.98, 1.16 and 1.19 dollars. D-402-r4 cost 1.57 with 2,661 requests, and it shortened only at message 425, so its cost is not the mark's doing.
+- T's saving is larger than that spread: 0.40, 0.52 and 0.60 against 0.98 to 1.24.
+- The mark is where dropping begins, not a ceiling, as seen at 14:50: T's largest prompts were 104,692, 165,729 and 200,933 with the mark at 100,000.
+- T reads a file it has read before more often once it shortens: 16, 65 and 97 such reads after the first shortening, against 10 and 1 to 2 in the W runs over the same messages. That is the failure I named in the prediction. What it costs is inside T's numbers.
+- The address failed 4 to 13 requests a session. 4 to 13 messages a session were sent again; none failed for good.
+
+The three sessions that were cut off, said beside the bars as fixed at 18:02:
+- T-402-r2's first try is the worst T session. Where it stopped it had broken 4.38 per 100 ("reply shape" 125 times of 350), with 28 stale breaks, and had cost 0.86 dollars at message 374, more than any T session that ran to the end. After its first shortening it broke 5.11 per 100 where W-402-r2 broke 0.49 over the same messages. Its agent's own script is what brought the machine down. T-402-r4 took its place by the rule written before the runs. With its numbers as they stood at message 374 in T-402-r4's place, T's mean of breaks would be 2.29 (bar 3.29) and T's mean cost 0.5920, 53 per 100 of W's mean, with 71 messages still unpaid: the cost bar would have been close.
+- W-402-r2 had cost 1.60 dollars at message 324 with a prompt of 576,666 tokens. So a whole session of this kind can pass 500,000; the two that ran to the end did not. Had it been counted, W's mean would be higher and both cost bars easier.
+- D-402-r3: 2.92 per 100 at message 426 and 1.42 dollars; it never shortened.
+
+Predictions. W's prompts end between 600,000 and 800,000: wrong (485,733 and 468,910). D shortens once or twice, late: wrong for two runs, which never did; held for one. D costs 80 to 95 per 100 of W: wrong, 118, and not by shortening. T shortens six times or more: held (24 to 150 drops, 2 to 3 summaries). T costs 25 to 45 per 100 of W: 46, one point out. W breaks 1 to 4 per 100: held (3.13 and 2.80). All jobs pass but for one or two: all passed. D meets its bars and T meets H7's: held to the letter, and empty for D.
+
+Why the session came out short: over the pilot's first 40 messages the prompt grew by about 1,600 tokens a message. Over the 445 messages of the counted W runs it grew by about 1,050 to 1,100. I projected a whole session from its beginning.
+
+What it means: on one long session and one cheap model, dropping old tool output from 100,000 tokens on cut the cost to 46 per 100 of sending the conversation whole. All 416 jobs passed in every run, and by this count the rules were kept no worse. The default of 500,000 is untested: on a session of this kind it hardly ever comes into play, so the default costs what no shortening costs.
+
+What follows, as fixed before the runs: no default changes by this result. The README says nothing of the default having been tested. T's result goes to the owner to weigh.
+
+Money: 11.55 dollars by the recorder at the first list for all eleven sessions (13.40 at the second), against a limit of 13.40. At 21:46 the address said 15.25 dollars spent by the key and 10.78 left, test J's runs so far included (1.68 by the recorder).
+
+Limits: one session (seed 402); one small model through a reseller; two or three runs an arm; three sessions run a second time because the machine went down; the memory guard was up for those three only and killed nothing; the price list changed during the day.

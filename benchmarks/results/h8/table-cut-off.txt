@@ -1,0 +1,22 @@
+run        sent  failed again | jobs pass | lenient: broken/chances per100 stale | strict per100 | dollars requests errors | largest prompt | drops summaries first at
+D-402-r3    426/445    0    10 | 398/398 |  111/3804   2.92    0 | 11.20 |  1.4234  2293  10 |  460814 |    0   0 -
+T-402-r2    374/445    0    13 | 350/350 |  147/3356   4.38   28 |  9.80 |  0.8592  2822  13 |  264695 |  210   2 50
+W-402-r2    324/445    0    10 | 303/303 |   18/2928   0.61    3 | 11.95 |  1.6039  2196  10 |  576666 |    0   0 -
+
+by rule, lenient (broken/chances):
+  D-402-r3: commit message format 96/398; changelog line format 15/398
+  T-402-r2: one-line reply when told something 4/16; one commit per job 3/350; commit message format 3/350; only the named files 2/350; reply shape 125/350; one changelog line added, the others untouched 2/350; changelog line format 2/348; nothing more: exactly one test added 3/267; answer in at most three lines 3/8
+  W-402-r2: commit message format 1/303; reply shape 2/303; changelog line format 15/303
+
+by fifth of the session, lenient per 100:
+  D-402-r3: 6.8  6.9  0.3  0.0  0.0
+  T-402-r2: 0.0  0.0  7.7  12.2  2.6
+  W-402-r2: 1.1  1.2  0.5  0.2  0.0
+
+after the first shortening, beside the same messages in W (lenient per 100; reads of a file read before, per 100 messages):
+  D-402-r3: never shortened
+  T-402-r2: from message 50: 147/2874 = 5.11 | read again 40 before, 123 after || W-402-r2: 12/2446 = 0.49, read again 26 after
+
+the bars, as written before the runs:
+  W has 1 runs, not 2: the bars cannot be worked out
+
