@@ -239,6 +239,48 @@ fn all_session_events(ws: &Path) -> String {
 }
 
 #[test]
+fn climb_with_fresh_gives_each_attempt_a_session_of_its_own() {
+    let (_guard, ws, script) = climb_project(
+        r#"[
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "3"}}]},
+          {"text": "Lowered the number."},
+          {"tool_calls": [{"name": "write_file", "args": {"path": "value.txt", "content": "8"}}]},
+          {"text": "Raised the number."},
+          {"text": "Nothing more to try."},
+          {"text": "Still nothing."}
+        ]"#,
+    );
+    let out = ibexx(
+        &ws,
+        &[
+            "climb",
+            "Raise the number in value.txt.",
+            "--score",
+            "cat value.txt",
+            "--attempts",
+            "4",
+            "--fresh",
+            "--script",
+            script.to_str().unwrap(),
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{}\n{stdout}", text(&out.stderr));
+    assert_eq!(fs::read_to_string(ws.join("value.txt")).unwrap(), "8");
+    // an attempt that changes nothing does not end such a climb: all four were made
+    assert!(stdout.contains("all attempts used"), "{stdout}");
+    // each attempt started from nothing, and the second was told how the first went
+    let events = all_session_events(&ws);
+    assert_eq!(events.matches("\"type\":\"session_start\"").count(), 4);
+    assert!(
+        events.contains(
+            "attempt 1: thrown away, 3 is not better than 5. It said: Lowered the number."
+        ),
+        "{events}"
+    );
+}
+
+#[test]
 fn climb_keeps_only_the_attempts_that_score_better() {
     let (_guard, ws, script) = climb_project(
         r#"[
@@ -283,14 +325,18 @@ fn climb_keeps_only_the_attempts_that_score_better() {
     let again = text(&ibexx(&ws, &["log", "--climb"]).stdout);
     assert_eq!(again.lines().collect::<Vec<_>>(), &lines[..5], "{again}");
 
-    // Each attempt has its own session, and the second saw how the first went.
+    // One conversation runs through the climb. In it the agent is told how
+    // its last attempt went, and that the files were put back.
     let events = all_session_events(&ws);
-    assert_eq!(events.matches("\"type\":\"session_start\"").count(), 3);
+    assert_eq!(events.matches("\"type\":\"session_start\"").count(), 1);
     assert!(
-        events.contains(
-            "attempt 1: thrown away, 3 is not better than 5. It said: Lowered the number."
-        ),
+        events.contains("Attempt 1: thrown away, 3 is not better than 5. Its changes were undone"),
         "{events}"
+    );
+    // the third attempt changed nothing, and that ended the climb
+    assert!(
+        stdout.contains("the agent saw nothing left to try"),
+        "{stdout}"
     );
 
     // The line printed at the end takes the workspace back to the start.

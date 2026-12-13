@@ -604,6 +604,9 @@ pub enum Ended {
     OutOfTime,
     /// Ctrl-C, or another program asked this one to end.
     Stopped,
+    /// The agent, carrying on from its earlier attempts, changed nothing:
+    /// it saw no change left that could do better.
+    NothingLeft,
 }
 
 impl Ended {
@@ -615,6 +618,7 @@ impl Ended {
             Ended::AllowanceUsedUp => "the allowance for the climb is used up",
             Ended::OutOfTime => "the time limit for the climb is used up",
             Ended::Stopped => "stopped from outside; the attempt under way was thrown away",
+            Ended::NothingLeft => "the agent saw nothing left to try",
         }
     }
 }
@@ -1203,6 +1207,33 @@ impl Climb<'_> {
         runner: &mut dyn FnMut(usize, &str) -> Result<AttemptRun>,
         on_event: &mut dyn FnMut(&ClimbEvent),
     ) -> Result<Report> {
+        self.run_as(false, runner, on_event)
+    }
+
+    /// As [`Climb::run`], for a runner that carries one conversation through
+    /// the climb: every attempt after its first is a message in the
+    /// conversation the first one left.
+    ///
+    /// The agent is then told only what became of its last attempt, not the
+    /// task again, and it need not find its way round the project again. In
+    /// test J each attempt of a climb began from nothing and cost about as
+    /// much as a whole run, and no later attempt changed what the hidden
+    /// tests said. So an attempt that changes nothing, once the agent has
+    /// been told it may leave things as they are, ends the climb.
+    pub fn run_carried(
+        &self,
+        runner: &mut dyn FnMut(usize, &str) -> Result<AttemptRun>,
+        on_event: &mut dyn FnMut(&ClimbEvent),
+    ) -> Result<Report> {
+        self.run_as(true, runner, on_event)
+    }
+
+    fn run_as(
+        &self,
+        carried: bool,
+        runner: &mut dyn FnMut(usize, &str) -> Result<AttemptRun>,
+        on_event: &mut dyn FnMut(&ClimbEvent),
+    ) -> Result<Report> {
         let ws = self.workspace;
         let Standing {
             start,
@@ -1235,14 +1266,21 @@ impl Climb<'_> {
                     ended = Ended::Stopped;
                     break;
                 }
-                let prompt = self.prompt_with_noise(
-                    n,
-                    start_score.value,
-                    best_score,
-                    &best_tail,
-                    &history,
-                    noise,
-                );
+                // the first attempt of this process starts the conversation,
+                // also when the climb is one that was cut off and taken up
+                let goes_on = carried && n > first;
+                let prompt = if goes_on {
+                    self.prompt_carried(n, history.last(), best_score, &best_tail, noise)
+                } else {
+                    self.prompt_with_noise(
+                        n,
+                        start_score.value,
+                        best_score,
+                        &best_tail,
+                        &history,
+                        noise,
+                    )
+                };
                 let agent_started = Instant::now();
                 let run = match runner(n, &prompt) {
                     Ok(run) => run,
@@ -1393,6 +1431,8 @@ impl Climb<'_> {
                 } else {
                     misses + 1
                 };
+                // told it may leave things as they are, it did
+                let nothing_left = goes_on && attempt.verdict == Verdict::NoChange;
                 self.keep_for_later(&attempt, run.text.as_deref(), change.as_deref());
                 self.emit(ClimbEvent::Attempt(attempt.clone()), on_event)?;
                 history.push(attempt);
@@ -1402,6 +1442,10 @@ impl Climb<'_> {
                     .is_some_and(|t| self.goal.reached(best_score, t))
                 {
                     ended = Ended::TargetReached;
+                    break;
+                }
+                if nothing_left {
+                    ended = Ended::NothingLeft;
                     break;
                 }
                 if run.climb_allowance_used_up {
@@ -2460,6 +2504,86 @@ impl Climb<'_> {
              counts as nothing. Do not repeat a change that was already thrown away. When you \
              are done, reply with one or two sentences saying what you changed and why.",
             self.goal.verb()
+        );
+        text
+    }
+
+    /// What the agent is told at the start of an attempt that carries its
+    /// conversation on: what became of the last one, where the files stand,
+    /// and that it may leave them as they are.
+    fn prompt_carried(
+        &self,
+        attempt: usize,
+        last: Option<&Attempt>,
+        best_score: f64,
+        best_tail: &str,
+        noise: f64,
+    ) -> String {
+        let mut text = String::from("[From the harness, not typed by the person.]\n");
+        if let Some(a) = last {
+            let what = told(a);
+            match a.verdict {
+                Verdict::Kept => {
+                    let _ = writeln!(
+                        text,
+                        "Attempt {}: {what}. The files are as you left them.",
+                        a.attempt
+                    );
+                }
+                Verdict::NoChange => {
+                    let _ = writeln!(text, "Attempt {}: {what}.", a.attempt);
+                }
+                _ => {
+                    let _ = writeln!(
+                        text,
+                        "Attempt {}: {what}. Its changes were undone: the files are back at the \
+                         best version so far, so what you remember of them from that attempt is \
+                         out of date. Read a file again before you edit it.",
+                        a.attempt
+                    );
+                }
+            }
+        }
+        if self.judge.is_some() {
+            if !best_tail.trim().is_empty() {
+                text.push_str("What the reviewer said of the version in front of you:\n");
+                text.push_str(best_tail.trim_end());
+                text.push('\n');
+            }
+        } else {
+            let _ = write!(
+                text,
+                "Score of the version in front of you: {}. A change is kept only if the score \
+                 comes out {}",
+                fmt_num(best_score),
+                self.goal.better()
+            );
+            let bar = self.bar(noise);
+            if bar > 0.0 {
+                let _ = write!(text, " by more than {}", fmt_num(bar));
+            }
+            text.push_str(".\n");
+            if !best_tail.trim().is_empty() {
+                text.push_str("What the scoring command printed for it (last lines):\n");
+                text.push_str(best_tail.trim_end());
+                text.push('\n');
+            }
+        }
+        if self.agent_reads_attempts {
+            // what it changed is in the conversation; what the files looked
+            // like once an attempt was undone is not
+            text.push_str(
+                "The `attempts` tool shows any earlier attempt whole, the ones thrown away too: \
+                 its change as a diff, what it said, and what became of it.\n",
+            );
+        }
+        let _ = write!(
+            text,
+            "\nThis is attempt {attempt} of {}. If you see a change that could do better, make it \
+             now with your tools, and do not repeat one that was thrown away. If you see none, \
+             change no file and say so in one sentence: the climb then ends with the best \
+             version, and that is a good outcome, not a failure.",
+            self.attempts
         );
         text
     }

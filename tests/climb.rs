@@ -2154,3 +2154,120 @@ fn the_attempts_tool_can_be_left_out_of_a_climb_and_the_attempts_are_still_writt
     assert!(!logs.contains("The `attempts` tool shows"), "{logs}");
     assert!(kept.join("1.txt").exists() && kept.join("1.diff").exists());
 }
+
+#[test]
+fn a_carried_climb_says_what_became_of_the_last_attempt_and_ends_when_nothing_is_changed() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut climb = climb(&ws, &store, &rules, "cat value.txt");
+    climb.attempts = 6;
+    // raised, lowered, raised again, and then left as it is
+    let plan = [Some("7"), Some("3"), Some("9"), None];
+    let mut prompts = Vec::new();
+    let report = climb
+        .run_carried(
+            &mut |n, prompt| {
+                prompts.push(prompt.to_string());
+                if let Some(value) = plan[n - 1] {
+                    write(&ws, "value.txt", value);
+                }
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        verdicts(&report),
+        vec![
+            Verdict::Kept,
+            Verdict::Rejected,
+            Verdict::Kept,
+            Verdict::NoChange
+        ]
+    );
+    // two attempts were left, and none was made: the agent saw nothing to try
+    assert_eq!(report.ended, Ended::NothingLeft);
+    assert_eq!(prompts.len(), 4);
+    assert_eq!(read(&ws, "value.txt"), "9");
+
+    // the first attempt is given the task. the later ones are not given it again
+    assert!(
+        prompts[0].starts_with("Raise the number."),
+        "{}",
+        prompts[0]
+    );
+    for later in &prompts[1..] {
+        assert!(later.starts_with("[From the harness"), "{later}");
+        assert!(!later.contains("Raise the number."), "{later}");
+        // it may leave things as they are
+        assert!(later.contains("change no file"), "{later}");
+    }
+    // a kept attempt: the files are as the agent left them
+    assert!(
+        prompts[1].contains("Attempt 1: kept, score 7. The files are as you left them."),
+        "{}",
+        prompts[1]
+    );
+    assert!(
+        prompts[1].contains("Score of the version in front of you: 7."),
+        "{}",
+        prompts[1]
+    );
+    // one thrown away: the files were put back, and the agent is told to read them again
+    assert!(
+        prompts[2].contains("Attempt 2: thrown away")
+            && prompts[2].contains("Its changes were undone")
+            && prompts[2].contains("Read a file again before you edit it"),
+        "{}",
+        prompts[2]
+    );
+    assert!(
+        prompts[3].contains("Attempt 3: kept, score 9."),
+        "{}",
+        prompts[3]
+    );
+}
+
+#[test]
+fn only_a_carried_climb_ends_on_an_attempt_that_changes_nothing_and_never_on_its_first() {
+    let (_guard, ws) = workspace();
+    write(&ws, "value.txt", "5");
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    let mut climb = climb(&ws, &store, &rules, "cat value.txt");
+    climb.attempts = 3;
+
+    // attempts that start from nothing: one that changes nothing is a miss, and the next is made
+    let mut made = 0;
+    let fresh = climb
+        .run(
+            &mut |_, _| {
+                made += 1;
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(fresh.ended, Ended::AttemptsUsed);
+    assert_eq!(made, 3);
+
+    // carried on: the first attempt was never told it may leave things, so it does not end the climb
+    let mut made = 0;
+    let carried = climb
+        .run_carried(
+            &mut |_, _| {
+                made += 1;
+                Ok(done())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(carried.ended, Ended::NothingLeft);
+    assert_eq!(made, 2);
+    assert_eq!(
+        verdicts(&carried),
+        vec![Verdict::NoChange, Verdict::NoChange]
+    );
+}

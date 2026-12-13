@@ -52,6 +52,7 @@
   - `--hide data/heldout` keeps a folder out of the agent's sight and the scorer's, in an OS sandbox; on Windows run `ibexx sandbox setup` once first. `--protect score.py` stops it editing the scorer
   - `--sandbox` runs the held-out command and an `--agent` command in the sandbox too
   - `--judge` in place of `--score`, for a goal with no number: a fresh reviewer compares each attempt with the best so far, asked twice with the two swapped, and it is kept only when both answers name it; on 30 bug fixes with a small model and 3 attempts it fixed no more than one run did (50 of 60 against 51) and cost six times as much ([test J](benchmarks/README.md))
+  - one conversation runs through a climb: after each attempt the agent is told what was kept or thrown away and goes on from there, and the climb ends when it sees nothing left to try; `--fresh` starts every attempt from nothing
   - the agent can read its earlier attempts whole, and `--no-attempts` leaves that out; on 9 small tasks it read them in most attempts and ended no higher ([test A](benchmarks/README.md))
   - in the app, Climb is a mode under the message box: a note typed while it climbs reaches the try that is running and every try after it
   - a climb started in a chat is a turn of that chat: its tries start from the conversation (fresh while a file is hidden), and what came of it is told to the conversation; with Score left blank the reviewer decides
