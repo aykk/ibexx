@@ -2701,7 +2701,7 @@ IB against OMP, the gap this test was about: cost 1.63 times (1.28 to 2.08), req
 Checks of the batch:
 - IB and IBL are alike: cost 1.03 times (0.88 to 1.22), 54 and 53 resolved. So "nothing said" is "low" at this address, as its list says, and that is how far two runs of one setting differ here.
 - IB here beside IB in test Z: 54 against 50 resolved, 0.45 against 0.44 cents, 43 against 47 requests, 231 against 263 s. OMP: 54 and 54, 0.20 against 0.18 cents, 24 against 23 requests, 107 against 86 s. The second day was a little slower for both.
-- Made again under `.try2`: the eight runs of the first start's first round and the two cut off at 04:32. The first start, the cut-off runs and practice cost 0.02 dollars beside the counted 1.02.
+- Made again under `.try2`: the eight runs of the first start's first round and the two cut off at 04:32. The first start and the cut-off runs cost 0.02 dollars beside the counted 1.02; the practice run cost 0.004 more.
 
 Predictions. IBH 24 to 32 requests and 0.20 to 0.32 cents: wrong, 53 and 0.64. IB 42 to 50 requests and 0.40 to 0.50 cents: held. IBH resolves 50 to 56: held. IBL like IB: held. Bar 1 met: wrong. Bar 2 met narrowly: wrong. Bar 3 missed: held, by more than I said. The way I said it could fail was the second one: the model reasons and still goes round the loop, and the reasoning is paid for on top.
 
@@ -2710,3 +2710,9 @@ What it means: with the same model, the same tasks and the same reasoning settin
 Money: test Z2 spent 1.04 dollars by the recorder at the first list (limit 2.50). At 18:30 the address said 17.73 dollars spent by the key and 8.30 left.
 
 Limits: as test Z. One model at one address; what the setting does on another model is not measured. Ibexx's replies from this address do not name reasoning tokens, so that the model reasoned more under IBH is read from its 21,408 output tokens a run against 14,288, not counted directly.
+
+### Test J2, started at 18:33 (2026-12-13, written 18:34; nothing counted yet, nothing graded)
+
+The build queued behind test Z2 did not make the binary: the Rust in Linux was 1.89 and main needs 1.90. The script found that the program it had was not the one under test (it knew no `--fresh`) and started nothing. No model was reached.
+
+Built by hand at 18:32 with the newest stable Rust (cargo 1.100.1), installed beside the default one, which is pinned for another project and left as it is. The binary: Ibexx 0.9.6 from main at 353356d (after PRs 183, 184 and 185), sha256 69f20c02f39eaf1f7fa12346a29014f9d46212dc5d7800bf828908ba04589563. The batch started at 18:33 as written: ONE, CARRIED and FRESH of two tasks side by side.
