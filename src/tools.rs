@@ -1025,6 +1025,26 @@ pub(crate) mod tree {
                 TerminateJobObject(self.0, 1);
             }
         }
+
+        /// The most memory everything in the job has held at one time, in
+        /// bytes: what Windows counts for a job is what was committed.
+        pub fn held(&self) -> Option<u64> {
+            use windows_sys::Win32::System::JobObjects::{
+                JobObjectExtendedLimitInformation, QueryInformationJobObject,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            };
+            unsafe {
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                let ok = QueryInformationJobObject(
+                    self.0,
+                    JobObjectExtendedLimitInformation,
+                    &mut info as *mut _ as *mut c_void,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                    std::ptr::null_mut(),
+                );
+                (ok != 0).then_some(info.PeakJobMemoryUsed as u64)
+            }
+        }
     }
 
     impl Drop for Tree {
@@ -1098,6 +1118,145 @@ pub(crate) mod tree {
             signal("-STOP", &found);
             signal("-KILL", &found);
         }
+
+        /// The memory the command and everything it started hold now, in
+        /// bytes. `None` where it cannot be read, and then nothing is capped.
+        pub fn held(&self) -> Option<u64> {
+            let rows = processes()?;
+            let mut found = vec![self.root];
+            let mut kb = 0u64;
+            let mut at = 0;
+            while at < found.len() {
+                for (pid, parent, rss) in &rows {
+                    if *pid == found[at] {
+                        kb += rss;
+                    }
+                    if *parent == found[at] && !found.contains(pid) {
+                        found.push(*pid);
+                    }
+                }
+                at += 1;
+            }
+            Some(kb * 1024)
+        }
+    }
+
+    /// Every process: its id, its parent's, and the memory it holds in kB.
+    #[cfg(target_os = "linux")]
+    fn processes() -> Option<Vec<(u32, u32, u64)>> {
+        let mut rows = Vec::new();
+        for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|n| n.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            // gone between the listing and the read: not an error
+            let Ok(status) = std::fs::read_to_string(entry.path().join("status")) else {
+                continue;
+            };
+            let field = |name: &str| {
+                status
+                    .lines()
+                    .find_map(|line| line.strip_prefix(name))
+                    .and_then(|rest| rest.split_whitespace().next()?.parse::<u64>().ok())
+            };
+            // a kernel thread has no VmRSS line
+            rows.push((
+                pid,
+                field("PPid:").unwrap_or(0) as u32,
+                field("VmRSS:").unwrap_or(0),
+            ));
+        }
+        Some(rows)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn processes() -> Option<Vec<(u32, u32, u64)>> {
+        let out = Command::new("ps")
+            .args(["-axo", "pid=,ppid=,rss="])
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        Some(
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(|line| {
+                    let mut parts = line.split_whitespace();
+                    Some((
+                        parts.next()?.parse().ok()?,
+                        parts.next()?.parse().ok()?,
+                        parts.next()?.parse().ok()?,
+                    ))
+                })
+                .collect(),
+        )
+    }
+}
+
+/// The memory this machine has, in bytes.
+fn machine_memory() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let kb = info
+            .lines()
+            .find_map(|line| line.strip_prefix("MemTotal:"))?
+            .split_whitespace()
+            .next()?
+            .parse::<u64>()
+            .ok()?;
+        Some(kb * 1024)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        unsafe {
+            let mut status: MEMORYSTATUSEX = std::mem::zeroed();
+            status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+            (GlobalMemoryStatusEx(&mut status) != 0).then_some(status.ullTotalPhys)
+        }
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let out = Command::new("sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    }
+}
+
+/// The most memory a command and everything it started may hold, in bytes,
+/// before it is ended. `None` is no limit.
+///
+/// Three quarters of the machine's memory unless the person's settings say
+/// otherwise (`"command_memory_gb"`, 0 for no limit). A command had a time
+/// limit and no other: a small model's own script grew to 13 GB on a machine
+/// with 11 and took it down, tests and all (test H8, 2026-12-12).
+pub fn command_memory() -> Option<u64> {
+    static LIMIT: OnceLock<Option<u64>> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let set = crate::settings::load(crate::home::dir().as_deref())
+            .ok()
+            .and_then(|settings| settings.command_memory_gb);
+        match set {
+            Some(0) => None,
+            Some(gb) => Some(gb.saturating_mul(1024 * 1024 * 1024)),
+            None => machine_memory().map(|all| all / 4 * 3),
+        }
+    })
+}
+
+/// A size in bytes as a person reads it: `1.5 GB`, `200 MB`.
+pub fn memory_words(bytes: u64) -> String {
+    let gb = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    if gb >= 1.0 {
+        format!("{gb:.1} GB")
+    } else {
+        format!("{:.0} MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }
 
@@ -1109,9 +1268,22 @@ pub struct ShOutput {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub timed_out: bool,
+    /// Set when the command was ended for holding too much memory: how much
+    /// it and what it started held, in bytes.
+    pub over_memory: Option<u64>,
 }
 
 impl ShOutput {
+    /// Why the command was ended for its memory, in words for whoever ran it.
+    pub fn over_memory_words(&self) -> Option<String> {
+        let held = self.over_memory?;
+        Some(format!(
+            "ended: the command and what it started held {} of memory, over the {} a command may hold here (`\"command_memory_gb\"` in settings.json changes that; 0 is no limit)",
+            memory_words(held),
+            command_memory().map(memory_words).unwrap_or_default(),
+        ))
+    }
+
     /// Standard output, then standard error under a `[stderr]` heading.
     pub fn combined(&self) -> String {
         let mut text = String::from_utf8_lossy(&self.stdout).into_owned();
@@ -1262,7 +1434,16 @@ pub fn run_agent_sh(
     envs: &[(&str, &str)],
     stop: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<ShOutput> {
-    run_sh_keyed(dir, command, timeout, sandbox, envs, stop, false)
+    run_sh_keyed(
+        dir,
+        command,
+        timeout,
+        sandbox,
+        envs,
+        stop,
+        false,
+        command_memory(),
+    )
 }
 
 /// As [`run_sh_in`], with extra environment variables for the command. An
@@ -1289,9 +1470,30 @@ pub fn run_sh_until(
     envs: &[(&str, &str)],
     stop: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<ShOutput> {
-    run_sh_keyed(dir, command, timeout, sandbox, envs, stop, true)
+    run_sh_keyed(
+        dir,
+        command,
+        timeout,
+        sandbox,
+        envs,
+        stop,
+        true,
+        command_memory(),
+    )
 }
 
+/// As [`run_sh`], ended when the command and what it started hold more than
+/// `memory` bytes. The other ways in use [`command_memory`] for that.
+pub fn run_sh_within(
+    dir: &Path,
+    command: &str,
+    timeout: Duration,
+    memory: Option<u64>,
+) -> Result<ShOutput> {
+    run_sh_keyed(dir, command, timeout, None, &[], None, true, memory)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_sh_keyed(
     dir: &Path,
     command: &str,
@@ -1300,6 +1502,7 @@ fn run_sh_keyed(
     envs: &[(&str, &str)],
     stop: Option<&std::sync::atomic::AtomicBool>,
     keys: bool,
+    memory: Option<u64>,
 ) -> Result<ShOutput> {
     let mut builder = match sandbox {
         Some(sb) => sb.wrap(dir, command),
@@ -1365,12 +1568,21 @@ fn run_sh_keyed(
         std::mem::take(&mut *buf.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
     };
     let started = Instant::now();
+    let mut weighed = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
         let stopped = stop.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
-        if stopped || started.elapsed() > timeout {
+        // weighed twice a second: adding up a tree of processes is not free
+        let mut over_memory = None;
+        if let (Some(most), Some(tree)) = (memory, &tree) {
+            if weighed.elapsed() >= MEMORY_LOOK {
+                weighed = Instant::now();
+                over_memory = tree.held().filter(|held| *held > most);
+            }
+        }
+        if stopped || over_memory.is_some() || started.elapsed() > timeout {
             if let Some(tree) = &tree {
                 tree.kill();
             }
@@ -1382,7 +1594,8 @@ fn run_sh_keyed(
                 code: None,
                 stdout: taken(&out),
                 stderr: taken(&err),
-                timed_out: !stopped,
+                timed_out: !stopped && over_memory.is_none(),
+                over_memory,
             });
         }
         thread::sleep(Duration::from_millis(10));
@@ -1404,12 +1617,15 @@ fn run_sh_keyed(
         stdout: taken(&out),
         stderr: taken(&err),
         timed_out: false,
+        over_memory: None,
     })
 }
 
 /// How long a finished command's output is waited for when something it
 /// started still holds the pipes.
 const LINGER: Duration = Duration::from_millis(300);
+/// How often a running command's memory is added up.
+const MEMORY_LOOK: Duration = Duration::from_millis(500);
 
 /// Cut long output at a character boundary and say how much was dropped.
 pub fn truncate(text: String) -> String {
@@ -2251,6 +2467,9 @@ impl Tool for Shell {
         )?;
         if out.timed_out {
             bail!("command timed out after {} seconds", timeout.as_secs());
+        }
+        if let Some(why) = out.over_memory_words() {
+            bail!("{why}. What it had printed:\n{}", out.combined());
         }
         let stopped = ctx
             .stop

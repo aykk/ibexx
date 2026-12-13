@@ -49,6 +49,11 @@ pub struct Settings {
     /// 500000 unless set, and 0 for never.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shorten_at: Option<u64>,
+    /// The most memory, in GB, a command and what it started may hold before
+    /// it is ended: three quarters of the machine's memory unless set, and 0
+    /// for no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_memory_gb: Option<u64>,
     /// How a long conversation is shortened: "tools" (the default), which
     /// drops the output of older tool calls and asks no model, or "summary",
     /// where the model writes a summary of the older turns.

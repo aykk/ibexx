@@ -190,6 +190,9 @@ pub fn run(
         out
     })?;
     let mut text = out.combined();
+    if let Some(why) = out.over_memory_words() {
+        bail!("{why}. What the script had printed:\n{text}");
+    }
     if out.timed_out {
         bail!(
             "the script ran longer than {} seconds. What it had printed:\n{text}",

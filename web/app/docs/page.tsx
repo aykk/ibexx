@@ -254,7 +254,7 @@ data/heldout/
   "topo_files": 20000
 }`}</pre>
           <p>
-            <code>fallback</code>: the models asked in turn when the one picked is overloaded. <code>shorten_at</code>: past this many tokens the output of old tool calls is dropped; 0 never shortens. <code>topo</code>: the agent gets the code map. In the app these are in Settings.
+            <code>fallback</code>: the models asked in turn when the one picked is overloaded. <code>shorten_at</code>: past this many tokens the output of old tool calls is dropped; 0 never shortens. <code>command_memory_gb</code>: the most memory a command and what it started may hold before it is ended; three quarters of the machine's unless set, 0 for no limit. <code>topo</code>: the agent gets the code map. In the app these are in Settings.
           </p>
         </article>
       </div>

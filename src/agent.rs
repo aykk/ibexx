@@ -69,6 +69,7 @@ pub fn own_command(command: &str, ran: &crate::tools::ShOutput) -> String {
         output
     };
     let ended = match (ran.timed_out, ran.code) {
+        _ if ran.over_memory.is_some() => ran.over_memory_words().unwrap_or_default(),
         (true, _) => format!("stopped after {OWN_COMMAND_SECONDS} seconds"),
         (false, Some(code)) => format!("exit code {code}"),
         (false, None) => "ended by a signal".to_string(),

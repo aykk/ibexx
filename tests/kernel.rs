@@ -4232,3 +4232,37 @@ fn the_line_for_a_dropped_output_names_the_command_or_pattern_it_was_for() {
         "{dropped:?}"
     );
 }
+
+#[test]
+fn a_command_that_holds_too_much_memory_is_ended_and_says_so() {
+    let (_guard, ws) = workspace();
+    let most = 300 * 1024 * 1024;
+    // a shell variable that grows by about 20 MB a step, without end
+    let hog =
+        "c=$(head -c 20000000 /dev/zero | tr '\\0' a); x=; while :; do x=$x$c; sleep 0.05; done";
+    let started = std::time::Instant::now();
+    let ran = ibexx::tools::run_sh_within(&ws, hog, Duration::from_secs(120), Some(most)).unwrap();
+    // ended for its memory, long before its time was up
+    let held = ran.over_memory.expect("ended for its memory");
+    assert!(held > most, "{held}");
+    assert!(!ran.timed_out);
+    assert_eq!(ran.code, None);
+    assert!(
+        started.elapsed() < Duration::from_secs(90),
+        "{:?}",
+        started.elapsed()
+    );
+    // whoever ran it is told why, and where the limit is set
+    let why = ran.over_memory_words().unwrap();
+    assert!(
+        why.contains("of memory") && why.contains("command_memory_gb"),
+        "{why}"
+    );
+
+    // a command that holds little is left alone, with a limit and with none
+    for limit in [Some(most), None] {
+        let small =
+            ibexx::tools::run_sh_within(&ws, "echo fine", Duration::from_secs(30), limit).unwrap();
+        assert_eq!((small.code, small.over_memory), (Some(0), None));
+    }
+}
