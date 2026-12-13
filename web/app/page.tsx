@@ -45,6 +45,7 @@ export default function Page() {
               </figcaption>
               <img src="/basecamp-plan.png" alt="The plan of a session: the goal, four steps each ticked, and under two of them a choice the agent made" width={506} height={685} loading="lazy" />
             </figure>
+            <div className="reading-stack">
             <figure className="reading cost">
               <figcaption>
                 <h3>Cost</h3>
@@ -57,6 +58,7 @@ export default function Page() {
               </figcaption>
               <img src="/basecamp-context.png" alt="The context meter: under 1% full, 90k tokens in, 5k out" width={536} height={61} loading="lazy" />
             </figure>
+            </div>
             <figure className="reading choices">
               <figcaption>
                 <h3>Choices</h3>
