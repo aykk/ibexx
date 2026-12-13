@@ -1,0 +1,8 @@
+batch started Sat Dec 12 22:43:25 EST 2026, cap 900 s, tools IB CC CX OMP, model deepseek-v4.1-flash-fast
+ibexx: ibexx 0.9.6 at 6e47cb4, binary sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba
+claude code: 2.1.346 (Claude Code)
+codex: codex-cli 0.177.3
+omp: omp/19.5.1
+recorder: Mitmproxy: 12.3.1
+credits at the start: {"key_spent": 15.26441, "available": 10.76326}
+credits at the end: {"key_spent": 16.325076, "available": 9.702594}

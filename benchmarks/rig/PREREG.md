@@ -2522,3 +2522,47 @@ What it means, for these 26 climbs: the reviewer chose between versions the hidd
 Over all 60 climbs: 32 ended with their first attempt, so their later attempts changed nothing by construction; 26 are the ones above; 2 ended with nothing. So in no climb did a later attempt turn a first attempt that was not resolved into an end that was.
 
 What it does not say: what the thrown-away attempts of the other 34 climbs would have been graded, their save points being deleted as planned. Nothing of work where one go often fails.
+
+### Test Z result (runs 2026-12-12 22:43 to 2026-12-13 02:29, graded by 03:36, collected 03:36, written 03:38)
+
+Ibexx resolved the fewest of the four, cost more than two of the other three and was the slowest. No difference in resolved counts passes the rule. The cost differences do.
+
+The main metric, resolved runs of 60:
+- Codex 54 (pass 1: 27, pass 2: 27). OMP 54 (27 and 27). Claude Code 53 (26 and 27). Ibexx 50 (26 and 24).
+- Largest gap between one tool's own two passes: 2, and it is Ibexx's.
+- Pair by pair, the difference and its 95 percent interval: Codex minus Ibexx +4 (-1 to +10); OMP minus Ibexx +4 (-1 to +10); Claude Code minus Ibexx +3 (-2 to +9); Claude Code minus Codex -1 (-3 to 0); Claude Code minus OMP -1 (-3 to 0); Codex minus OMP 0. Every pair: no difference found.
+
+Cost a run, from the recorder at the first price list (the second in brackets), and by the rule:
+- OMP 0.18 cents, 0.107 dollars in all (0.132). Codex 0.21 cents, 0.127 (0.165). Ibexx 0.44 cents, 0.263 (0.339). Claude Code 0.55 cents, 0.332 (0.426).
+- Ibexx over OMP: 1.69 times (interval 1.26 to 2.24), higher. Codex over Ibexx: 0.65 times (0.51 to 0.83), lower, so Ibexx costs about 1.5 times Codex. Claude Code over Ibexx: 1.46 times (1.19 to 1.78), higher. Claude Code over Codex 2.24 times and over OMP 2.47 times, both higher. Codex over OMP: 1.10 times (0.95 to 1.28), no difference found.
+
+Also, every run in `results/z/bench-z-table.log` and `results/z/results.jsonl`:
+- Requests a run, mean: OMP 23, Codex 24, Claude Code 44, Ibexx 47.
+- Wall time a run, mean: OMP 86 s, Codex 110 s, Claude Code 223 s, Ibexx 263 s. Median: 81, 94, 173, 232.
+- Hit the 15-minute cap: Ibexx 4 of 60 (sympy-13877 both passes, sympy-16597 pass 1, sympy-21612 pass 1; two of the four were graded resolved on what was written by then), Claude Code 1 (sympy-16597 pass 2, resolved), Codex 0, OMP 0.
+- No run ended with an error of its own, none left an empty patch, all 240 were graded.
+- The address failed 3 requests of Claude Code's, 1 of Codex's, none of the other two.
+
+Task by task (`results/z/bench-z-table.log`): 22 of the 30 tasks were resolved by every run of every tool. No run of any tool resolved pylint-4604 or requests-2317. Ibexx is the only tool below 2 of 2 on sympy-13877 (1), pytest-10356 (0), xarray-3993 (1) and sympy-16597 (1), and the only one with a run that resolved django-14170 (1 of 2).
+
+Ibexx four times (test J's ONE arm and this test's Ibexx arm, the same thing, not pooled): 26, 25, 26 and 24 resolved of 30. The four runs of a task do not all agree on 7 of the 30 tasks. Cost a run 0.48 cents in test J and 0.44 here; wall 255 s and 263 s.
+
+Exploratory, read after the grades:
+- How far one tool's two passes agree: Ibexx's were graded differently on 4 tasks, Claude Code's on 1, Codex's and OMP's on none. The same patch in both passes: Ibexx on 12 tasks, Claude Code 17, Codex 17, OMP 18.
+- The same patch, byte for byte: all four tools left one patch in 16 of the 60 task-and-pass cells. The 240 runs left 102 different patches. No patch was graded two ways.
+- Where Ibexx's requests go: 48 tool calls a run, of which 34.5 are shell commands, 4.8 file reads, 4.2 edits, 2.6 file writes, 1.7 searches. About one tool call a request.
+- Output tokens a run: Ibexx 17,489, Claude Code 18,565, Codex 6,943, OMP 6,904. OMP's replies name their reasoning tokens: 3,472 a run. The other three shapes' replies do not name them.
+- Prompt size: Ibexx's first request is the smallest (2,676 tokens; Codex 8,625, OMP 10,298, Claude Code 13,670). Its last is 24,662 (Codex 26,565, OMP 28,775, Claude Code 36,389).
+- Waiting on the model, a run: Ibexx 159 s, Claude Code 175 s, Codex 91 s, OMP 73 s. The rest of Ibexx's 263 s is its commands. In its four capped runs commands ran into a 120-second limit twice a run or more, or a background job was waited on a minute at a time.
+
+Predictions. Ibexx resolves 40 to 52: held, 50. OMP within 5 of Ibexx: held, 4 above. Claude Code within 6 of Ibexx: held, 3 above; and costs 2 to 4 times as much: wrong, 1.46 times. Codex fails its practice or ends 8 or more below Ibexx: wrong, it ended 4 above and level with the best. No difference by the rule among Ibexx, OMP and Claude Code: held. Ibexx's cost the lowest or within a fifth of the lowest: wrong, 1.69 times the lowest and third of four.
+
+What it means: on a cheap model and these bug fixes, plain Ibexx does the job in about twice the requests and three times the wall time of OMP and Codex, at 1.5 to 1.7 times their cost, and resolves no more. Its small prompt does not make up for the extra requests. Claude Code costs more than Ibexx here, as it did on Opus 5.5 in test R.
+
+What this test cannot say: whether 50 against 54 is a real difference. The rule says no difference found, and 30 tasks of which 22 every tool resolves leave little room. What each tool asks of the model differs, as written before the runs: OMP asks for reasoning effort "high", Claude Code sends effort "high" with adaptive thinking, Codex and Ibexx send none. Ibexx's extra requests may be that setting, the tools it offers or its instructions; this test does not tell them apart. Two of the three API shapes are the reseller's translations. Nothing here speaks of the tools on their makers' models.
+
+What follows, as fixed before the runs: no winner is named. The README's benchmark line is not changed by me: the entry says it may add this table, and whether a table in which Ibexx is last goes there is the owner's to say.
+
+Money: test Z spent 0.836 dollars by the recorder at the first list: 0.829 on the 240 counted runs and 0.007 on practice. The limit was 5.00. At the second list the counted runs come to 1.060; the address's own count of the key rose by 1.061 over the batch (15.264 to 16.325), so the second list is what is charged. At 03:36 the address said 16.33 dollars spent and 9.70 left, for tests J, H8 and Z together.
+
+Limits: one small model through a reseller; Python bug fixes in famous projects, whose fixes this model very likely knows; defaults of the day; 2 passes; three cores a run and eight runs side by side; the memory guard was up and killed nothing.
