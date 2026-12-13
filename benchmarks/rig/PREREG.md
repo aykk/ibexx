@@ -2503,3 +2503,22 @@ Exploratory, fixed now and not yet graded: what each attempt would have been gra
 Money: test J spent 1.69 dollars by the recorder at the first list: 1.620 on the 120 counted runs, 0.004 on the six runs cut off at 17:38, 0.065 on practice and headroom. The limit was 4.00. At the second list the counted runs come to 2.086. At 22:42 the address said 15.26 dollars spent by the key and 10.76 left, test H8 included.
 
 Limits: one small model through a reseller, the same model as agent and reviewer; 3 attempts, not the default 8; Python bug fixes in famous projects, whose fixes this model very likely knows; 0.9.6 as released, with the cluttered diff the reviewer is handed; 2 passes, run under different load; the machine went down between them, six runs were made again from the start, and the memory guard was up for pass 2 only (it killed nothing); the price list changed during the day.
+
+### Test J, what each attempt would have been graded (2026-12-13, graded 02:55 to 03:07, written 03:07; exploratory, as fixed at 02:55)
+
+In the 26 climbs that kept a later attempt, no later attempt changed the grade. Every one of a climb's three versions was graded the same as the other two.
+
+- Attempt 1's version against the climb's end: the same grade in 26 of 26 (24 resolved both times, 2 not resolved both times: xarray-3993 pass 1, pylint-4604 pass 2).
+- The 15 kept attempts that took the place of an earlier kept one: 14 went from resolved to resolved, 1 from not resolved to not resolved. None fixed a version and none broke one.
+- By the reviewer's word, all 78 versions: kept 41 (38 resolved, 3 not); thrown away 18 (18 resolved); no verdict 19 (16 resolved, 3 not). So 34 of the 37 versions that were thrown away or left unjudged would have been graded resolved.
+- The same patch graded twice gave the same answer in 26 of 26.
+
+Table: `results/j/bench-j-attempts-table.log`. Method: `explore_j.py`, `eval_swe.sh j-attempts 4`.
+
+Predictions: attempt 1 graded as the end in 22 or more of 26: held, 26. At most 1 replacement each way: held, none. Three in four or more of the thrown-away and unjudged resolved: held, 34 of 37.
+
+What it means, for these 26 climbs: the reviewer chose between versions the hidden tests could not tell apart. Attempts 2 and 3 took about two thirds of a climb's tokens (seen at 21:25, over all climbs) and changed nothing that was graded. The failure I named before the runs, a later attempt breaking a fix, did not happen once.
+
+Over all 60 climbs: 32 ended with their first attempt, so their later attempts changed nothing by construction; 26 are the ones above; 2 ended with nothing. So in no climb did a later attempt turn a first attempt that was not resolved into an end that was.
+
+What it does not say: what the thrown-away attempts of the other 34 climbs would have been graded, their save points being deleted as planned. Nothing of work where one go often fails.
