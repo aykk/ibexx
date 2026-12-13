@@ -2365,3 +2365,16 @@ Test H8: six sessions have run to the end (W-402-r1; D-402-r1 and r2; T-402-r1, 
 - In none of the eight did a message end in an error after its sendings. 4 to 10 messages a session were sent again.
 - The two unfinished: W-402-r3 0.780 dollars and 1,561 requests at message 393; D-402-r4 0.987 dollars and 2,020 requests at message 339.
 - The guard has killed nothing since 18:04.
+
+### Test J, where a climb's cost goes (2026-12-12, looked at 21:25, written 21:26; exploratory, nothing is graded, nothing in the plan changes)
+
+Why I looked: the owner called the climb's cost against one plain run indefensible and asked for it to be closed after the tests. This reads the recorder's requests and each climb's `attempts.json` for the 57 pairs of one task and one pass that had both finished (`split.sh` in the session's scratch folder; first price list).
+
+- Mean of a run: ONE 0.46 cents and 45.7 requests; JUDGE 2.25 cents and 174.3 requests. Ratio of the means: 4.9 times the dollars, 4.0 times the tokens, 3.8 times the requests. (The median of the per-pair ratios, 7.7 at 20:48, is higher because a few ONE runs are dear.)
+- A climb made 2.96 attempts on the mean: nearly every climb used all 3. Nothing ends a judged climb early.
+- Tokens of an attempt against a whole ONE run on the mean: attempt 1 1.2 times, attempt 2 1.6 times, attempt 3 1.0 times. Each attempt is a new conversation that reads the project again.
+- Kept by the reviewer: attempt 1 in 41 of 57 (13 with no verdict, 3 rejected), attempt 2 in 21 of 57 (11 no verdict, 25 rejected), attempt 3 in 9 of 55 (10 no verdict, 36 rejected).
+- The reviewer's own requests are a small part: the recorder's tokens for a climb less the tokens its attempts report come to 8 per 100 on the mean and 0 on the median. This is rough: the two counts are made in different places.
+- The cached part of the prompt is the same in both arms: 88 per 100 in ONE, 87 in JUDGE.
+
+So the cost is the number of attempts times a whole run, by how the climb is built, and about two thirds of it is spent on attempts 2 and 3. Whether those attempts end with better work is what the grading will say.
