@@ -38,7 +38,7 @@ export const benchmarks = [
       { name: "Ibexx", value: 49 },
       { name: "Claude Code", value: 52 },
     ],
-    how: "SWE-bench Verified on Opus 5.5, same prompt for each. With 30 tasks a gap of 3 or 4 is too close to call. 6 Dec 2026.",
+    how: "SWE-bench Verified, 6 Dec 2026. A gap of 3 or 4 is too close to call.",
   },
   {
     id: "tokens",
@@ -49,7 +49,7 @@ export const benchmarks = [
       { name: "Ibexx", value: 81000 },
       { name: "Claude Code", value: 227000 },
     ],
-    how: "Counted at the API for both. Most of them are cached, so read this with the cost.",
+    how: "Counted at the API. Most are cached.",
   },
   {
     id: "cost",
@@ -60,7 +60,7 @@ export const benchmarks = [
       { name: "Ibexx", value: 0.118, show: "$0.12" },
       { name: "Claude Code", value: 0.177, show: "$0.18" },
     ],
-    how: "API list price. One model, one kind of task.",
+    how: "API list price.",
   },
 ];
 
@@ -71,5 +71,5 @@ export const benchmarks = [
 export const climb = {
   command:
     'ibexx climb "Raise the dev accuracy of the Fashion-MNIST model in train.py." --score "python score.py" --holdout "python holdout.py" --protect score.py --protect data',
-  how: "A real run: Opus 5.5, eight tries, 14 minutes, about $0.48. 6 Dec 2026.",
+  how: "Real run: Opus 5.5, 8 tries, 14 minutes, about $0.48.",
 };

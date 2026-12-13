@@ -328,28 +328,19 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 .block-head p:last-child { margin-bottom: 0; }
 
 /* basecamp, taken apart: each part of the panel is a picture cut from the session the demo
-   plays, at the size it has in the app, with one line on what it tells */
-.readings { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; }
-.readings .block-head { grid-column: 1 / span 8; padding: 4px 6px 10px 2px; }
-.reading { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 253px; gap: 0 14px; align-items: start; margin: 0; padding: 16px 0 0 18px; overflow: hidden; border: 1px solid var(--line); border-radius: 11px; background: #0c0d11; }
-.reading figcaption { padding: 0 0 16px; }
-.reading h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font: 600 15px var(--sans); color: var(--bright); }
+   plays. four columns, and a tile is as wide and as tall as its picture: with no words in it,
+   nothing else sets its size, and no room is left over */
+.readings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.readings .block-head { grid-column: 1 / -1; padding: 4px 6px 10px 2px; }
+.reading { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; margin: 0; padding: 14px 16px 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 11px; background: #0c0d11; }
+.reading figcaption { padding: 0 0 12px; }
+.reading h3 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 15px var(--sans); color: var(--bright); }
 /* a bench mark before each name, as a map marks a measured point */
 .reading h3::before { content: ""; flex: none; width: 7px; height: 7px; border: 1.5px solid var(--peach); border-radius: 50%; }
-.reading p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--body); }
-.reading img { display: block; width: 253px; height: auto; }
-/* the plan stands beside the heading, as tall as the two rows it explains */
-.reading.plan { grid-column: 9 / span 4; grid-row: 1 / span 2; grid-template-columns: minmax(0, 1fr); padding-right: 18px; }
-.reading.plan img { justify-self: center; margin-bottom: 12px; }
-.reading.cost { grid-column: 1 / span 4; grid-row: 2; grid-template-columns: minmax(0, 1fr); padding-right: 18px; }
-.reading.cost img { justify-self: end; margin-bottom: 10px; }
-.reading.context { grid-column: 5 / span 4; grid-row: 2; grid-template-columns: minmax(0, 1fr); padding-right: 18px; align-content: space-between; }
-.reading.context img { width: 268px; max-width: 100%; margin-bottom: 18px; border: 1px solid var(--line); border-radius: 7px; }
-.reading.choices { grid-column: 1 / span 7; grid-row: 3; }
-.reading.choices img { margin-bottom: 4px; }
-/* the newest save points and the button under them: the older ones fade out over them */
-.reading.saves { grid-column: 8 / span 5; grid-row: 3; grid-template-columns: minmax(0, 1fr) 253px; min-height: 300px; }
-.reading.saves img { position: absolute; right: 0; bottom: 0; -webkit-mask-image: linear-gradient(transparent 6%, #000 42%); mask-image: linear-gradient(transparent 6%, #000 42%); }
+.reading img { display: block; width: 100%; height: auto; }
+.reading.context img { border: 1px solid var(--line); border-radius: 7px; }
+/* cost and context are short: the two share a column */
+.reading-stack { display: grid; gap: 14px; align-content: start; }
 
 /* topo: what it is on the left, who it is for on the right, and the map itself under both */
 .block-head.split { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); gap: clamp(18px, 3vw, 44px); align-items: end; margin-bottom: 20px; }
@@ -357,6 +348,7 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 .for div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .for dt { font-size: 13px; color: var(--label); }
 .for dd { margin: 0; font-size: 14px; line-height: 1.5; color: var(--body); }
+.for dd code { white-space: nowrap; }
 .topo-looks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--label); }
 .topo-looks button { padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 6px; font: 12.5px var(--mono); color: var(--body); }
 .topo-looks button:hover { color: var(--bright); background: var(--hover); }
@@ -394,21 +386,10 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
    parts stand two abreast, the plan as tall as the two beside it */
 @media (max-width: 1179px) {
   .readings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .readings .block-head { grid-column: 1 / -1; grid-row: auto; }
-  .reading.plan { grid-column: 1; grid-row: span 2; }
-  .reading.cost, .reading.context, .reading.saves { grid-column: 2; grid-row: auto; }
-  .reading.choices { grid-column: 1; grid-row: auto; }
-  /* a tile as tall as its neighbour keeps its picture under its words, not at its foot */
-  .reading, .reading.cost, .reading.context, .reading.saves, .reading.choices { grid-template-columns: minmax(0, 1fr); align-content: start; padding-right: 18px; }
-  .reading img, .reading.cost img, .reading.plan img { justify-self: start; max-width: 100%; margin-bottom: 14px; }
-  /* every save point and the button under them: there is room for the whole list here */
-  .reading.saves { min-height: 0; }
-  .reading.saves img { position: static; -webkit-mask-image: none; mask-image: none; }
   .block-head.split, .climbing { grid-template-columns: minmax(0, 1fr); align-items: start; }
 }
 @media (max-width: 620px) {
   .readings { grid-template-columns: minmax(0, 1fr); }
-  .reading.plan, .reading.cost, .reading.context, .reading.saves, .reading.choices { grid-column: auto; grid-row: auto; }
 }
 
 /* ------------------------------------------------------------ the last screen and the foot */
