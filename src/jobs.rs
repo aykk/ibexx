@@ -137,14 +137,33 @@ pub fn start(ctx: &ToolCtx, command: &str, limit: Duration) -> Result<usize> {
         });
     }
     let id = jobs.len() + 1;
-    // its time limit: ended from here when it passes
+    // its time limit, and how much memory it may hold: ended from here when
+    // it passes either
     {
         let (stopped, pid_tree) = (stopped.clone(), tree.clone());
         thread::spawn(move || {
-            if let Err(mpsc::RecvTimeoutError::Timeout) = finished.recv_timeout(limit) {
-                *stopped.lock().expect("job lock") = Some("its time limit passed");
-                if let Some(tree) = pid_tree {
-                    tree.kill();
+            let until = Instant::now() + limit;
+            let most = crate::tools::command_memory();
+            loop {
+                let left = until.saturating_duration_since(Instant::now());
+                match finished.recv_timeout(left.min(Duration::from_millis(500))) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    // it ended by itself
+                    _ => return,
+                }
+                let over = most
+                    .zip(pid_tree.as_ref().and_then(|tree| tree.held()))
+                    .is_some_and(|(most, held)| held > most);
+                if over || Instant::now() >= until {
+                    *stopped.lock().expect("job lock") = Some(if over {
+                        "it held more memory than a command may"
+                    } else {
+                        "its time limit passed"
+                    });
+                    if let Some(tree) = pid_tree {
+                        tree.kill();
+                    }
+                    return;
                 }
             }
         });

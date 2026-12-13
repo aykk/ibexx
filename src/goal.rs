@@ -462,6 +462,8 @@ impl GoalLoop {
             }
             let ended = if out.timed_out {
                 format!("ran longer than {} seconds", self.timeout.as_secs())
+            } else if let Some(why) = out.over_memory_words() {
+                format!("was {why}")
             } else {
                 match out.code {
                     Some(code) => format!("exited with {code}"),
