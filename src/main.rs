@@ -493,6 +493,15 @@ enum Cmd {
         /// time and allowance limits count from now.
         #[arg(long)]
         resume: bool,
+        /// Start every attempt from nothing, as before 0.9.7. Without this
+        /// the agent carries one conversation through the climb: it is told
+        /// what became of its last attempt and goes on from there, the climb
+        /// ends when it sees nothing left to try, and --patience is 2 unless
+        /// set (0 for no such limit). Attempts made side by side
+        /// (--parallel) and another agent's (--agent) always start from
+        /// nothing.
+        #[arg(long)]
+        fresh: bool,
         /// Throw an attempt away when the held-out check does not improve
         /// with it. Without this the attempt is kept and an earlier version
         /// is handed back at the end. With it the agent learns one thing per
@@ -2464,6 +2473,7 @@ fn real_main() -> Result<()> {
             climb_max_tool_calls,
             climb_max_seconds,
             resume,
+            fresh,
             holdout_gate,
             no_attempts,
             parallel,
@@ -2612,6 +2622,15 @@ fn real_main() -> Result<()> {
                 }));
             }
             let total = Budget::new(climb_max_tokens, climb_max_tool_calls);
+            // ibexx's own agent, one attempt at a time, carries its conversation on
+            let carries = !fresh && parallel <= 1 && args.agent_cmd.is_none();
+            // an agent that goes on trying and has nothing kept twice in a row
+            // has said, in its way, that nothing is left. 0 lifts the limit.
+            let patience = match patience {
+                Some(0) => None,
+                None if carries => Some(2),
+                set => set,
+            };
             // the reviewer of a climb with no scoring command: it reads the
             // folder as the agent does, under the same rules, and its
             // records go beside the folder's sessions
@@ -2654,6 +2673,7 @@ fn real_main() -> Result<()> {
             ibexx::interrupt::install();
 
             type Runner<'a> = Box<dyn FnMut(usize, &str) -> Result<AttemptRun> + 'a>;
+            let mut conversation: Option<(Agent, PathBuf, Vec<ibexx::model::Message>)> = None;
             let mut runner: Runner<'_> = match &args.agent_cmd {
                 // Another agent does the attempt. Ibexx gives it the prompt,
                 // waits, and then judges whatever it left in the workspace.
@@ -2699,9 +2719,41 @@ fn real_main() -> Result<()> {
                 }),
                 None => Box::new(|_attempt: usize, prompt: &str| {
                     let budget = total.child(args.max_tokens, args.max_tool_calls);
-                    let (agent, session_dir) =
-                        start_session(&setup, &workspace, None, budget.clone())?;
-                    run_attempt(agent, &session_dir, &budget, &total, deadline, prompt)
+                    if !carries {
+                        let (agent, session_dir) =
+                            start_session(&setup, &workspace, None, budget.clone())?;
+                        return run_attempt(agent, &session_dir, &budget, &total, deadline, prompt);
+                    }
+                    // one conversation for the whole climb: the first attempt
+                    // starts it, and each later one is a message in it
+                    let first = conversation.is_none();
+                    if first {
+                        let (agent, session_dir) =
+                            start_session(&setup, &workspace, None, budget.clone())?;
+                        conversation = Some((agent, session_dir, Vec::new()));
+                    }
+                    let (agent, session_dir, messages) =
+                        conversation.as_mut().expect("started above");
+                    // each attempt has its own allowance, as when it started from nothing
+                    agent.budget = budget.clone();
+                    agent.deadline = deadline;
+                    let outcome = if first {
+                        agent.start(messages, prompt)
+                    } else {
+                        agent.follow_up(messages, prompt)
+                    };
+                    ibexx::jobs::end_in(&agent.ctx.workspace);
+                    let outcome = outcome?;
+                    Ok(AttemptRun {
+                        text: outcome.text,
+                        stop: outcome.stop,
+                        tokens: budget.tokens_used(),
+                        tool_calls: budget.tool_calls_used(),
+                        session: session_dir
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned()),
+                        climb_allowance_used_up: total.used_up(),
+                    })
                 }),
             };
             let mut show = |event: &climb::ClimbEvent| println!("{}", climb::describe(event));
@@ -2753,6 +2805,8 @@ fn real_main() -> Result<()> {
                 };
                 drop(runner);
                 climb.run_rounds(parallel, &in_copy, &mut show)?
+            } else if carries {
+                climb.run_carried(&mut *runner, &mut show)?
             } else {
                 climb.run(&mut *runner, &mut show)?
             };
