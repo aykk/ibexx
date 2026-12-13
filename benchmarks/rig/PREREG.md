@@ -2566,3 +2566,50 @@ What follows, as fixed before the runs: no winner is named. The README's benchma
 Money: test Z spent 0.836 dollars by the recorder at the first list: 0.829 on the 240 counted runs and 0.007 on practice. The limit was 5.00. At the second list the counted runs come to 1.060; the address's own count of the key rose by 1.061 over the batch (15.264 to 16.325), so the second list is what is charged. At 03:36 the address said 16.33 dollars spent and 9.70 left, for tests J, H8 and Z together.
 
 Limits: one small model through a reseller; Python bug fixes in famous projects, whose fixes this model very likely knows; defaults of the day; 2 passes; three cores a run and eight runs side by side; the memory guard was up and killed nothing.
+
+## Test Z2: is plain Ibexx's extra work in test Z the reasoning setting? (2026-12-13, 03:43, fixed before any model run of it, practice included)
+
+Why: in test Z plain Ibexx made twice the requests of OMP and Codex for the same fixes. Read from each tool's own record of its 60 runs after the grades (`explore_z.py`; a rough sorting of shell commands by their words, the same for every tool):
+- Calls before the first change to a file: Ibexx 11.2, Claude Code 12.2, Codex 14.1, OMP 12.0. Finding the place costs all four the same.
+- Changes to files a run: Ibexx 6.8 (edits 4.2, whole files written 2.6), Claude Code 5.8, Codex 1.5, OMP 1.7. Tests and Python run in the project's container: 17.5, 18.2, 10.6 and 9.1 times. Calls after the last change: 5.8, 5.8, 8.3, 7.0.
+- Calls in all: 48.1, 47.5, 28.2, 25.8. So the difference is the loop of change and try: Ibexx and Claude Code go round it four times as often.
+- What each asked of the model, as written before test Z: OMP asks for reasoning effort "high" and its replies name 3,472 reasoning tokens a run. Codex's own record holds reasoning items (12 in the one run read). Claude Code's own report names 0 thinking tokens (the one run read). Ibexx sends no effort unless `--effort` is given, so the address's default applied, which its list calls "low".
+The two tools that got reasoning needed half the calls. That is a guess from four tools, not a finding.
+
+Question: with reasoning asked for, does Ibexx need fewer requests, less money and less time for the same fixes, and is it then level with OMP?
+
+Arms, the same 30 tasks, model, recorder, jail, cap and cores as test Z, two tasks of four runs side by side, pass 1 of every task before pass 2:
+- IB: Ibexx 0.9.6 as in test Z, nothing said about effort.
+- IBM: the same with `--effort medium`.
+- IBH: the same with `--effort high`.
+- OMP: as in test Z, again, to see how far a second day differs from the first.
+
+Metrics, every run: requests and cost from the recorder at the first price list (the second beside it), wall time, resolved by `swebench eval` 5.0.2.
+
+Bars, for IBH (the effort OMP and Claude Code ask for). IBM is reported by the same rules beside it.
+1. Against IB in this batch: cost lower by test Z's rule (the 95 percent bootstrap interval of the ratio, geometric mean over tasks, leaves out 1; 10,000 resamples, seed 20261213), and resolved not lower by test Z's rule.
+2. Against OMP in this batch: the interval of IBH's cost over OMP's does not lie wholly above 1.
+3. Wall time: IBH's mean at most 1.5 times OMP's.
+What missing them means: bar 1 missed, the setting is not the cause and the loop is in Ibexx's tools or instructions; next is reading the loops themselves. Bar 1 met and 2 or 3 missed: the setting is part of it and the rest is still open.
+
+Check of the batch: IB here beside IB in test Z (50 of 60, 0.44 cents, 47 requests, 263 s) and OMP here beside OMP there (54 of 60, 0.18 cents, 23 requests, 86 s).
+
+Prediction, before any run: IBH makes 24 to 32 requests a run and costs 0.20 to 0.32 cents; IB again 42 to 50 and 0.40 to 0.50. IBH resolves 50 to 56 of 60. IBM lands between IB and IBH. Bar 1 met. Bar 2 met narrowly: IBH costs 1.0 to 1.4 times OMP. Bar 3 missed: IBH takes 130 to 180 s on the mean against OMP's 80 to 95, because Ibexx's commands run long (in test Z its capped runs sat in commands that ran into the 120-second limit). How it would fail: the address does not act on `reasoning_effort` from Ibexx as it does from OMP, or the model reasons and still goes round the loop.
+
+What follows, fixed now: no default changes by this result alone. If bar 1 is met, "ask for reasoning where the address takes it" goes into the plan put to the owner, with these numbers. Nothing is said about other models: Anthropic's current models think by their own default with nothing asked (read in `src/model.rs` and the flag's own help), so this is about addresses whose default is low or off.
+
+Practice, not counted: IBH once on test R's task 31, to see the address takes the setting from Ibexx and the run ends.
+
+Money: about 1 dollar at the first list. Nothing new starts at 2.50.
+
+Limits: as test Z. One model, one address; the setting's effect on another model is not measured.
+
+### Test Z2, the first start and one arm changed (2026-12-13, written 03:51; nothing counted, nothing graded)
+
+Practice, not counted (03:44): IBH on test R's task 31 ran to the end. The request carried `reasoning_effort: high` and the address answered 200. 34 requests, 192 s, 0.43 cents. Ibexx's replies from this address do not name reasoning tokens (it does not stream; OMP's streamed replies do), so whether the model reasoned is not seen in the numbers, only in what the runs do.
+
+The batch started at 03:47 and was stopped by me at 03:49. Both IBM runs of the first round ended in a second with HTTP 400: "This model does not offer reasoning effort medium. Use off, low, high, or max." No IBM run reached the model. The other six runs of the round were cut off with it or had just ended; none is counted. Their folders are kept as `runs/z2-false-start`. They cost 1.1 cents by the recorder.
+
+Changed, before any counted run: the arm IBM (`--effort medium`) is replaced by IBL (`--effort low`). Why this one: the address's list names "low" as this model's default, so IBL should be the IB arm said aloud. If IB and IBL come out alike, the default is what the list says and their spread is how far two runs of one setting differ in this batch. If they differ, "nothing said" is not "low" at this address. IBL has no bar. The bars for IBH, the other arms, the tasks, the rule and the prediction stay as written; the prediction's line about IBM falls away, and for IBL I predict: like IB, within 4 resolved and 15 per 100 of its cost.
+
+The batch started again from its first round at 03:49 with the arms IB, IBL, IBH and OMP. A run made again is counted under a recorder name ending in `.try2`.
