@@ -2613,3 +2613,21 @@ The batch started at 03:47 and was stopped by me at 03:49. Both IBM runs of the 
 Changed, before any counted run: the arm IBM (`--effort medium`) is replaced by IBL (`--effort low`). Why this one: the address's list names "low" as this model's default, so IBL should be the IB arm said aloud. If IB and IBL come out alike, the default is what the list says and their spread is how far two runs of one setting differ in this batch. If they differ, "nothing said" is not "low" at this address. IBL has no bar. The bars for IBH, the other arms, the tasks, the rule and the prediction stay as written; the prediction's line about IBM falls away, and for IBL I predict: like IB, within 4 resolved and 15 per 100 of its cost.
 
 The batch started again from its first round at 03:49 with the arms IB, IBL, IBH and OMP. A run made again is counted under a recorder name ending in `.try2`.
+
+### Test Z2, stopped by me at 04:32 with 30 of 240 runs made (2026-12-13, written 04:38; nothing graded, no bar read)
+
+Why: the Windows disk under the Linux machine was filling. It had 14 GB free at 03:47 and 8.8 GB at 04:31, and the batch starts nothing new under 8. I stopped it before that line, with two runs in flight, so that no round would run the disk out.
+
+What took the room and the memory, read at 04:29 to 04:32:
+- Linux held 8.9 GB of its 10.9 GB and had begun to swap; its swap file on the Windows disk had grown to 3.19 GB.
+- Two runs, IB and IBH on django-16901, had each started Django's whole test suite (`python tests/runtests.py --parallel 8`). Their containers stood at 3.98 and 3.47 GB of the 4 GB each may hold.
+- Windows had 0.6 to 0.8 GB of 15.8 GB free. At 04:29 Claude Code stopped two of my background shells for that: the idle session that keeps Linux up and the one waiting for the batch. I did not start them again.
+- The memory guard killed nothing: no single program passed 4 GB.
+
+State: pass 1 of tasks 1 to 6 is whole for all four arms (24 runs), and 6 runs of tasks 7 and 8 had ended. The two runs in flight (IB and IBH, django-16901) were cut off and their folders removed. 0.13 dollars spent by the recorder, the first start included.
+
+What I saw of the runs: the batch log's own lines (exit code, seconds, patch bytes) and the recorder's cost of the first start's cut-off runs. No run was graded and no arm was summed.
+
+How it goes on: the batch can be started again as it is; a finished run is not made twice and a cut-off run is made again under a name ending in `.try2`. It is not started again until the Windows disk has room. The Linux disk file is 293 GB; making it smaller needs administrator rights, so it waits for the owner.
+
+Found by it, for the list of gaps: an Ibexx agent on a Django task ran the project's whole test suite on eight processes, twice at once. Whether the other tools' agents do the same on that task is not checked.
