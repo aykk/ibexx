@@ -24,10 +24,10 @@ const MODELS: Record<string, string> = {
 // the parts of the session the app plays, one after another and then again. the one under way
 // is marked above it.
 const SHOWS = [
-  { id: "watch", name: "Watch it climb", line: "Demo of real session" },
-  { id: "steer", name: "Steer it mid-task", line: "A note typed while it works. It reads it at its next step" },
-  { id: "changes", name: "See every change", line: "Each changed file, line by line" },
-  { id: "undo", name: "Revert to any point", line: "A save point before every change. One more press puts the folder back" },
+  { id: "watch", name: "Watch it climb", line: "A recording of a real session" },
+  { id: "steer", name: "Steer it mid-task", line: "Type a note while it works and it reads it at its next step" },
+  { id: "changes", name: "See every change", line: "Every file it changed, line by line" },
+  { id: "undo", name: "Revert to any point", line: "It saves the folder before every change, so you can put it back" },
 ];
 
 // 0.8573 is shown as 85.7%: the scorer prints a share of the images, and a person reads a percentage

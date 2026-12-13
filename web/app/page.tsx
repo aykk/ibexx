@@ -37,40 +37,35 @@ export default function Page() {
           <div className="sheet readings">
             <header className="block-head">
               <h2>Basecamp: see what your agents are doing live</h2>
-              <p>Basecamp is the panel beside the chat. It fills in while the agent works, from what actually ran. These are its parts, from the session above.</p>
+              <p>Basecamp is the panel next to the chat. While the agent works, it shows the plan, the cost so far, how full the context is, the choices the agent made on its own and a save point before every change.</p>
             </header>
             <figure className="reading plan">
               <figcaption>
                 <h3>Plan</h3>
-                <p>The agent&apos;s plan, step by step. A tick is taken back when the tool call beside it failed.</p>
               </figcaption>
               <img src="/basecamp-plan.png" alt="The plan of a session: the goal, four steps each ticked, and under two of them a choice the agent made" width={506} height={685} loading="lazy" />
             </figure>
             <figure className="reading cost">
               <figcaption>
                 <h3>Cost</h3>
-                <p>Time, tokens, cache hits and dollars so far.</p>
               </figcaption>
               <img src="/basecamp-cost.png" alt="This session: 4 minutes 44 seconds, 95k tokens, 90% from cache, $0.18" width={506} height={349} loading="lazy" />
             </figure>
             <figure className="reading context">
               <figcaption>
                 <h3>Context</h3>
-                <p>How full the context is. Past 500,000 tokens old tool output is dropped. Your messages stay word for word.</p>
               </figcaption>
               <img src="/basecamp-context.png" alt="The context meter: under 1% full, 90k tokens in, 5k out" width={536} height={61} loading="lazy" />
             </figure>
             <figure className="reading choices">
               <figcaption>
                 <h3>Choices</h3>
-                <p>Every decision the agent made without asking you. Keep it or reject it. A file it changed that the plan never named is flagged.</p>
               </figcaption>
               <img src="/basecamp-choices.png" alt="Two choices the agent made on its own, each with a tick and a cross, and under them a file that changed and is not in the plan" width={506} height={514} loading="lazy" />
             </figure>
             <figure className="reading saves">
               <figcaption>
                 <h3>Save points</h3>
-                <p>One before every change. Restore puts the whole folder back.</p>
               </figcaption>
               <img src="/basecamp-saves.png" alt="Eleven save points of one session, each with its time, and a Restore button" width={506} height={725} loading="lazy" />
             </figure>
@@ -82,16 +77,16 @@ export default function Page() {
             <header className="block-head split">
               <div>
                 <h2>Topo: an ever-evolving map of your code</h2>
-                <p>Topo reads the imports of every file and keeps a graph of your project: which file uses which, and which files the rest of the code depends on most. It is made again as the code changes.</p>
+                <p>Topo reads the imports of every file and keeps a graph of your project: which file uses which, and which files the rest of the code depends on most. It updates as the code changes.</p>
               </div>
               <dl className="for">
                 <div>
                   <dt>For the agent</dt>
-                  <dd>The helpers it sends to look things up read the map before they search. With <code>--topo</code> the agent has it at the top of its own prompt too.</dd>
+                  <dd>Its helper agents read the map before they search. With <code>--topo</code>, the agent gets the map in its own prompt too.</dd>
                 </div>
                 <div>
                   <dt>For you</dt>
-                  <dd>The app draws it as terrain, the most used files highest. Pick one to see what uses it.</dd>
+                  <dd>The app draws the map as terrain, with the most-used files highest. Click a file to see what uses it.</dd>
                 </div>
               </dl>
             </header>
@@ -103,10 +98,10 @@ export default function Page() {
           <div className="sheet climbing">
             <header className="block-head">
               <h2>Give your agent a score to climb</h2>
-              <p>A change is kept only if the score goes up. A second check the agent never sees says whether the gain is real.</p>
+              <p>Ibexx keeps a change only if the score goes up, and a second check that the agent never sees tells you whether the gain is real.</p>
               <p className="how">{climb.how}</p>
               <p className="how">
-                No number for the goal? <code>--judge</code> has a fresh reviewer compare each try with the best so far.
+                If the goal has no number, <code>--judge</code> has a reviewer compare each try with the best so far.
               </p>
             </header>
             <pre className="well">{climb.command.replace(/ --/g, " \\\n  --")}</pre>
@@ -117,7 +112,7 @@ export default function Page() {
           <div className="sheet measured">
             <header className="block-head">
               <h2>Benchmarks</h2>
-              <p>Against Claude Code on Opus 5.5, same prompt for each.</p>
+              <p>Ibexx and Claude Code on Opus 5.5, given the same prompt.</p>
             </header>
             <Benchmarks />
           </div>
