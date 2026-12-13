@@ -2631,3 +2631,48 @@ What I saw of the runs: the batch log's own lines (exit code, seconds, patch byt
 How it goes on: the batch can be started again as it is; a finished run is not made twice and a cut-off run is made again under a name ending in `.try2`. It is not started again until the Windows disk has room. The Linux disk file is 293 GB; making it smaller needs administrator rights, so it waits for the owner.
 
 Found by it, for the list of gaps: an Ibexx agent on a Django task ran the project's whole test suite on eight processes, twice at once. Whether the other tools' agents do the same on that task is not checked.
+
+### Test Z, inside Ibexx's 60 runs (2026-12-13, read 04:52, written 13:46; exploratory)
+
+Read from each run's own event log (`z_ib_loops.sh` in the session's scratch folder), to see whether the loop of change and try is trouble with a tool:
+- `edit_file` failed 0.3 times a run and succeeded 3.9 times (7 of the 18 failures a missing `new` argument, the rest text not found). `write_file` failed 0.2 times and succeeded 2.4 times: 1.4 test or repro scripts a run, 1.2 other files. So failed edits are not the loop.
+- Shell commands: 34.5 a run, 4.1 of them ending with an error (a failing test is one). A command sent before in the same run, word for word: 0.9 a run. Ran 30 s or more: 0.67 a run. Ran into the 120-second limit: 0.22 a run.
+- Seconds inside tools a run: shell 88.5, waiting on a background job 10.0. With 159 s waiting on the model that is the 263 s of wall time.
+- The most edits and writes to one file in a run: 3.5 on the mean, 15 at the most.
+- The system prompt says nothing about testing or checking (`src/agent.rs`, SYSTEM_PROMPT).
+So the model itself goes round: it writes a script, runs it, edits again. Nothing here says why it does so more in Ibexx and Claude Code than in OMP and Codex; test Z2 asks whether the reasoning setting is why.
+
+### Test Z2, taken up again at 13:37 (2026-12-13, written 13:46; nothing graded, no bar read)
+
+The owner said to go on with it and to clear the disk. 969 checkouts that old tests had left were removed inside Linux (each run's diff, logs and record stay), and the Linux disk file was made smaller with the owner's administrator rights: 293.2 GB to 186.7 GB. The Windows disk has 115 GB free.
+
+The batch started again at 13:37 from where it stood, 30 of 240 runs. The two runs cut off at 04:32 (IB and IBH on django-16901, pass 1) are made again first, two side by side and not eight, under recorder names ending in `.try2`; that is the one round whose load differs from the rest. The idle session that keeps Linux up is a detached Windows process this time, since Claude Code ends background shells of its own when Windows is short of memory.
+
+## Test J2: does a climb that carries its conversation on cost about what one run costs, and end as well? (2026-12-13, written 13:46, fixed before any model run of it)
+
+Why: test J found a judged climb level with one plain run at 6.4 times the cost, with each attempt costing about a whole run and no later attempt changing a grade in any of the 60 climbs. The owner called that cost indefensible and approved a redesign. It is in PR 185: on the command line one conversation runs through a climb; after an attempt the agent is told what became of it and goes on; told it may leave things as they are, an attempt that changes no file ends the climb; `--patience` is 2 unless set. `--fresh` gives the old behaviour. PR 183 is in it too: a reviewer out of reading turns is asked once for its answer.
+
+Question: on test J's tasks and model, does the redesigned climb cost at most one and a half times one plain run, with as many tasks resolved, and without throwing work away unjudged?
+
+Arms, one binary (main after PR 185, built in WSL, its commit and sha256 written at the start of the batch), model deepseek-v4.1-flash-fast, nothing said about effort, the flags of test J otherwise:
+- ONE: `ibexx run`, 15-minute cap. As test J's ONE.
+- CARRIED: `ibexx climb --judge --attempts 3`, the new default. 45-minute limit of its own and a hard stop two minutes later.
+- FRESH: the same with `--fresh`. It is test J's JUDGE arm with the reviewer's fix and the fix of the diff it is shown (PR 179).
+Test J's 30 tasks, the three arms of a task side by side, two tasks at a time on six slots of four cores (test J ran three tasks of two arms on the same six slots), pass 1 of every task before pass 2. Graded by `swebench eval` 5.0.2.
+
+Bars for CARRIED, by test J's rules (95 percent bootstrap interval over tasks, 10,000 resamples, seed 20261213; a difference in resolved counts must also be larger than the largest gap between one arm's own two passes):
+1. Cost: CARRIED over ONE, geometric mean over tasks, is at most 1.5, and the interval's upper end is under 2.0.
+2. Work: resolved runs of 60 not lower than ONE's by the rule.
+3. Verdicts: at most 2 of 100 attempts end with no verdict.
+4. No climb ends with nothing kept after an attempt of its that changed a file.
+What missing them means. Bar 2 missed: the default goes back to attempts that start from nothing, and that is said first. Bar 1 missed with 2 met: it is said by how much; the redesign stays if it is cheaper than FRESH by the rule, and what is left of the cost is looked for in the attempts' own records. Bars 3 or 4 missed: the reviewer's fix did not do what it was for.
+
+Also reported, every run: requests, wall time, attempts made and kept, how each climb ended (nothing left to try, patience, attempts used, time), and for FRESH the same figures as for CARRIED. Checks of the batch: ONE here beside test J's ONE (51 of 60, 0.48 cents, 255 s), FRESH beside test J's JUDGE (50 of 60, 2.22 cents, 36 of 177 attempts with no verdict).
+
+Prediction, before any run: CARRIED makes 2.0 to 2.5 attempts a climb and ends with "nothing left to try" in more than half of its climbs. It costs 1.3 to 1.9 times ONE: bar 1 is a coin toss, the interval's upper end likely over 2.0. It resolves within 3 of ONE: bar 2 met. FRESH costs 5 to 7 times ONE and resolves within 3 of ONE. Attempts with no verdict: under 5 of 100 in both climbs, so bar 3 may be missed narrowly; bar 4 met. How it would fail: the model changes something in every attempt because it is asked to look, so no climb ends early; or, carried on, it works from what it remembers of files that were put back and breaks a fix.
+
+What follows, fixed now: if bars 1 to 4 are met, the carried climb stays the default and the README's sentence about `--judge` gets these numbers beside test J's, in its three languages. Nothing is said about a climb by a score: that needs a test of its own on test N's tasks, written down before it runs. Nothing is said about large models.
+
+Money: about 2.3 dollars at the first price list (ONE 0.3, FRESH 1.3, CARRIED 0.7). Nothing new starts at 4.00. It starts when test Z2's batch has ended, so the two never share cores.
+
+Limits: as test J. One small model, the same for agent and reviewer; 3 attempts; bug fixes this model very likely knows, so little room to gain and the question here is cost and loss.
