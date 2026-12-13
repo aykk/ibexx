@@ -13,8 +13,9 @@
 //! towards the other one, names a different version each time, and that
 //! keeps nothing.
 //!
-//! Whether a climb judged this way ends better than one round of work has
-//! not been measured.
+//! Measured once (test J: 30 bug fixes, a small model, 3 attempts): a climb
+//! judged this way ended level with one round of work, at six times the
+//! cost, and no later attempt changed what the hidden tests said.
 
 use crate::agent::{Agent, Stop};
 use crate::budget::Budget;
@@ -75,6 +76,10 @@ say why in one or two sentences.";
 
 /// How many turns the reviewer gets for one answer.
 const JUDGE_TURNS: usize = 24;
+/// What a reviewer that used all its turns reading is told. It gets one turn
+/// more, for its answer.
+pub const ANSWER_NOW: &str = "You have no reading left. Do not call a tool. Answer now from what \
+you have read: A, B or SAME alone on the first line, then why in one or two sentences.";
 /// The most kept of why.
 const WHY_KEPT: usize = 240;
 
@@ -163,16 +168,17 @@ impl Judge for Reviewer {
             ))
             .join("events.jsonl");
         let own = self.budget.child(None, None);
-        let reviewer = Agent {
+        let log = Arc::new(EventLog::open(&log_path).map_err(said)?);
+        let reviewer = |turns: usize| Agent {
             budget: own.clone(),
-            max_turns: JUDGE_TURNS,
+            max_turns: turns,
             deadline: self.deadline,
             stop: self.stop.clone(),
             ..Agent::new(
                 self.model.clone(),
                 crate::consult::reading_tools(self.with_map),
                 Policy::read_only(),
-                Arc::new(EventLog::open(&log_path).map_err(said)?),
+                log.clone(),
                 self.ctx.clone(),
             )
         };
@@ -182,9 +188,19 @@ impl Judge for Reviewer {
             asked.change
         );
         let mut conversation = vec![Message::system(JUDGE_BRIEF)];
-        let outcome = reviewer
+        let mut outcome = reviewer(JUDGE_TURNS)
             .follow_up(&mut conversation, &question)
             .map_err(said)?;
+        if outcome.stop == Stop::MaxTurns {
+            // still reading when its turns ran out. before, that was no
+            // answer and the attempt was thrown away unjudged: 29 of 356
+            // askings in test J. it has read enough to say something, so it
+            // is asked once for its answer. the tools stay offered, since an
+            // api may refuse a conversation that holds calls and names none.
+            outcome = reviewer(1)
+                .follow_up(&mut conversation, ANSWER_NOW)
+                .map_err(said)?;
+        }
         if outcome.stop != Stop::Done {
             return Err(
                 "it was stopped, or ran out of turns or allowance, before it answered".to_string(),
