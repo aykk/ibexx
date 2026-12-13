@@ -41,6 +41,9 @@ In the order of the diary. The letters D and F were each used twice; the date te
 | U | the goal loop on the first test's exercises | `run_u.sh`, `chain_u.sh`, `collect_u.py`, `same_u.py` | `u` |
 | L2 | the lookup tool on test L's bug fixes, small model | `run_l.sh`, `chain_l.sh`, `collect_l.py`, `offered_l2.py` | `l2` |
 | F2s | test F2's map arm against itself: how far apart one setting's runs are | `run_f2s.sh`, `chain_f2s.sh`, `same_f2s.py` | left out |
+| J | a climb judged by a reviewer against one go, on bug fixes, small model | `run_j.sh`, `chain_j.sh`, `rec_rl.sh`, `rec_addon_rl.py`, `cost_rl.py`, `collect_rl.py`, `explore_j.py`, `memguard.sh` | `j` |
+| H8 | shortening a session of 445 messages at 500,000 and at 100,000 tokens, small model | `gen_project_long.py`, `drive_session_rl.py`, `chain_h8.sh`, `chain_h8_again.sh`, `collect_h8.py` | `h8` |
+| Z | Ibexx beside Claude Code, Codex and OMP on test M's bug fixes, one small model | `run_z.sh`, `chain_z.sh`, `after_j_z.sh`, `collect_rl.py` | `z` |
 
 Smaller checks, each with its plan and result in its own folder of `results/`: `memory-live`, `paste-picture-live`, `plan-first-live`, `plan-first-small-live`, `pong-cost`, `save-point-speed`, `session-list-speed`, `skills-live`.
 

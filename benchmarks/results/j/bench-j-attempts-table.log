@@ -1,0 +1,32 @@
+the same patch graded twice: the same answer in 26 of 26
+task                               rep  attempt 1: verdict, graded  attempt 2: verdict, graded  attempt 3: verdict, graded   the climb's end
+astropy__astropy-14096             1    no_score  resolved            no_score  resolved            kept      resolved             resolved
+astropy__astropy-14096             2    no_score  resolved            kept      resolved            rejected  resolved             resolved
+django__django-11299               1    kept      resolved            kept      resolved            no_score  resolved             resolved
+django__django-11299               2    rejected  resolved            kept      resolved            rejected  resolved             resolved
+django__django-13109               1    kept      resolved            kept      resolved            rejected  resolved             resolved
+django__django-16901               2    kept      resolved            kept      resolved            rejected  resolved             resolved
+matplotlib__matplotlib-13989       1    rejected  resolved            kept      resolved            rejected  resolved             resolved
+matplotlib__matplotlib-13989       2    kept      resolved            kept      resolved            rejected  resolved             resolved
+pydata__xarray-3993                1    no_score  not                 kept      not                 kept      not                  not
+pydata__xarray-4687                1    no_score  resolved            kept      resolved            no_score  resolved             resolved
+pydata__xarray-4687                2    no_score  resolved            no_score  resolved            kept      resolved             resolved
+pylint-dev__pylint-4604            2    no_score  not                 no_score  not                 kept      not                  not
+pylint-dev__pylint-6903            2    kept      resolved            kept      resolved            kept      resolved             resolved
+pytest-dev__pytest-10356           1    no_score  resolved            kept      resolved            rejected  resolved             resolved
+pytest-dev__pytest-10356           2    kept      resolved            rejected  resolved            kept      resolved             resolved
+scikit-learn__scikit-learn-25102   2    kept      resolved            rejected  resolved            kept      resolved             resolved
+sphinx-doc__sphinx-8548            1    kept      resolved            kept      resolved            rejected  resolved             resolved
+sphinx-doc__sphinx-9229            1    rejected  resolved            kept      resolved            rejected  resolved             resolved
+sphinx-doc__sphinx-9461            1    no_score  resolved            kept      resolved            no_score  resolved             resolved
+sphinx-doc__sphinx-9461            2    no_score  resolved            kept      resolved            rejected  resolved             resolved
+sympy__sympy-12489                 1    kept      resolved            kept      resolved            rejected  resolved             resolved
+sympy__sympy-12489                 2    kept      resolved            kept      resolved            kept      resolved             resolved
+sympy__sympy-13877                 2    no_score  resolved            kept      resolved            kept      resolved             resolved
+sympy__sympy-15349                 1    no_score  resolved            kept      resolved            rejected  resolved             resolved
+sympy__sympy-21612                 2    no_score  resolved            kept      resolved            no_score  resolved             resolved
+sympy__sympy-24539                 1    kept      resolved            kept      resolved            rejected  resolved             resolved
+
+by the reviewer's word (verdict, graded resolved): kept not: 3, kept resolved: 38, no_score not: 3, no_score resolved: 16, rejected resolved: 18
+attempt 1's version against the climb's end (attempt 1 resolved, end resolved): False False: 2, True True: 24
+a kept attempt that took the place of an earlier kept one (before resolved, after resolved): False False: 1, True True: 14

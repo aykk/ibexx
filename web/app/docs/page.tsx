@@ -77,7 +77,7 @@ const effects = [
 const climbing = [
   ["--score", "The command that prints the score as a number on its last line."],
   ["--holdout", "A second scoring command the agent never sees. Measured at the start and for each kept attempt."],
-  ["--judge", "In place of --score, for a goal with no number. A fresh reviewer that can only read compares each attempt with the best so far. It is asked twice with the two versions swapped, and the attempt is kept only when both answers name it. Not yet measured against one round of work."],
+  ["--judge", "In place of --score, for a goal with no number. A fresh reviewer that can only read compares each attempt with the best so far. It is asked twice with the two versions swapped, and the attempt is kept only when both answers name it. On 30 bug fixes with a small model and 3 attempts it fixed no more than one run did (50 of 60 against 51) and cost six times as much."],
   ["--hide", "A path the agent may not read or change. Its shell and the scoring command then run in the OS sandbox, so a command cannot read the path either; the held-out command can. With no sandbox on the computer a climb with a score command does not start, and one with --judge runs with the shell off."],
   ["--protect", "A path the agent may read but not change."],
   ["--sandbox", "Run the scoring commands and an outside agent (--agent) in the OS sandbox: bubblewrap on Linux, sandbox-exec on macOS, an account of its own on Windows after `ibexx sandbox setup`."],

@@ -1,0 +1,10 @@
+batch started Sat Dec 12 13:07:06 EST 2026, extra 10, model deepseek-v4.1-flash-fast
+ibexx: ibexx 0.9.6 at 6e47cb4, binary sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba
+session: 6dbf934df8a2018d24e42faa2a0146c9417fc11876384bdbffbf7b7dc25e9612 seed 402: 445 messages: 29 implement, 29 hints, 333 test, 15 note, 10 summary, 12 change, 6 aside, 10 question; 69 jobs carry a remark; rule changes at [34, 69, 101, 137, 171, 204, 239, 275, 307, 342, 376, 411]
+credits at the start: {"key_spent": 0.184402, "available": 25.80064}
+started again Sat Dec 12 18:04:51 EST 2026 after the machine went down: W-402-r3 D-402-r4 T-402-r4
+put aside, not counted: D-402-r3 T-402-r2 W-402-r2 
+ibexx: ibexx 0.9.6 at 6e47cb4, binary sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba
+session: 6dbf934df8a2018d24e42faa2a0146c9417fc11876384bdbffbf7b7dc25e9612
+credits at this start: {"key_spent": 10.78903, "available": 15.23864}
+credits at the end: {"key_spent": 15.2493, "available": 10.77837}

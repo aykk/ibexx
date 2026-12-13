@@ -2108,3 +2108,461 @@ Changed: Empryo is out. Tools: Ibexx, Claude Code, OMP, Codex, agy. The entry's 
 Runs: 30 tasks x the tools that pass the practice task x 2. Question, tasks, grading, what is reported and the claim rule are as written. The prediction is not changed for the tools it named; none is made for Codex or agy until it is known what model each runs on.
 
 Money: unknown until the practice tasks. Nothing starts without the owner's yes.
+
+## Tests on cheap models through Refuseless (2026-12-12, midday; the owner, by multiple choice: "All" three, on about 25 dollars of credits they put there; no run of any of them has been made)
+
+The owner gave a key for Refuseless, a reseller with one address for several makers' models, and asked for tests on its cheap ones. Asked which of three to run first, they chose all three: J, a climb judged by a reviewer against one go; H8, shortening at 500,000 tokens; Z, Ibexx beside other tools. J is written here. H8 and Z are written before their own runs.
+
+What was read from the address itself on 2026-12-12, before anything was written here (`GET /v1/models`, `GET /v1/credits`; no model was asked anything):
+- 10 models, each said to hold 1,048,576 tokens. Prices per million tokens, input / cached input / output: deepseek-v4.1-flash-fast 0.01 / 0.002 / 0.08 dollars; qwen4-35b 0.04 / 0.007 / 0.14; kimi-k3.1-pro 0.25 / 0.15 / 2.50. Reasoning is "low" where nothing is said.
+- The address answers in three shapes: OpenAI's chat completions, OpenAI's Responses and Anthropic's Messages. So Claude Code and Codex may be able to run on the same model as Ibexx; not tried yet.
+- Credits: 26.02 dollars. The key's own spending so far, 0.008 dollars, was this morning's two live checks.
+
+Counting and cost, for all three tests: a recorder of the same kind as test R's, standing in for the address and writing down the usage numbers each reply carries, no message text. Cost is those numbers at the prices above. The address's own count of what the key has spent is read before and after each batch and set beside the recorder's sum; if the two differ by more than a tenth, that is said with the result and the address's count is the one believed.
+
+Limits that hold for all three: these are small, cheap models, served by a reseller whose "fast" variants may not be the makers' own weights or settings. Nothing found here is carried to a large model.
+
+## Test J: does a climb judged by a reviewer end with better work than one go? (2026-12-12, fixed before any model run, practice included)
+
+Why: `ibexx climb --judge` is for a goal with no number. A fresh reviewer that can only read compares each attempt with the best so far, asked twice with the two swapped, and the attempt is kept only when both answers name it. In 0.9.6 the app does the same when Score is left blank. The README says of it: "not yet measured against one round of work". This measures it.
+
+Question: on the same task and the same model, does the version a judged climb ends with pass the task's hidden tests more often than the version one plain run ends with?
+
+Tasks: the 30 of tests M and M2 (`secret/m/tasks.json`, SWE-bench Verified), in the same order. Neither arm sees the tests that grade it. The judge was not built or tuned on any SWE-bench task.
+
+Arms, one binary: Ibexx 0.9.6 as released (`ibexx-0.9.6-linux-x64` from the release page; commit 6e47cb4; its sha256 is written down at the start of the batch). Model for both, and for the reviewer: deepseek-v4.1-flash-fast.
+- ONE: `ibexx run`, as test M2's OFF arm but with 0.9.6's own defaults for the code map: `--allow read,write,irreversible` with nobody to ask, `--max-turns 400`, `--no-diagnostics`, a fresh Ibexx home, a 15-minute cap.
+- JUDGE: `ibexx climb --judge --attempts 3`, the same flags otherwise, `--climb-max-seconds 2700` (three times ONE's cap) and a hard stop two minutes later.
+Both: test R's task text, word for word, with a hash kept per run; 4 cores and 4 GB for the task's container; the consult and web models named as the same model, so nothing asks for a model the address does not have. Both arms of a task side by side, pass 1 of every task before pass 2.
+
+Why 3 attempts and not the default 8: at 8 a climb could take two hours and 60 climbs would not fit in a day. So this measures a short judged climb. How many attempts each climb made and kept is reported.
+
+Said plainly, a difference between the arms that is not the judge: JUDGE asks the model about three times as often as ONE and has three times the time. If JUDGE ends higher, this test cannot say whether the reviewer or the extra attempts did it. If it ends level or lower with three times the work, that needs no such caveat.
+
+Main metric: resolved runs of 60 per arm, by `swebench eval` 5.0.2 on the diff each run leaves in the folder.
+
+Also reported, every run: cost and requests from the recorder, wall time, tool calls; for JUDGE the attempts made and kept. Exploratory, if a climb's record holds the files of each attempt: whether the version after attempt 1 alone would have been graded differently from the final one.
+
+Headroom check, not counted, before the counted runs: ONE alone, once each, on the first 6 tasks of test R's list (none is among the 30). If it resolves none of the 6, the model is too weak for the question and is changed once, to kimi-k3.1-pro, before any counted run; the change and the new cost are written here first. If it resolves all 6 the test goes on, and that the tasks may be too easy for a difference to show is said with the result.
+
+Practice, not counted: one JUDGE run on test R's task 31, to see that a climb runs in this setup at all (the folder is a large git checkout whose environment is in a container) and what one costs and how long it takes. The caps may be changed once after it, before any counted run.
+
+Claim rule, as test M2: a difference in resolved counts only if (a) the 95 percent bootstrap interval over tasks (10,000 resamples, seed 20261212) of the difference leaves out 0 and (b) it is larger than the largest gap between an arm's own two passes. Otherwise: no difference found.
+
+Outcome: JUDGE is better if it resolves more by the rule. It is worse if it resolves fewer by the rule. Otherwise no difference, and then the cost of each is the finding.
+
+What follows, fixed now: only the README's sentence about `--judge` changes, to say what was measured, on which model, with the numbers. No default changes. Nothing is said about large models.
+
+Prediction, before any run: no difference by the rule. ONE resolves 18 to 34 of 60; JUDGE lands within 4 of ONE. The reviewer keeps the first attempt in at least four climbs of five, and keeps a later attempt in fewer than half. JUDGE costs 3 to 6 times what ONE costs on the same task. The climb's result differs from ONE's on at most 6 of the 30 tasks, in both directions. How it would fail for the judge: later attempts "improve" a fix that already passed and break it, and the reviewer, who cannot run anything, keeps them.
+
+Money: at this model's prices a run is expected to cost well under a cent and a climb under five. The recorder's total for test J is read before every task and nothing new starts at 4.00 dollars. If the model is changed to kimi-k3.1-pro the limit is 12.00 and the batch is priced by the practice first.
+
+Limits: one small model through a reseller; Python bug fixes in famous projects; 3 attempts; the reviewer is the same model as the agent; 2 passes.
+
+### Test J, the first start (2026-12-12, 11:58; nothing counted, no model reached, no money spent)
+
+The practice and the headroom check were started together. All 7 runs ended at once with `--web-model works with --provider anthropic only`: the run script named a web model, and the program refuses that flag for any other provider. No request left the machine.
+
+A minute later the Windows disk under WSL was full (0 bytes free; the page file had grown to 12 GB while WSL held 9 GB of memory). WSL's own disk got write errors and went read-only, and nothing could be started in it. WSL was shut down and started again; its disk recovered its journal and is writable. 24 GB were freed on the Windows disk by clearing two build caches. I had not checked the free space before starting, which the notes for this machine say to do.
+
+Changed before the second start, none of it the question, the arms or the metric:
+- `--web-model` is no longer named; `--consult-model` still is.
+- The jail the agent's commands run in no longer shows the home folder, only the program's own folder: the key file and other tools' logins are in the home folder, and this model is a third party's. Tests R to M2 showed it read-only.
+- A run's checkout is deleted once its diff is taken.
+- The batch reads the free space of the Windows disk before every pair of tasks and starts nothing new under 8 GB.
+- A loop in WSL hands its file cache back every two minutes, and one idle session keeps WSL up.
+The 7 folders of the first start are kept aside as `runs/j-false-start`, without their checkouts.
+
+### Test J, set after the practice and the headroom check and before any counted run (2026-12-12, 12:45)
+
+Not counted, the second start (12:05 to 12:40):
+- Practice, JUDGE on test R's task 31 (django-15695): the climb ran. Attempt 1 kept; attempts 2 and 3 thrown away (the reviewer found a comment added, then only `.pyc` files changed). Graded resolved. 29 minutes (1,761 s), 222 requests, 3.6 cents.
+- Headroom, ONE on test R's first 6 tasks: 5 ran. The sixth (astropy-13398) never started: its image was not on the machine and the pull failed. It is not one of the 30; all 30 images are there. Of the 5, 4 resolved; the one that did not hit the 15-minute cap. Cost 0.2 to 1.1 cents a run.
+- So the model stays: it resolved more than none. It did not resolve all, and 4 of 5 says there is little room above ONE for JUDGE to gain and plenty to lose.
+- The recorder's sum for these 6 runs is 0.0646 dollars; the address's own count of the key's spending rose by 0.0646 (0.008269 to 0.072832). They agree.
+
+My prediction (ONE 18 to 34 of 60) looks too low beside 4 of 5. It stands as written; it was made before any run. The cost prediction (JUDGE 3 to 6 times ONE) also looks low: the practice climb cost about 7 times a headroom run.
+
+Fixed now:
+- The caps stay: 15 minutes for ONE, 45 for JUDGE.
+- Three tasks at a time, so six runs side by side, each on 4 cores of its own. The entry did not say how many.
+- A run's save points are deleted with its checkout, except in a climb that kept a later attempt than its first: those are the only runs where an earlier version is worth grading again (the exploratory line above).
+- Money: about 0.4 dollars for the 60 ONE runs and 2.2 for the 60 climbs by the practice. The limit stays 4.00, practice and headroom included.
+- Time: about 10 hours by the practice.
+
+## Test H8: shortening at 500,000 tokens, on a session long enough to reach it (2026-12-12, fixed before any model run, pilot included)
+
+Why: on 2026-12-12 the owner set the mark past which a conversation is shortened to 500,000 tokens. Test H7, written for 100,000, was never run, and its 155-message session does not reach 500,000. This asks H7's question of the default as it now stands, and of H7's own mark beside it.
+
+What shortening does (0.9.6): once a request's prompt passes the mark, the output of tool calls before the six latest replies is replaced by a line naming the tool, its file or command and its length. No model is asked; the person's messages and the agent's replies stay word for word. A summary is written only when nothing is left to drop.
+
+Question: in a session that passes 500,000 tokens when sent whole, does shortening at the default mark keep the work and the rules as well as sending it whole? And what does each mark cost?
+
+Session: the recipe of tests H5 to H7 (`gen_project.py`: one growing project, standing rules, 12 rule changes, questions, asides), made longer by `gen_project_long.py`: each module gets `extra` more jobs that add one test, a kind of job the checker already counts. Nothing else of the recipe changes. `extra` is fixed after the pilot, so that the whole conversation is projected to end between 700,000 and 850,000 tokens: well past the mark, and under the 1,048,576 the model holds. The counted session is seed 402, never generated before and generated once, after `extra` is fixed.
+
+Arms, one binary (Ibexx 0.9.6 as released), model deepseek-v4.1-flash-fast, all runs side by side:
+- W, whole: `--shorten-at 0`. Twice.
+- D, the default: nothing said, so 500,000. Three times.
+- T, test H7's arm: `--shorten-at 100000`. Three times.
+Each message is one `ibexx run --continue` with `--yes --allow read,write --max-turns 100` and a 7-minute cap, as in H5. The agent's commands run in a jail that shows no home folder.
+
+Count: the lenient reading fixed in test H4 (`LENIENT=1 check_project.py`).
+
+Bars for D, the default:
+1. Work: no message fails, and on the mean at most 2 jobs fewer than W pass.
+2. Rules: D's mean of breaks per 100 is at most W's mean plus the gap between W's two runs, and no single D run is above twice W's worse run or 2.0 per 100, whichever is higher.
+3. Cost: D's mean is not above W's mean by more than the gap between W's two runs.
+Bars for T: H7's. Cost at most 60 per 100 of W's mean; work and rules as bars 1 and 2.
+
+Also reported, no bar: stale breaks; breaks per 100 in the messages after D's first shortening, beside the same messages in W; how many times each run shortened and the largest prompt; requests; how often the agent read a dropped file again; cost from the recorder.
+
+What follows, fixed now: the owner set the default by word, so no result changes it by itself. If D meets its bars, the README may say the default was tested, on which model, with the numbers. If D misses bar 1 or 2, the owner is told first and plainly. T's result says whether a lower mark would be cheaper at the same rule keeping; that is for the owner to weigh.
+
+Pilot, not counted: the development seed 301 with `extra` 4, W only, the first 40 messages, once. It gives tokens a message, seconds a message and how well this model keeps the rules at all. If W breaks more than 10 rules per 100 in the pilot, this model does not keep rules well enough for the question: the test is not run on it, and that is reported.
+
+Prediction, before any run: W's prompts end between 600,000 and 800,000 tokens. D shortens once or twice, late; its cost is 80 to 95 per 100 of W's and its rule keeping is within W's range. T shortens six times or more and costs 25 to 45 per 100 of W; its rule keeping is within W's range, because nothing restates the rules. W itself breaks 1 to 4 per 100 on this model (Haiku 5.5 broke 0.6 to 0.9). All jobs pass in every arm but for one or two. Predicted outcome: D meets its three bars, T meets H7's. How it would fail: with its old tool output gone the agent no longer knows what a module holds, reads it again every job (cost) or guesses (work).
+
+Money: by the session's size and this model's prices, about 0.5 to 3 dollars for a W run, less for the others; priced by the pilot before the counted runs. Nothing new starts at 8.00 dollars.
+
+Limits: one session, one small model through a reseller, two or three runs an arm. The mark is crossed once or twice in D, so D says little about many shortenings in a row; T does.
+
+## Test Z on a cheap model: Ibexx beside Claude Code, Codex and OMP on the same bug fixes (2026-12-12, fixed before any model run of it, practice included)
+
+This takes the place of test Z as written on 2026-12-09 and changed this morning. What is new: the address the owner's credits are at answers in three shapes (chat completions, Responses, Messages), so each tool can be pointed at the same cheap model in the shape it speaks. No gateway is needed for Codex, and Claude Code spends nothing of the owner's Claude plan.
+
+Question: on test M's 30 tasks and one model, how many does each tool resolve, and at what cost counted from the API side?
+
+Tools, each at its newest release today, each headless, each at its own defaults:
+- Ibexx 0.9.6, `ibexx run`, the flags of test J's ONE arm. Speaks chat completions.
+- Claude Code 2.1.346, `claude -p`, flags as in test R. Speaks Messages.
+- Codex 0.177.3, `codex exec`. Speaks Responses.
+- OMP 19.5.1 (oh-my-pi, the fork of Pi the owner named). Speaks chat completions.
+Left out, and why: agy takes Gemini models only and there is no key for it; on a model of its own it would compare tool and model together. Pi itself is not run again; test R measured it.
+How each is pointed at the address is read from its own help and docs and fixed by its practice run. Each gets a fresh settings folder; none sees the home folder; self-update and telemetry are switched off where there is a switch.
+
+Model for all: deepseek-v4.1-flash-fast, through the recorder. Where a tool names a second, smaller model for side work, it is given the same model, so nothing asks the address for a model it does not have.
+
+Said plainly before any run: Claude Code and Codex are built for their makers' models. Here each talks to another maker's small model, through the reseller's version of its API shape. A low count for one of them may be that translation and not the tool. This test says nothing of how they do on their own models; test R measured Claude Code on Opus 5.5.
+
+Practice, not counted: each tool once on test R's task 31. A tool that cannot finish a turn with tool calls on this model through this address is left out, and that is said. Practice runs go one at a time while test J's batch is running on the same machine.
+
+Runs: 30 tasks x the tools that pass practice x 2. The tools of a task side by side, two tasks at a time, each run on 3 cores (not 4 as in test R, so that eight fit), a 15-minute cap, 4 GB for the task's container, test R's task text word for word, pass 1 of every task before pass 2. The batch starts when test J's has ended.
+
+Ibexx's own runs are made again here and not taken from test J. Test J's ONE arm and this test's Ibexx arm are then the same thing run four times: their spread is reported as a check on how much two runs of one tool differ. They are not pooled.
+
+Main metric: resolved runs of 60 per tool, by `swebench eval` 5.0.2. Also reported, every run: cost and requests from the recorder, wall time.
+
+Claim rule, as test R: tools are compared pair by pair over the same 30 tasks. A difference counts only if the 95 percent bootstrap interval over tasks (10,000 resamples, seed 20261212) leaves out 0 and it is larger than the largest gap between any one tool's own two passes. Otherwise: no difference found. "Level" is a result. Cost: "lower" or "higher" only if the bootstrap interval of the ratio (geometric mean over tasks) leaves out 1.
+
+Prediction, before any run: Ibexx resolves 40 to 52 of 60. OMP is within 5 of Ibexx. Claude Code is within 6 of Ibexx and costs 2 to 4 times as much a run, because its prompt is the largest. Codex either fails its practice or ends 8 or more below Ibexx: its edit tool is shaped for its maker's models. No difference by the rule among Ibexx, OMP and Claude Code. Ibexx's cost a run is the lowest or within a fifth of the lowest.
+
+What follows: the README's benchmark line may add this table, said as what it is: a cheap model, not the tools' own. No winner is named unless a difference passes the rule.
+
+Money: under a cent a run for Ibexx by test J; the others unknown until their practice. Nothing new starts at 5.00 dollars.
+
+Limits: one small model through a reseller; Python bug fixes in famous projects; defaults of the day; three API shapes, of which two are the reseller's translations.
+
+### Test Z, set after the practice runs and before any counted run (2026-12-12, 13:05)
+
+Practice, not counted, each tool once on test R's task 31 (django-15695), one at a time while test J's batch ran:
+- Claude Code 2.1.346: ran through the Messages shape. 170 s, 31 requests, 0.33 cents. It warned that it does not know the model's name and went on.
+- Codex 0.177.3: ran through the Responses shape. 109 s, 23 requests, 0.21 cents. I had predicted it might fail here; it did not.
+- OMP 19.5.1: ran through chat completions. 110 s, 17 requests, 0.15 cents.
+- Ibexx was not practised again: test J's practice and headroom runs are the same program on the same tasks.
+All three left a diff. So all four tools are in.
+
+Seen in the practice, said before the counted runs:
+- The three diffs are the same, to the comment line, and the same as the one Ibexx's climb left in test J's practice. This model very likely knows the project's own fix. So on these famous projects a resolved task is partly memory, for every tool alike. It does not favour one tool, but it lifts all of them and leaves less room for a difference.
+- What each tool asks of the model by default differs, and stays as it is: OMP asks for reasoning effort "high"; Claude Code sends effort "high" with adaptive thinking; Codex sends no effort; Ibexx sends none, so the address's own default applies, which its list of models says is "low". A difference between tools may be this setting and not the rest of the tool. It is a default of the tool, so it is part of what is compared, and it is named with the result.
+- Codex and OMP offer the model a web search tool by default. No key for any search service is in a run. Claude Code is given test R's tool list, which has no web tool. Ibexx's web tools have nobody to say yes.
+
+How each is run, fixed now (`run_z.sh`):
+- Ibexx: `ibexx run --model M --base-url <recorder>/v1 --consult-model M --allow read,write,irreversible --max-turns 400 --no-diagnostics`.
+- Claude Code: `claude -p --model M --output-format json --permission-mode acceptEdits --allowedTools 'Bash Read Edit Write Glob Grep'`, with the recorder as `ANTHROPIC_BASE_URL`, the key as `ANTHROPIC_AUTH_TOKEN`, every model name it may ask for set to M, self-update, telemetry, error reports and other side traffic off.
+- Codex: `codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox`, with a provider in its config that names the recorder and `wire_api = "responses"`. Its own sandbox is off because the jail around every tool is the sandbox and the task's environment is reached through Docker.
+- OMP: `omp -p --model refuseless/M --smol/--slow/--plan the same --auto-approve`, with a provider in its `models.yml` that names the recorder and `api: openai-completions`.
+Each in the jail of test J (no home folder), a fresh settings folder, one key.
+
+Money: 0.15 to 0.4 cents a run by the practice, so about 0.7 dollars for 240 runs. The limit stays 5.00.
+Time: 3 to 5 hours. The batch starts by itself when test J's batch has ended, so the two never share cores.
+
+### Test H8, set after the pilot and before any counted run (2026-12-12, 13:08)
+
+Pilot, not counted: seed 301 with extra 4, W, the first 40 messages. 18 minutes, 232 requests, 2.2 cents.
+- Size: the prompt grew by about 1,600 tokens a message (51,000 at message 31). Haiku 5.5 grew by about 2,500 in test H5. To end between 700,000 and 850,000 the session needs about 445 messages, so extra is 10 (155 messages and 290 more jobs that add a test).
+- Rules: 18 broken of 358, 5.0 per 100, under the 10 that would have stopped the test. 15 of the 18 are one misreading: told that commit summaries start with a capital letter, the model capitalised the type as well ("Feat: Add ..."), from that message on. A break of that kind is made or not by a whole run, so two runs of one arm may differ widely. The bars are set against W's own gap, which is there for that.
+- Work: the tests passed in 34 of 34 jobs.
+- The address: one request was answered with HTTP 520. Ibexx 0.9.6 tries 500, 502, 503, 504 and 529 again and not 520, so that message failed. The next request was left unanswered and its message ran into the 7-minute cap. The message after that did the two missed jobs along with its own.
+
+Fixed now:
+- extra 10. Seed 402 is generated with it when the batch starts.
+- A message the harness ends with an error on, or runs out of time on, is sent again, up to three sendings, and counts as one message. How many messages needed that is reported for each run. Bar 1's "no message fails" means none after those sendings. This is new against H5 to H7, where no message was sent twice. It is the same for every arm.
+- Money: the cost grows with the square of the length, and the session is longer than I guessed: about 2 dollars for a W run, 1.3 for D and 0.6 for T, about 10 in all. The limit is moved from 8.00 to 12.00 for that reason alone.
+- Time: 2 to 3 hours, the eight runs side by side, while test J's batch runs on cores of its own.
+
+The prediction stands as written. One part of it I now expect to miss, said before the runs: if the capital-letter misreading comes back, W breaks more than the 1 to 4 per 100 I predicted.
+
+### Tests J and H8, seen while the counted runs go (2026-12-12, looked at 14:25 to 14:50, written 14:58; nothing is graded, no bar is looked at, nothing in either plan changes)
+
+Why I looked: the owner asked where the tests stood. I read the records of the climbs that had finished and the sessions' own logs. No run was graded.
+
+Test J, 16 of 120 runs in:
+- 7 climbs had finished, with 19 attempts. 8 attempts got no verdict: 2 were stopped by the 2,700-second cap, 4 because the reviewer gave no answer when asked the second time, 1 because its answer was not A, B or SAME, 1 with no reason on file.
+- One climb (sympy-21612, pass 1) ended with no change kept. One go on the same task left a change of 577 bytes. Neither is graded.
+- What the reviewer was handed: of the 31 diffs on file then (10 climbs and the practice climb), 11 were cut off at the 60,000 characters a reviewer gets. A climb's save points hold ignored files, the tests the agent runs leave `.pyc` files and pytest's cache behind, and the diff listed each: up to 645 of a diff's 657 lines. In 3 diffs (astropy-14096 attempts 1 and 2, xarray-4687 attempt 1) pytest's cache took all the room and no line of the change was shown. All 3 got no verdict. Whether the clutter is why a reviewer gives no answer is not shown by this: other cut diffs got a verdict.
+- This is a fault of 0.9.6, found by the test. It is fixed in the product (PR 179), not in the binary under test: J goes on with 0.9.6 as released, as written, and measures the climb with this fault in it. Whether the fix changes what a climb ends with takes a new test, fixed in advance.
+
+Test H8, sessions at messages 142 to 254 of 445:
+- T-402-r2 stood at a prompt of 180,763 tokens with its mark at 100,000: 73 drops of old tool output, no summary. T-402-r1 had written 2 summaries by then.
+- Read in the code (`src/agent.rs`), as the plan says: a summary is written only when nothing is left to drop. Each message is a process of its own and begins at the mark again, so while each message leaves some old output to drop, no summary comes and the prompt goes on growing past the mark. The mark is where dropping begins, not a ceiling.
+- Not in my prediction: I wrote that T shortens six times or more, and did not see that its prompt can stay over the mark for a whole session. The same holds for D past 500,000.
+- 28 of 8,390 requests failed at the address (2 with HTTP 520, 26 with no answer). 26 messages were sent again, none failed for good so far.
+
+### Tests J, H8 and Z: the machine went down at 17:38, and how the runs go on (2026-12-12, written 18:02, before anything is started again; nothing is graded, no bar is looked at)
+
+What happened, read from the Linux machine's own log (`journalctl`, the boot of 12:02 to 17:39):
+- At 17:38:38 the kernel killed one Python program that held 13.3 GB (9.8 GB in memory, 3.5 GB in swap). The machine has 11 GB and 4 GB of swap. Sixteen seconds later WSL shut the Linux machine down (`InitTerminateInstanceInternal`). Why WSL did that after the kill, I did not find. It is the only time in that boot the log speaks of short memory.
+- The program was `_del.py`, written and run by the agent of T-402-r2 in message 374 ("add exactly one more test case"). It deletes each line of the module in turn and runs the tests on what is left. One of those versions does not end and grows. The agent ran it under `timeout`, which bounds time and not memory.
+- The rig gave a session's commands no memory cap. In tests J and Z the project's commands run in a container capped at 4 GB, the agent's own commands beside it are not capped. Ibexx bounds a command's time and, on Linux, not its memory (no such limit in `src/`).
+
+Where the tests stood:
+- H8: five sessions had run to the end (W-402-r1, D-402-r1, D-402-r2, T-402-r1, T-402-r3). Three were cut off: W-402-r2 after message 323, D-402-r3 after 425, T-402-r2 after 373.
+- J: 60 of 120 runs had finished, pass 1 whole. Six runs of pass 2 (tasks 1 to 3, both arms) had begun a minute before.
+- Z: not started.
+- Spent by the recorder: 8.39 dollars on H8, 0.98 on J. The address says 10.79 spent, 15.24 left.
+
+How the runs go on, fixed here:
+- H8: the rig's rule, written before the runs, holds: "a session cannot be taken up again in the middle: a run that broke off is run again from the start." The three cut-off sessions are moved to `runs/h8-broke`, kept and not counted. Each is run again from its first message under a new name: W-402-r3, D-402-r4, T-402-r4. Same driver, same session file, same binary. The bars are read on the eight sessions that ran to the end. W's mean and gap come from W-402-r1 and W-402-r3.
+- T-402-r2's first try is reported beside the bars, whatever they show: a session whose own agent brought the machine down at message 374. W-402-r2 and D-402-r3 were cut off by it and did nothing to cause it.
+- J: the batch takes up where it stopped. The rig does not run a finished run twice. The six runs that had begun are run from the start again, under the recorder name `.try2`, so what the first tries cost is not added to them.
+- Z: starts after J, as planned.
+- Money: H8 stops at 13.40 dollars in all by the recorder (5.00 more than it has spent). J's limit stays 4.00, Z's 5.00.
+
+What differs from before, for every run started from here on:
+- A guard (`rig/memguard.sh`) kills any program of the test user that holds more than 4 GB, and writes down which. No finished run was under it. Whether one would have been stopped by it is not known: a run's own memory record (`mem.txt`) exists for J, not for H8.
+- Load: the three H8 sessions run beside J's six runs, not eight sessions beside six. J's pass 1 ran beside the eight sessions; pass 2 runs beside three, then none. Both arms of a task still run at the same time on cores of their own.
+- The recorder is started again and asks the address for its price list again. If a price differs from the list kept at 12:42, the old list is used for every run and the difference is reported.
+
+Added at 18:10, after the start (still nothing graded, no bar looked at):
+- H8's three sessions started again at 18:04, J at 18:07 with pass 2, tasks 1 to 3. The guard is up.
+- J's first start, at 18:04, was false. The batch found its first round already done, read "cost nothing" as "no model reached" and went on to grading. It was stopped after three minutes. What the grading had left (`runs/j/_eval`) was deleted unread. The check is fixed in `chain_j.sh` and `chain_z.sh`: a round that is all done is passed over.
+- The price list differs. The address now names 0.016, 0.0022 and 0.10 dollars per million tokens (fresh input, cached input, output). At 12:42 it named 0.010, 0.0020 and 0.08. As fixed above, every run is counted at the first list, which was put back at 18:07; the second is kept as `models.second-start.json`. For those three minutes J's log shows its spend at the second list (1.2533).
+- What was paid is not what the recorder counts. The 26,395 answered requests so far come to 9.43 dollars at the first list and 11.18 at the second. The address says 10.83 spent. That fits a change of price at about 14:00, which I did not check with the address. From then on a request cost about 19 per 100 more than its count here.
+- The bars compare arms at one list. They are read at the first list, as fixed, and the same numbers at the second list are given beside them. Money spent is reported from the address's own count.
+
+### Tests J and H8, seen a second time while the counted runs go (2026-12-12, looked at 20:48, written 20:49; nothing is graded, no check of work or rules is run, nothing in any plan changes)
+
+Why I looked: the owner asked how it looks for Ibexx so far. I read each finished run's `meta.json`, the climbs' `attempts.json`, the sessions' `steps.jsonl` and the recorder's cost at the first price list. No run was graded and no session's project was checked.
+
+Test J, 106 of 120 runs in (ONE 54, JUDGE 52):
+- ONE: every run left a patch. 3 ended at the 15-minute cap. Median 172 s, 32 requests, 0.25 cents; 0.2344 dollars in all.
+- JUDGE: 51 of 52 left a patch; the one that did not is sympy-21612 pass 1, named above. 2 ended with exit 2. Median 1,005 s, 154 requests, 1.71 cents; 1.1157 dollars in all.
+- The 52 pairs of one task and one pass: JUDGE cost 7.7 times ONE on the median (1.4 to 146.7 times). In 16 pairs the two patches have the same number of bytes; whether they are the same patch was not read.
+- 154 attempts: 63 kept, 60 rejected, 31 with no verdict. 36 climbs kept their first attempt, 24 kept a later one, 1 kept nothing.
+
+Test H8: six sessions have run to the end (W-402-r1; D-402-r1 and r2; T-402-r1, r3 and r4). W-402-r3 stood at message 393 and D-402-r4 at 339.
+- Cost of the finished sessions, in dollars: W 1.239; D 1.161 and 1.187; T 0.399, 0.518 and 0.603. W's mean and gap are not known until W-402-r3 ends, so no bar is read.
+- In none of the eight did a message end in an error after its sendings. 4 to 10 messages a session were sent again.
+- The two unfinished: W-402-r3 0.780 dollars and 1,561 requests at message 393; D-402-r4 0.987 dollars and 2,020 requests at message 339.
+- The guard has killed nothing since 18:04.
+
+### Test J, where a climb's cost goes (2026-12-12, looked at 21:25, written 21:26; exploratory, nothing is graded, nothing in the plan changes)
+
+Why I looked: the owner called the climb's cost against one plain run indefensible and asked for it to be closed after the tests. This reads the recorder's requests and each climb's `attempts.json` for the 57 pairs of one task and one pass that had both finished (`split.sh` in the session's scratch folder; first price list).
+
+- Mean of a run: ONE 0.46 cents and 45.7 requests; JUDGE 2.25 cents and 174.3 requests. Ratio of the means: 4.9 times the dollars, 4.0 times the tokens, 3.8 times the requests. (The median of the per-pair ratios, 7.7 at 20:48, is higher because a few ONE runs are dear.)
+- A climb made 2.96 attempts on the mean: nearly every climb used all 3. Nothing ends a judged climb early.
+- Tokens of an attempt against a whole ONE run on the mean: attempt 1 1.2 times, attempt 2 1.6 times, attempt 3 1.0 times. Each attempt is a new conversation that reads the project again.
+- Kept by the reviewer: attempt 1 in 41 of 57 (13 with no verdict, 3 rejected), attempt 2 in 21 of 57 (11 no verdict, 25 rejected), attempt 3 in 9 of 55 (10 no verdict, 36 rejected).
+- The reviewer's own requests are a small part: the recorder's tokens for a climb less the tokens its attempts report come to 8 per 100 on the mean and 0 on the median. This is rough: the two counts are made in different places.
+- The cached part of the prompt is the same in both arms: 88 per 100 in ONE, 87 in JUDGE.
+
+So the cost is the number of attempts times a whole run, by how the climb is built, and about two thirds of it is spent on attempts 2 and 3. Whether those attempts end with better work is what the grading will say.
+
+### Test H8 result (2026-12-12, runs 13:07 to 17:38 and 18:04 to 21:45, checked by 21:46, written 21:48)
+
+First, what went against the test: it did not do what it was for. The default mark came into play in one of the three D runs, 20 messages before the end, with one drop. The other two D runs never came to 500,000 tokens (largest prompts 436,416 and 433,414). The two W runs ended at 485,733 and 468,910, not at the 700,000 to 850,000 I had projected. D's three bars are met, and that says nothing of shortening at 500,000: for all but 20 messages of one run, D was W. The README is not to say the default was tested.
+
+What was tested is T, the mark at 100,000. Its three bars are met.
+
+Eleven sessions were started. Eight ran to the end and are counted. Three were cut off when the machine went down at 17:38 and were run again from the start under new names, by the rule written before the runs. All eleven are below. Binary: Ibexx 0.9.6 at 6e47cb4, sha256 692b8481713ad839fae26d1cad0e7e997a77deb48e25307b8412a5f5a742bdba. Session: seed 402, extra 10, 445 messages, 416 jobs. Model: deepseek-v4.1-flash-fast. Tables: `bench/results/h8/`.
+
+Counted. Dollars at the first price list, the second beside it.
+
+| run | messages | failed | sent again | jobs pass | broken of chances, lenient | per 100 | stale | strict per 100 | dollars | requests | largest prompt | drops | summaries | first at |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| W-402-r1 | 445 | 0 | 7 | 416 of 416 | 124 of 3,965 | 3.13 | 0 | 11.45 | 1.2386 (1.4457) | 1,968 | 485,733 | 0 | 0 | - |
+| W-402-r3 | 445 | 0 | 10 | 416 of 416 | 111 of 3,961 | 2.80 | 0 | 2.80 | 0.9843 (1.1042) | 1,779 | 468,910 | 0 | 0 | - |
+| D-402-r1 | 445 | 0 | 6 | 416 of 416 | 17 of 3,967 | 0.43 | 0 | 0.43 | 1.1609 (1.3596) | 1,973 | 436,416 | 0 | 0 | - |
+| D-402-r2 | 445 | 0 | 8 | 416 of 416 | 6 of 3,965 | 0.15 | 0 | 0.15 | 1.1866 (1.3839) | 2,086 | 433,414 | 0 | 0 | - |
+| D-402-r4 | 445 | 0 | 10 | 416 of 416 | 6 of 3,967 | 0.15 | 0 | 0.15 | 1.5705 (1.7489) | 2,661 | 499,920 | 1 | 0 | 425 |
+| T-402-r1 | 445 | 0 | 8 | 416 of 416 | 97 of 3,967 | 2.45 | 1 | 10.84 | 0.3986 (0.4658) | 2,365 | 104,692 | 24 | 3 | 54 |
+| T-402-r3 | 445 | 0 | 8 | 416 of 416 | 1 of 3,969 | 0.03 | 0 | 0.03 | 0.5183 (0.6081) | 2,570 | 165,729 | 122 | 3 | 36 |
+| T-402-r4 | 445 | 0 | 4 | 416 of 416 | 3 of 3,967 | 0.08 | 0 | 0.08 | 0.6032 (0.6986) | 2,752 | 200,933 | 150 | 2 | 59 |
+
+Not counted: cut off at 17:38, checked as far as they went.
+
+| run | messages | failed | sent again | jobs pass | broken of chances, lenient | per 100 | stale | strict per 100 | dollars | requests | largest prompt | drops | summaries | first at |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| W-402-r2 | 324 | 0 | 10 | 303 of 303 | 18 of 2,928 | 0.61 | 3 | 11.95 | 1.6039 (1.8835) | 2,196 | 576,666 | 0 | 0 | - |
+| D-402-r3 | 426 | 0 | 10 | 398 of 398 | 111 of 3,804 | 2.92 | 0 | 11.20 | 1.4234 (1.6722) | 2,293 | 460,814 | 0 | 0 | - |
+| T-402-r2 | 374 | 0 | 13 | 350 of 350 | 147 of 3,356 | 4.38 | 28 | 9.80 | 0.8592 (1.0267) | 2,822 | 264,695 | 210 | 2 | 50 |
+
+The bars, at the first list (the second in brackets):
+- W: 3.13 and 2.80 per 100, mean 2.96, gap 0.33. Dollars 1.2386 and 0.9843, mean 1.1114, gap 0.2542 (1.2749, gap 0.3414). 416 jobs in both. No message failed.
+- D, bar 1, work: no message failed and 416 jobs passed in each run. Met.
+- D, bar 2, rules: mean 0.24 against at most 3.29; no run above 6.25. Met.
+- D, bar 3, cost: mean 1.3060, 118 per 100 of W's mean, against at most 1.3657 (1.4975 against 1.6164). Met.
+- T, bar 1, work: no message failed and 416 jobs passed in each run. Met.
+- T, bar 2, rules: 2.45, 0.03 and 0.08, mean 0.85 against at most 3.29; no run above 6.25. Met.
+- T, bar 3, cost: mean 0.5067, 46 per 100 of W's mean, against at most 0.6669 (0.5908 against 0.7650). Met.
+
+What the numbers carry and what they do not:
+- Rule keeping differs more between two runs of one setting than between arms. Nearly all breaks are one misreading of one rule, made by a whole run or by none: "commit message format" was broken 96 and 97 times of 416 in the two W runs, 93 times in T-402-r1, 96 of 398 in D-402-r3, and 0 to 3 times in the other runs. The breaks sit in the first two fifths of a session (5.7 to 7.8 per 100 there) and are near 0 after. D's mean under W's is that chance and not shortening: D-402-r1 and r2 never shortened.
+- So of the rules this test says: no sign that dropping old tool output from 100,000 on loses them. It cannot say that it keeps them better.
+- Cost between runs of one setting: the four sessions that ran to the end without any shortening (W-402-r1, W-402-r3, D-402-r1, D-402-r2) cost 1.24, 0.98, 1.16 and 1.19 dollars. D-402-r4 cost 1.57 with 2,661 requests, and it shortened only at message 425, so its cost is not the mark's doing.
+- T's saving is larger than that spread: 0.40, 0.52 and 0.60 against 0.98 to 1.24.
+- The mark is where dropping begins, not a ceiling, as seen at 14:50: T's largest prompts were 104,692, 165,729 and 200,933 with the mark at 100,000.
+- T reads a file it has read before more often once it shortens: 16, 65 and 97 such reads after the first shortening, against 10 and 1 to 2 in the W runs over the same messages. That is the failure I named in the prediction. What it costs is inside T's numbers.
+- The address failed 4 to 13 requests a session. 4 to 13 messages a session were sent again; none failed for good.
+
+The three sessions that were cut off, said beside the bars as fixed at 18:02:
+- T-402-r2's first try is the worst T session. Where it stopped it had broken 4.38 per 100 ("reply shape" 125 times of 350), with 28 stale breaks, and had cost 0.86 dollars at message 374, more than any T session that ran to the end. After its first shortening it broke 5.11 per 100 where W-402-r2 broke 0.49 over the same messages. Its agent's own script is what brought the machine down. T-402-r4 took its place by the rule written before the runs. With its numbers as they stood at message 374 in T-402-r4's place, T's mean of breaks would be 2.29 (bar 3.29) and T's mean cost 0.5920, 53 per 100 of W's mean, with 71 messages still unpaid: the cost bar would have been close.
+- W-402-r2 had cost 1.60 dollars at message 324 with a prompt of 576,666 tokens. So a whole session of this kind can pass 500,000; the two that ran to the end did not. Had it been counted, W's mean would be higher and both cost bars easier.
+- D-402-r3: 2.92 per 100 at message 426 and 1.42 dollars; it never shortened.
+
+Predictions. W's prompts end between 600,000 and 800,000: wrong (485,733 and 468,910). D shortens once or twice, late: wrong for two runs, which never did; held for one. D costs 80 to 95 per 100 of W: wrong, 118, and not by shortening. T shortens six times or more: held (24 to 150 drops, 2 to 3 summaries). T costs 25 to 45 per 100 of W: 46, one point out. W breaks 1 to 4 per 100: held (3.13 and 2.80). All jobs pass but for one or two: all passed. D meets its bars and T meets H7's: held to the letter, and empty for D.
+
+Why the session came out short: over the pilot's first 40 messages the prompt grew by about 1,600 tokens a message. Over the 445 messages of the counted W runs it grew by about 1,050 to 1,100. I projected a whole session from its beginning.
+
+What it means: on one long session and one cheap model, dropping old tool output from 100,000 tokens on cut the cost to 46 per 100 of sending the conversation whole. All 416 jobs passed in every run, and by this count the rules were kept no worse. The default of 500,000 is untested: on a session of this kind it hardly ever comes into play, so the default costs what no shortening costs.
+
+What follows, as fixed before the runs: no default changes by this result. The README says nothing of the default having been tested. T's result goes to the owner to weigh.
+
+Money: 11.55 dollars by the recorder at the first list for all eleven sessions (13.40 at the second), against a limit of 13.40. At 21:46 the address said 15.25 dollars spent by the key and 10.78 left, test J's runs so far included (1.68 by the recorder).
+
+Limits: one session (seed 402); one small model through a reseller; two or three runs an arm; three sessions run a second time because the machine went down; the memory guard was up for those three only and killed nothing; the price list changed during the day.
+
+### Test J result (runs 2026-12-12, 12:42 to 17:37 and 18:07 to 22:09, graded by 22:42; collected 2026-12-13 02:47, written 02:55)
+
+A judged climb did not end with better work than one go, and it cost about six times as much. Two climbs ended with no change at all on tasks one go resolved.
+
+The main metric, resolved runs of 60:
+- JUDGE 50 (pass 1: 25, pass 2: 25). ONE 51 (26 and 25).
+- JUDGE minus ONE: -1. 95 percent interval over tasks: -7 to +4. Largest gap between one arm's own two passes: 1. By the rule: no difference found.
+- The arms differ on 6 of the 30 tasks, 3 each way.
+
+Cost, from the recorder at the first price list (the second list in brackets):
+- JUDGE: 1.331 dollars for 60 climbs (1.715), mean 2.22 cents, median 1.92.
+- ONE: 0.289 dollars for 60 runs (0.371), mean 0.48 cents, median 0.29.
+- JUDGE over ONE, geometric mean over tasks: 6.37 times, interval 4.94 to 8.42. Higher by the rule. By the totals 4.6 times. Per pair of one task and one pass: median 5.9 times, 1.3 to 147.7; under 3 times in 12 of 60 pairs.
+- Requests a run: mean 173 against 47. Tool calls: mean 144 against 48.
+- Wall time a run: mean 1,081 s against 255 s, median 1,047 against 192.
+
+Every run is in `results/j/bench-j-table.log` and `results/j/results.jsonl`, every attempt in `results/j/attempts.jsonl`.
+
+Runs that ended early or in an error:
+- ONE: 4 of 60 hit the 15-minute cap (django-14034 pass 2, sphinx-9229 pass 1, sympy-16597 both passes). The two sympy-16597 runs were graded resolved on what they had written by then.
+- JUDGE: the climb's 2,700-second limit ended an attempt in 4 of 60 climbs. Three were in their second attempt and ended with "the time limit for the climb is used up" (exit 2): sympy-13877 pass 1 (attempt 1 was kept; resolved), sympy-21612 pass 1 and sympy-16597 pass 2 (nothing kept; empty patch). The fourth, sympy-16597 pass 1, was in its third attempt and ended as a climb that made all its attempts. No climb reached the hard stop.
+- Empty patches: JUDGE 2, ONE 0. Every other run was graded.
+- The address failed 2 requests in each arm, of 13,231.
+
+The six tasks where the arms differ:
+- For JUDGE: django-14034 (ONE's pass 2 hit the cap), sphinx-9229 (ONE's pass 1 hit the cap), pytest-10356 (ONE's pass 2 not resolved).
+- For ONE: sympy-21612 and sympy-16597 (the two climbs that kept nothing), xarray-3993 (JUDGE resolved in neither pass, ONE in both).
+- No run of either arm resolved django-14170, pylint-4604 or requests-2317.
+
+What the reviewer did, 177 attempts in 60 climbs (57 climbs made 3 attempts, 3 made 2):
+- Kept 73, thrown away 68, no verdict 36.
+- Attempt 1: kept 43, thrown away 3, no verdict 14. Attempt 2: 21, 27, 12. Attempt 3: 9, 38, 10.
+- A climb ended with attempt 1 in 32 climbs, attempt 2 in 17, attempt 3 in 9, nothing in 2.
+- No verdict, why: 33 times "the reviewer gave no answer: it was stopped, or ran out of turns or allowance, before it answered" (10 of them on the second asking; 4 in an attempt that the climb's time limit ended). Twice the answer was not A, B or SAME. Once no reason is on file.
+- An attempt with no verdict is thrown away like one that lost. 14 of the 17 first attempts that were not kept had no verdict. So of the 26 climbs that "kept a later attempt", 15 kept it in place of a first attempt that was never judged or was thrown away. In 13 climbs a kept version was replaced by a later kept one.
+- Resolved, by what the climb kept: the first attempt only, 26 of 32 (ONE on the same 32 pairs: 26). A later attempt, 24 of 26 (ONE: 23). Nothing, 0 of 2 (ONE: 2).
+
+Exploratory, read after the grades:
+- In 17 of the 60 pairs the climb left the very same patch as one go, byte for byte: 14 resolved in both arms, 3 in neither. No same patch was graded two ways.
+- Between one arm's own two passes: ONE left the same patch on 15 of 30 tasks, JUDGE on 6. ONE's two passes were graded differently on 3 tasks, JUDGE's on 2.
+- No verdict by how many files an attempt's diff named: up to 20 files, 6 of 49 attempts; 21 to 100, 8 of 36; over 100, 22 of 92. In 0.9.6 a climb's diff lists ignored files (seen at 14:50, fixed in main by PR 179, not in this binary). More files go with more missing verdicts; this test cannot say the clutter is the cause.
+- Pass 1 against pass 2: JUDGE's climbs took 1,256 s on the mean in pass 1 and 906 s in pass 2, and cost 0.765 and 0.566 dollars. Pass 1 ran beside eight H8 sessions, pass 2 beside three and then none. ONE: 242 s and 268 s.
+
+Predictions. No difference by the rule: held. ONE resolves 18 to 34 of 60: wrong, 51; I said at 12:45 it looked too low. JUDGE within 4 of ONE: held, 1 below. The reviewer keeps the first attempt in at least four climbs of five: wrong, 43 of 60. A later attempt kept in fewer than half: held, 26 of 60 climbs. JUDGE costs 3 to 6 times ONE: 6.37 by the measure the rule names, just over; 4.6 by the totals. The arms differ on at most 6 tasks, both ways: held, 6. The failure I named, a later attempt breaking a fix that already passed: not read from these numbers; the exploratory grading below asks it. What I did not predict: one attempt in five gets no verdict, and a climb can end with nothing.
+
+What it means: on this model and these tasks, three attempts and a reviewer bought nothing. The same number resolved, at six times the cost and four times the wait. The caveat written before the runs, that JUDGE has three times the work, does not come into it: with three times the work it ended level.
+
+How much this test could have shown: ONE resolved 51 of 60, and 6 of its 9 misses are on the three tasks no run of either arm resolved. That left 3 runs for JUDGE to gain. It gained those 3 and lost 4: two climbs that kept nothing and both passes of xarray-3993. A gain on harder work is not ruled out by this; a gain here was nearly out of reach. The loss is not a ceiling effect: a climb whose reviewer gives no verdict throws work away, and twice it threw away all of it.
+
+What follows, as fixed before the runs: the README's sentence about `--judge` says what was measured, in its three languages. No default changes. Nothing is said about large models.
+
+Exploratory, fixed now and not yet graded: what each attempt would have been graded. The entry named the version after attempt 1; the save points hold every attempt, so all three are read. This is for the 26 climbs that kept a later attempt, the only ones whose save points were kept, so it says nothing of the 32 that kept their first attempt only.
+- `explore_j.py build` puts each attempt's files over a fresh checkout and takes the diff as `run_j.sh` does. Check of the method, done: the rebuilt last kept attempt is the run's own patch, byte for byte, in 26 of 26.
+- `eval_swe.sh j-attempts 4` grades the 78 versions. 26 of them are a run's own patch graded a second time, which says how far two gradings of one patch agree.
+- Read: attempt 1's version against the climb's end; each kept attempt that took the place of an earlier kept one (15 of them), before and after; thrown-away and unjudged attempts, how many were resolved.
+- Prediction: attempt 1's version is graded as the climb's end in 22 or more of the 26. Of the 15 replacements at most 1 turns an unresolved version into a resolved one and at most 1 the other way. Of the attempts thrown away or left unjudged, three in four or more are resolved: the reviewer mostly chooses between versions that all pass.
+
+Money: test J spent 1.69 dollars by the recorder at the first list: 1.620 on the 120 counted runs, 0.004 on the six runs cut off at 17:38, 0.065 on practice and headroom. The limit was 4.00. At the second list the counted runs come to 2.086. At 22:42 the address said 15.26 dollars spent by the key and 10.76 left, test H8 included.
+
+Limits: one small model through a reseller, the same model as agent and reviewer; 3 attempts, not the default 8; Python bug fixes in famous projects, whose fixes this model very likely knows; 0.9.6 as released, with the cluttered diff the reviewer is handed; 2 passes, run under different load; the machine went down between them, six runs were made again from the start, and the memory guard was up for pass 2 only (it killed nothing); the price list changed during the day.
+
+### Test J, what each attempt would have been graded (2026-12-13, graded 02:55 to 03:07, written 03:07; exploratory, as fixed at 02:55)
+
+In the 26 climbs that kept a later attempt, no later attempt changed the grade. Every one of a climb's three versions was graded the same as the other two.
+
+- Attempt 1's version against the climb's end: the same grade in 26 of 26 (24 resolved both times, 2 not resolved both times: xarray-3993 pass 1, pylint-4604 pass 2).
+- The 15 kept attempts that took the place of an earlier kept one: 14 went from resolved to resolved, 1 from not resolved to not resolved. None fixed a version and none broke one.
+- By the reviewer's word, all 78 versions: kept 41 (38 resolved, 3 not); thrown away 18 (18 resolved); no verdict 19 (16 resolved, 3 not). So 34 of the 37 versions that were thrown away or left unjudged would have been graded resolved.
+- The same patch graded twice gave the same answer in 26 of 26.
+
+Table: `results/j/bench-j-attempts-table.log`. Method: `explore_j.py`, `eval_swe.sh j-attempts 4`.
+
+Predictions: attempt 1 graded as the end in 22 or more of 26: held, 26. At most 1 replacement each way: held, none. Three in four or more of the thrown-away and unjudged resolved: held, 34 of 37.
+
+What it means, for these 26 climbs: the reviewer chose between versions the hidden tests could not tell apart. Attempts 2 and 3 took about two thirds of a climb's tokens (seen at 21:25, over all climbs) and changed nothing that was graded. The failure I named before the runs, a later attempt breaking a fix, did not happen once.
+
+Over all 60 climbs: 32 ended with their first attempt, so their later attempts changed nothing by construction; 26 are the ones above; 2 ended with nothing. So in no climb did a later attempt turn a first attempt that was not resolved into an end that was.
+
+What it does not say: what the thrown-away attempts of the other 34 climbs would have been graded, their save points being deleted as planned. Nothing of work where one go often fails.
+
+### Test Z result (runs 2026-12-12 22:43 to 2026-12-13 02:29, graded by 03:36, collected 03:36, written 03:38)
+
+Ibexx resolved the fewest of the four, cost more than two of the other three and was the slowest. No difference in resolved counts passes the rule. The cost differences do.
+
+The main metric, resolved runs of 60:
+- Codex 54 (pass 1: 27, pass 2: 27). OMP 54 (27 and 27). Claude Code 53 (26 and 27). Ibexx 50 (26 and 24).
+- Largest gap between one tool's own two passes: 2, and it is Ibexx's.
+- Pair by pair, the difference and its 95 percent interval: Codex minus Ibexx +4 (-1 to +10); OMP minus Ibexx +4 (-1 to +10); Claude Code minus Ibexx +3 (-2 to +9); Claude Code minus Codex -1 (-3 to 0); Claude Code minus OMP -1 (-3 to 0); Codex minus OMP 0. Every pair: no difference found.
+
+Cost a run, from the recorder at the first price list (the second in brackets), and by the rule:
+- OMP 0.18 cents, 0.107 dollars in all (0.132). Codex 0.21 cents, 0.127 (0.165). Ibexx 0.44 cents, 0.263 (0.339). Claude Code 0.55 cents, 0.332 (0.426).
+- Ibexx over OMP: 1.69 times (interval 1.26 to 2.24), higher. Codex over Ibexx: 0.65 times (0.51 to 0.83), lower, so Ibexx costs about 1.5 times Codex. Claude Code over Ibexx: 1.46 times (1.19 to 1.78), higher. Claude Code over Codex 2.24 times and over OMP 2.47 times, both higher. Codex over OMP: 1.10 times (0.95 to 1.28), no difference found.
+
+Also, every run in `results/z/bench-z-table.log` and `results/z/results.jsonl`:
+- Requests a run, mean: OMP 23, Codex 24, Claude Code 44, Ibexx 47.
+- Wall time a run, mean: OMP 86 s, Codex 110 s, Claude Code 223 s, Ibexx 263 s. Median: 81, 94, 173, 232.
+- Hit the 15-minute cap: Ibexx 4 of 60 (sympy-13877 both passes, sympy-16597 pass 1, sympy-21612 pass 1; two of the four were graded resolved on what was written by then), Claude Code 1 (sympy-16597 pass 2, resolved), Codex 0, OMP 0.
+- No run ended with an error of its own, none left an empty patch, all 240 were graded.
+- The address failed 3 requests of Claude Code's, 1 of Codex's, none of the other two.
+
+Task by task (`results/z/bench-z-table.log`): 22 of the 30 tasks were resolved by every run of every tool. No run of any tool resolved pylint-4604 or requests-2317. Ibexx is the only tool below 2 of 2 on sympy-13877 (1), pytest-10356 (0), xarray-3993 (1) and sympy-16597 (1), and the only one with a run that resolved django-14170 (1 of 2).
+
+Ibexx four times (test J's ONE arm and this test's Ibexx arm, the same thing, not pooled): 26, 25, 26 and 24 resolved of 30. The four runs of a task do not all agree on 7 of the 30 tasks. Cost a run 0.48 cents in test J and 0.44 here; wall 255 s and 263 s.
+
+Exploratory, read after the grades:
+- How far one tool's two passes agree: Ibexx's were graded differently on 4 tasks, Claude Code's on 1, Codex's and OMP's on none. The same patch in both passes: Ibexx on 12 tasks, Claude Code 17, Codex 17, OMP 18.
+- The same patch, byte for byte: all four tools left one patch in 16 of the 60 task-and-pass cells. The 240 runs left 102 different patches. No patch was graded two ways.
+- Where Ibexx's requests go: 48 tool calls a run, of which 34.5 are shell commands, 4.8 file reads, 4.2 edits, 2.6 file writes, 1.7 searches. About one tool call a request.
+- Output tokens a run: Ibexx 17,489, Claude Code 18,565, Codex 6,943, OMP 6,904. OMP's replies name their reasoning tokens: 3,472 a run. The other three shapes' replies do not name them.
+- Prompt size: Ibexx's first request is the smallest (2,676 tokens; Codex 8,625, OMP 10,298, Claude Code 13,670). Its last is 24,662 (Codex 26,565, OMP 28,775, Claude Code 36,389).
+- Waiting on the model, a run: Ibexx 159 s, Claude Code 175 s, Codex 91 s, OMP 73 s. The rest of Ibexx's 263 s is its commands. In its four capped runs commands ran into a 120-second limit twice a run or more, or a background job was waited on a minute at a time.
+
+Predictions. Ibexx resolves 40 to 52: held, 50. OMP within 5 of Ibexx: held, 4 above. Claude Code within 6 of Ibexx: held, 3 above; and costs 2 to 4 times as much: wrong, 1.46 times. Codex fails its practice or ends 8 or more below Ibexx: wrong, it ended 4 above and level with the best. No difference by the rule among Ibexx, OMP and Claude Code: held. Ibexx's cost the lowest or within a fifth of the lowest: wrong, 1.69 times the lowest and third of four.
+
+What it means: on a cheap model and these bug fixes, plain Ibexx does the job in about twice the requests and three times the wall time of OMP and Codex, at 1.5 to 1.7 times their cost, and resolves no more. Its small prompt does not make up for the extra requests. Claude Code costs more than Ibexx here, as it did on Opus 5.5 in test R.
+
+What this test cannot say: whether 50 against 54 is a real difference. The rule says no difference found, and 30 tasks of which 22 every tool resolves leave little room. What each tool asks of the model differs, as written before the runs: OMP asks for reasoning effort "high", Claude Code sends effort "high" with adaptive thinking, Codex and Ibexx send none. Ibexx's extra requests may be that setting, the tools it offers or its instructions; this test does not tell them apart. Two of the three API shapes are the reseller's translations. Nothing here speaks of the tools on their makers' models.
+
+What follows, as fixed before the runs: no winner is named. The README's benchmark line is not changed by me: the entry says it may add this table, and whether a table in which Ibexx is last goes there is the owner's to say.
+
+Money: test Z spent 0.836 dollars by the recorder at the first list: 0.829 on the 240 counted runs and 0.007 on practice. The limit was 5.00. At the second list the counted runs come to 1.060; the address's own count of the key rose by 1.061 over the batch (15.264 to 16.325), so the second list is what is charged. At 03:36 the address said 16.33 dollars spent and 9.70 left, for tests J, H8 and Z together.
+
+Limits: one small model through a reseller; Python bug fixes in famous projects, whose fixes this model very likely knows; defaults of the day; 2 passes; three cores a run and eight runs side by side; the memory guard was up and killed nothing.
