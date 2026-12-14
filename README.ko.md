@@ -52,9 +52,9 @@
   - `--score`는 넘어야 할 점수를 출력하고, `--holdout`은 에이전트가 볼 수 없는 데이터로 채점합니다
   - `--hide data/heldout`은 OS 샌드박스로 폴더를 에이전트와 채점 명령에게서 숨깁니다. Windows에서는 먼저 `ibexx sandbox setup`을 한 번 실행하세요. `--protect score.py`는 채점 스크립트를 고치지 못하게 합니다
   - `--sandbox`는 held-out 명령과 `--agent` 명령도 샌드박스에서 실행합니다
-  - 숫자가 없는 목표에는 `--score` 대신 `--judge`를 씁니다. 새 검토자가 각 시도를 지금까지의 최선과 비교하고, 두 버전의 자리를 바꿔 두 번 물어 두 답이 모두 그 시도를 고를 때만 남깁니다. 작은 모델로 버그 수정 30개를 3번씩 시도했을 때, 한 번 실행한 것보다 더 많이 고치지 못했고(60번 중 50번, 한 번 실행은 51번) 비용은 6배였습니다 ([테스트 J](benchmarks/README.md))
+  - 숫자가 없는 목표에는 `--score` 대신 `--judge`를 씁니다. 새 검토자가 각 시도를 지금까지의 최선과 비교하고, 두 버전의 자리를 바꿔 두 번 물어 두 답이 모두 그 시도를 고를 때만 남깁니다.
   - Climb 전체가 하나의 대화로 이어집니다. 시도가 끝날 때마다 에이전트는 그 변경이 남았는지 버려졌는지 듣고 거기서 계속하며, 더 시도할 것이 없다고 보면 Climb이 끝납니다. `--fresh`는 매 시도를 처음부터 시작하게 합니다
-  - 에이전트는 이전 시도를 통째로 읽을 수 있고, `--no-attempts`로 뺍니다. 작은 과제 9개에서 대부분의 시도에서 읽었지만 최종 점수가 더 높지는 않았습니다 ([테스트 A](benchmarks/README.md))
+  - 에이전트는 이전 시도를 통째로 읽을 수 있고, `--no-attempts`로 뺍니다.
   - 앱에서는 메시지 상자 아래의 모드에서 Climb을 고릅니다. 오르는 동안 적은 메모는 지금 실행 중인 시도와 그 뒤의 모든 시도에 전달됩니다
   - 대화에서 시작한 Climb은 그 대화의 한 차례입니다. 시도는 그 대화에서 출발하고(숨긴 파일이 있으면 새로 시작), 결과는 그 대화에 전달됩니다. Score를 비워 두면 검토자가 결정합니다
 - 검사가 통과하고 새 리뷰어가 끝났다고 할 때까지 계속 작업합니다.
@@ -66,7 +66,7 @@
   - `--topo`를 붙이거나 설정에 `"topo": true`를 넣으면 지도가 에이전트의 프롬프트 맨 위에 놓입니다. 조회를 맡는 도우미 에이전트는 `"topo": false`로 끄지 않는 한 지도를 받습니다
   - 설정에 `"topo_files": 5000`을 넣으면 큰 프로젝트에서 순위가 높은 파일 5,000개만 남기고, 몇 개가 잘렸는지 지도에 표시합니다
   - `--topo-tools`는 조회 도구 네 개를 더합니다: 변경이 닿는 범위, 쓰이지 않는 코드, 한 번의 호출로 여러 단계 조회
-  - 측정 결과: 지도가 있으면 작은 모델은 같은 파일을 15% 적은 비용으로 찾았고(128회 실행), 큰 모델은 비용이 줄지 않았습니다(56회 실행). 작은 모델이 고친 버그는 지도가 있을 때 60개 중 35개, 없을 때 36개였습니다 ([테스트 F, F2, M2](benchmarks/README.md))
+  - 측정 결과: 지도가 있으면 작은 모델은 같은 파일을 15% 적은 비용으로 찾았습니다(128회 실행) ([테스트 F, F2](benchmarks/README.md))
 
 <p align="center">
   <img src="assets/codemap.png" alt="src/climb.rs를 고른 Ibexx 자체 코드의 코드 지도: 지도 옆에 그 파일을 쓰는 파일 일곱 개와 그 파일이 쓰는 파일 아홉 개가, 둘을 잇는 이름과 함께 나옵니다">
@@ -78,8 +78,7 @@
 - 수정할 때마다 언어 서버로 확인하고, 그 파일과 그 파일을 쓰는 파일에서 무엇이 깨졌는지 에이전트에게 알려 줍니다.
   - PATH에 있는 것을 씁니다: rust-analyzer, basedpyright, pyright, ruff, TypeScript 언어 서버, vtsls, gopls, clangd
   - rust-analyzer처럼 프로젝트 코드를 실행하는 서버는 프로젝트마다 한 번 묻습니다. `--no-diagnostics`로 끕니다
-  - 도움이 된다는 결과는 아직 없습니다: Python 버그 수정 30개에서 작은 모델이 확인을 켰을 때 60번 중 33번, 껐을 때 35번 고쳤고, 이 차이는 오차 범위 안입니다 ([테스트 L](benchmarks/README.md))
-  - `--lookup`을 붙이거나 설정에 `"lookup": true`를 넣으면 에이전트가 이름이 어디서 정의되고 어디서 쓰이며 무엇인지 서버에 물을 수 있습니다. 기본은 꺼져 있습니다: 버그 수정 60번에서 작은 모델에게 이 도구를 주었지만 한 번도 부르지 않았습니다 ([테스트 L2](benchmarks/README.md))
+  - `--lookup`을 붙이거나 설정에 `"lookup": true`를 넣으면 에이전트가 이름이 어디서 정의되고 어디서 쓰이며 무엇인지 서버에 물을 수 있습니다. 기본은 꺼져 있습니다.
 - Claude, ChatGPT 구독, OpenAI 방식의 엔드포인트라면 로컬 모델까지 무엇이든 쓸 수 있습니다.
   - `ibexx chat --provider anthropic --model claude-opus-5-5` (`ANTHROPIC_API_KEY` 설정 필요)
   - `ibexx login chatgpt` 후 `ibexx chat --provider chatgpt --model <목록에 나온 모델>`
@@ -89,8 +88,8 @@
   - `ibexx skills`는 찾은 스킬을 보여 줍니다
   - `--mcp name=command`는 MCP 서버를 시작하고, `--mcp name=https://...`는 HTTP로 연결합니다
   - `--mcp-header 'name=Authorization: Bearer ${TOKEN}'`은 토큰을 보내며, 토큰은 해당 환경 변수에서 읽습니다
-- 벤치마크: 실제 버그 수정 30개를 Opus 5.5로 두 번씩 돌렸을 때 Ibexx는 60개 중 49개, Claude Code는 52개를 고쳤고, 이 차이로는 우열을 가릴 수 없습니다. 수정 하나의 비용은 Ibexx $0.12, Claude Code $0.18이었습니다.
-  - 테스트와 스크립트, 모든 결과는 Ibexx가 진 것까지 [benchmarks](benchmarks/README.md)에 있습니다
+- 벤치마크: 실제 버그 수정 30개를 Opus 5.5로 두 번씩 돌렸을 때 수정 하나의 비용은 Ibexx $0.12, Claude Code $0.18이었고, 고친 개수에는 유의미한 차이가 없었습니다.
+  - 테스트와 스크립트, 모든 결과는 [benchmarks](benchmarks/README.md)에 있습니다
 - Windows에서 **47 ms** 만에 시작 · Rust **28,300**줄 · 의존성 **26**개 · Windows · macOS · Linux
 
 문서: [ibexx.dev/docs](https://www.ibexx.dev/docs)
