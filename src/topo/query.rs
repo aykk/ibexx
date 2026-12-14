@@ -94,7 +94,7 @@ impl Tool for Query {
                     let Some(pattern) = text("pattern") else {
                         bail!("step {}: `search` needs `pattern`", at + 1);
                     };
-                    let mut found: Vec<String> = grep(ctx, &ctx.workspace, pattern, 1)?
+                    let mut found: Vec<String> = grep(ctx, &ctx.workspace, pattern, 1, false, None)?
                         .into_iter()
                         .map(|(path, _, _)| path)
                         .collect();

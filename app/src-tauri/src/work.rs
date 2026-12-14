@@ -79,6 +79,18 @@ pub(crate) fn detail_of(tool: &str, args: &Value) -> String {
             "{text}\n\n{}",
             args.get("content").and_then(Value::as_str).unwrap_or("")
         ),
+        // several places of one file in one call: each as it would be shown alone
+        "edit_file" if args.get("edits").and_then(Value::as_array).is_some() => {
+            let mut shown = text.clone();
+            for edit in args["edits"].as_array().into_iter().flatten() {
+                shown.push_str(&format!(
+                    "\n\n- {}\n+ {}",
+                    edit.get("old").and_then(Value::as_str).unwrap_or(""),
+                    edit.get("new").and_then(Value::as_str).unwrap_or("")
+                ));
+            }
+            shown
+        }
         "edit_file" => format!(
             "{text}\n\n- {}\n+ {}",
             args.get("old").and_then(Value::as_str).unwrap_or(""),

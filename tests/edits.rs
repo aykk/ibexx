@@ -91,3 +91,63 @@ fn a_quote_found_nowhere_points_at_the_nearest_line() {
         .unwrap()
         .contains("a + b"));
 }
+
+#[test]
+fn several_edits_to_one_file_are_made_in_one_call_and_in_order() {
+    let (_dir, ws) = workspace();
+    fs::write(ws.join("a.py"), "a = 1\nb = 2\nc = 3\n").unwrap();
+    let said = edit(
+        &ws,
+        json!({"path": "a.py", "edits": [
+            {"old": "a = 1", "new": "a = 10"},
+            {"old": "c = 3", "new": "c = 30"},
+            // made on what the first one left: it quotes the first one's new text
+            {"old": "a = 10\nb = 2", "new": "a = 10\nb = 20"}
+        ]}),
+    )
+    .unwrap();
+    assert!(said.starts_with("Made 3 edits in a.py."), "{said}");
+    assert_eq!(
+        fs::read_to_string(ws.join("a.py")).unwrap(),
+        "a = 10\nb = 20\nc = 30\n"
+    );
+    // one edit given as a list is one edit, said as one
+    let said = edit(
+        &ws,
+        json!({"path": "a.py", "edits": [{"old": "c = 30", "new": "c = 3"}]}),
+    )
+    .unwrap();
+    assert!(said.starts_with("Edited a.py."), "{said}");
+}
+
+#[test]
+fn one_edit_of_several_that_does_not_fit_leaves_the_file_as_it_was() {
+    let (_dir, ws) = workspace();
+    let before = "a = 1\nb = 2\nc = 3\n";
+    fs::write(ws.join("a.py"), before).unwrap();
+    // the first fits and the second does not: neither is made
+    let why = edit(
+        &ws,
+        json!({"path": "a.py", "edits": [
+            {"old": "a = 1", "new": "a = 10"},
+            {"old": "no such line", "new": "x"}
+        ]}),
+    )
+    .unwrap_err();
+    assert!(
+        why.contains("edit 2 of 2") && why.contains("None of the 2 edits was made"),
+        "{why}"
+    );
+    assert_eq!(fs::read_to_string(ws.join("a.py")).unwrap(), before);
+    // an edit that names no `new`
+    let why = edit(&ws, json!({"path": "a.py", "edits": [{"old": "a = 1"}]})).unwrap_err();
+    assert!(why.contains("edit 1 of 1: missing string `new`"), "{why}");
+    // both ways of giving an edit in one call
+    let why = edit(
+        &ws,
+        json!({"path": "a.py", "old": "a = 1", "new": "x", "edits": [{"old": "b = 2", "new": "y"}]}),
+    )
+    .unwrap_err();
+    assert!(why.contains("not both"), "{why}");
+    assert_eq!(fs::read_to_string(ws.join("a.py")).unwrap(), before);
+}
