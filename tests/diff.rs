@@ -170,6 +170,8 @@ fn a_file_is_compared_with_what_it_was_at_a_save_point() {
 
 fn ibexx(ws: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(ws)
         .args(args)

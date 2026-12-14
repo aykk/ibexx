@@ -413,6 +413,8 @@ fn a_busy_service_is_asked_again_and_a_plan_at_its_limit_is_not() {
 fn a_run_on_the_plan_needs_a_sign_in_first() {
     let dir = tempfile::tempdir().unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(dir.path())
         .args([

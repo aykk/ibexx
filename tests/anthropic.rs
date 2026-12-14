@@ -27,6 +27,10 @@ struct Reply {
 /// that their rules and settings stay out of a test.
 fn program() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    // a key or gateway of the machine running the tests never reaches a run
+    command
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL");
     command.env(
         "IBEXX_HOME",
         std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
@@ -668,6 +672,66 @@ fn a_run_and_its_follow_up_keep_the_reasoning_across_processes() {
     }
     // the second process read the first one's reasoning back from disk
     assert_eq!(bodies[2]["messages"][1]["content"][0], reasoning("sig-1"));
+}
+
+#[test]
+fn with_only_an_anthropic_key_set_a_run_goes_to_claude_on_the_default_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().canonicalize().unwrap();
+    let (base_url, received) = stub(vec![
+        ok(reply(json!([{"type": "text", "text": "hi"}]), "end_turn")),
+        ok(reply(
+            json!([{"type": "text", "text": "hi again"}]),
+            "end_turn",
+        )),
+    ]);
+    // no provider, address or model named: the key alone decides. the stand-in
+    // address is given the way a gateway is
+    let first = program()
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["run", "say hi"])
+        .env("ANTHROPIC_API_KEY", "a-key")
+        .env("ANTHROPIC_BASE_URL", &base_url)
+        .stdin(Stdio::null())
+        .output()
+        .expect("ibexx should start");
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let (_, body) = received.recv().unwrap();
+    assert_eq!(body["model"], ibexx::model::Anthropic::DEFAULT_MODEL);
+
+    // the provider named and no model: the same default
+    let second = program()
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["run", "say hi", "--provider", "anthropic"])
+        .env("ANTHROPIC_API_KEY", "a-key")
+        .env("ANTHROPIC_BASE_URL", &base_url)
+        .stdin(Stdio::null())
+        .output()
+        .expect("ibexx should start");
+    assert!(second.status.success());
+    let (_, body) = received.recv().unwrap();
+    assert_eq!(body["model"], ibexx::model::Anthropic::DEFAULT_MODEL);
+
+    // with no key at all, the person is told how to start
+    let none = program()
+        .arg("--workspace")
+        .arg(&ws)
+        .args(["run", "say hi"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("ibexx should start");
+    assert!(!none.status.success());
+    let said = String::from_utf8_lossy(&none.stderr);
+    assert!(
+        said.contains("no model to run on") && said.contains("ANTHROPIC_API_KEY"),
+        "{said}"
+    );
 }
 
 #[test]

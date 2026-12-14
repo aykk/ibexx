@@ -921,6 +921,8 @@ impl Anthropic {
     }
 
     pub const DEFAULT_URL: &'static str = "https://api.anthropic.com";
+    /// The model of a run that names none, on Anthropic's API.
+    pub const DEFAULT_MODEL: &'static str = "claude-opus-5-5";
     /// The model for web lookups when nothing else is said and the
     /// conversation runs on a dearer one. A lookup is reading and reporting:
     /// in our tests the small model did it as well as the large one, at a

@@ -81,7 +81,7 @@
   - not shown to help yet: on 30 Python bug fixes a small model fixed 33 of 60 with the checks and 35 of 60 without, inside the noise ([test L](benchmarks/README.md))
   - `--lookup`, or `"lookup": true` in your settings, lets the agent ask the server where a name is defined, where it is used and what it is; off unless asked for: offered to a small model in 60 bug-fix runs, it was never called ([test L2](benchmarks/README.md))
 - Runs on Claude, your ChatGPT plan, or any OpenAI-style endpoint, local models included.
-  - `ibexx chat --provider anthropic --model claude-opus-5-5` with `ANTHROPIC_API_KEY` set
+  - `ibexx chat` with `ANTHROPIC_API_KEY` set runs on Claude Opus 5.5; `--model` picks another
   - `ibexx login chatgpt`, then `ibexx chat --provider chatgpt --model <one it lists>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder` for a local model through Ollama
   - `--fallback claude-sonnet-5-5` answers when the main model is overloaded or rate limited; in the app, Settings has a list to pick it from

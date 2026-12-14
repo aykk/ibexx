@@ -152,7 +152,10 @@ export default function Docs() {
           <p>In the app: enter an API key for Anthropic or Gemini, sign in with ChatGPT, or give the address of any server that speaks chat completions. Then open a project folder and say what you want done.</p>
           <p>On the command line, in the project folder:</p>
           <pre>{`export ANTHROPIC_API_KEY=...
-ibexx chat --provider anthropic --model claude-haiku-5-5`}</pre>
+ibexx chat`}</pre>
+          <p>
+            That runs on Claude Opus 5.5. <code>--model claude-haiku-5-5</code> picks another.
+          </p>
           <p>
             Any server that speaks chat completions works too, including a local one. Ibexx reads its key from <code>IBEXX_API_KEY</code>.
           </p>

@@ -448,6 +448,10 @@ fn a_projects_skill_under_a_hidden_path_is_left_out_and_with_none_there_is_no_to
 
 fn ibexx(ws: &Path, envs: &[(&str, &Path)], unset: &[&str], args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    // a key or gateway of the machine running the tests never reaches a run
+    command
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL");
     command.arg("--workspace").arg(ws).args(args);
     for name in unset {
         command.env_remove(name);

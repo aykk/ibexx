@@ -81,7 +81,7 @@
   - 도움이 된다는 결과는 아직 없습니다: Python 버그 수정 30개에서 작은 모델이 확인을 켰을 때 60번 중 33번, 껐을 때 35번 고쳤고, 이 차이는 오차 범위 안입니다 ([테스트 L](benchmarks/README.md))
   - `--lookup`을 붙이거나 설정에 `"lookup": true`를 넣으면 에이전트가 이름이 어디서 정의되고 어디서 쓰이며 무엇인지 서버에 물을 수 있습니다. 기본은 꺼져 있습니다: 버그 수정 60번에서 작은 모델에게 이 도구를 주었지만 한 번도 부르지 않았습니다 ([테스트 L2](benchmarks/README.md))
 - Claude, ChatGPT 구독, OpenAI 방식의 엔드포인트라면 로컬 모델까지 무엇이든 쓸 수 있습니다.
-  - `ibexx chat --provider anthropic --model claude-opus-5-5` (`ANTHROPIC_API_KEY` 설정 필요)
+  - `ANTHROPIC_API_KEY`가 설정되어 있으면 `ibexx chat`이 바로 Claude Opus 5.5로 실행됩니다. `--model`로 다른 모델을 고를 수 있습니다
   - `ibexx login chatgpt` 후 `ibexx chat --provider chatgpt --model <목록에 나온 모델>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder` (Ollama로 로컬 모델 사용)
   - `--fallback claude-sonnet-5-5`는 주 모델이 과부하이거나 속도 제한에 걸리면 대신 답합니다. 앱에서는 설정의 목록에서 고릅니다

@@ -43,6 +43,8 @@ fn run(p: &Place, task: &str, script: Value, more: &[&str]) -> Output {
     let file = p.root.join("script.json");
     fs::write(&file, script.to_string()).unwrap();
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(&p.ws)
         .args(["run", task, "--script"])

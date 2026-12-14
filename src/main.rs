@@ -353,6 +353,32 @@ impl AgentArgs {
             or_set(&mut self.effort, &set.effort);
             or_set(&mut self.plan_model, &set.plan_model);
         }
+        // a person with only an Anthropic key set runs on Claude, as in the
+        // other harnesses, and is not handed a list of flags to give. a model
+        // named for another endpoint is not sent there
+        let anthropic_key =
+            std::env::var("ANTHROPIC_API_KEY").is_ok_and(|key| !key.trim().is_empty());
+        if self.provider.is_none()
+            && self.base_url.is_none()
+            && self.api_key_env.is_none()
+            && anthropic_key
+            && self
+                .model
+                .as_deref()
+                .is_none_or(|name| name.starts_with("claude"))
+        {
+            self.provider = Some("anthropic".to_string());
+        }
+        if self.provider.as_deref() == Some("anthropic") {
+            self.model
+                .get_or_insert_with(|| Anthropic::DEFAULT_MODEL.to_string());
+            // a gateway in front of Anthropic's API, named the way other tools name it
+            if self.base_url.is_none() {
+                self.base_url = std::env::var("ANTHROPIC_BASE_URL")
+                    .ok()
+                    .filter(|url| !url.trim().is_empty());
+            }
+        }
         // Gemini is an OpenAI-style endpoint at a known address, with its own key
         if self.provider.as_deref() == Some("gemini") {
             self.base_url
@@ -871,7 +897,8 @@ fn setup(
             Arc::new(model)
         }
         _ => bail!(
-            "give --script <file>, or --provider anthropic or chatgpt and --model, or both --base-url and --model, or --agent <command>"
+            "no model to run on. Set ANTHROPIC_API_KEY to run on Claude ({}), or give --base-url and --model for any OpenAI-style endpoint (its key in IBEXX_API_KEY), or --provider gemini or chatgpt with --model. `ibexx settings` shows how to keep the choice",
+            Anthropic::DEFAULT_MODEL
         ),
     };
     // another model of the same endpoint, for one job: planning turns, helpers.
@@ -3426,8 +3453,13 @@ fn no_sandbox_here(args: &AgentArgs) -> Result<()> {
 fn active_session(workspace: &Path) -> Result<PathBuf> {
     let root = sessions_dir(workspace);
     let home = home::dir();
-    let dirs: Vec<PathBuf> = fs::read_dir(&root)
-        .with_context(|| format!("no sessions yet in {}", root.display()))?
+    // a folder nobody has run in has no sessions folder either. what the
+    // system said of the missing folder, and where it would be, meant
+    // nothing to the person
+    let Ok(listed) = fs::read_dir(&root) else {
+        bail!("no sessions yet in this folder: `ibexx run` or `ibexx chat` starts one");
+    };
+    let dirs: Vec<PathBuf> = listed
         .filter_map(|d| d.ok())
         .map(|d| d.path())
         .filter(|path| path.is_dir())
@@ -3457,7 +3489,7 @@ fn active_session(workspace: &Path) -> Result<PathBuf> {
     sessions.sort();
     sessions.pop().map(|(_, path)| path).ok_or_else(|| {
         if dirs.is_empty() {
-            anyhow!("no sessions yet")
+            anyhow!("no sessions yet in this folder: `ibexx run` or `ibexx chat` starts one")
         } else {
             anyhow!(
                 "no session of yours in this workspace. {} came with the folder or were made before sessions were told apart: `ibexx sessions` shows those that can be carried on",

@@ -403,6 +403,8 @@ fn the_gate_lets_a_remembered_call_through_and_still_asks_about_the_rest() {
 
 fn ibexx(ws: &Path, home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(ws)
         .args(args)
@@ -509,6 +511,8 @@ fn answering_always_in_a_chat_is_remembered_and_the_next_such_command_is_not_ask
         ]"#,
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(&ws)
         .args(["chat", "--script", &steps])
@@ -564,6 +568,8 @@ fn asking_chat(
 ) {
     let steps = script(ws.parent().unwrap(), "chat.json", steps);
     let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(ws)
         .args(["chat", "--script", &steps])

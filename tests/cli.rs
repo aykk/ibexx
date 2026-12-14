@@ -13,6 +13,10 @@ fn test_home() -> PathBuf {
 
 fn program() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    // a key or gateway of the machine running the tests never reaches a run
+    command
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL");
     command.env("IBEXX_HOME", test_home());
     command
 }
@@ -1626,4 +1630,22 @@ fn with_recheck_the_last_test_command_is_run_again_after_a_change_and_the_agent_
         said.contains("check this: Said the tests pass, but no test command ran after the last change (value.txt)."),
         "{said}"
     );
+}
+
+#[test]
+fn in_a_folder_with_no_session_yet_log_diff_and_undo_say_so_plainly() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().canonicalize().unwrap();
+    for command in ["log", "diff", "undo"] {
+        let out = ibexx(&ws, &[command]);
+        let said = text(&out.stderr);
+        assert!(!out.status.success(), "{command}: {said}");
+        assert!(
+            said.contains("no sessions yet in this folder"),
+            "{command}: {said}"
+        );
+        // not what the system said of a missing folder, nor where it would be
+        assert!(!said.contains("os error"), "{command}: {said}");
+        assert!(!said.contains("store"), "{command}: {said}");
+    }
 }

@@ -81,7 +81,7 @@
   - 尚未显示有帮助：在 30 个 Python 缺陷修复上，小模型开着检查时 60 次里修好 33 次，关掉时 35 次，差别在噪声之内（[测试 L](benchmarks/README.md)）
   - 加上 `--lookup`，或在设置里写 `"lookup": true`，智能体就能向服务器询问一个名字在哪里定义、在哪里被使用、是什么；默认关闭：在 60 次缺陷修复运行里把它提供给小模型，它一次也没有被调用（[测试 L2](benchmarks/README.md)）
 - 可用 Claude、你的 ChatGPT 订阅，或任何 OpenAI 风格的接口，包括本地模型。
-  - `ibexx chat --provider anthropic --model claude-opus-5-5`，需设置 `ANTHROPIC_API_KEY`
+  - 设置 `ANTHROPIC_API_KEY` 后，`ibexx chat` 直接在 Claude Opus 5.5 上运行；`--model` 可换别的模型
   - `ibexx login chatgpt`，然后 `ibexx chat --provider chatgpt --model <它列出的一个模型>`
   - `ibexx chat --base-url http://localhost:11434/v1 --model qwen2.5-coder`，通过 Ollama 用本地模型
   - `--fallback claude-sonnet-5-5` 在主模型过载或被限流时接手回答；在应用里从设置的列表中选择
