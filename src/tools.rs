@@ -1864,12 +1864,14 @@ pub(crate) fn grep(
     root: &Path,
     pattern: &str,
     per_file: usize,
+    ignore_case: bool,
+    glob: Option<&str>,
 ) -> Result<Vec<(String, usize, String)>> {
     // a match stays within one line, as in `rg`, unless the pattern asks
     // for a line break, as `rg -U` would
     let across_lines = pattern.contains("\\n") || pattern.contains('\n');
     let mut builder = RegexMatcherBuilder::new();
-    builder.multi_line(true);
+    builder.multi_line(true).case_insensitive(ignore_case);
     // crlf lets `$` end a line that ends in \r\n. it also makes a line
     // break a terminator, which a pattern over lines cannot have
     if !across_lines {
@@ -1886,7 +1888,18 @@ pub(crate) fn grep(
         .map(|n| n.get())
         .unwrap_or(2)
         .min(8);
-    walker(root, ctx).threads(threads).build_parallel().run(|| {
+    let mut walk = walker(root, ctx);
+    if let Some(glob) = glob {
+        // only the files the pattern names, as `rg -g` reads it
+        let mut only = ignore::overrides::OverrideBuilder::new(resolved(root));
+        only.add(glob)
+            .with_context(|| format!("invalid glob `{glob}`"))?;
+        walk.overrides(
+            only.build()
+                .with_context(|| format!("invalid glob `{glob}`"))?,
+        );
+    }
+    walk.threads(threads).build_parallel().run(|| {
         let matcher = matcher.clone();
         let found = &found;
         // as `rg` does: a file with a zero byte is binary, and its
@@ -1939,7 +1952,7 @@ impl Tool for Search {
         "search"
     }
     fn description(&self) -> &str {
-        "Search file contents with a regular expression, with ripgrep's engine. Honours .gitignore. A match stays within one line unless the pattern has `\\n` in it. Returns `path:line: text` matches."
+        "Search file contents with a regular expression, with ripgrep's engine. Honours .gitignore. A match stays within one line unless the pattern has `\\n` in it. Returns `path:line: text` matches. `context` adds the lines around each match, `glob` keeps to some files, and `mode` can list only the files or count the matches in each: what `grep -C`, `-g`, `-l` and `-c` would do in a shell, in one call."
     }
     fn schema(&self) -> Value {
         json!({
@@ -1947,7 +1960,11 @@ impl Tool for Search {
             "properties": {
                 "pattern": {"type": "string", "description": "Regular expression."},
                 "path": {"type": "string", "description": "File or directory to search. Defaults to the workspace root."},
-                "max_results": {"type": "integer", "minimum": 1}
+                "max_results": {"type": "integer", "minimum": 1},
+                "context": {"type": "integer", "minimum": 0, "maximum": 20, "description": "Lines to show before and after each match."},
+                "glob": {"type": "string", "description": "Only files matching this, such as `*.py` or `src/**/*.rs`."},
+                "ignore_case": {"type": "boolean"},
+                "mode": {"type": "string", "enum": ["matches", "files", "count"], "description": "matches (the default), files for the paths alone, count for matches a file."}
             },
             "required": ["pattern"]
         })
@@ -1960,11 +1977,48 @@ impl Tool for Search {
         let rel = args.get("path").and_then(Value::as_str).unwrap_or(".");
         let root = resolve_read(ctx, rel)?;
         let max = (u64_arg(args, "max_results").unwrap_or(50) as usize).max(1);
-        let mut hits = grep(ctx, &root, pattern, max)?;
+        let mode = args
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("matches");
+        if !["matches", "files", "count"].contains(&mode) {
+            bail!("`mode` is matches, files or count, not `{mode}`");
+        }
+        let context = (u64_arg(args, "context").unwrap_or(0) as usize).min(20);
+        let ignore_case = args["ignore_case"].as_bool() == Some(true);
+        let glob = args.get("glob").and_then(Value::as_str);
+        // a count is of every match in a file, not of the first few shown
+        let per_file = if mode == "count" { usize::MAX } else { max };
+        let mut hits = grep(ctx, &root, pattern, per_file, ignore_case, glob)?;
         if hits.is_empty() {
             return Ok("No matches.".to_string());
         }
         hits.sort();
+        if mode != "matches" {
+            let mut files: Vec<(String, usize)> = Vec::new();
+            for (path, _, _) in &hits {
+                match files.last_mut() {
+                    Some((last, n)) if last == path => *n += 1,
+                    _ => files.push((path.clone(), 1)),
+                }
+            }
+            let total = files.len();
+            let mut lines: Vec<String> = files
+                .into_iter()
+                .take(max)
+                .map(|(path, n)| {
+                    if mode == "count" {
+                        format!("{path}: {n}")
+                    } else {
+                        path
+                    }
+                })
+                .collect();
+            if total > max {
+                lines.push(format!("[showing the first {max} of {total} files]"));
+            }
+            return Ok(lines.join("\n"));
+        }
         // a search for a name, where this session has the code map: the
         // files that define it come first, so a cut-off list still holds
         // them, and one line ahead says where it is defined and who uses it
@@ -1979,11 +2033,15 @@ impl Tool for Search {
             hits.sort_by_key(|(path, _, _)| !defined.iter().any(|file| file == path));
         }
         let total = hits.len();
-        let mut lines: Vec<String> = hits
-            .into_iter()
-            .take(max)
-            .map(|(path, n, line)| format!("{path}:{n}: {line}"))
-            .collect();
+        let shown: Vec<(String, usize, String)> = hits.into_iter().take(max).collect();
+        let mut lines: Vec<String> = if context == 0 {
+            shown
+                .into_iter()
+                .map(|(path, n, line)| format!("{path}:{n}: {line}"))
+                .collect()
+        } else {
+            around(ctx, &shown, context)
+        };
         if total > max {
             lines.push(format!("[showing the first {max} matches]"));
         }
@@ -1992,6 +2050,48 @@ impl Tool for Search {
         }
         Ok(lines.join("\n"))
     }
+}
+
+/// The matches with the lines around them, as `grep -C` prints them: a
+/// matched line as `path:line: text`, a line of context as `path-line- text`,
+/// and `--` where two stretches do not touch. Lines keep their indentation
+/// here: the reader is about to edit them.
+fn around(ctx: &ToolCtx, hits: &[(String, usize, String)], context: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < hits.len() {
+        let path = &hits[at].0;
+        let mut end = at;
+        while end < hits.len() && &hits[end].0 == path {
+            end += 1;
+        }
+        let matched: Vec<usize> = hits[at..end].iter().map(|(_, n, _)| *n).collect();
+        let text = fs::read_to_string(ctx.workspace.join(path)).unwrap_or_default();
+        let all: Vec<&str> = text.lines().collect();
+        let mut last_shown = 0usize;
+        for (which, &n) in matched.iter().enumerate() {
+            let from = n.saturating_sub(context).max(1).max(last_shown + 1);
+            let to = (n + context).min(all.len());
+            // between two files, and between two stretches of one that do not touch
+            if !out.is_empty() && (which == 0 || from > last_shown + 1) {
+                out.push("--".to_string());
+            }
+            for line_no in from..=to {
+                let Some(line) = all.get(line_no - 1) else {
+                    break;
+                };
+                let line: String = line.chars().take(200).collect();
+                out.push(if matched.contains(&line_no) {
+                    format!("{path}:{line_no}: {line}")
+                } else {
+                    format!("{path}-{line_no}- {line}")
+                });
+            }
+            last_shown = last_shown.max(to);
+        }
+        at = end;
+    }
+    out
 }
 
 /// What a write to this path can do. A file that sessions read as the
@@ -2061,7 +2161,7 @@ impl Tool for EditFile {
         "edit_file"
     }
     fn description(&self) -> &str {
-        "Replace one exact occurrence of `old` with `new` in a file. Fails if `old` is missing or appears more than once."
+        "Replace one exact occurrence of `old` with `new` in a file. Fails if `old` is missing or appears more than once. To change several places of one file, give `edits` in place of `old` and `new`: they are made in order, all of them or none."
     }
     fn schema(&self) -> Value {
         json!({
@@ -2069,9 +2169,21 @@ impl Tool for EditFile {
             "properties": {
                 "path": {"type": "string"},
                 "old": {"type": "string", "description": "Exact text to replace. Must occur exactly once."},
-                "new": {"type": "string"}
+                "new": {"type": "string"},
+                "edits": {
+                    "type": "array",
+                    "description": "Several replacements in this file, in place of `old` and `new`. Each is made on the text the one before it left.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "old": {"type": "string", "description": "Exact text to replace. Must occur exactly once."},
+                            "new": {"type": "string"}
+                        },
+                        "required": ["old", "new"]
+                    }
+                }
             },
-            "required": ["path", "old", "new"]
+            "required": ["path"]
         })
     }
     fn effect(&self, args: &Value) -> Effect {
@@ -2079,68 +2191,127 @@ impl Tool for EditFile {
     }
     fn run(&self, ctx: &ToolCtx, args: &Value) -> Result<String> {
         let rel = str_arg(args, "path")?;
-        let old = str_arg(args, "old")?;
-        let new = str_arg(args, "new")?;
-        if old.is_empty() {
-            bail!("`old` must not be empty");
-        }
+        // one file a call, so that what is asked about a path, and what is
+        // kept from the agent by path, holds for every edit in it
+        let pairs: Vec<(&str, &str)> = match args.get("edits") {
+            Some(Value::Array(list)) if !list.is_empty() => {
+                if args.get("old").is_some() || args.get("new").is_some() {
+                    bail!("give `old` and `new`, or `edits`, not both");
+                }
+                let mut pairs = Vec::new();
+                for (n, edit) in list.iter().enumerate() {
+                    let field = |name: &str| {
+                        edit.get(name).and_then(Value::as_str).ok_or_else(|| {
+                            anyhow!("edit {} of {}: missing string `{name}`", n + 1, list.len())
+                        })
+                    };
+                    pairs.push((field("old")?, field("new")?));
+                }
+                pairs
+            }
+            _ => vec![(str_arg(args, "old")?, str_arg(args, "new")?)],
+        };
         let path = resolve_write(ctx, rel)?;
         let text = fs::read_to_string(&path).with_context(|| format!("reading {rel}"))?;
-        // a model quotes and writes a line break as a bare line feed. in a
-        // file with Windows line endings that left text spanning lines
-        // unfound, and gave added lines an ending unlike the ones around them.
-        let windows = uses_crlf(&text);
-        let (old, new) = if text.contains(old) {
-            let one_line = !old.replace("\r\n", "").contains('\n');
-            let new = if windows && one_line {
-                to_crlf(new)
-            } else {
-                new.to_string()
-            };
-            (old.to_string(), new)
-        } else if windows {
-            (to_crlf(old), to_crlf(new))
-        } else {
-            (old.to_string(), new.to_string())
-        };
-        let (old, new) = (old.as_str(), new.as_str());
-        match text.matches(old).count() {
-            0 => {
-                // quoted with other spaces at the start or end of its lines, as a
-                // model quotes from memory: found when the lines match without
-                // them, and only when they match in one place. a turn spent
-                // quoting again was the usual cost of a near miss.
-                match loose_match(&text, old) {
-                    Loose::One { start, end, indent } => {
-                        let new = reindent(new, &indent);
-                        let updated = format!("{}{}{}", &text[..start], new, &text[end..]);
-                        fs::write(&path, &updated).with_context(|| format!("writing {rel}"))?;
-                        let shown = landing(&updated, start, &text[start..end], &new);
-                        let problems = ctx.problems(&path, Some(&text), &updated);
-                        return Ok(format!(
-                            "Edited {rel}, where `old` matched once with other spaces at the start or end of its lines. {shown}{problems}"
-                        ));
-                    }
-                    Loose::Many(n) => bail!(
-                        "`old` text not found in {rel} as written, and found {n} times when spaces at the start and end of lines are left out; include more context so it is unique"
-                    ),
-                    Loose::None => bail!("`old` text not found in {rel}{}", nearest(&text, old)),
+        // every edit is made on the text in memory first: one that does not
+        // fit leaves the file as it was, with none of the others made
+        let many = pairs.len() > 1;
+        let mut updated = text.clone();
+        let mut landed = Vec::new();
+        for (n, (old, new)) in pairs.iter().enumerate() {
+            match replace_once(&updated, rel, old, new) {
+                Ok((next, shown, loose)) => {
+                    updated = next;
+                    landed.push((shown, loose));
                 }
-            }
-            1 => {}
-            n => {
-                bail!("`old` text appears {n} times in {rel}; include more context so it is unique")
+                Err(error) if many => bail!(
+                    "edit {} of {}: {error}. None of the {} edits was made.",
+                    n + 1,
+                    pairs.len(),
+                    pairs.len()
+                ),
+                Err(error) => return Err(error),
             }
         }
-        let at = text.find(old).expect("counted once above");
-        let updated = text.replacen(old, new, 1);
         fs::write(&path, &updated).with_context(|| format!("writing {rel}"))?;
         let problems = ctx.problems(&path, Some(&text), &updated);
-        Ok(format!(
-            "Edited {rel}. {}{problems}",
-            landing(&updated, at, old, new)
-        ))
+        if !many {
+            let (shown, loose) = &landed[0];
+            return Ok(if *loose {
+                format!("Edited {rel}, where `old` matched once with other spaces at the start or end of its lines. {shown}{problems}")
+            } else {
+                format!("Edited {rel}. {shown}{problems}")
+            });
+        }
+        let mut said = format!("Made {} edits in {rel}.", landed.len());
+        for (n, (shown, loose)) in landed.iter().enumerate() {
+            said.push_str(&format!(
+                "\n{}. {}{shown}",
+                n + 1,
+                if *loose {
+                    "`old` matched once with other spaces at the start or end of its lines. "
+                } else {
+                    ""
+                }
+            ));
+        }
+        Ok(format!("{said}{problems}"))
     }
+}
+
+/// One replacement in a file's text: the text after it, where it landed in
+/// words, and whether `old` was found only with the spaces at the start and
+/// end of its lines left out.
+fn replace_once(text: &str, rel: &str, old: &str, new: &str) -> Result<(String, String, bool)> {
+    if old.is_empty() {
+        bail!("`old` must not be empty");
+    }
+    // a model quotes and writes a line break as a bare line feed. in a
+    // file with Windows line endings that left text spanning lines
+    // unfound, and gave added lines an ending unlike the ones around them.
+    let windows = uses_crlf(text);
+    let (old, new) = if text.contains(old) {
+        let one_line = !old.replace("\r\n", "").contains('\n');
+        let new = if windows && one_line {
+            to_crlf(new)
+        } else {
+            new.to_string()
+        };
+        (old.to_string(), new)
+    } else if windows {
+        (to_crlf(old), to_crlf(new))
+    } else {
+        (old.to_string(), new.to_string())
+    };
+    let (old, new) = (old.as_str(), new.as_str());
+    match text.matches(old).count() {
+        0 => {
+            // quoted with other spaces at the start or end of its lines, as a
+            // model quotes from memory: found when the lines match without
+            // them, and only when they match in one place. a turn spent
+            // quoting again was the usual cost of a near miss.
+            match loose_match(text, old) {
+                Loose::One { start, end, indent } => {
+                    let new = reindent(new, &indent);
+                    let updated = format!("{}{}{}", &text[..start], new, &text[end..]);
+                    let shown = landing(&updated, start, &text[start..end], &new);
+                    return Ok((updated, shown, true));
+                }
+                Loose::Many(n) => bail!(
+                    "`old` text not found in {rel} as written, and found {n} times when spaces at the start and end of lines are left out; include more context so it is unique"
+                ),
+                Loose::None => bail!("`old` text not found in {rel}{}", nearest(text, old)),
+            }
+        }
+        1 => {}
+        n => {
+            bail!("`old` text appears {n} times in {rel}; include more context so it is unique")
+        }
+    }
+    let at = text.find(old).expect("counted once above");
+    let updated = text.replacen(old, new, 1);
+    let shown = landing(&updated, at, old, new);
+    Ok((updated, shown, false))
 }
 
 /// Where quoted text stands in a file when spaces at the start and end of

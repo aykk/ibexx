@@ -4266,3 +4266,58 @@ fn a_command_that_holds_too_much_memory_is_ended_and_says_so() {
         assert_eq!((small.code, small.over_memory), (Some(0), None));
     }
 }
+
+#[test]
+fn search_shows_the_lines_around_a_match_keeps_to_some_files_and_can_list_or_count() {
+    let (_guard, ws) = workspace();
+    write(
+        &ws,
+        "src/a.py",
+        "import os\n\ndef first():\n    value = 1\n    return value\n\ndef second():\n    Value = 2\n    return Value\n",
+    );
+    write(&ws, "src/b.txt", "value in a text file\n");
+    write(&ws, "docs/c.py", "value = 3\nvalue = 4\n");
+    let tools = Registry::builtin();
+    let ctx = ToolCtx::new(&ws);
+    let search = |args: Value| tools.get("search").unwrap().run(&ctx, &args).unwrap();
+
+    // the lines around each match, the match marked as before and the rest
+    // as `grep -C` marks them, with the indentation they have in the file
+    let around = search(json!({"pattern": "value = 1", "context": 1}));
+    assert_eq!(
+        around,
+        "src/a.py-3- def first():\nsrc/a.py:4:     value = 1\nsrc/a.py-5-     return value"
+    );
+    // two stretches that do not touch are set apart, and two that do are one
+    let apart = search(json!({"pattern": "import os|Value = 2", "context": 1}));
+    assert!(
+        apart.contains("src/a.py-2- \n--\nsrc/a.py-7- def second():"),
+        "{apart}"
+    );
+    let joined =
+        search(json!({"pattern": "value = 1|return value", "context": 1, "path": "src/a.py"}));
+    assert_eq!(joined.matches("--").count(), 0, "{joined}");
+    assert_eq!(joined.lines().count(), 4, "{joined}");
+
+    // only some files
+    let only = search(json!({"pattern": "value", "glob": "*.txt"}));
+    assert_eq!(only, "src/b.txt:1: value in a text file");
+    // whatever its case
+    let any_case = search(json!({"pattern": "VALUE = 2", "ignore_case": true}));
+    assert_eq!(any_case, "src/a.py:8: Value = 2");
+    assert_eq!(search(json!({"pattern": "VALUE = 2"})), "No matches.");
+
+    // the files alone, and how many matches each holds
+    let files = search(json!({"pattern": "value", "mode": "files", "glob": "*.py"}));
+    assert_eq!(files, "docs/c.py\nsrc/a.py");
+    let counted =
+        search(json!({"pattern": "value", "mode": "count", "max_results": 1, "glob": "*.py"}));
+    assert_eq!(counted, "docs/c.py: 2\n[showing the first 1 of 2 files]");
+    // a mode it does not have is refused, not taken for the usual one
+    let refused = tools
+        .get("search")
+        .unwrap()
+        .run(&ctx, &json!({"pattern": "value", "mode": "lines"}))
+        .unwrap_err();
+    assert!(format!("{refused:#}").contains("matches, files or count"));
+}
