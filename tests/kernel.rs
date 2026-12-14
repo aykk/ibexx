@@ -3025,6 +3025,8 @@ fn in_a_planning_turn_nothing_is_changed_or_run_and_nobody_is_asked() {
     // the agent is told it is planning, after the person's words and not as theirs
     assert_eq!(messages[1].content, "Rename alpha to beta.");
     assert!(messages[2].content.contains("this is a planning turn"));
+    // the choices it takes for the person go where they can be corrected before the work
+    assert!(messages[2].content.contains("as `decided` on its step"));
     assert!(messages[2]
         .content
         .starts_with("[From the harness, not typed by the person"));

@@ -212,8 +212,10 @@ fn from_hook(text: &str) -> String {
 /// How many times in one turn a Stop hook may send the agent on.
 const STOP_HOOK_ROUNDS: usize = 3;
 
-/// What the agent is told in a planning turn, after the person's words.
-pub const PLAN_FIRST: &str = "[From the harness, not typed by the person: this is a planning turn. If the message asks for nothing to be changed or run (a question, a greeting, a word to reply with), answer it now, with no plan and no tools. Otherwise find out what you need by reading, lay out the plan with set_plan, and say in a few lines what you will do and what you are unsure of. Change nothing and run no command: such calls are declined in this turn. The person will say when to start.]";
+/// What the agent is told in a planning turn, after the person's words. The
+/// choices a request leaves open go on the plan as `decided`, which the app
+/// lists under Assumptions, so they can be corrected before anything is built.
+pub const PLAN_FIRST: &str = "[From the harness, not typed by the person: this is a planning turn. If the message asks for nothing to be changed or run (a question, a greeting, a word to reply with), answer it now, with no plan and no tools. Otherwise find out what you need by reading and lay out the plan with set_plan. Where the request leaves a choice open (a name, which cases to cover, how something looks or behaves), take the likeliest and put it as `decided` on its step: the person sees each one and can keep or correct it before the work starts. Then say in a few lines what you will do. Change nothing and run no command: such calls are declined in this turn. The person will say when to start.]";
 
 const PLANNING: &str = "Declined: this is a planning turn. Nothing is changed or run until the person says to start. Lay out the plan instead.";
 
