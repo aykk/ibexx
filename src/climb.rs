@@ -1452,7 +1452,15 @@ impl Climb<'_> {
                     ended = Ended::AllowanceUsedUp;
                     break;
                 }
-                if self.patience.is_some_and(|p| misses >= p) {
+                // misses in a row end a climb that has a version to fall
+                // back on. where a reviewer decides, a first attempt it does
+                // not find closer says little, and the start is not what the
+                // task asks for: in test J2 two climbs gave up after two such
+                // misses and handed back the untouched folder, where one
+                // plain run had left a fix.
+                if self.patience.is_some_and(|p| misses >= p)
+                    && (self.judge.is_none() || best_attempt.is_some())
+                {
                     ended = Ended::OutOfPatience;
                     break;
                 }
@@ -1578,7 +1586,9 @@ impl Climb<'_> {
                     ended = Ended::AllowanceUsedUp;
                     break;
                 }
-                if self.patience.is_some_and(|p| standing.misses >= p) {
+                if self.patience.is_some_and(|p| standing.misses >= p)
+                    && (self.judge.is_none() || standing.best_attempt.is_some())
+                {
                     ended = Ended::OutOfPatience;
                     break;
                 }
@@ -2110,7 +2120,9 @@ impl Climb<'_> {
             .is_some_and(|t| self.goal.reached(best_score, t))
         {
             Some(Ended::TargetReached)
-        } else if self.patience.is_some_and(|p| misses >= p) {
+        } else if self.patience.is_some_and(|p| misses >= p)
+            && (self.judge.is_none() || best_attempt.is_some())
+        {
             // Only a resumed climb gets here: it was cut off between writing
             // its last attempt and writing its end.
             Some(Ended::OutOfPatience)
