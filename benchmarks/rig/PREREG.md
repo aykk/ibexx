@@ -2747,3 +2747,14 @@ What follows, fixed now: if IBG or IBGT meets bar 1, the guidance goes into the 
 Money: about 1.3 dollars at the first price list. Nothing new starts at 3.00. It starts when test J2's batch and grading have ended.
 
 Limits: as test Z. One small model; a rules file is not the system prompt, though both reach the model at the start of a session.
+
+### Test Z3, one arm added and one binary changed, before any run of it (2026-12-14, written 01:08)
+
+The owner said, the same night, that a prompt line is not engineering and that the mechanism on the harness side should be looked for as well. One is built: with `--recheck`, after a reply that changed files the harness runs the agent's last test command again itself and puts how it ended under the change (PR 189, off by default). It gets an arm of its own here, so that a test cycle is not spent on it alone.
+
+- New arm IBR: the binary of IBT with `--recheck`, no guidance. Six arms of one task side by side, three cores each.
+- The binary of IBT, IBGT and IBR is built from main after PR 189, not after PR 187 as written above. It also holds PR 188, which prints lines at the end of a run and changes nothing the model sees. IB0 and IBG keep test J2's binary.
+- Bar for IBR, against IBT in this batch: requests lower by the rule, cost not higher by the rule, resolved not lower by the rule. Reported: how many times a run's check was run again, how many of those passed, and the seconds they took.
+- Prediction: IBR makes 32 to 40 requests a run where IBT makes 40 to 47: the model runs its check itself anyway about half the time. Wall time level with IBT or higher, since a check now runs after every change; one or two more runs hit the 15-minute cap. Resolved within 3 of IBT. Bar met on requests, cost level.
+- Money: about 1.6 dollars now. The stop stays at 3.00.
+Nothing else of the entry changes.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# one bug-fix run of test Z3: ibexx as it was (IB0), with guidance on how to work given as its rules file (IBG), with the two tool changes of PR 187 (IBT), with both (IBGT), and OMP. usage: run_z3.sh <phase> <tool IB0|IBG|IBT|IBGT|OMP> <tasks file under secret/> <position, 1-based> <rep> <cap seconds> <slot 1-8>
+# one bug-fix run of test Z3: ibexx as it was (IB0), with guidance on how to work given as its rules file (IBG), with the two tool changes of PR 187 (IBT), with both (IBGT), with the harness running the last check again after a change (IBR, --recheck), and OMP. usage: run_z3.sh <phase> <tool IB0|IBG|IBT|IBGT|IBR|OMP> <tasks file under secret/> <position, 1-based> <rep> <cap seconds> <slot 1-8>
 # tools: IB ibexx 0.9.6 (the flags of test J's ONE arm), CC claude code, CX codex, OMP oh-my-pi. each headless,
 # each at its defaults, each on the same model through the recorder in the shape it speaks: chat completions
 # (IB, OMP), messages (CC), responses (CX). the same task text, jail and grading as test J.
@@ -17,9 +17,10 @@ MODE=rec
 # only the reseller's key is taken from the key file, and it is handed to the one tool that runs
 KEY=$(sed -n 's/^REFUSELESS_API_KEY=//p' "$HOME/.ibexx-eval/keys.env")
 case "$SLOT" in 1) PORT=8951; CPUS=0-2 ;; 2) PORT=8952; CPUS=3-5 ;; 3) PORT=8953; CPUS=6-8 ;; 4) PORT=8954; CPUS=9-11 ;; 5) PORT=8955; CPUS=12-14 ;; 6) PORT=8956; CPUS=15-17 ;; 7) PORT=8957; CPUS=18-20 ;; 8) PORT=8958; CPUS=21-23 ;; *) echo "slot 1 to 8"; exit 2 ;; esac
-case "$ARM" in IB0|IBG|IBT|IBGT|OMP) ;; *) echo "tool IB0, IBG, IBT, IBGT or OMP"; exit 2 ;; esac
-# the two arms with the tool changes run the binary built from main after PR 187
-case "$ARM" in IBT|IBGT) BINDIR=$HOME/ibexx-eval/ibexx-bin-z3; BIN=$BINDIR/ibexx ;; esac
+case "$ARM" in IB0|IBG|IBT|IBGT|IBR|OMP) ;; *) echo "tool IB0, IBG, IBT, IBGT, IBR or OMP"; exit 2 ;; esac
+# the arms with the tool changes run the binary built from main after PRs 187 to 189
+RECHECK=""; [ "$ARM" = IBR ] && RECHECK="--recheck"
+case "$ARM" in IBT|IBGT|IBR) BINDIR=$HOME/ibexx-eval/ibexx-bin-z3; BIN=$BINDIR/ibexx ;; esac
 
 field() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[int(sys.argv[2]) - 1][sys.argv[3]])' "$B/secret/$TASKS" "$POS" "$1"; }
 IID=$(field instance_id); IMAGE=$(field image); REPO=$(field repo)
@@ -73,9 +74,9 @@ START=$(date +%s.%N)
 # no --yes: reads, writes and commands run without asking, and a web search or page fetch has
 # nobody to ask, so it is refused
 case "$ARM" in
-IB0|IBG|IBT|IBGT)
+IB0|IBG|IBT|IBGT|IBR)
   IBEXX_API_KEY="$KEY" IBEXX_PROMPT="$PROMPT" IBEXX_HOME="$RUN/ibexx-home" taskset -c "$CPUS" $JAIL --bind "$RUN/ibexx-home" "$RUN/ibexx-home" \
-    timeout "$CAP" sh -c "$BIN --workspace /testbed run \"\$IBEXX_PROMPT\" --model $MODEL $VIA --allow read,write,irreversible --max-turns 400 --no-diagnostics" \
+    timeout "$CAP" sh -c "$BIN --workspace /testbed run \"\$IBEXX_PROMPT\" --model $MODEL $VIA --allow read,write,irreversible --max-turns 400 --no-diagnostics $RECHECK" \
     > "$RUN/out.log" 2>&1 < /dev/null & ;;
 CC)
   # its own address and key are the recorder and the reseller's; every model name it may ask for is the one model

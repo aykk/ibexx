@@ -1,11 +1,11 @@
 #!/bin/sh
-# test Z3, the counted batch: the five arms of one task side by side, one task at a time, each run on three cores. usage: chain_z3.sh <dollars at which nothing new starts> [cap] ["tools"]
+# test Z3, the counted batch: the six arms of one task side by side, one task at a time, each run on three cores. usage: chain_z3.sh <dollars at which nothing new starts> [cap] ["tools"]
 # test M's 30 tasks, the tools of a task side by side, two tasks at a time (eight slots of three cores), pass 1
 # of every task before pass 2, then grading. writes runs/z3.done. it can be started again after a break: a run
 # that already left its meta.json is not done twice.
 # money: everything test Z has spent (practice included) is read from the recorder's log before every round.
 B=$HOME/ibexx-eval/bench; L=$HOME/ibexx-eval/logs
-LIMIT="$1"; CAP=${2:-900}; TOOLS=${3:-"IB0 IBG IBT IBGT OMP"}
+LIMIT="$1"; CAP=${2:-900}; TOOLS=${3:-"IB0 IBG IBT IBGT IBR OMP"}
 cd $B || exit 1
 BIN=$HOME/ibexx-eval/ibexx-bin-j2/ibexx; BIN3=$HOME/ibexx-eval/ibexx-bin-z3/ibexx
 ZT=$HOME/ibexx-eval/z-tools
@@ -21,7 +21,7 @@ cp runs/rl-rec/models.json runs/rl-rec/models.z3-start.json; cp runs/rl-rec/mode
 {
   echo "batch started $(date), cap $CAP s, tools $TOOLS, model ${RL_MODEL:-deepseek-v4.1-flash-fast}"
   echo "ibexx of IB0 and IBG: $($BIN --version) at $(cat $HOME/ibexx-eval/ibexx-bin-j2/commit), binary sha256 $(sha256sum $BIN | cut -c1-64)"
-  echo "ibexx of IBT and IBGT: $($BIN3 --version) at $(cat $HOME/ibexx-eval/ibexx-bin-z3/commit), binary sha256 $(sha256sum $BIN3 | cut -c1-64)"
+  echo "ibexx of IBT, IBGT and IBR: $($BIN3 --version) at $(cat $HOME/ibexx-eval/ibexx-bin-z3/commit), binary sha256 $(sha256sum $BIN3 | cut -c1-64)"
   echo "rules file of IBG and IBGT: sha256 $(sha256sum rig/z3-rules.md | cut -c1-64)"
   echo "omp: $(PATH=$ZT/bun/bun-linux-x64:$PATH HOME=/tmp/omp-version-home $ZT/omp/node_modules/.bin/omp --version 2>&1 | head -1)"
   echo "recorder: $($B/mitmenv/bin/mitmdump --version 2>&1 | head -1)"
