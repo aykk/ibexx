@@ -2867,3 +2867,48 @@ Said beside the result:
 Money: 1.34 dollars by the recorder at the first list (limit 3.00), 1.78 at the second. The address: 20.41 dollars spent by the key and 5.62 left at the start, 21.99 and 4.03 at the end.
 
 Limits: as test Z. One small model; 30 bug fixes it likely knows; a rules file, not the system prompt.
+
+## Test Z4: does the guidance, now in the system prompt, cut requests and cost on tasks it was not written from? (2026-12-14, written 17:28, fixed before the tasks are picked and before any run)
+
+Why: test Z3's guidance met its bar on the 30 tasks it was written from. Its entry said it runs once more on 30 tasks neither it nor I have seen before it ships. It is now in the system prompt (pull request 192, a draft), which is what would ship, so that is what is run.
+
+Tasks: 30 SWE-bench Verified tasks, 10 of each of the three difficulty labels test M used, in the order of a shuffle with seed 20261214. Left out: every task that any earlier run of mine used, read from the task of every `meta.json` under `runs/` and every task file under `secret/`, and test R's practice task. Picked by `pick_z4.py`, its list written at the start of the batch. I do not read the tasks' text before the runs.
+
+Arms, the same model, jail, 15-minute cap, task text and three cores a run as test Z3; the three arms of a task side by side, two tasks at a time; pass 1 of every task before pass 2:
+- BASE: Ibexx from main at 0f7385ec (the base of pull request 192), built in WSL.
+- GUIDE: Ibexx from pull request 192 at dc1373fc: the same code with the guidance in the system prompt.
+- OMP 19.5.1, as in test Z3.
+
+Bars for GUIDE against BASE, by test Z's rules within this batch (seed 20261214):
+1. Requests lower: the interval of the ratio wholly under 1.
+2. Cost lower: the interval wholly under 1.
+3. Resolved not lower by the rule.
+Reported beside them and no bar: GUIDE and BASE each against OMP on requests, cost, wall time and resolved; calls by kind (`explore_z.py`).
+
+Prediction: GUIDE makes 0.80 to 0.92 times BASE's requests and costs 0.75 to 0.92 times as much; resolved within 3 of BASE; all three bars met, which I put at about 6 in 10. OMP resolves 2 to 5 more than BASE, as in test Z3, and BASE costs 1.3 to 1.6 times OMP. How it would fail: the lines fit the tasks they were written from and not others; or in the system prompt they act less than as a rules file.
+
+What follows, fixed now: all three bars met, pull request 192 is merged. Any missed, it is closed, and the guidance stays out. The README says nothing of it either way.
+
+Money: about 0.9 dollars at the second price list. Nothing new starts at 2.00 by the recorder. At 17:18 the address said 4.03 dollars left.
+
+Limits: one small model; bug fixes in Python; 30 tasks of a benchmark this model may know.
+
+## Test J3: the judged climb after its patience fix (2026-12-14, written 17:28, fixed before any run)
+
+Why: test J2's carried climb missed bar 4 because two misses in a row also ended a climb that had kept nothing, which hands back the untouched folder. Pull request 190 changed that: misses are counted only once a version is kept. This test runs it.
+
+Arms, test M's 30 tasks as in test J2, two passes, the same model, jail and caps (a climb gets three times the 15 minutes): ONE, one run; CARRIED, `climb --judge --attempts 3`, its conversation carried on. Both from main at 0f7385ec, the binary of test Z4's BASE. The two arms of a task side by side, two tasks at a time. It starts when test Z4 and its grading have ended.
+
+Bars for CARRIED against ONE, test J2's:
+1. Cost at most 1.5 times ONE, the interval's upper end under 2.0.
+2. Resolved not lower by the rule.
+3. At most 2 of 100 attempts with no verdict.
+4. No climb ends with nothing kept after an attempt that changed a file.
+
+Prediction: bar 4 met; bar 3 met; bar 2 met by the rule; bar 1 missed again, 1.7 to 2.0 times ONE, a little above test J2's 1.75 because climbs that kept nothing now go on. How it would fail: a climb that kept nothing runs on to its time limit and still ends empty.
+
+What follows, fixed now: if all four are met, the README's sentence on `--judge` says what it costs and buys on this test. If bar 4 is missed, the cause is found before anything else is built on the climb.
+
+Money: about 1.0 dollar at the second list. Nothing new starts at 1.50 by the recorder.
+
+Limits: as test J2. Bug fixes this model likely knows, where one run is near its ceiling, so the climb has little room to show a gain.
