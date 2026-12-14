@@ -1640,7 +1640,10 @@ fn in_a_folder_with_no_session_yet_log_diff_and_undo_say_so_plainly() {
         let out = ibexx(&ws, &[command]);
         let said = text(&out.stderr);
         assert!(!out.status.success(), "{command}: {said}");
-        assert!(said.contains("no sessions yet in this folder"), "{command}: {said}");
+        assert!(
+            said.contains("no sessions yet in this folder"),
+            "{command}: {said}"
+        );
         // not what the system said of a missing folder, nor where it would be
         assert!(!said.contains("os error"), "{command}: {said}");
         assert!(!said.contains("store"), "{command}: {said}");
