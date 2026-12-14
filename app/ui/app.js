@@ -787,6 +787,17 @@ function rejectChoice(choice, instead) {
   tellAgent(words);
 }
 
+// what each kind of finding is called on screen
+const NOTICED_WORDS = {
+  "new package": "New package",
+  "stub left": "Unfinished",
+  "test weakened": "Weakened test",
+  "test deleted": "Deleted test",
+  "new file": "Created",
+  "deleted file": "Deleted",
+  changed: "Edited",
+};
+
 // an assumption corrected in place: kept as the person wrote it, and the agent told
 function correctChoice(choice, now) {
   camp.corrected.set(choice, now);
@@ -898,7 +909,7 @@ function showChoices() {
     const show = el("button", "show", "Show");
     show.title = "See what changed in it";
     show.onclick = () => showDiff(one.path);
-    row.append(el("span", "kind", one.kind), name, show);
+    row.append(el("span", "kind", NOTICED_WORDS[one.kind] || one.kind), name, show);
     unplanned.append(row);
   }
 }

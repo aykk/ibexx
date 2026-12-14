@@ -2589,14 +2589,14 @@ fn what_the_files_were_found_to_hold_is_listed_whether_or_not_anything_named_it(
         return;
     };
     assert_eq!(result["shown"], true);
-    assert_eq!(result["heading"], "Not mentioned");
+    assert_eq!(result["heading"], "Changes it didn't mention");
     // the findings stand whatever was said; of the plain files only the one nothing named
     assert_eq!(
         result["rows"],
         serde_json::json!([
-            ["new package", "papaparse"],
-            ["stub left", "exportPdf"],
-            ["new file", "src/csv.ts"]
+            ["New package", "papaparse"],
+            ["Unfinished", "exportPdf"],
+            ["Created", "src/csv.ts"]
         ])
     );
 }

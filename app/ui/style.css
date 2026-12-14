@@ -389,9 +389,9 @@ body.no-panel #panel { display: none; }
 .choices .judge:hover, .choices .judge:focus-visible { background: var(--hover); color: var(--bright); outline: none; }
 .choices .verdict { color: var(--peach); }
 #unplanned .outside { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
-#unplanned .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px var(--mono); color: var(--bright); }
+#unplanned .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px var(--mono); color: var(--bright); }
 /* what kind of finding: as quiet as a label, and as wide in every row, so the things line up */
-#unplanned .kind { flex: none; width: 84px; font: 12.5px var(--sans); color: var(--label); }
+#unplanned .kind { flex: none; width: 86px; white-space: nowrap; font: 12.5px var(--sans); color: var(--label); }
 /* a name, not a path: read from its start */
 .list li span.path.thing { direction: ltr; }
 /* an assumption is corrected by clicking it */
