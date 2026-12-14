@@ -2716,3 +2716,34 @@ Limits: as test Z. One model at one address; what the setting does on another mo
 The build queued behind test Z2 did not make the binary: the Rust in Linux was 1.89 and main needs 1.90. The script found that the program it had was not the one under test (it knew no `--fresh`) and started nothing. No model was reached.
 
 Built by hand at 18:32 with the newest stable Rust (cargo 1.100.1), installed beside the default one, which is pinned for another project and left as it is. The binary: Ibexx 0.9.6 from main at 353356d (after PRs 183, 184 and 185), sha256 69f20c02f39eaf1f7fa12346a29014f9d46212dc5d7800bf828908ba04589563. The batch started at 18:33 as written: ONE, CARRIED and FRESH of two tasks side by side.
+
+## Test Z3: do guidance on how to work and two better tools bring plain Ibexx to OMP's cost? (2026-12-14, written 00:41, fixed before any model run of it)
+
+Why: tests Z and Z2 found plain Ibexx at 1.6 to 1.7 times OMP's cost and requests for the same fixes, and the reasoning setting is not why. Read from the tools' own records: all four find the place in 11 to 14 calls; Ibexx then changes files 6.8 times a run and runs tests or Python 17.5 times, OMP 1.7 and 9.1. OMP's system prompt tells the model to use the fewest turns, to edit in one pass and not to check again; Ibexx's says nothing on how to work. The owner approved a plan on 2026-12-14: guidance first, then an edit tool that takes several edits, then a better search, each measured alone.
+
+What is tested:
+- Guidance: eight lines on how to work (`rig/z3-rules.md`), written by me before any run of it, from what test Z's records showed and not from any outcome. Given as the rules file of the run's own Ibexx folder, which a session reads at its start. No program is changed for it.
+- Tools: PR 187. `edit_file` takes several edits to one file in one call; `search` takes context lines, a file filter, ignore-case and two more modes.
+
+Arms, the same 30 tasks, model, jail, 15-minute cap and three cores a run as test Z; the five arms of one task side by side, one task at a time (tests Z and Z2 ran two tasks of four); pass 1 of every task before pass 2:
+- IB0: Ibexx from main at 353356d, the binary of test J2.
+- IBG: the same binary with the guidance.
+- IBT: Ibexx from main after PR 187, built in WSL, its commit and sha256 written at the start of the batch.
+- IBGT: that binary with the guidance.
+- OMP 19.5.1, as in test Z.
+
+Bars for IBGT, by test Z's rules within this batch (seed 20261214):
+1. Against IB0: requests lower and cost lower (each ratio's interval wholly under 1), and resolved not lower.
+2. Against OMP: the interval of IBGT's cost over OMP's does not lie wholly above 1.
+3. Wall time: IBGT's mean at most 1.5 times OMP's.
+Reported beside them and no bar: the owner's own goal of at most 22 requests and 85 s a run; IBG against IB0 and IBT against IB0 by the same rules, which say which of the two does the work; each arm's calls by kind (`explore_z.py`), how many runs used `edits` and how many used a new option of `search`.
+
+These 30 tasks are the ones the gap was found on, and the guidance was written with their records in view. So a result here is not yet a claim: whatever meets bar 1 is run once more on 30 tasks neither I nor the guidance has seen, with its own entry, before any default or any sentence in the README changes. If the guidance misses bar 1, its wording may be changed once and run again on these 30, and that is said; the unseen tasks are used once.
+
+Prediction, before any run: IBG makes 28 to 36 requests a run (IB0 40 to 47) and costs 0.28 to 0.36 cents. IBT lands within a tenth of IB0: the model goes on using the shell, and under a quarter of its runs use `edits`. IBGT is like IBG. Resolved: every arm within 3 of IB0. Bar 1 met. Bar 2 missed: IBGT costs 1.3 to 1.7 times OMP. Bar 3 missed: 150 to 200 s against about 100. How it would fail: the model takes no notice of a rules file; or it works in fewer steps and stops checking, and fixes break.
+
+What follows, fixed now: if IBG or IBGT meets bar 1, the guidance goes into the system prompt in a PR of its own and the test on unseen tasks is written down. The tool changes stay in main unless IBT comes out worse than IB0 by the rule.
+
+Money: about 1.3 dollars at the first price list. Nothing new starts at 3.00. It starts when test J2's batch and grading have ended.
+
+Limits: as test Z. One small model; a rules file is not the system prompt, though both reach the model at the start of a session.
