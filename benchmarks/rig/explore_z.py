@@ -1,5 +1,5 @@
 """test Z, exploratory: what each tool's calls were, from the tool's own record of each run.
-usage: python3 -I explore_z.py <runs/z>
+usage: python3 -I explore_z.py <runs/z> [arm ...]
 
 a call is one tool call the model made. shell commands are sorted by what they do:
 look (grep, find, ls, cat, sed -n, git log and the like), env (anything run through in-env: tests
@@ -128,17 +128,19 @@ def calls_cx(run):
 
 
 READ = {"IB": calls_ib, "OMP": calls_omp, "CC": calls_cc, "CX": calls_cx}
+# test Z3's arms are all Ibexx but OMP: an arm's record is read by the start of its name
+reader = lambda arm: READ.get(arm) or READ["IB" if arm.startswith("IB") else arm]  # noqa: E731
 SHELL = {"shell", "bash", "Bash", "exec_command"}
 EDIT = {"edit_file", "write_file", "edit", "write", "Edit", "Write", "apply_patch"}
 
-for arm in ("IB", "CC", "CX", "OMP"):
+for arm in sys.argv[2:] or ("IB", "CC", "CX", "OMP"):
     runs = sorted(ROOT.glob(f"{arm}-*-r[12]"))
     names = Counter()
     kinds = Counter()
     n = turns_with = calls = before = after = 0
     widest = Counter()
     for run in runs:
-        turns = [t for t in READ[arm](run)]
+        turns = [t for t in reader(arm)(run)]
         if not turns:
             continue
         n += 1

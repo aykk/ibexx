@@ -1,0 +1,8 @@
+batch started Mon Dec 14 08:20:51 EST 2026, cap 900 s, tools IB0 IBG IBT IBGT IBR OMP, model deepseek-v4.1-flash-fast
+ibexx of IB0 and IBG: ibexx 0.9.6 at 353356d9de65be06f3c9a4c76a3d354781795872 (tree 290e7033a789ddbb9c40d5eb0637ed382ef80c4b), binary sha256 69f20c02f39eaf1f7fa12346a29014f9d46212dc5d7800bf828908ba04589563
+ibexx of IBT, IBGT and IBR: ibexx 0.9.6 at ffdd4d96bf9cd7000f25e9e84b518b697bcf7ad4 (tree 36b820fc7581d0fc3a4c611530693149261e705a), binary sha256 0c75aba581a8287682d1c81e6203f3629979285758addda8d905c2e74c2185cd
+rules file of IBG and IBGT: sha256 bd5a0808960548dcf3d2dfe6b79ac534678979d4793df14cf3eaaeeae93c054a
+omp: omp/19.5.1
+recorder: Mitmproxy: 12.3.1
+credits at the start: {"key_spent": 20.408069, "available": 5.619601}
+credits at the end: {"key_spent": 21.994367, "available": 4.033303}

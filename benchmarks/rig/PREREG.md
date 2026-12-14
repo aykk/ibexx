@@ -2815,3 +2815,55 @@ Said beside the result:
 Money: 2.06 dollars by the recorder at the first list (limit 4.00), 2.70 at the second. At 08:52 the address said 20.60 dollars spent by the key and 5.40 left; test Z3 was 28 runs in.
 
 Limits: as test J. One small model, the same for agent and reviewer; 3 attempts; bug fixes this model very likely knows, where one run is near its ceiling.
+
+### Test Z3 result (runs 2026-12-14 08:20 to 14:57, graded by 16:37, collected 17:17, written 17:19)
+
+OMP fixed more than every arm of Ibexx in this batch, and by the rule: OMP 55 of 60, the Ibexx arms 49 to 51. In tests Z and Z2 the gap was inside the noise; here it is not. IBGT also missed bar 3: its runs took 247 s on the mean against 222 allowed. The re-check (IBR) missed its bar, and the two tool changes (IBT) did nothing for cost. What worked is the guidance: it cut requests and cost by about a fifth with no loss by the rule, and the tools add nothing to it.
+
+Resolved runs of 60 (pass 1 and pass 2): OMP 55 (28, 27). IB0 51 (27, 24). IBR 51 (25, 26). IBG 50 (25, 25). IBT 50 (25, 25). IBGT 49 (23, 26). Largest gap between one arm's own two passes: 3.
+- Against OMP, every Ibexx arm resolves fewer by the rule: IB0 -4 (interval -8 to -1), IBR -4 (-8 to -1), IBG -5 (-10 to -1), IBT -5 (-9 to -1), IBGT -6 (-10 to -2). The tasks behind it: OMP 2 of 2 where Ibexx arms have 1 on xarray-4687, django-14034, pytest-10356, xarray-3993 and sympy-16597, and OMP 1 of 2 on django-14170, which no Ibexx run resolved.
+- Between the Ibexx arms no difference was found. IBGT against IB0: -2 (-6 to +2).
+
+Bars for IBGT:
+1. Against IB0, requests and cost lower and resolved not lower: met. Requests 0.82 times (0.73 to 0.91), cost 0.80 times (0.67 to 0.96), resolved -2 (-6 to +2).
+2. Against OMP, the cost interval not wholly above 1: met. 1.13 times (0.86 to 1.48) by the rule; by the batch's totals 1.53 times (0.207 against 0.135 dollars). Requests 1.34 times (1.14 to 1.57), wall time 1.41 times (1.06 to 1.86).
+3. Wall time at most 1.5 times OMP's: missed. 247 s against 148 s, the bar 222. Five IBGT runs hit the 15-minute cap, against 3 of IB0's and none of OMP's; without them IBGT's mean is 188 s.
+
+Reported beside the bars:
+- IBG against IB0, the guidance alone: requests 0.87 times (0.79 to 0.97), cost 0.78 (0.67 to 0.91), wall 0.80 (0.68 to 0.94), resolved -1 (-5 to +2). It meets bar 1's terms by itself.
+- IBT against IB0, the tools alone: requests 1.00 (0.89 to 1.12), cost 1.01 (0.85 to 1.20), wall 1.00 (0.86 to 1.16), resolved -1 (-4 to +2). No difference either way.
+- IBGT against IBT: cost 0.80 (0.67 to 0.95). IBG against IBGT: cost 1.03 times, no difference.
+- The owner's goal of at most 22 requests and 85 s a run: no arm of Ibexx is near it. IBGT 29 requests and 247 s on the mean, 24 and 130 s on the median. OMP 20 and 148 s, 19 and 96 s on the median.
+- A run, mean: IB0 0.43 cents, 36 requests, 269 s. IBG 0.35, 32, 233. IBT 0.43, 36, 277. IBGT 0.35, 29, 247. IBR 0.46, 37, 288. OMP 0.23, 20, 148.
+
+Bar for IBR, against IBT: missed. Requests 1.05 times (0.92 to 1.21), not lower. Cost 1.12 (0.93 to 1.36), not higher by the rule. Resolved +1 (-3 to +5). The harness ran a check again 108 times, in 31 of 60 runs (11 runs once, one run 16 times); 102 passed; 2.7 s each on the mean. The model did not run fewer checks of its own for it: tests in the container 5.6 a run against IBT's 5.4, Python in the container 9.6 against 8.0.
+
+Use of the new tool options, runs of 60 that used them: `edits` IBT 24, IBGT 31, IBR 23 (64, 68 and 56 calls). A new option of `search` IBT 23, IBGT 35, IBR 23; `context` most, then `glob`, then `mode`. IB0's binary has neither; one of its runs tried `edits` once.
+
+Calls by kind, from each tool's own record (exploratory, `explore_z.py`), a run:
+- IB0 40.3 calls in 35.0 replies: shell 31.0 (looking 11.4, Python in the container 9.9, tests 5.8, changing 1.2), read 3.2, edit 2.9, write 1.6, search 1.3.
+- IBGT 33.3 calls in 28.0 replies: shell 23.5 (looking 6.6, Python 8.8, tests 5.0, changing 0.6), read 3.7, search 3.1, edit 2.3, write 0.5.
+- OMP 24.8 calls in 18.8 replies: shell 20.2 (looking 9.9, Python 4.8, tests 3.5, changing 0.3), read 2.4, edit 1.3, web search 0.4.
+- So the guidance's saving is in looking: fewer shell looks, a few more searches and reads. Calls after the last change did not fall (IB0 7.0, IBGT 6.7, OMP 6.1). What is left against OMP: Python run in the container nearly twice as often, more test runs, and fewer calls a reply (1.19 against 1.32; OMP made 316 replies with two calls where IBGT made 266).
+
+Every run is in `results/z3/bench-z3-table.log` and `results/z3/results.jsonl`.
+
+Runs that ended early or in an error:
+- Hit the 15-minute cap: IB0 3, IBG 0, IBT 4, IBGT 5, IBR 6, OMP 0. Of those 18, 13 were graded resolved.
+- Empty patches: IBT 2 (django-13569 pass 1 after 7 requests and 195 s; django-14034 pass 1 at the cap). All other runs were graded.
+- OMP ended one run with exit code 1 (pylint-6903 pass 1, 82 s, 8 requests); its patch was graded resolved.
+- The address failed requests: IB0 3, IBGT 3, IBR 3, IBT 4, OMP 2, IBG 0.
+
+Predictions. IBG 28 to 36 requests and 0.28 to 0.36 cents: held, 31.9 and 0.35. IB0 40 to 47 requests: wrong, 36; the same binary made 45 a run in test J2's ONE arm at the same cost and time. IBT within a tenth of IB0: held. Under a quarter of IBT's runs use `edits`: wrong, 24 of 60. IBGT like IBG: held. Every arm within 3 of IB0: held. Bar 1 met: held. Bar 2 missed at 1.3 to 1.7 times OMP: wrong, 1.13 by the rule and met; by the totals 1.53, inside what I said. Bar 3 missed: held, at 247 s, above the 150 to 200 I said. IBR 32 to 40 requests where IBT makes 40 to 47: IBR 37 but IBT 36, so the bar I said would be met was missed. IBR's wall level or higher and one or two more runs at the cap: held, 288 against 277 s and 6 against 4. Of the two ways the guidance could fail, neither showed by the rule; IBGT's first pass, 23, is the lowest pass of the batch.
+
+What it means: eight lines on how to work, read at the start of a session, take a fifth off Ibexx's requests and cost on this model with no loss found. The tools and the re-check, the harness-side changes, did nothing measurable here. Ibexx is still behind OMP on every measure in this batch: fewer fixes, 1.3 times the requests, 1.4 times the time, and 1.1 to 1.5 times the cost depending on how it is counted.
+
+What follows, by what was fixed before the runs. IBG and IBGT met bar 1, so the guidance goes into the system prompt in a pull request of its own, and that build is run on 30 tasks neither I nor the guidance has seen, with its own entry, before it is merged or any sentence of the README changes. The tool changes stay in main: IBT is not worse than IB0 by the rule. `--recheck` stays off by default: its bar was missed.
+
+Said beside the result:
+- The guard killed nothing in this batch.
+- These are the tasks the guidance was written from, as the entry said.
+
+Money: 1.34 dollars by the recorder at the first list (limit 3.00), 1.78 at the second. The address: 20.41 dollars spent by the key and 5.62 left at the start, 21.99 and 4.03 at the end.
+
+Limits: as test Z. One small model; 30 bug fixes it likely knows; a rules file, not the system prompt.

@@ -1,0 +1,420 @@
+--- pass 1 task 1, spent so far 0.0000, C: has 110 GB, 08:20
+OMP astropy__astropy-14096 r1 rec exit=0 wall=46s patch=768b
+IBR astropy__astropy-14096 r1 rec exit=0 wall=110s patch=768b
+IB0 astropy__astropy-14096 r1 rec exit=0 wall=119s patch=768b
+IBG astropy__astropy-14096 r1 rec exit=0 wall=133s patch=768b
+IBT astropy__astropy-14096 r1 rec exit=0 wall=147s patch=1011b
+IBGT astropy__astropy-14096 r1 rec exit=0 wall=177s patch=768b
+--- pass 1 task 2, spent so far 0.0102, C: has 110 GB, 08:23
+OMP sympy__sympy-21612 r1 rec exit=0 wall=119s patch=577b
+IBGT sympy__sympy-21612 r1 rec exit=0 wall=257s patch=577b
+IBG sympy__sympy-21612 r1 rec exit=0 wall=262s patch=577b
+IBR sympy__sympy-21612 r1 rec exit=0 wall=309s patch=577b
+IBT sympy__sympy-21612 r1 rec exit=0 wall=316s patch=577b
+IB0 sympy__sympy-21612 r1 rec exit=0 wall=428s patch=577b
+--- pass 1 task 3, spent so far 0.0446, C: has 110 GB, 08:31
+OMP django__django-14170 r1 rec exit=0 wall=87s patch=3505b
+IBGT django__django-14170 r1 rec exit=0 wall=103s patch=617b
+IBG django__django-14170 r1 rec exit=0 wall=107s patch=617b
+IB0 django__django-14170 r1 rec exit=0 wall=124s patch=617b
+IBR django__django-14170 r1 rec exit=0 wall=136s patch=617b
+IBT django__django-14170 r1 rec exit=0 wall=152s patch=617b
+--- pass 1 task 4, spent so far 0.0587, C: has 110 GB, 08:33
+OMP pydata__xarray-4687 r1 rec exit=0 wall=105s patch=1603b
+IBG pydata__xarray-4687 r1 rec exit=0 wall=196s patch=2231b
+IBGT pydata__xarray-4687 r1 rec exit=0 wall=221s patch=2278b
+IBT pydata__xarray-4687 r1 rec exit=0 wall=297s patch=2251b
+IB0 pydata__xarray-4687 r1 rec exit=0 wall=362s patch=2299b
+IBR pydata__xarray-4687 r1 rec exit=0 wall=543s patch=3330b
+--- pass 1 task 5, spent so far 0.1104, C: has 110 GB, 08:42
+OMP sympy__sympy-13877 r1 rec exit=0 wall=91s patch=2131b
+IBR sympy__sympy-13877 r1 rec exit=0 wall=260s patch=3183b
+IBT sympy__sympy-13877 r1 rec exit=0 wall=472s patch=2559b
+IBGT sympy__sympy-13877 r1 rec exit=0 wall=555s patch=2096b
+IBG sympy__sympy-13877 r1 rec exit=0 wall=649s patch=2131b
+IB0 sympy__sympy-13877 r1 rec exit=0 wall=739s patch=7042b
+--- pass 1 task 6, spent so far 0.1626, C: has 110 GB, 08:55
+IBG django__django-13569 r1 rec exit=0 wall=178s patch=540b
+IBT django__django-13569 r1 rec exit=0 wall=195s patch=0b
+IBGT django__django-13569 r1 rec exit=0 wall=209s patch=528b
+IB0 django__django-13569 r1 rec exit=0 wall=235s patch=540b
+IBR django__django-13569 r1 rec exit=0 wall=347s patch=540b
+OMP django__django-13569 r1 rec exit=0 wall=729s patch=540b
+--- pass 1 task 7, spent so far 0.1709, C: has 110 GB, 09:07
+IBT django__django-16901 r1 rec exit=0 wall=65s patch=1395b
+IBR django__django-16901 r1 rec exit=0 wall=76s patch=1369b
+IBG django__django-16901 r1 rec exit=0 wall=78s patch=1369b
+IB0 django__django-16901 r1 rec exit=0 wall=83s patch=1309b
+IBGT django__django-16901 r1 rec exit=0 wall=93s patch=1354b
+OMP django__django-16901 r1 rec exit=0 wall=101s patch=1369b
+--- pass 1 task 8, spent so far 0.1772, C: has 110 GB, 09:09
+IBG sympy__sympy-15349 r1 rec exit=0 wall=64s patch=475b
+IB0 sympy__sympy-15349 r1 rec exit=0 wall=141s patch=475b
+IBT sympy__sympy-15349 r1 rec exit=0 wall=142s patch=475b
+IBGT sympy__sympy-15349 r1 rec exit=0 wall=152s patch=475b
+OMP sympy__sympy-15349 r1 rec exit=0 wall=174s patch=475b
+IBR sympy__sympy-15349 r1 rec exit=0 wall=186s patch=475b
+--- pass 1 task 9, spent so far 0.1846, C: has 110 GB, 09:12
+OMP django__django-14034 r1 rec exit=0 wall=120s patch=1590b
+IBG django__django-14034 r1 rec exit=0 wall=262s patch=1590b
+IB0 django__django-14034 r1 rec exit=0 wall=325s patch=1665b
+IBGT django__django-14034 r1 rec exit=124 wall=900s patch=774b
+IBT django__django-14034 r1 rec exit=124 wall=900s patch=0b
+IBR django__django-14034 r1 rec exit=124 wall=900s patch=1665b
+--- pass 1 task 10, spent so far 0.2174, C: has 110 GB, 09:27
+OMP pylint-dev__pylint-4604 r1 rec exit=0 wall=160s patch=563b
+IBG pylint-dev__pylint-4604 r1 rec exit=0 wall=171s patch=563b
+IB0 pylint-dev__pylint-4604 r1 rec exit=0 wall=210s patch=563b
+IBGT pylint-dev__pylint-4604 r1 rec exit=0 wall=257s patch=672b
+IBT pylint-dev__pylint-4604 r1 rec exit=0 wall=317s patch=1565b
+IBR pylint-dev__pylint-4604 r1 rec exit=0 wall=512s patch=563b
+--- pass 1 task 11, spent so far 0.2251, C: has 110 GB, 09:36
+OMP pylint-dev__pylint-6903 r1 rec exit=1 wall=82s patch=2055b
+IBGT pylint-dev__pylint-6903 r1 rec exit=0 wall=97s patch=413b
+IBT pylint-dev__pylint-6903 r1 rec exit=0 wall=253s patch=1161b
+IBR pylint-dev__pylint-6903 r1 rec exit=0 wall=255s patch=1440b
+IB0 pylint-dev__pylint-6903 r1 rec exit=0 wall=305s patch=446b
+IBG pylint-dev__pylint-6903 r1 rec exit=0 wall=501s patch=1136b
+--- pass 1 task 12, spent so far 0.2317, C: has 110 GB, 09:44
+OMP django__django-13406 r1 rec exit=0 wall=264s patch=394b
+IB0 django__django-13406 r1 rec exit=0 wall=386s patch=394b
+IBG django__django-13406 r1 rec exit=0 wall=626s patch=394b
+IBT django__django-13406 r1 rec exit=0 wall=816s patch=394b
+IBR django__django-13406 r1 rec exit=124 wall=900s patch=1985b
+IBGT django__django-13406 r1 rec exit=124 wall=900s patch=394b
+--- pass 1 task 13, spent so far 0.2493, C: has 110 GB, 09:59
+IBGT psf__requests-2317 r1 rec exit=0 wall=107s patch=1361b
+IBG psf__requests-2317 r1 rec exit=0 wall=109s patch=1356b
+OMP psf__requests-2317 r1 rec exit=0 wall=112s patch=1361b
+IBT psf__requests-2317 r1 rec exit=0 wall=222s patch=1356b
+IBR psf__requests-2317 r1 rec exit=0 wall=238s patch=1356b
+IB0 psf__requests-2317 r1 rec exit=0 wall=248s patch=1356b
+--- pass 1 task 14, spent so far 0.2550, C: has 110 GB, 10:04
+IBG sympy__sympy-24539 r1 rec exit=0 wall=70s patch=801b
+IBGT sympy__sympy-24539 r1 rec exit=0 wall=71s patch=815b
+OMP sympy__sympy-24539 r1 rec exit=0 wall=74s patch=761b
+IBT sympy__sympy-24539 r1 rec exit=0 wall=103s patch=806b
+IBR sympy__sympy-24539 r1 rec exit=0 wall=232s patch=1424b
+IB0 sympy__sympy-24539 r1 rec exit=0 wall=283s patch=1433b
+--- pass 1 task 15, spent so far 0.2613, C: has 110 GB, 10:08
+OMP sphinx-doc__sphinx-10449 r1 rec exit=0 wall=159s patch=1832b
+IBT sphinx-doc__sphinx-10449 r1 rec exit=0 wall=283s patch=2121b
+IBR sphinx-doc__sphinx-10449 r1 rec exit=0 wall=319s patch=2121b
+IB0 sphinx-doc__sphinx-10449 r1 rec exit=0 wall=340s patch=2121b
+IBGT sphinx-doc__sphinx-10449 r1 rec exit=0 wall=593s patch=2121b
+IBG sphinx-doc__sphinx-10449 r1 rec exit=0 wall=776s patch=1832b
+--- pass 1 task 16, spent so far 0.2969, C: has 110 GB, 10:21
+IBR matplotlib__matplotlib-13989 r1 rec exit=0 wall=88s patch=480b
+IBG matplotlib__matplotlib-13989 r1 rec exit=0 wall=115s patch=480b
+OMP matplotlib__matplotlib-13989 r1 rec exit=0 wall=125s patch=480b
+IBGT matplotlib__matplotlib-13989 r1 rec exit=0 wall=132s patch=480b
+IBT matplotlib__matplotlib-13989 r1 rec exit=0 wall=144s patch=480b
+IB0 matplotlib__matplotlib-13989 r1 rec exit=0 wall=256s patch=480b
+--- pass 1 task 17, spent so far 0.3019, C: has 110 GB, 10:26
+OMP django__django-13109 r1 rec exit=0 wall=78s patch=638b
+IBG django__django-13109 r1 rec exit=0 wall=85s patch=638b
+IBT django__django-13109 r1 rec exit=0 wall=105s patch=638b
+IB0 django__django-13109 r1 rec exit=0 wall=121s patch=638b
+IBGT django__django-13109 r1 rec exit=0 wall=122s patch=638b
+IBR django__django-13109 r1 rec exit=0 wall=216s patch=2132b
+--- pass 1 task 18, spent so far 0.3063, C: has 110 GB, 10:30
+IBGT django__django-16569 r1 rec exit=0 wall=20s patch=688b
+IBG django__django-16569 r1 rec exit=0 wall=29s patch=688b
+IB0 django__django-16569 r1 rec exit=0 wall=36s patch=688b
+IBR django__django-16569 r1 rec exit=0 wall=56s patch=688b
+IBT django__django-16569 r1 rec exit=0 wall=59s patch=688b
+OMP django__django-16569 r1 rec exit=0 wall=78s patch=688b
+--- pass 1 task 19, spent so far 0.3081, C: has 110 GB, 10:31
+IBGT django__django-15467 r1 rec exit=0 wall=23s patch=715b
+IB0 django__django-15467 r1 rec exit=0 wall=23s patch=715b
+IBG django__django-15467 r1 rec exit=0 wall=29s patch=715b
+IBT django__django-15467 r1 rec exit=0 wall=76s patch=715b
+IBR django__django-15467 r1 rec exit=0 wall=89s patch=715b
+OMP django__django-15467 r1 rec exit=0 wall=143s patch=735b
+--- pass 1 task 20, spent so far 0.3116, C: has 110 GB, 10:34
+IBR django__django-11299 r1 rec exit=0 wall=45s patch=668b
+IBGT django__django-11299 r1 rec exit=0 wall=45s patch=668b
+IBG django__django-11299 r1 rec exit=0 wall=47s patch=668b
+IB0 django__django-11299 r1 rec exit=0 wall=113s patch=668b
+OMP django__django-11299 r1 rec exit=0 wall=135s patch=668b
+IBT django__django-11299 r1 rec exit=0 wall=329s patch=668b
+--- pass 1 task 21, spent so far 0.3193, C: has 110 GB, 10:39
+OMP sphinx-doc__sphinx-9461 r1 rec exit=0 wall=217s patch=5735b
+IB0 sphinx-doc__sphinx-9461 r1 rec exit=0 wall=444s patch=4876b
+IBGT sphinx-doc__sphinx-9461 r1 rec exit=0 wall=682s patch=5800b
+IBR sphinx-doc__sphinx-9461 r1 rec exit=0 wall=682s patch=5800b
+IBT sphinx-doc__sphinx-9461 r1 rec exit=0 wall=690s patch=5921b
+IBG sphinx-doc__sphinx-9461 r1 rec exit=0 wall=778s patch=5736b
+--- pass 1 task 22, spent so far 0.3810, C: has 110 GB, 10:52
+IBG sphinx-doc__sphinx-9229 r1 rec exit=0 wall=360s patch=1716b
+IBGT sphinx-doc__sphinx-9229 r1 rec exit=0 wall=434s patch=1716b
+IBR sphinx-doc__sphinx-9229 r1 rec exit=0 wall=522s patch=2332b
+IB0 sphinx-doc__sphinx-9229 r1 rec exit=0 wall=554s patch=2327b
+IBT sphinx-doc__sphinx-9229 r1 rec exit=0 wall=576s patch=2332b
+OMP sphinx-doc__sphinx-9229 r1 rec exit=0 wall=894s patch=2316b
+--- pass 1 task 23, spent so far 0.4468, C: has 110 GB, 11:07
+IBGT scikit-learn__scikit-learn-25102 r1 rec exit=0 wall=288s patch=4637b
+IBG scikit-learn__scikit-learn-25102 r1 rec exit=0 wall=291s patch=4070b
+OMP scikit-learn__scikit-learn-25102 r1 rec exit=0 wall=411s patch=4096b
+IBT scikit-learn__scikit-learn-25102 r1 rec exit=124 wall=900s patch=4044b
+IB0 scikit-learn__scikit-learn-25102 r1 rec exit=124 wall=900s patch=21288b
+IBR scikit-learn__scikit-learn-25102 r1 rec exit=124 wall=900s patch=4425b
+--- pass 1 task 24, spent so far 0.4962, C: has 110 GB, 11:22
+OMP pytest-dev__pytest-10356 r1 rec exit=0 wall=103s patch=2972b
+IBG pytest-dev__pytest-10356 r1 rec exit=0 wall=498s patch=2473b
+IBT pytest-dev__pytest-10356 r1 rec exit=0 wall=846s patch=2974b
+IB0 pytest-dev__pytest-10356 r1 rec exit=0 wall=893s patch=2968b
+IBR pytest-dev__pytest-10356 r1 rec exit=124 wall=900s patch=2972b
+IBGT pytest-dev__pytest-10356 r1 rec exit=124 wall=900s patch=2599b
+--- pass 1 task 25, spent so far 0.5527, C: has 110 GB, 11:37
+OMP sphinx-doc__sphinx-8548 r1 rec exit=0 wall=273s patch=3962b
+IBR sphinx-doc__sphinx-8548 r1 rec exit=0 wall=443s patch=3962b
+IBG sphinx-doc__sphinx-8548 r1 rec exit=0 wall=449s patch=4554b
+IB0 sphinx-doc__sphinx-8548 r1 rec exit=0 wall=452s patch=3962b
+IBGT sphinx-doc__sphinx-8548 r1 rec exit=0 wall=467s patch=10913b
+IBT sphinx-doc__sphinx-8548 r1 rec exit=0 wall=541s patch=10321b
+--- pass 1 task 26, spent so far 0.5947, C: has 110 GB, 11:46
+IBGT pydata__xarray-3993 r1 rec exit=0 wall=113s patch=2854b
+OMP pydata__xarray-3993 r1 rec exit=0 wall=167s patch=2413b
+IBG pydata__xarray-3993 r1 rec exit=0 wall=312s patch=2776b
+IBT pydata__xarray-3993 r1 rec exit=0 wall=391s patch=5063b
+IBR pydata__xarray-3993 r1 rec exit=0 wall=415s patch=3611b
+IB0 pydata__xarray-3993 r1 rec exit=0 wall=528s patch=4844b
+--- pass 1 task 27, spent so far 0.6145, C: has 110 GB, 11:55
+OMP sympy__sympy-12489 r1 rec exit=0 wall=270s patch=8803b
+IBGT sympy__sympy-12489 r1 rec exit=0 wall=801s patch=9187b
+IBG sympy__sympy-12489 r1 rec exit=0 wall=884s patch=9504b
+IBT sympy__sympy-12489 r1 rec exit=124 wall=900s patch=11044b
+IB0 sympy__sympy-12489 r1 rec exit=124 wall=900s patch=9721b
+IBR sympy__sympy-12489 r1 rec exit=124 wall=900s patch=14809b
+--- pass 1 task 28, spent so far 0.6845, C: has 110 GB, 12:10
+OMP pylint-dev__pylint-4551 r1 rec exit=0 wall=301s patch=7045b
+IBG pylint-dev__pylint-4551 r1 rec exit=0 wall=429s patch=7045b
+IBGT pylint-dev__pylint-4551 r1 rec exit=0 wall=454s patch=7874b
+IBT pylint-dev__pylint-4551 r1 rec exit=0 wall=773s patch=7874b
+IBR pylint-dev__pylint-4551 r1 rec exit=0 wall=801s patch=8060b
+IB0 pylint-dev__pylint-4551 r1 rec exit=124 wall=900s patch=7874b
+--- pass 1 task 29, spent so far 0.7346, C: has 110 GB, 12:25
+OMP django__django-13837 r1 rec exit=0 wall=67s patch=1073b
+IBGT django__django-13837 r1 rec exit=0 wall=75s patch=1051b
+IBT django__django-13837 r1 rec exit=0 wall=95s patch=999b
+IBR django__django-13837 r1 rec exit=0 wall=158s patch=1308b
+IB0 django__django-13837 r1 rec exit=0 wall=298s patch=1073b
+IBG django__django-13837 r1 rec exit=0 wall=376s patch=1156b
+--- pass 1 task 30, spent so far 0.7467, C: has 110 GB, 12:32
+OMP sympy__sympy-16597 r1 rec exit=0 wall=134s patch=10414b
+IBGT sympy__sympy-16597 r1 rec exit=0 wall=427s patch=4304b
+IB0 sympy__sympy-16597 r1 rec exit=0 wall=755s patch=10414b
+IBG sympy__sympy-16597 r1 rec exit=0 wall=783s patch=4345b
+IBR sympy__sympy-16597 r1 rec exit=0 wall=830s patch=390b
+IBT sympy__sympy-16597 r1 rec exit=124 wall=900s patch=10414b
+--- pass 2 task 1, spent so far 0.7803, C: has 110 GB, 12:47
+OMP astropy__astropy-14096 r2 rec exit=0 wall=88s patch=768b
+IBT astropy__astropy-14096 r2 rec exit=0 wall=121s patch=848b
+IBGT astropy__astropy-14096 r2 rec exit=0 wall=167s patch=833b
+IBR astropy__astropy-14096 r2 rec exit=0 wall=178s patch=768b
+IB0 astropy__astropy-14096 r2 rec exit=0 wall=198s patch=903b
+IBG astropy__astropy-14096 r2 rec exit=0 wall=198s patch=856b
+--- pass 2 task 2, spent so far 0.7904, C: has 110 GB, 12:50
+OMP sympy__sympy-21612 r2 rec exit=0 wall=122s patch=577b
+IB0 sympy__sympy-21612 r2 rec exit=0 wall=346s patch=577b
+IBR sympy__sympy-21612 r2 rec exit=0 wall=351s patch=577b
+IBG sympy__sympy-21612 r2 rec exit=0 wall=390s patch=577b
+IBGT sympy__sympy-21612 r2 rec exit=0 wall=432s patch=577b
+IBT sympy__sympy-21612 r2 rec exit=0 wall=625s patch=577b
+--- pass 2 task 3, spent so far 0.8292, C: has 110 GB, 13:01
+OMP django__django-14170 r2 rec exit=0 wall=43s patch=617b
+IBR django__django-14170 r2 rec exit=0 wall=51s patch=617b
+IB0 django__django-14170 r2 rec exit=0 wall=71s patch=617b
+IBT django__django-14170 r2 rec exit=0 wall=75s patch=617b
+IBG django__django-14170 r2 rec exit=0 wall=76s patch=617b
+IBGT django__django-14170 r2 rec exit=0 wall=129s patch=617b
+--- pass 2 task 4, spent so far 0.8369, C: has 110 GB, 13:03
+IBGT pydata__xarray-4687 r2 rec exit=0 wall=103s patch=1571b
+OMP pydata__xarray-4687 r2 rec exit=0 wall=108s patch=1571b
+IBG pydata__xarray-4687 r2 rec exit=0 wall=113s patch=2273b
+IB0 pydata__xarray-4687 r2 rec exit=0 wall=129s patch=2152b
+IBT pydata__xarray-4687 r2 rec exit=0 wall=136s patch=1985b
+IBR pydata__xarray-4687 r2 rec exit=0 wall=312s patch=2590b
+--- pass 2 task 5, spent so far 0.8565, C: has 110 GB, 13:08
+OMP sympy__sympy-13877 r2 rec exit=0 wall=55s patch=572b
+IBG sympy__sympy-13877 r2 rec exit=0 wall=104s patch=572b
+IBGT sympy__sympy-13877 r2 rec exit=0 wall=108s patch=573b
+IBT sympy__sympy-13877 r2 rec exit=0 wall=238s patch=572b
+IBR sympy__sympy-13877 r2 rec exit=0 wall=302s patch=572b
+IB0 sympy__sympy-13877 r2 rec exit=0 wall=383s patch=572b
+--- pass 2 task 6, spent so far 0.8874, C: has 110 GB, 13:15
+IBGT django__django-13569 r2 rec exit=0 wall=39s patch=530b
+OMP django__django-13569 r2 rec exit=0 wall=44s patch=540b
+IB0 django__django-13569 r2 rec exit=0 wall=45s patch=540b
+IBT django__django-13569 r2 rec exit=0 wall=53s patch=540b
+IBG django__django-13569 r2 rec exit=0 wall=99s patch=540b
+IBR django__django-13569 r2 rec exit=0 wall=101s patch=540b
+--- pass 2 task 7, spent so far 0.8937, C: has 110 GB, 13:17
+IBT django__django-16901 r2 rec exit=0 wall=49s patch=1369b
+IBG django__django-16901 r2 rec exit=0 wall=78s patch=1346b
+IB0 django__django-16901 r2 rec exit=0 wall=78s patch=1263b
+IBR django__django-16901 r2 rec exit=0 wall=128s patch=1367b
+OMP django__django-16901 r2 rec exit=0 wall=154s patch=1238b
+IBGT django__django-16901 r2 rec exit=0 wall=179s patch=1369b
+--- pass 2 task 8, spent so far 0.9028, C: has 110 GB, 13:20
+IBT sympy__sympy-15349 r2 rec exit=0 wall=27s patch=475b
+IBG sympy__sympy-15349 r2 rec exit=0 wall=31s patch=475b
+OMP sympy__sympy-15349 r2 rec exit=0 wall=39s patch=475b
+IB0 sympy__sympy-15349 r2 rec exit=0 wall=65s patch=475b
+IBR sympy__sympy-15349 r2 rec exit=0 wall=66s patch=475b
+IBGT sympy__sympy-15349 r2 rec exit=0 wall=78s patch=475b
+--- pass 2 task 9, spent so far 0.9066, C: has 110 GB, 13:21
+IBR django__django-14034 r2 rec exit=0 wall=140s patch=778b
+IB0 django__django-14034 r2 rec exit=0 wall=311s patch=1590b
+IBGT django__django-14034 r2 rec exit=0 wall=363s patch=1590b
+IBT django__django-14034 r2 rec exit=0 wall=412s patch=1590b
+IBG django__django-14034 r2 rec exit=0 wall=596s patch=1665b
+OMP django__django-14034 r2 rec exit=0 wall=724s patch=1590b
+--- pass 2 task 10, spent so far 0.9510, C: has 110 GB, 13:33
+IB0 pylint-dev__pylint-4604 r2 rec exit=0 wall=46s patch=857b
+OMP pylint-dev__pylint-4604 r2 rec exit=0 wall=67s patch=1261b
+IBR pylint-dev__pylint-4604 r2 rec exit=0 wall=67s patch=857b
+IBGT pylint-dev__pylint-4604 r2 rec exit=0 wall=71s patch=563b
+IBT pylint-dev__pylint-4604 r2 rec exit=0 wall=90s patch=563b
+IBG pylint-dev__pylint-4604 r2 rec exit=0 wall=138s patch=857b
+--- pass 2 task 11, spent so far 0.9587, C: has 110 GB, 13:36
+IBGT pylint-dev__pylint-6903 r2 rec exit=0 wall=35s patch=910b
+IBR pylint-dev__pylint-6903 r2 rec exit=0 wall=36s patch=465b
+IBT pylint-dev__pylint-6903 r2 rec exit=0 wall=37s patch=361b
+IB0 pylint-dev__pylint-6903 r2 rec exit=0 wall=38s patch=361b
+IBG pylint-dev__pylint-6903 r2 rec exit=0 wall=39s patch=1136b
+OMP pylint-dev__pylint-6903 r2 rec exit=0 wall=53s patch=1200b
+--- pass 2 task 12, spent so far 0.9624, C: has 110 GB, 13:37
+IBR django__django-13406 r2 rec exit=0 wall=83s patch=394b
+OMP django__django-13406 r2 rec exit=0 wall=102s patch=394b
+IBG django__django-13406 r2 rec exit=0 wall=138s patch=394b
+IBGT django__django-13406 r2 rec exit=0 wall=180s patch=394b
+IB0 django__django-13406 r2 rec exit=0 wall=242s patch=394b
+IBT django__django-13406 r2 rec exit=0 wall=292s patch=394b
+--- pass 2 task 13, spent so far 0.9831, C: has 110 GB, 13:42
+IBGT psf__requests-2317 r2 rec exit=0 wall=26s patch=831b
+OMP psf__requests-2317 r2 rec exit=0 wall=34s patch=1361b
+IBG psf__requests-2317 r2 rec exit=0 wall=61s patch=1361b
+IBR psf__requests-2317 r2 rec exit=0 wall=156s patch=1361b
+IB0 psf__requests-2317 r2 rec exit=0 wall=168s patch=1354b
+IBT psf__requests-2317 r2 rec exit=0 wall=181s patch=1361b
+--- pass 2 task 14, spent so far 0.9869, C: has 110 GB, 13:45
+OMP sympy__sympy-24539 r2 rec exit=0 wall=26s patch=761b
+IBT sympy__sympy-24539 r2 rec exit=0 wall=31s patch=815b
+IB0 sympy__sympy-24539 r2 rec exit=0 wall=38s patch=539b
+IBG sympy__sympy-24539 r2 rec exit=0 wall=39s patch=697b
+IBR sympy__sympy-24539 r2 rec exit=0 wall=39s patch=533b
+IBGT sympy__sympy-24539 r2 rec exit=0 wall=45s patch=539b
+--- pass 2 task 15, spent so far 0.9899, C: has 110 GB, 13:46
+OMP sphinx-doc__sphinx-10449 r2 rec exit=0 wall=24s patch=851b
+IB0 sphinx-doc__sphinx-10449 r2 rec exit=0 wall=46s patch=1866b
+IBT sphinx-doc__sphinx-10449 r2 rec exit=0 wall=47s patch=1866b
+IBR sphinx-doc__sphinx-10449 r2 rec exit=0 wall=75s patch=1866b
+IBG sphinx-doc__sphinx-10449 r2 rec exit=0 wall=83s patch=1978b
+IBGT sphinx-doc__sphinx-10449 r2 rec exit=0 wall=97s patch=1978b
+--- pass 2 task 16, spent so far 0.9995, C: has 110 GB, 13:47
+OMP matplotlib__matplotlib-13989 r2 rec exit=0 wall=25s patch=480b
+IBG matplotlib__matplotlib-13989 r2 rec exit=0 wall=40s patch=480b
+IBR matplotlib__matplotlib-13989 r2 rec exit=0 wall=46s patch=480b
+IB0 matplotlib__matplotlib-13989 r2 rec exit=0 wall=47s patch=480b
+IBGT matplotlib__matplotlib-13989 r2 rec exit=0 wall=73s patch=480b
+IBT matplotlib__matplotlib-13989 r2 rec exit=0 wall=79s patch=480b
+--- pass 2 task 17, spent so far 1.0043, C: has 110 GB, 13:49
+IBG django__django-13109 r2 rec exit=0 wall=10s patch=638b
+IBT django__django-13109 r2 rec exit=0 wall=12s patch=638b
+IBGT django__django-13109 r2 rec exit=0 wall=16s patch=638b
+IB0 django__django-13109 r2 rec exit=0 wall=26s patch=638b
+OMP django__django-13109 r2 rec exit=0 wall=39s patch=638b
+IBR django__django-13109 r2 rec exit=0 wall=43s patch=638b
+--- pass 2 task 18, spent so far 1.0059, C: has 110 GB, 13:50
+IBG django__django-16569 r2 rec exit=0 wall=14s patch=688b
+IBR django__django-16569 r2 rec exit=0 wall=14s patch=688b
+IB0 django__django-16569 r2 rec exit=0 wall=24s patch=688b
+OMP django__django-16569 r2 rec exit=0 wall=27s patch=688b
+IBGT django__django-16569 r2 rec exit=0 wall=32s patch=688b
+IBT django__django-16569 r2 rec exit=0 wall=45s patch=688b
+--- pass 2 task 19, spent so far 1.0076, C: has 110 GB, 13:50
+IBG django__django-15467 r2 rec exit=0 wall=19s patch=715b
+IBR django__django-15467 r2 rec exit=0 wall=21s patch=715b
+IBGT django__django-15467 r2 rec exit=0 wall=31s patch=731b
+OMP django__django-15467 r2 rec exit=0 wall=35s patch=715b
+IB0 django__django-15467 r2 rec exit=0 wall=40s patch=715b
+IBT django__django-15467 r2 rec exit=0 wall=60s patch=715b
+--- pass 2 task 20, spent so far 1.0099, C: has 110 GB, 13:52
+IBG django__django-11299 r2 rec exit=0 wall=27s patch=668b
+IBT django__django-11299 r2 rec exit=0 wall=38s patch=668b
+IBGT django__django-11299 r2 rec exit=0 wall=47s patch=668b
+IB0 django__django-11299 r2 rec exit=0 wall=48s patch=668b
+IBR django__django-11299 r2 rec exit=0 wall=54s patch=668b
+OMP django__django-11299 r2 rec exit=0 wall=77s patch=668b
+--- pass 2 task 21, spent so far 1.0141, C: has 110 GB, 13:53
+OMP sphinx-doc__sphinx-9461 r2 rec exit=0 wall=89s patch=4812b
+IBT sphinx-doc__sphinx-9461 r2 rec exit=0 wall=130s patch=4812b
+IBGT sphinx-doc__sphinx-9461 r2 rec exit=0 wall=161s patch=4876b
+IBR sphinx-doc__sphinx-9461 r2 rec exit=0 wall=266s patch=5736b
+IB0 sphinx-doc__sphinx-9461 r2 rec exit=0 wall=395s patch=4875b
+IBG sphinx-doc__sphinx-9461 r2 rec exit=0 wall=406s patch=5735b
+--- pass 2 task 22, spent so far 1.0651, C: has 110 GB, 14:00
+IBG sphinx-doc__sphinx-9229 r2 rec exit=0 wall=317s patch=2332b
+OMP sphinx-doc__sphinx-9229 r2 rec exit=0 wall=324s patch=1711b
+IBGT sphinx-doc__sphinx-9229 r2 rec exit=0 wall=338s patch=2332b
+IBT sphinx-doc__sphinx-9229 r2 rec exit=0 wall=401s patch=1711b
+IB0 sphinx-doc__sphinx-9229 r2 rec exit=0 wall=402s patch=2711b
+IBR sphinx-doc__sphinx-9229 r2 rec exit=0 wall=473s patch=2327b
+--- pass 2 task 23, spent so far 1.1251, C: has 110 GB, 14:08
+OMP scikit-learn__scikit-learn-25102 r2 rec exit=0 wall=78s patch=4070b
+IBG scikit-learn__scikit-learn-25102 r2 rec exit=0 wall=156s patch=4647b
+IBGT scikit-learn__scikit-learn-25102 r2 rec exit=0 wall=163s patch=4647b
+IBR scikit-learn__scikit-learn-25102 r2 rec exit=0 wall=170s patch=4647b
+IB0 scikit-learn__scikit-learn-25102 r2 rec exit=0 wall=198s patch=4385b
+IBT scikit-learn__scikit-learn-25102 r2 rec exit=0 wall=341s patch=4559b
+--- pass 2 task 24, spent so far 1.1542, C: has 110 GB, 14:14
+OMP pytest-dev__pytest-10356 r2 rec exit=0 wall=62s patch=2049b
+IB0 pytest-dev__pytest-10356 r2 rec exit=0 wall=93s patch=1957b
+IBR pytest-dev__pytest-10356 r2 rec exit=0 wall=94s patch=2083b
+IBG pytest-dev__pytest-10356 r2 rec exit=0 wall=95s patch=1960b
+IBT pytest-dev__pytest-10356 r2 rec exit=0 wall=103s patch=1956b
+IBGT pytest-dev__pytest-10356 r2 rec exit=0 wall=111s patch=1988b
+--- pass 2 task 25, spent so far 1.1660, C: has 110 GB, 14:16
+IB0 sphinx-doc__sphinx-8548 r2 rec exit=0 wall=128s patch=3930b
+IBR sphinx-doc__sphinx-8548 r2 rec exit=0 wall=226s patch=3962b
+IBT sphinx-doc__sphinx-8548 r2 rec exit=0 wall=228s patch=4554b
+OMP sphinx-doc__sphinx-8548 r2 rec exit=0 wall=245s patch=8899b
+IBG sphinx-doc__sphinx-8548 r2 rec exit=0 wall=366s patch=3962b
+IBGT sphinx-doc__sphinx-8548 r2 rec exit=124 wall=900s patch=1054b
+--- pass 2 task 26, spent so far 1.2269, C: has 109 GB, 14:31
+IBG pydata__xarray-3993 r2 rec exit=0 wall=33s patch=4026b
+IBGT pydata__xarray-3993 r2 rec exit=0 wall=43s patch=2269b
+IBT pydata__xarray-3993 r2 rec exit=0 wall=44s patch=2237b
+OMP pydata__xarray-3993 r2 rec exit=0 wall=53s patch=4877b
+IB0 pydata__xarray-3993 r2 rec exit=0 wall=77s patch=2322b
+IBR pydata__xarray-3993 r2 rec exit=0 wall=97s patch=3045b
+--- pass 2 task 27, spent so far 1.2334, C: has 109 GB, 14:32
+OMP sympy__sympy-12489 r2 rec exit=0 wall=121s patch=9524b
+IBGT sympy__sympy-12489 r2 rec exit=0 wall=166s patch=9368b
+IBT sympy__sympy-12489 r2 rec exit=0 wall=251s patch=9510b
+IBR sympy__sympy-12489 r2 rec exit=0 wall=285s patch=9518b
+IBG sympy__sympy-12489 r2 rec exit=0 wall=301s patch=9426b
+IB0 sympy__sympy-12489 r2 rec exit=0 wall=333s patch=9425b
+--- pass 2 task 28, spent so far 1.2816, C: has 109 GB, 14:38
+OMP pylint-dev__pylint-4551 r2 rec exit=0 wall=73s patch=7045b
+IBR pylint-dev__pylint-4551 r2 rec exit=0 wall=90s patch=8899b
+IB0 pylint-dev__pylint-4551 r2 rec exit=0 wall=94s patch=9554b
+IBGT pylint-dev__pylint-4551 r2 rec exit=0 wall=110s patch=8899b
+IBG pylint-dev__pylint-4551 r2 rec exit=0 wall=124s patch=7045b
+IBT pylint-dev__pylint-4551 r2 rec exit=0 wall=125s patch=8899b
+--- pass 2 task 29, spent so far 1.3022, C: has 109 GB, 14:40
+IBGT django__django-13837 r2 rec exit=0 wall=23s patch=1073b
+IBG django__django-13837 r2 rec exit=0 wall=25s patch=1213b
+IBT django__django-13837 r2 rec exit=0 wall=28s patch=1124b
+IB0 django__django-13837 r2 rec exit=0 wall=28s patch=773b
+IBR django__django-13837 r2 rec exit=0 wall=42s patch=983b
+OMP django__django-13837 r2 rec exit=0 wall=63s patch=1073b
+--- pass 2 task 30, spent so far 1.3064, C: has 109 GB, 14:41
+OMP sympy__sympy-16597 r2 rec exit=0 wall=88s patch=10414b
+IBG sympy__sympy-16597 r2 rec exit=0 wall=193s patch=10414b
+IBT sympy__sympy-16597 r2 rec exit=0 wall=304s patch=10414b
+IB0 sympy__sympy-16597 r2 rec exit=0 wall=507s patch=10414b
+IBGT sympy__sympy-16597 r2 rec exit=124 wall=900s patch=10414b
+IBR sympy__sympy-16597 r2 rec exit=124 wall=900s patch=10414b
