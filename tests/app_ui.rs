@@ -2517,6 +2517,91 @@ fn a_rejected_choice_tells_the_agent_what_to_do_instead() {
 }
 
 #[test]
+fn an_assumption_corrected_in_place_is_kept_as_written_and_the_agent_is_told() {
+    let Some(result) = page(
+        r##"
+        await begin("add csv export");
+        emit("ibexx-status", { goal: "Add CSV export", steps: [{ text: "Format the columns", state: "doing", ms: 0, decided: "Dates as 2026-12-14" }], behind: 0, finished: false });
+        await tick();
+        document.querySelector('#parts [data-part="choices"]').click();
+        // the line itself is clicked, and becomes a box holding its words
+        document.querySelector("#choice-list .what").click();
+        await tick();
+        const box = document.querySelector("#choice-list input.fix");
+        const held = box.value;
+        box.value = "Dates as 14/12/2026";
+        press(box, "Enter");
+        for (let n = 0; n < 4; n++) await tick();
+        const row = document.querySelector("#choice-list li");
+        return { held, notes: made("note"), told: made("judge"), row: [row.querySelector(".what").textContent, row.className], heading: document.querySelector('.pane[data-part="choices"] h2').textContent };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["held"], "Dates as 2026-12-14");
+    assert_eq!(
+        result["notes"],
+        serde_json::json!([{ "text": "Change this assumption: \"Dates as 2026-12-14\". Make it: Dates as 14/12/2026" }])
+    );
+    assert_eq!(
+        result["told"],
+        serde_json::json!([{ "choice": "Dates as 2026-12-14", "approved": false }])
+    );
+    // it shows what it now is, settled
+    assert_eq!(
+        result["row"],
+        serde_json::json!(["Dates as 14/12/2026", "approved"])
+    );
+    assert_eq!(result["heading"], "Assumptions");
+}
+
+#[test]
+fn what_the_files_were_found_to_hold_is_listed_whether_or_not_anything_named_it() {
+    let Some(result) = page(
+        r##"
+        // the folder's answer: two findings, then plain files changed
+        replies.noticed = [
+          { kind: "new package", thing: "papaparse", path: "package.json", plain: false },
+          { kind: "stub left", thing: "exportPdf", path: "src/report.ts", plain: false },
+          { kind: "changed", thing: "src/report.ts", path: "src/report.ts", plain: true },
+          { kind: "new file", thing: "src/csv.ts", path: "src/csv.ts", plain: true },
+        ];
+        replies.changed_files = ["package.json", "src/csv.ts", "src/report.ts"];
+        await begin("add csv export to src/report.ts");
+        emit("ibexx-status", { goal: "Add CSV export", steps: [{ text: "Edit src/report.ts", state: "doing", ms: 0 }], behind: 0, finished: false });
+        emit("ibexx-event", { type: "snapshot", id: "s1", label: "before" });
+        emit("ibexx-event", {
+          type: "model_response", text: "",
+          tool_calls: [{ id: "c1", name: "write_file", args: { path: "src/csv.ts", content: "x" } }],
+          usage: { input_tokens: 100, output_tokens: 10 },
+        });
+        emit("ibexx-event", { type: "tool_result", call_id: "c1", tool: "write_file", ok: true, output: "", ms: 5 });
+        for (let n = 0; n < 6; n++) await tick();
+        await refreshFiles();
+        await tick();
+        return {
+          shown: !document.getElementById("unplanned-part").hidden,
+          rows: [...document.querySelectorAll("#unplanned li")].map((row) => [row.querySelector(".kind").textContent, row.querySelector(".path").textContent]),
+          heading: document.querySelector("#unplanned-part h2").textContent,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["shown"], true);
+    assert_eq!(result["heading"], "Not mentioned");
+    // the findings stand whatever was said; of the plain files only the one nothing named
+    assert_eq!(
+        result["rows"],
+        serde_json::json!([
+            ["new package", "papaparse"],
+            ["stub left", "exportPdf"],
+            ["new file", "src/csv.ts"]
+        ])
+    );
+}
+
+#[test]
 fn a_changed_file_nothing_named_is_listed_as_not_in_the_plan() {
     let Some(result) = page(
         r##"
@@ -2583,7 +2668,7 @@ fn a_part_the_person_hides_stays_hidden_after_a_restart() {
         // a choice made now is kept for the next start
         document.getElementById("customize").click();
         await tick();
-        document.querySelector('#customize-list [aria-label="Show Choices"]').click();
+        document.querySelector('#customize-list [aria-label="Show Assumptions"]').click();
         document.querySelector('#customize-list [aria-label="Move Done down"]').click();
         const moved = [...document.querySelectorAll("#parts .part[data-part]")].map((button) => button.dataset.part);
         return { order, hidden, moved, nowLocked: document.querySelector('#customize-list [aria-label="Show Now"]').disabled, kept: JSON.parse(localStorage.getItem("basecamp")) };

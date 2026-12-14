@@ -390,6 +390,14 @@ body.no-panel #panel { display: none; }
 .choices .verdict { color: var(--peach); }
 #unplanned .outside { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
 #unplanned .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px var(--mono); color: var(--bright); }
+/* what kind of finding: as quiet as a label, and as wide in every row, so the things line up */
+#unplanned .kind { flex: none; width: 84px; font: 12.5px var(--sans); color: var(--label); }
+/* a name, not a path: read from its start */
+.list li span.path.thing { direction: ltr; }
+/* an assumption is corrected by clicking it */
+.choices .what.editable { cursor: text; }
+.choices .what.editable:hover { color: var(--peach); }
+.choices input.fix { flex: 1; flex-basis: auto; margin: 0; }
 #unplanned .show { font-size: 13px; color: var(--peach); }
 #unplanned .show:hover, #unplanned .show:focus-visible { text-decoration: underline; outline: none; }
 .choices input { flex-basis: 100%; margin-top: 4px; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--block); color: var(--bright); }

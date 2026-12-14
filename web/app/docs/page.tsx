@@ -36,7 +36,7 @@ const commands = [
 const parts = [
   ["Now", "The agent's plan, along with the session's time, tokens and cost, the files it changed and what it may run without asking."],
   ["Done", "Finished tasks."],
-  ["Choices", "Decisions the agent made on its own, which you can keep or reject. It also lists any file the agent changed that was not in the plan."],
+  ["Assumptions", "What the agent decided on its own: keep it, reject it, or click it to correct it. Under them, what was found in the files that nobody mentioned: a package added, a stub left, a test weakened, a file outside the plan."],
   ["Agents", "This session and its helper agents, each with its model and cost."],
   ["History", "This session's save points, each with a Restore button, and the folder's other sessions."],
   ["Dashboard", "A climb's chart: every attempt, its score, and whether it was kept."],

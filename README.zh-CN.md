@@ -30,7 +30,7 @@
   - Mac 和 Linux 命令行：`curl -fsSL https://www.ibexx.dev/install.sh | sh`
   - Windows 命令行：在 PowerShell 中运行 `irm https://www.ibexx.dev/install.ps1 | iex`
   - `ibexx update` 安装更新的版本；有新版本时每天提示一次，在设置中写 `"update_check": false` 即可关闭
-- Basecamp 是聊天旁边的面板：把智能体的计划和实际运行的内容逐项核对，并显示它自己做的选择、改动的文件，以及会话的 token、缓存命中、花费和耗时。
+- Basecamp 是聊天旁边的面板：把智能体的计划和实际运行的内容逐项核对，并显示它自己做的假设（可保留、拒绝或直接修改）、没人提到却被改动的内容（新加的包、留下的桩代码、被削弱的测试）、改动的文件，以及会话的 token、缓存命中、花费和耗时。
   - `ibexx log --plan` 在终端里显示计划
 - 任务进行中随时转向：你的消息会在智能体下一步之前送达。
   - `ibexx chat`，在它工作时直接输入

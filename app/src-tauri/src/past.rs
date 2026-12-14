@@ -276,6 +276,21 @@ pub(crate) fn changed_files(workspace: String, id: String) -> Result<Vec<String>
     list().map_err(|error| format!("{error:#}"))
 }
 
+/// What changed since a save point that a person would want to know of,
+/// read off the files: packages added, stubs left, tests weakened, then the
+/// plain files changed. See `ibexx::noticed`.
+#[tauri::command(async)]
+pub(crate) fn noticed(
+    workspace: String,
+    id: String,
+) -> Result<Vec<ibexx::noticed::Noticed>, String> {
+    let find = || -> Result<Vec<ibexx::noticed::Noticed>> {
+        let workspace = PathBuf::from(&workspace).canonicalize()?;
+        ibexx::noticed::since(&store_of(&workspace)?, &id, &workspace)
+    };
+    find().map_err(|error| format!("{error:#}"))
+}
+
 /// One file as it is now, held against what it was at a save point: the
 /// lines that were added and removed, for the window to show.
 #[tauri::command(async)]

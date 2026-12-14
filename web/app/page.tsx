@@ -61,7 +61,7 @@ export default function Page() {
             </div>
             <figure className="reading choices">
               <figcaption>
-                <h3>Choices</h3>
+                <h3>Assumptions</h3>
               </figcaption>
               <img src="/basecamp-choices.png" alt="Two choices the agent made on its own, each with a tick and a cross, and under them a file that changed and is not in the plan" width={506} height={514} loading="lazy" />
             </figure>

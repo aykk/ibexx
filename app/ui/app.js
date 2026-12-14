@@ -59,7 +59,7 @@ let queued = new Map(); // notes sent while the agent works, until it has read t
 // where the work stands, in the agent's own words: the goal, the steps, and how long each took
 let plan = { goal: "", steps: [], behind: 0, finished: false, from: new Map(), clocks: [] };
 // the whole conversation, for the side panel
-let all = { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] };
+let all = { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [], noticed: null };
 
 function short(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
@@ -612,7 +612,7 @@ function showPanel() {
 // ------------------------------------------------------------ basecamp's parts
 
 // the parts of the side panel, one shown at a time, in the order the person keeps
-const CAMP_PARTS = { now: "Now", done: "Done", choices: "Choices", agents: "Agents", history: "History", dashboard: "Dashboard", map: "Code map" };
+const CAMP_PARTS = { now: "Now", done: "Done", choices: "Assumptions", agents: "Agents", history: "History", dashboard: "Dashboard", map: "Code map" };
 const layout = (() => {
   const all = Object.keys(CAMP_PARTS);
   try {
@@ -628,7 +628,7 @@ const layout = (() => {
 // what basecamp knows of this conversation beyond the plan: finished requests, the person's verdicts
 // on the agent's choices, what the person said, and the helpers sent
 // lit: the files the agent read or changed in this conversation, for the code map; at: the last of them
-let camp = { part: "now", cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map(), lit: new Set(), at: "" };
+let camp = { part: "now", cards: [], approved: new Set(), rejected: new Set(), rejecting: null, corrected: new Map(), correcting: null, said: [], helpers: new Map(), lit: new Set(), at: "" };
 
 const fileName = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 
@@ -784,6 +784,20 @@ function rejectChoice(choice, instead) {
   invoke("judge", { tab: TAB, choice, approved: false }).catch(() => {});
   camp.rejecting = null;
   const words = `Do not keep this choice: "${choice}". Instead: ${instead}`;
+  tellAgent(words);
+}
+
+// an assumption corrected in place: kept as the person wrote it, and the agent told
+function correctChoice(choice, now) {
+  camp.corrected.set(choice, now);
+  invoke("judge", { tab: TAB, choice, approved: false }).catch(() => {});
+  camp.correcting = null;
+  tellAgent(`Change this assumption: "${choice}". Make it: ${now}`);
+}
+
+// what the person said about an assumption: a note the agent reads at its next step while it
+// works, and the message box between turns
+function tellAgent(words) {
   if (busy && turn) steer(words);
   else {
     $("message").value = words;
@@ -798,9 +812,35 @@ function showChoices() {
   const choices = [...new Set(plan.steps.map((step) => step.decided).filter(Boolean))];
   if (!choices.length) list.append(el("li", "none", "None yet"));
   for (const choice of choices) {
-    const row = el("li", camp.approved.has(choice) ? "approved" : camp.rejected.has(choice) ? "rejected" : "");
-    row.append(el("span", "what", choice));
-    if (camp.approved.has(choice)) {
+    const corrected = camp.corrected.get(choice);
+    const row = el("li", camp.approved.has(choice) || corrected ? "approved" : camp.rejected.has(choice) ? "rejected" : "");
+    if (camp.correcting === choice) {
+      // the line itself becomes the box: Enter keeps the new words, Esc the old
+      const box = el("input", "fix");
+      box.value = choice;
+      box.setAttribute("aria-label", "Correct this assumption");
+      box.onkeydown = (event) => {
+        if (event.key === "Enter" && box.value.trim() && box.value.trim() !== choice) correctChoice(choice, box.value.trim());
+        if (event.key === "Escape" || (event.key === "Enter" && box.value.trim() === choice)) camp.correcting = null;
+        if (event.key === "Enter" || event.key === "Escape") showChoices();
+      };
+      row.append(box);
+      list.append(row);
+      continue;
+    }
+    const what = el("span", "what", corrected || choice);
+    if (!camp.approved.has(choice) && !corrected && !camp.rejected.has(choice)) {
+      what.classList.add("editable");
+      what.title = "Correct it";
+      what.onclick = () => {
+        camp.correcting = choice;
+        camp.rejecting = null;
+        showChoices();
+        list.querySelector("input.fix")?.select();
+      };
+    }
+    row.append(what);
+    if (camp.approved.has(choice) || corrected) {
       const yes = icon("i-check", "verdict");
       yes.setAttribute("aria-label", "Approved");
       row.append(yes);
@@ -841,20 +881,24 @@ function showChoices() {
     }
     list.append(row);
   }
-  // files that changed which no step of the plan, no choice and no message of the person's names
+  // what the files say that the agent did not: what the folder was found to hold (a package
+  // added, a stub, a weakened test), then files that changed which no step of the plan, no
+  // choice and no message of the person's names
   const named = [plan.goal, ...plan.steps.flatMap((step) => [step.text, step.decided || ""]), ...camp.said].join("\n").toLowerCase();
-  const outside = [...all.files].filter((path) => !named.includes(path.toLowerCase()) && !named.includes(fileName(path).toLowerCase()));
-  $("unplanned-part").hidden = !outside.length || !plan.steps.length;
+  const unnamed = (path) => !named.includes(path.toLowerCase()) && !named.includes(fileName(path).toLowerCase());
+  const found = all.noticed || [...all.files].map((path) => ({ kind: "changed", thing: path, path, plain: true }));
+  const rows = found.filter((one) => !one.plain || (plan.steps.length && unnamed(one.path)));
+  $("unplanned-part").hidden = !rows.length;
   const unplanned = $("unplanned");
   unplanned.replaceChildren();
-  for (const path of outside) {
+  for (const one of rows) {
     const row = el("li", "outside");
-    const name = el("span", "path", path);
-    name.title = path;
+    const name = el("span", one.thing === one.path ? "path" : "path thing", one.thing);
+    name.title = one.path;
     const show = el("button", "show", "Show");
     show.title = "See what changed in it";
-    show.onclick = () => showDiff(path);
-    row.append(name, show);
+    show.onclick = () => showDiff(one.path);
+    row.append(el("span", "kind", one.kind), name, show);
     unplanned.append(row);
   }
 }
@@ -2100,6 +2144,9 @@ async function refreshFiles() {
   if (!Array.isArray(now) || folder !== asked || all.saves[0]?.id !== since) return;
   all.files.clear();
   for (const path of now) all.files.add(path);
+  // what the change holds, read off the files: the agent need not have said it
+  const found = await invoke("noticed", { workspace: folder, id: since }).catch(() => null);
+  if (folder === asked && all.saves[0]?.id === since) all.noticed = Array.isArray(found) ? found : null;
   showPanel();
 }
 
@@ -2234,7 +2281,7 @@ function showGlance(card, seen) {
 
 function resetConversation() {
   transcript.replaceChildren(emptyState());
-  Object.assign(all, { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, saves: [], savesOff: false });
+  Object.assign(all, { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, saves: [], savesOff: false, noticed: null });
   all.files.clear();
   Object.assign(plan, { goal: "", steps: [], behind: 0, finished: false, clocks: [] });
   plan.from.clear();
@@ -2243,6 +2290,8 @@ function resetConversation() {
   camp.approved.clear();
   camp.rejected.clear();
   camp.rejecting = null;
+  camp.corrected.clear();
+  camp.correcting = null;
   camp.said = [];
   camp.helpers.clear();
   camp.lit.clear();
@@ -4321,7 +4370,7 @@ function makeTab(id, folderOf, pane = el("div", "tab-pane")) {
     queued: new Map(),
     plan: { goal: "", steps: [], behind: 0, finished: false, from: new Map(), clocks: [] },
     all: { ms: 0, input: 0, output: 0, read: 0, dollars: 0, priced: true, files: new Set(), saves: [] },
-    camp: { part: camp.part, cards: [], approved: new Set(), rejected: new Set(), rejecting: null, said: [], helpers: new Map(), lit: new Set(), at: "" },
+    camp: { part: camp.part, cards: [], approved: new Set(), rejected: new Set(), rejecting: null, corrected: new Map(), correcting: null, said: [], helpers: new Map(), lit: new Set(), at: "" },
     pinned: true,
     replaying: false,
     armed: null,

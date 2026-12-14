@@ -528,6 +528,7 @@ pub fn run() {
             restore,
             file_diff,
             changed_files,
+            noticed,
             climb_record,
             run_own,
             open_link,

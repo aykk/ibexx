@@ -1423,6 +1423,22 @@ impl Store {
         Ok(change)
     }
 
+    /// A file's text as it was at a save point: `None` when it was not
+    /// there, or is not text. For reading what a change took away.
+    pub fn text_then(&self, id: &str, key: &str) -> Result<Option<String>> {
+        let key = self.key_for(id, key);
+        let Some(entry) = self.manifest(id)?.files.get(&key).cloned() else {
+            return Ok(None);
+        };
+        if entry.size > MAX_COMPARED as u64 {
+            return Ok(None);
+        }
+        let bytes = self.read_object(&entry.hash)?;
+        Ok((!bytes.contains(&0))
+            .then(|| String::from_utf8(bytes).ok())
+            .flatten())
+    }
+
     /// [`Store::restore`] for a person's undo: what is in the folder now is
     /// kept as a save point of its own first, so the undo can be taken back.
     pub fn restore_keeping(&self, id: &str, workspace: &Path) -> Result<Undone> {

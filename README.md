@@ -30,7 +30,7 @@
   - `curl -fsSL https://www.ibexx.dev/install.sh | sh` for the command line on Mac and Linux
   - `irm https://www.ibexx.dev/install.ps1 | iex` in PowerShell for the command line on Windows
   - `ibexx update` installs a newer release; it says once a day when one is out, unless `"update_check": false` is in your settings
-- Basecamp, the panel beside the chat, checks the agent's plan against what actually ran, and shows the choices it made on its own, the files it changed, and the session's tokens, cache hits, cost and time.
+- Basecamp, the panel beside the chat, checks the agent's plan against what actually ran, and shows the assumptions it made on its own (keep, reject or correct each), what it changed that nobody mentioned (a new package, a stub, a weakened test), the files it changed, and the session's tokens, cache hits, cost and time.
   - `ibexx log --plan` prints the plan in the terminal
 - Steer it mid-task: your message reaches the agent before its next step.
   - `ibexx chat`, then type while it works
