@@ -54,6 +54,10 @@ pub struct Settings {
     /// for no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command_memory_gb: Option<u64>,
+    /// After a reply that changed files, run the agent's last test command
+    /// again and show it the outcome. Off unless true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recheck: Option<bool>,
     /// How a long conversation is shortened: "tools" (the default), which
     /// drops the output of older tool calls and asks no model, or "summary",
     /// where the model writes a summary of the older turns.

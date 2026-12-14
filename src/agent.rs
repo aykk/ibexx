@@ -51,6 +51,11 @@ pub const DECLINED: &str = "[From the harness, not typed by the person: their la
 /// How long a command of the person's own may run.
 pub const OWN_COMMAND_SECONDS: u64 = 120;
 
+/// How long the agent's last check may run when the harness runs it again.
+const RECHECK_TIME: std::time::Duration = std::time::Duration::from_secs(60);
+/// How many of a failed check's last lines the agent is shown.
+const RECHECK_LINES: usize = 40;
+
 /// What the agent is told about a command the person ran themselves: the
 /// line, how it ended and what it printed, the middle left out when it is
 /// long.
@@ -175,6 +180,14 @@ pub struct Agent {
     /// message of the person's a note on the names and files it mentions.
     /// Also on wherever the agent has the `topo` tool.
     pub code_map: bool,
+    /// After a reply that changed files, run the agent's last check again
+    /// and put how it ended under the change, so that the agent need not
+    /// spend a reply on running it. Off unless asked for: whether it saves
+    /// more than it costs is not measured yet.
+    pub recheck: bool,
+    /// The last command the agent ran that checks the work. Kept by the
+    /// agent itself, for [`Agent::recheck`].
+    pub last_check: Mutex<Option<String>>,
     /// Set for the length of a planning turn, by [`Agent::plan_with`]: the
     /// agent reads and lays out a plan, and no call that changes or runs
     /// anything goes through, whatever is allowed.
@@ -688,6 +701,8 @@ impl Agent {
             last_size: Default::default(),
             aside: Default::default(),
             code_map: false,
+            recheck: false,
+            last_check: Default::default(),
             planning: Default::default(),
             plan_model: None,
             hooks: None,
@@ -1252,6 +1267,9 @@ impl Agent {
                     return Err(error);
                 }
             };
+            if self.recheck {
+                self.recheck_after(&completion.tool_calls, &mut outputs)?;
+            }
             // a plan the agent last sent some steps ago is behind the work,
             // and the person is looking at it. say so where the agent reads.
             let behind = plan_behind(messages).filter(|steps| *steps >= PLAN_NUDGE_AFTER);
@@ -1553,6 +1571,88 @@ impl Agent {
 
     /// Run one turn's tool calls. Returns one output per call, in order, and
     /// the allowance error if one stopped the turn early.
+    /// The agent's last check, run again by the harness after a reply that
+    /// changed files, with how it ended put under the last change.
+    ///
+    /// In test Z an agent ran tests or Python 17.5 times a run and changed
+    /// files 6.8 times: a change, then a reply spent on running the same
+    /// check again. Here the second of the two costs no reply.
+    ///
+    /// Only a command the agent itself ran in this session, which looks like
+    /// a test run, and which runs without asking: one the person had to say
+    /// yes to is not run again behind their back. Not when the reply ran a
+    /// check of its own. A check that does not finish in a minute is not
+    /// tried again.
+    fn recheck_after(&self, calls: &[ToolCall], outputs: &mut [ToolOutput]) -> Result<()> {
+        let mut last_check = self
+            .last_check
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut checked_now = false;
+        let mut changed = None;
+        for (at, (call, output)) in calls.iter().zip(outputs.iter()).enumerate() {
+            let command = call.args.get("command").and_then(serde_json::Value::as_str);
+            match (call.name.as_str(), command) {
+                ("shell", Some(command))
+                    if call.args["background"].as_bool() != Some(true)
+                        && crate::flags::is_test_command(command) =>
+                {
+                    *last_check = Some(command.to_string());
+                    checked_now = true;
+                }
+                ("edit_file" | "write_file", _) if output.ok => changed = Some(at),
+                _ => {}
+            }
+        }
+        let (Some(at), false, Some(command)) = (changed, checked_now, last_check.clone()) else {
+            return Ok(());
+        };
+        let args = serde_json::json!({ "command": command });
+        if !self.policy.unasked("shell", &args, Effect::Irreversible)
+            || crate::outside::of_call(&self.ctx.workspace, "shell", &args).is_some()
+        {
+            return Ok(());
+        }
+        let started = Instant::now();
+        let ran = crate::tools::run_agent_sh(
+            &self.ctx.workspace,
+            &command,
+            RECHECK_TIME,
+            self.ctx.sandbox.as_ref(),
+            &[],
+            self.ctx.stop.as_deref(),
+        )?;
+        let ok = ran.code == Some(0);
+        self.log.append(Event::Rechecked {
+            command: command.clone(),
+            ok,
+            ms: started.elapsed().as_millis() as u64,
+        })?;
+        let said = if ran.timed_out {
+            // too slow to run after every change: left to the agent from here
+            *last_check = None;
+            format!(
+                "did not finish in {} seconds and will not be run for you again",
+                RECHECK_TIME.as_secs()
+            )
+        } else if ok {
+            "passed".to_string()
+        } else {
+            let printed = ran.combined();
+            let lines: Vec<&str> = printed.lines().collect();
+            let tail = lines[lines.len().saturating_sub(RECHECK_LINES)..].join("\n");
+            format!(
+                "failed (exit {}). Its last lines:\n{}",
+                ran.code.map_or("none".to_string(), |code| code.to_string()),
+                truncate(tail)
+            )
+        };
+        outputs[at].content.push_str(&format!(
+            "\n\n[From the harness: your last check was run again after this change. `{command}` {said}]"
+        ));
+        Ok(())
+    }
+
     fn execute(
         &self,
         calls: &[ToolCall],

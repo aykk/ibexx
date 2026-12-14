@@ -130,7 +130,8 @@ fn count(text: &str, marks: &[&str]) -> usize {
         .count()
 }
 
-fn is_test_command(command: &str) -> bool {
+/// Whether a command runs a project's tests, by the names such commands have.
+pub fn is_test_command(command: &str) -> bool {
     let command = command.to_lowercase();
     TEST_COMMANDS.iter().any(|name| command.contains(name))
 }
@@ -206,6 +207,11 @@ impl Watch {
                 if let Some(call) = self.calls.remove(call_id) {
                     self.answered(tool, &call.args, *ok);
                 }
+            }
+            // the harness ran the last check again itself: a test run like any other
+            Event::Rechecked { command, ok, .. } => {
+                self.at += 1;
+                self.tested = Some((self.at, *ok, command.clone()));
             }
             _ => {}
         }
