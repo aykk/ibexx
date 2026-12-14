@@ -474,7 +474,9 @@ enum Cmd {
         /// whichever is more). 1 skips it, for a slow scoring command.
         #[arg(long, default_value_t = 3)]
         noise_runs: usize,
-        /// Stop after this many attempts in a row that were not kept.
+        /// Stop after this many attempts in a row that were not kept. With
+        /// --judge they count only once a version has been kept: a climb
+        /// that has nothing yet goes on to its last attempt.
         #[arg(long)]
         patience: Option<usize>,
         /// Stop as soon as the score is at least this good.

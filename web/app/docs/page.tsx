@@ -86,7 +86,7 @@ const climbing = [
   ["--repeat", "Run each scoring command this many times and use the median."],
   ["--noise-runs", "Score the unchanged starting version this many times first, to see how much the score moves when nothing has changed. An attempt is kept only if it beats the best by more than that. The default is 3."],
   ["--min-delta", "Keep an attempt only if it beats the best score by more than this."],
-  ["--patience", "Stop after this many attempts in a row that were not kept. The default is 2 when the climb runs as one conversation, and 0 removes the limit."],
+  ["--patience", "Stop after this many attempts in a row that were not kept. The default is 2 when the climb runs as one conversation, and 0 removes the limit. With --judge, misses count only once a version has been kept."],
   ["--fresh", "Start every attempt from scratch. Without it, the whole climb is one conversation: after each attempt the agent is told what was kept or thrown away and continues from there, and the climb ends when the agent sees nothing left to try."],
   ["--target", "Stop as soon as the score is at least this good."],
   ["--resume", "Continue the latest climb in this folder if it was cut off."],

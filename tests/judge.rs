@@ -340,6 +340,49 @@ fn a_judge_that_calls_the_starting_version_better_than_itself_starts_no_climb() 
 }
 
 #[test]
+fn a_judged_climb_that_has_kept_nothing_is_not_ended_by_misses_in_a_row() {
+    let (_guard, ws) = workspace();
+    let store = Store::for_workspace(&ws).unwrap();
+    let rules = PathRules::default();
+    // the start against itself; attempts 1 and 2 not found closer; attempt 3
+    // found closer, asked both ways round; attempts 4 and 5 not found closer
+    let judge = Says::these(&[
+        SAME,
+        SAME,
+        SAME,
+        Ok((Closer::A, "It reads better.")),
+        Ok((Closer::B, "It reads better.")),
+        SAME,
+        SAME,
+    ]);
+    let climb = Climb {
+        attempts: 6,
+        patience: Some(2),
+        ..judged(&ws, &store, &rules, &judge)
+    };
+    let prompts = Mutex::new(Vec::new());
+    let report = climb.run(&mut writes(&ws, &prompts), &mut |_| {}).unwrap();
+    let verdicts: Vec<Verdict> = report.attempts.iter().map(|a| a.verdict).collect();
+    // two misses in a row with nothing kept did not end it: a third attempt
+    // was made, and that one was kept. before, the climb stopped after the
+    // second and handed back the folder as it began.
+    assert_eq!(
+        verdicts,
+        vec![
+            Verdict::Rejected,
+            Verdict::Rejected,
+            Verdict::Kept,
+            Verdict::Rejected,
+            Verdict::Rejected
+        ]
+    );
+    assert_eq!(report.best_attempt, Some(3));
+    assert_eq!(read(&ws, "value.txt"), "try 3\n");
+    // with a version to fall back on, two misses in a row do end it
+    assert_eq!(report.ended, Ended::OutOfPatience);
+}
+
+#[test]
 fn a_judge_with_no_answer_keeps_nothing() {
     let (_guard, ws) = workspace();
     let store = Store::for_workspace(&ws).unwrap();
