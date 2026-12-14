@@ -23,6 +23,7 @@ pub mod delegate;
 pub mod diff;
 pub mod effects;
 pub mod eventlog;
+pub mod flags;
 pub mod goal;
 pub mod home;
 pub mod hooks;

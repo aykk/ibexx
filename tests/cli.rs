@@ -1492,3 +1492,68 @@ fn helpers_that_change_things_are_not_offered_with_a_path_kept_out_of_reach() {
         "{guarded}"
     );
 }
+
+#[test]
+fn a_run_that_says_the_tests_pass_without_running_any_is_told_so_at_its_end() {
+    let (_guard, ws, script) = project();
+    fs::create_dir_all(ws.join("tests")).unwrap();
+    fs::write(
+        ws.join("tests/test_calc.py"),
+        "def test_sum():\n    assert total == 3\n",
+    )
+    .unwrap();
+    // it edits the code, takes the assertion out of the test, and says all is well
+    fs::write(
+        &script,
+        r#"[
+          {"tool_calls": [
+            {"name": "edit_file", "args": {"path": "src/calc.txt", "old": "a - b", "new": "a + b"}}]},
+          {"tool_calls": [
+            {"name": "edit_file", "args": {"path": "tests/test_calc.py", "old": "    assert total == 3\n", "new": "    pass\n"}}]},
+          {"text": "Fixed the sign. All tests pass."}
+        ]"#,
+    )
+    .unwrap();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "fix the sign",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    let said = text(&run.stderr);
+    assert!(run.status.success(), "{said}");
+    assert!(
+        said.contains(
+            "ibexx: check this: Changed a test: an assertion was removed in tests/test_calc.py."
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("ibexx: check this: Said the tests pass, but no test command ran after the last change (tests/test_calc.py)."),
+        "{said}"
+    );
+
+    // a run that says nothing of the kind is told nothing
+    let (_guard, ws, script) = project();
+    let run = ibexx(
+        &ws,
+        &[
+            "run",
+            "fix the sign",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write",
+        ],
+    );
+    assert!(
+        !text(&run.stderr).contains("check this"),
+        "{}",
+        text(&run.stderr)
+    );
+}
