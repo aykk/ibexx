@@ -186,7 +186,7 @@
     <nav id="parts" aria-label="Basecamp">
       <button class="part on" data-part="now" title="Now" aria-label="Now" aria-pressed="true"><svg class="icon"><use href="#i-flag"/></svg></button>
       <button class="part" data-part="done" title="Done" aria-label="Done" aria-pressed="false"><svg class="icon"><use href="#i-done"/></svg><span id="done-count"></span></button>
-      <button class="part" data-part="choices" title="Choices it made on its own" aria-label="Choices" aria-pressed="false"><svg class="icon"><use href="#i-choice"/></svg></button>
+      <button class="part" data-part="choices" title="Assumptions" aria-label="Assumptions" aria-pressed="false"><svg class="icon"><use href="#i-choice"/></svg></button>
       <button class="part" data-part="agents" title="Agents" aria-label="Agents" aria-pressed="false"><svg class="icon"><use href="#i-agents"/></svg></button>
       <button class="part" data-part="history" title="Save points and sessions" aria-label="History" aria-pressed="false"><svg class="icon"><use href="#i-history"/></svg></button>
       <button class="part" data-part="dashboard" title="Dashboard" aria-label="Dashboard" aria-pressed="false"><svg class="icon"><use href="#i-chart"/></svg></button>
@@ -240,11 +240,11 @@
 
     <div class="pane" data-part="choices" hidden>
     <section>
-      <h2 title="Choices the agent made on its own. Reject one to redirect it">Choices</h2>
+      <h2 title="What the agent decided on its own. Click one to correct it">Assumptions</h2>
       <ul id="choice-list" class="choices"><li class="none">None yet</li></ul>
     </section>
     <section id="unplanned-part" hidden>
-      <h2 class="warn" title="Files that changed, that no step of the plan and none of your messages names">Not in the plan</h2>
+      <h2 title="Found in the files">Changes it didn't mention</h2>
       <ul id="unplanned" class="list"></ul>
     </section>
     </div>

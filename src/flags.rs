@@ -37,11 +37,11 @@ pub struct Flag {
 
 /// Words that mark a line as an assertion, in the languages a test is
 /// usually written in.
-const ASSERTS: [&str; 6] = [
+pub const ASSERTS: [&str; 6] = [
     "assert", "expect(", ".should", "t.Error", "t.Fatal", "require.",
 ];
 /// Marks that keep a test from running.
-const SKIPS: [&str; 14] = [
+pub const SKIPS: [&str; 14] = [
     "@pytest.mark.skip",
     "@unittest.skip",
     "pytest.skip(",
