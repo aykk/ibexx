@@ -97,6 +97,12 @@ struct AgentArgs {
     /// settings; 0 never shortens.
     #[arg(long)]
     shorten_at: Option<u64>,
+    /// After a reply that changed files, run the agent's last test command
+    /// again and show it the outcome under the change, so that it need not
+    /// spend a reply on running it. Only a command that runs without asking.
+    /// Also `"recheck": true` in your settings. Off unless set: not measured yet.
+    #[arg(long)]
+    recheck: bool,
     /// How to shorten: tools, where the output of older tool calls is
     /// dropped, a line in its place says what it was, and every message and
     /// reply stays word for word, with no model asked; or summary, where the
@@ -295,6 +301,7 @@ impl AgentArgs {
             self.mcp.clear();
         }
         self.shorten_at = self.shorten_at.or(set.shorten_at);
+        self.recheck = self.recheck || set.recheck == Some(true);
         self.shorten_by = self.shorten_by.take().or_else(|| set.shorten_by.clone());
         // off unless asked for: by --topo this time, or in the settings
         // file, which --no-topo undoes for one run
@@ -685,6 +692,8 @@ struct Setup {
     sandbox: Option<Sandbox>,
     max_turns: usize,
     shorten_at: Option<u64>,
+    /// run the agent's last check again after its changes
+    recheck: bool,
     shorten_by: ShortenBy,
     /// the language servers that say what an edit broke, when asked for
     diagnostics: Option<Arc<ibexx::lsp::Lsp>>,
@@ -1107,6 +1116,7 @@ fn setup(
         max_turns: args.max_turns,
         // settled with the settings file already; on unless turned off
         shorten_at: settings::shorten_at(args.shorten_at, None),
+        recheck: args.recheck,
         diagnostics,
         shorten_by: match &args.shorten_by {
             Some(word) => word.parse().map_err(|said: String| anyhow!(said))?,
@@ -1161,6 +1171,7 @@ fn session_in(
         max_turns: setup.max_turns,
         stop: Some(ibexx::interrupt::flag()),
         shorten_at: setup.shorten_at,
+        recheck: setup.recheck,
         shorten_by: setup.shorten_by,
         plan_model: setup.plan_model.clone(),
         code_map: setup.code_map,
@@ -3584,6 +3595,11 @@ fn describe(event: &Event) -> String {
             short(output, 70)
         ),
         Event::Snapshot { id, label } => format!("snapshot  {} ({label})", &id[..12.min(id.len())]),
+        Event::Rechecked { command, ok, ms } => format!(
+            "recheck   {} in {ms} ms: {}",
+            if *ok { "passed" } else { "failed" },
+            short(command, 70)
+        ),
         Event::SavePointsOff { files } => {
             format!("snapshot  off: {files} files, more than one save point holds")
         }

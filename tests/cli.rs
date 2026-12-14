@@ -1557,3 +1557,73 @@ fn a_run_that_says_the_tests_pass_without_running_any_is_told_so_at_its_end() {
         text(&run.stderr)
     );
 }
+
+#[test]
+fn with_recheck_the_last_test_command_is_run_again_after_a_change_and_the_agent_is_told() {
+    let run = |recheck: bool| -> (String, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let ws = root.join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(ws.join("value.txt"), "1\n").unwrap();
+        // the project's check: passes once the value is 2
+        fs::write(ws.join("runtests.sh"), "grep -q 2 value.txt\n").unwrap();
+        let script = root.join("script.json");
+        fs::write(
+            &script,
+            r#"[
+              {"tool_calls": [{"name": "shell", "args": {"command": "sh runtests.sh"}}]},
+              {"tool_calls": [{"name": "edit_file", "args": {"path": "value.txt", "old": "1", "new": "2"}}]},
+              {"text": "Set the value to 2. All tests pass."}
+            ]"#,
+        )
+        .unwrap();
+        let mut args = vec![
+            "run",
+            "make the check pass",
+            "--script",
+            script.to_str().unwrap(),
+            "--allow",
+            "read,write,irreversible",
+        ];
+        if recheck {
+            args.push("--recheck");
+        }
+        let out = ibexx(&ws, &args);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        // what the model was sent: the conversation as it was kept
+        let mut kept = String::new();
+        let mut dirs = vec![data(&ws)];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.file_name().is_some_and(|name| name == "messages.json") {
+                    kept.push_str(&fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        (text(&out.stderr), text(&ibexx(&ws, &["log"]).stdout), kept)
+    };
+
+    // asked for: the check the agent ran is run again after its change, and
+    // how it ended is under the change the agent reads
+    let (said, log, kept) = run(true);
+    assert!(log.contains("recheck   passed"), "{log}");
+    assert!(
+        kept.contains("your last check was run again after this change. `sh runtests.sh` passed"),
+        "{kept}"
+    );
+    // so "all tests pass" has a test run behind it
+    assert!(!said.contains("check this"), "{said}");
+
+    // not asked for: nothing is run again, and the claim has nothing behind it
+    let (said, log, kept) = run(false);
+    assert!(!log.contains("recheck"), "{log}");
+    assert!(!kept.contains("was run again"), "{kept}");
+    assert!(
+        said.contains("check this: Said the tests pass, but no test command ran after the last change (value.txt)."),
+        "{said}"
+    );
+}

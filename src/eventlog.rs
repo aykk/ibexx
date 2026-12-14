@@ -56,6 +56,13 @@ pub enum Event {
         id: String,
         label: String,
     },
+    /// The harness ran the agent's last check again by itself, after a reply
+    /// that changed files, and told the agent how it ended.
+    Rechecked {
+        command: String,
+        ok: bool,
+        ms: u64,
+    },
     /// No save point could be taken: the folder has more files than one
     /// holds. The work goes on without them.
     SavePointsOff {
