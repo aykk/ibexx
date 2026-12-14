@@ -1,0 +1,9 @@
+build started Sun Dec 13 18:30:48 EST 2026
+  tree-sitter-language@0.1.9 requires rustc 1.90
+  tree-sitter-tags@0.27.2 requires rustc 1.90
+
+ibexx 0.2.0
+climb knows --fresh: 0
+build over Sun Dec 13 18:30:48 EST 2026
+the binary is not the one under test: nothing started
+built by hand Sun Dec 13 18:33:10 EST 2026 with rustc 1.100.1 (20ddd0171 2026-11-25) after the queued build failed: the linux rust was too old

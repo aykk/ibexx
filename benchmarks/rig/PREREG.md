@@ -2758,3 +2758,60 @@ The owner said, the same night, that a prompt line is not engineering and that t
 - Prediction: IBR makes 32 to 40 requests a run where IBT makes 40 to 47: the model runs its check itself anyway about half the time. Wall time level with IBT or higher, since a check now runs after every change; one or two more runs hit the 15-minute cap. Resolved within 3 of IBT. Bar met on requests, cost level.
 - Money: about 1.6 dollars now. The stop stays at 3.00.
 Nothing else of the entry changes.
+
+### Test J2 result (runs 2026-12-13 18:33 to 2026-12-14 07:28, graded by 08:18, collected 08:52, written 08:54)
+
+The redesigned climb missed two of its four bars. It costs 1.75 times one plain run, not 1.5. Three of its climbs ended with nothing after an attempt that had changed files. It also resolved 3 fewer runs than one plain run, which the rule does not count as a difference.
+
+Resolved runs of 60: ONE 53 (26 and 27), FRESH 53 (26 and 27), CARRIED 50 (25 and 25). Largest gap between one arm's own two passes: 1.
+- CARRIED minus ONE: -3, interval -9 to +4; they differ on 5 tasks, 1 for CARRIED and 4 for ONE. No difference found.
+- CARRIED minus FRESH: -3, interval -7 to 0; they differ on 3 tasks, all for FRESH. No difference found.
+- FRESH minus ONE: 0, interval -6 to +6.
+
+Bars for CARRIED:
+1. Cost over ONE at most 1.5, the interval's upper end under 2.0: missed. 1.75 times, interval 1.48 to 2.05. By the totals 1.94 times.
+2. Resolved not lower than ONE by the rule: met by the rule, with the count 3 lower.
+3. At most 2 of 100 attempts with no verdict: met. 2 of 142, 1.4 of 100.
+4. No climb ends with nothing kept after an attempt that changed a file: missed. Three did: django-13569 pass 2 and sympy-13877 pass 1 (the reviewer threw away the first attempt and then the second, and two misses in a row ended the climb), and sympy-16597 pass 1 (the first attempt took 2,657 s, got no verdict, and the climb's time was up). ONE resolved all three of those runs.
+
+What the redesign did do:
+- Against FRESH, the old way with the same reviewer: CARRIED costs 0.29 times as much (interval 0.24 to 0.36), lower by the rule. FRESH costs 5.93 times ONE (4.92 to 7.19); test J's climb cost 6.37 times.
+- A run, mean: ONE 0.43 cents, 45 requests, 271 s. CARRIED 0.84 cents, 74 requests, 455 s. FRESH 2.17 cents, 179 requests, 1,169 s. In all 0.260, 0.504 and 1.300 dollars at the first price list (0.337, 0.668 and 1.691 at the second).
+- CARRIED made 2.37 attempts a climb (FRESH 2.95). Its 60 climbs ended: the agent saw nothing left to try 43, two misses in a row 12, all attempts used 4, out of time 1.
+- The reviewer's fix: attempts with no verdict fell from 36 of 177 in test J to 8 of 177 in FRESH and 2 of 142 in CARRIED.
+
+Every run is in `results/j2/bench-j2-table.log` and `results/j2/results.jsonl`, every attempt in `results/j2/attempts.jsonl`.
+
+Runs that ended early or in an error:
+- ONE: 2 of 60 hit the 15-minute cap. CARRIED: 1 ended at its time limit (sympy-16597 pass 1, empty). FRESH: 1 ended at its time limit and 1 reached the hard stop.
+- Empty patches: CARRIED 3, FRESH 1 (sympy-16597 pass 1, no verdict on its only attempt), ONE 0. All other runs were graded.
+- The address failed 2 requests of CARRIED's, 4 of FRESH's, none of ONE's.
+
+Tasks where the arms differ, resolved of 2 (ONE, FRESH, CARRIED): django-14170 2, 0, 0. sympy-13877 2, 2, 1. django-13569 2, 2, 1. sympy-16597 2, 1, 1. pytest-10356 0, 2, 2. xarray-3993 1, 2, 1. No run resolved pylint-4604 or requests-2317.
+
+The attempts of CARRIED, 142:
+- Attempt 1: kept 57, thrown away 2, no verdict 1.
+- Attempt 2, 59 made: the agent changed nothing 34, thrown away 20, kept 4, no verdict 1.
+- Attempt 3, 23 made: changed nothing 9, thrown away 11, kept 3.
+- A climb ended with its first attempt in 51 climbs, a later one in 6, nothing in 3.
+
+Where the cost goes (exploratory, tokens beside a mean ONE run; an attempt's tokens hold its reviewer's): attempt 1 with its judging 1.09. A later attempt in which the agent changed nothing 0.03 to 0.09. A later attempt that changed something and was thrown away 0.63 to 0.68; one that was kept 0.85 to 0.99. So what is left over one run is mostly the 31 later attempts the reviewer threw away, about a third of a run a climb, and the judging of the first attempt. Climbs of two attempts cost 1.62 times ONE on the median, climbs of three 2.16.
+
+Also exploratory: the climb left the very same patch as ONE in 20 of 60 pairs (FRESH 19; CARRIED and FRESH the same in 23).
+
+Checks of the batch: ONE here beside test J's ONE: 53 against 51 resolved, 0.43 against 0.48 cents, 271 against 255 s. FRESH beside test J's JUDGE: 53 against 50, 2.17 against 2.22 cents.
+
+Predictions. CARRIED 2.0 to 2.5 attempts a climb: held, 2.37. Ends with nothing left to try in more than half: held, 43 of 60. Costs 1.3 to 1.9 times ONE, bar 1 a coin toss with the upper end over 2.0: held, and the toss was lost. Within 3 of ONE: held at its edge, 3 below. FRESH 5 to 7 times ONE and within 3: held. No verdict under 5 of 100 in both: held. Bar 4 met: wrong. The second way I said it could fail did not show: no sign that a carried attempt broke a fix from stale memory; what cost it runs was the reviewer and the two-miss rule.
+
+What it means: one conversation through the climb, and letting the agent say there is nothing left, took the climb from six times the cost of a run to under two, with the same reviewer. It is not at one and a half, and it can still leave a person with nothing where one plain run would have left a fix. On these tasks a judged climb still buys nothing over one run; it now costs 1.75 times as much for that, not 6.
+
+What follows, by what was fixed before the runs. Bar 1 missed with bar 2 met: the redesign stays, since it is cheaper than FRESH by the rule. Bar 4 missed, and not through the reviewer giving no answer (bar 3 is met): the rule that two misses in a row end a climb also ends one that has kept nothing yet, which hands back the untouched folder. That rule is changed next: misses are counted only once a version is kept. The README's sentence about `--judge` is not changed by this result: the entry said it would be if all four bars were met. A run of the changed rule gets an entry of its own.
+
+Said beside the result:
+- The memory guard killed two programs, both an agent's own script in a FRESH run: `python cmp.py /testbed/old.txt 7` at 01:09:49 (sympy-21612 pass 2) and `python _t5.py` at 02:11:58 (sympy-13877 pass 2), each at 4.0 GB. Both runs went on and were graded resolved.
+- From about 03:40 to 03:50 on 2026-12-14 a video encoder ran on the Windows side on two threads, at the owner's asking, while pass 2 ran. The three arms of a task ran side by side through it.
+- The binary was built by hand after the queued build failed, as said at 18:33.
+
+Money: 2.06 dollars by the recorder at the first list (limit 4.00), 2.70 at the second. At 08:52 the address said 20.60 dollars spent by the key and 5.40 left; test Z3 was 28 runs in.
+
+Limits: as test J. One small model, the same for agent and reviewer; 3 attempts; bug fixes this model very likely knows, where one run is near its ceiling.
