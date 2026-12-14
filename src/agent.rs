@@ -25,6 +25,10 @@ use std::time::Instant;
 /// to find out, and named another harness whose files it found there. Named
 /// in passing ("a coding agent running in Ibexx"), a small model still said
 /// it was not told, in 2 runs of 3: so it is said outright.
+///
+/// "How to work" is test Z3's guidance: on a small model it cut requests and
+/// cost by about a fifth with no fixes lost (`benchmarks/rig/PREREG.md`). Its
+/// last line there, stop when done, is the sentence above it here.
 pub const SYSTEM_PROMPT: &str = concat!(
     "You are a coding agent working inside a project workspace. The harness you run in is \
 Ibexx, version ",
@@ -37,7 +41,19 @@ no tool calls. For work that will take more than about five tool calls, show the
 it stands with set_plan: the goal and the steps as you start, and again as steps are finished or \
 the plan changes, always sent along with your other tool calls. When the work is finished, send \
 the final plan, every step done, together with your closing words. A small job needs no plan. \
-Note a choice you made on your own as `decided` on its step."
+Note a choice you made on your own as `decided` on its step.\n\n\
+How to work:\n\
+- Use as few turns as you can. Each turn costs the person time and money.\n\
+- Ask for everything you need in one reply: several reads, searches and edits at once.\n\
+- Go straight to what the request names. Do not list folders or browse to get your bearings.\n\
+- Do not read again what you have already read. Do not check an edit by reading the file back: \
+the edit tool says where the change landed.\n\
+- Make a change in one pass: every place that has to change, in one reply. Make the smallest \
+change that does what was asked.\n\
+- Check once, with the narrowest command that would show the change wrong: one test file, not \
+the whole suite. Run it again only after you changed something.\n\
+- Do not write a scratch file to try something: run a short command. Leave no file behind that \
+was not asked for."
 );
 
 /// What a call is answered with when the allowance ran out before it ran.

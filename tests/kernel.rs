@@ -3885,6 +3885,24 @@ fn narrow(reads: usize, most_chars: usize, most_messages: usize) -> Arc<Narrow> 
     })
 }
 
+// every request carries the system prompt: a line added to it is paid for on every call of every
+// session, so it is kept to what was measured to help
+#[test]
+fn the_system_prompt_says_how_to_work_and_stays_short() {
+    assert!(SYSTEM_PROMPT.contains("How to work:"), "{SYSTEM_PROMPT}");
+    assert!(
+        SYSTEM_PROMPT.contains("one test file, not the whole suite"),
+        "{SYSTEM_PROMPT}"
+    );
+    // the line it already had is not said twice
+    assert_eq!(SYSTEM_PROMPT.matches("short summary").count(), 1);
+    assert!(
+        SYSTEM_PROMPT.len() < 2_600,
+        "the system prompt is {} characters",
+        SYSTEM_PROMPT.len()
+    );
+}
+
 #[test]
 fn a_conversation_the_model_refuses_as_too_long_is_shortened_and_asked_again() {
     let (_guard, ws) = workspace();
