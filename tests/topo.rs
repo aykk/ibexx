@@ -1742,6 +1742,10 @@ fn a_file_named_past_ascii_has_its_history_too() {
 
 fn program() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    // a key or gateway of the machine running the tests never reaches a run
+    command
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL");
     command.env(
         "IBEXX_HOME",
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),
@@ -1828,6 +1832,8 @@ fn the_settings_file_can_turn_the_code_map_on_and_the_flags_hold_for_one_run() {
     .unwrap();
     let with_home = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_BASE_URL")
             .env("IBEXX_HOME", &home)
             .stdin(Stdio::null())
             .arg("--workspace")

@@ -903,6 +903,8 @@ fn the_command_line_puts_a_server_that_runs_code_through_its_gate() {
     .unwrap();
     let ibexx = |args: &[&str]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_BASE_URL")
             .env("IBEXX_HOME", root.join("home"))
             .env("PATH", &path)
             .stdin(std::process::Stdio::null())
@@ -1283,6 +1285,8 @@ fn the_lookup_tool_is_given_only_where_it_is_asked_for() {
     let program = || {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_ibexx"));
         command
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_BASE_URL")
             .env("IBEXX_HOME", &home)
             .stdin(std::process::Stdio::null())
             .arg("--workspace")

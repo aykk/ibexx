@@ -25,6 +25,8 @@ fn places() -> (TempDir, PathBuf, PathBuf) {
 /// The program with the person's Ibexx folder at `home`.
 fn ibexx(ws: &Path, home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(ws)
         .args(args)
@@ -153,7 +155,7 @@ fn the_model_and_where_it_lives_come_from_the_file_as_a_pair() {
     let out = ibexx(&ws, &home, &["run", "hello"]);
     let said = text(&out.stderr);
     assert!(!out.status.success());
-    assert!(!said.contains("give --script"), "{said}");
+    assert!(!said.contains("no model to run on"), "{said}");
     assert!(
         said.contains("127.0.0.1:9") || said.contains("calling model endpoint"),
         "{said}"
@@ -166,7 +168,7 @@ fn the_model_and_where_it_lives_come_from_the_file_as_a_pair() {
         &["run", "hello", "--base-url", "http://127.0.0.1:9/other"],
     );
     assert!(
-        text(&out.stderr).contains("give --script"),
+        text(&out.stderr).contains("no model to run on"),
         "{}",
         text(&out.stderr)
     );

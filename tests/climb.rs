@@ -2109,6 +2109,8 @@ fn the_attempts_tool_can_be_left_out_of_a_climb_and_the_attempts_are_still_writt
         fs::write(ws.join("value.txt"), "5\n").unwrap();
         let _ = fs::remove_dir_all(&home);
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_BASE_URL")
             .env("IBEXX_HOME", &home)
             .arg("--workspace")
             .arg(&ws)

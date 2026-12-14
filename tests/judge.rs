@@ -861,6 +861,8 @@ fn test_home() -> PathBuf {
 
 fn ibexx(workspace: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .env("IBEXX_HOME", test_home())
         .arg("--workspace")
         .arg(workspace)

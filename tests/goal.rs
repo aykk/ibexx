@@ -295,6 +295,8 @@ fn run_until_a_check_passes_from_the_command_line() {
         .collect();
     fs::write(&script_file, Value::Array(steps).to_string()).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .env("IBEXX_HOME", &home)
         .arg("--workspace")
         .arg(&rig.ws)
@@ -595,6 +597,8 @@ fn until_auto_says_so_when_nothing_tells_how_the_folder_is_checked() {
     let script_file = rig.data.parent().unwrap().join("script.json");
     fs::write(&script_file, r#"[{"text": "done"}]"#).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .env("IBEXX_HOME", rig.data.parent().unwrap().join("home"))
         .arg("--workspace")
         .arg(&rig.ws)
@@ -616,6 +620,8 @@ fn a_flag_of_the_loop_given_without_the_loop_is_refused() {
     fs::write(&script_file, r#"[{"text": "done"}]"#).unwrap();
     let refused = |more: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_BASE_URL")
             .env("IBEXX_HOME", rig.data.parent().unwrap().join("home"))
             .arg("--workspace")
             .arg(&rig.ws)
@@ -811,6 +817,8 @@ fn checks_that_cannot_be_meant_are_refused() {
     fs::write(&script_file, r#"[{"text": "done"}]"#).unwrap();
     let refused = |more: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_BASE_URL")
             .env("IBEXX_HOME", rig.data.parent().unwrap().join("home"))
             .arg("--workspace")
             .arg(&rig.ws)
@@ -884,6 +892,8 @@ fn the_settings_file_says_the_rounds_where_the_flag_does_not() {
     let run = |rounds: &[&str]| {
         fs::write(rig.ws.join("value.txt"), "0").unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_BASE_URL")
             .env("IBEXX_HOME", &home)
             .arg("--workspace")
             .arg(&rig.ws)

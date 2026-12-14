@@ -361,6 +361,10 @@ fn the_command_line_sends_a_header_named_with_a_variable() {
     std::fs::write(&script, r#"[{"text": "done"}]"#).unwrap();
     let run = |token: Option<&str>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+        // a key or gateway of the machine running the tests never reaches a run
+        command
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_BASE_URL");
         command
             .env("IBEXX_HOME", root.join("home"))
             .env_remove("IBEXX_TEST_CLI_TOKEN")
@@ -490,6 +494,8 @@ fn headers_kept_in_the_settings_go_to_the_address_kept_with_them_and_to_no_other
     std::fs::write(&script, r#"[{"text": "done"}]"#).unwrap();
     let run = |more: &[String]| {
         Command::new(env!("CARGO_BIN_EXE_ibexx"))
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_BASE_URL")
             .env("IBEXX_HOME", &home)
             .stdin(Stdio::null())
             .arg("--workspace")

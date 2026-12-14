@@ -17,6 +17,8 @@ fn project() -> (TempDir, PathBuf, PathBuf) {
 
 fn ibexx(workspace: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .env(
             "IBEXX_HOME",
             std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),

@@ -27,6 +27,8 @@ fn data(ws: &Path) -> PathBuf {
 
 fn ibexx(ws: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(ws)
         .args(args)
@@ -259,6 +261,8 @@ fn a_session_open_in_one_window_is_not_carried_on_from_another() {
     let (_guard, ws) = workspace();
     let script = replies(&ws, "chat.json", &["Hello back."]);
     let mut chat = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(&ws)
         .args(["chat", "--script", &script])
@@ -307,6 +311,8 @@ fn a_chat_in_which_nothing_was_said_leaves_nothing_to_carry_on() {
     let (_guard, ws) = workspace();
     let script = replies(&ws, "chat.json", &["unused"]);
     let mut chat = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(&ws)
         .args(["chat", "--script", &script])

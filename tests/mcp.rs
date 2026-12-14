@@ -98,6 +98,10 @@ struct Fake {
 /// that their rules and settings stay out of a test.
 fn program() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ibexx"));
+    // a key or gateway of the machine running the tests never reaches a run
+    command
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL");
     command.env(
         "IBEXX_HOME",
         std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ibexx-home"),

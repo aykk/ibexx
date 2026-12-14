@@ -72,6 +72,8 @@ fn chat_with(ws: &Path, steps: &str, more: &[&str]) -> Chat {
     let script = ws.parent().unwrap().join("chat.json");
     fs::write(&script, steps).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(ws)
         .args(["chat", "--script"])
@@ -444,6 +446,8 @@ fn undo_in_a_chat_keeps_a_file_the_person_made_meanwhile() {
         .take_while(|c| c.is_ascii_hexdigit())
         .collect();
     let back = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(&ws)
         .args(["restore", &id])

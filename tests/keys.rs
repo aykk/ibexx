@@ -43,6 +43,8 @@ fn place(settings: Value) -> Place {
 /// Ibexx with keys in its environment, as a person who exported them has.
 fn ibexx(p: &Place, args: &[&str], input: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(&p.ws)
         .args(args)
@@ -230,6 +232,8 @@ fn a_key_in_a_variable_of_the_persons_naming_is_kept_back_too() {
 /// Ibexx run in `ws` with `person` as the home folder.
 fn run_as(person: &Path, ws: &Path, ibexx_home: &Path, steps: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ibexx"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_BASE_URL")
         .arg("--workspace")
         .arg(ws)
         .args(["run", "tidy up", "--script", steps, "--allow", "read,write"])
