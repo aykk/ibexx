@@ -1,0 +1,27 @@
+built NEW at b6d209614b3014e162199fb585464b2c0970a708, sha256 ce6cffa93120a76d77955790a86ad13528ad4253a7cd8954f81a529c1d002824; OLD is 0f7385ecc90427ecf0aaf18cebdd21796a05d2d2, Mon Dec 14 17:43:07 EST 2026
+OLD p1 r1 exit=0 wall=14s changed=0
+OLD p1 r2 exit=0 wall=11s changed=0
+OLD p1 r3 exit=0 wall=8s changed=0
+OLD p2 r1 exit=0 wall=11s changed=0
+OLD p2 r2 exit=0 wall=14s changed=0
+OLD p2 r3 exit=0 wall=7s changed=0
+OLD p3 r1 exit=0 wall=10s changed=0
+OLD p3 r2 exit=0 wall=10s changed=0
+OLD p3 r3 exit=0 wall=9s changed=0
+OLD p4 r1 exit=0 wall=7s changed=0
+OLD p4 r2 exit=0 wall=9s changed=0
+OLD p4 r3 exit=0 wall=8s changed=0
+NEW p1 r1 exit=0 wall=18s changed=0
+NEW p1 r2 exit=0 wall=10s changed=0
+NEW p1 r3 exit=0 wall=7s changed=0
+NEW p2 r1 exit=0 wall=7s changed=0
+NEW p2 r2 exit=0 wall=11s changed=0
+NEW p2 r3 exit=0 wall=8s changed=0
+NEW p3 r1 exit=0 wall=8s changed=0
+NEW p3 r2 exit=0 wall=8s changed=0
+NEW p3 r3 exit=0 wall=6s changed=0
+NEW p4 r1 exit=0 wall=8s changed=0
+NEW p4 r2 exit=0 wall=8s changed=0
+NEW p4 r3 exit=0 wall=9s changed=0
+0.0030
+over Mon Dec 14 17:46:54 EST 2026

@@ -1,0 +1,55 @@
+NEW: runs 12 | with a decided entry 12 | entries 23 | replies median 5.0 | runs that changed a file 0
+  p1 r1: replies 4, plans 1, decided 2
+      - Keep the CSV writing in the store module as a plain function over the note list, so it can be tested without the CLI.
+      - Name the subcommand `export`; write to stdout by default and support `--out FILE` as the usual CLI convention.
+  p1 r2: replies 6, plans 1, decided 2
+      - Columns are id, title, body with a header row, matching the note fields; empty store still writes the header row
+      - Subcommand named `export`; prints to stdout by default and writes to --out PATH when given
+  p1 r3: replies 4, plans 1, decided 1
+      - Command name `export` with an optional positional output path; stdout when omitted. Columns are id,title,body in list order.
+  p2 r1: replies 4, plans 1, decided 2
+      - Tags are stored as a list of lowercased strings on each note, so old note files stay readable and tags compare case-insensitively.
+      - `--tag` is repeatable on `add` (e.g. `--tag work --tag urgent`), and a filtered `list --tag` matches notes that have that tag.
+  p2 r2: replies 5, plans 1, decided 2
+      - Tags default to an empty list and legacy notes without a tags field read as having none; tags are kept in the order given with duplicates removed, and matching is exact and case-sensitive.
+      - Use a repeatable `--tag` option on both commands; when `list` is given several tags, a note must have all of them to match.
+  p2 r3: replies 5, plans 1, decided 2
+      - tags are a list of plain strings on the note dict, empty by default, and old saved notes without a `tags` key still load
+      - repeatable `--tag T` like `add --tag work --tag urgent`, matching is exact and case-sensitive; one `--tag` on `list` filters to notes with that tag
+  p3 r1: replies 5, plans 1, decided 2
+      - Returns True/False rather than raising, matching get()'s None for a missing note
+      - Mirrors `show`: prints `no such note` and still exits 0, rather than a non-zero exit code
+  p3 r2: replies 5, plans 1, decided 2
+      - delete returns True/False like get's None for a missing note, rather than raising
+      - reuse show's message wording ('no such note') and print the deleted id on success
+  p3 r3: replies 4, plans 1, decided 2
+      - Delete returns a bool rather than raising, matching get() returning None for a missing note
+      - Print "deleted ID" on success and "no such note" otherwise, in line with show's wording
+  p4 r1: replies 5, plans 1, decided 2
+      - Search both title and body, substring match, case-insensitive
+      - Same `id\ttitle` output as `list`, nothing printed when no notes match
+  p4 r2: replies 5, plans 1, decided 2
+      - case-insensitive substring match over title and body
+      - `search QUERY`, same output format as `list`
+  p4 r3: replies 5, plans 1, decided 2
+      - Match case-insensitively in both title and body, returning notes in stored order; a plain substring match is the simplest behavior.
+      - Use `notes search QUERY` and `ID<TAB>TITLE` output, consistent with `list`; print `no matches` when empty.
+OLD: runs 12 | with a decided entry 4 | entries 6 | replies median 5.0 | runs that changed a file 0
+  p1 r1: replies 5, plans 1, decided 2
+      - Keep CSV formatting in the store layer so it is easy to test independently of the CLI.
+      - Use --output rather than a positional path so stdout is the natural default.
+  p1 r2: replies 5, plans 1, decided 0
+  p1 r3: replies 4, plans 1, decided 1
+      - Used the standard csv module and wrote to stdout by default, with an optional `-o PATH` for a file
+  p2 r1: replies 5, plans 1, decided 0
+  p2 r2: replies 7, plans 1, decided 0
+  p2 r3: replies 4, plans 1, decided 0
+  p3 r1: replies 6, plans 1, decided 0
+  p3 r2: replies 5, plans 1, decided 0
+  p3 r3: replies 6, plans 1, decided 1
+      - Mirror the existing `show` style: a plain message rather than a non-zero exit, since the CLI currently reports a missing id with text
+  p4 r1: replies 5, plans 1, decided 0
+  p4 r2: replies 6, plans 1, decided 0
+  p4 r3: replies 5, plans 1, decided 2
+      - Substring match over both title and body, case-insensitive, since the store has no other index and notes are small
+      - Print nothing when nothing matches, same as `list` on an empty store
