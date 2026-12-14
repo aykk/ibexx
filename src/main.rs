@@ -2434,6 +2434,13 @@ fn real_main() -> Result<()> {
                     outcome.save_points.len()
                 );
             }
+            // what the run's own record says against its work: a test
+            // weakened, or "the tests pass" with no test run to bear it out
+            if let Ok(records) = EventLog::read(&session_dir.join("events.jsonl")) {
+                for flag in ibexx::flags::Watch::of(&records) {
+                    eprintln!("ibexx: check this: {}", flag.text);
+                }
+            }
             if let (false, Some(start)) = (setup.rules.is_empty(), &outcome.start_point) {
                 // The file tools refuse guarded paths, but an approved shell
                 // command is not bound by them. Say so if one got through.
