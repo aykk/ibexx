@@ -7,8 +7,12 @@
 
 use serde_json::Value;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 fn browser() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("IBEXX_BROWSER") {
@@ -100,6 +104,138 @@ window.begin = async (text) => {
 };
 "#;
 
+/// How long a headless browser gets to load a page and print it. A page takes a
+/// few seconds; on the macOS runner a browser now and then never exits, and
+/// without a limit that held the whole job to its 15 minutes.
+const BROWSER_LIMIT: Duration = Duration::from_secs(60);
+
+/// Load `address` in a headless browser and hand back the page as it stood when
+/// its virtual time ran out, and what the browser said on stderr. A browser
+/// still running at `BROWSER_LIMIT` is stopped and started once more; a second
+/// hang fails the test, so a page that never settles still fails.
+fn dump_dom(browser: &Path, address: &str, extra: &[&str], dir: &Path) -> (String, String) {
+    for attempt in 1..=2 {
+        let mut command = Command::new(browser);
+        command
+            .arg("--headless=new")
+            .arg("--disable-gpu")
+            .arg("--no-first-run")
+            .args(extra)
+            // a profile of its own, so the person's browser is left alone; a new one a try,
+            // so a stopped browser's lock is not in the way
+            .arg(format!(
+                "--user-data-dir={}",
+                dir.join(format!("profile-{attempt}")).display()
+            ))
+            .arg("--virtual-time-budget=6000")
+            .arg("--dump-dom");
+        if cfg!(target_os = "linux") {
+            // the browser's own sandbox is refused on some Linux hosts. only our own files are loaded.
+            command.arg("--no-sandbox");
+        }
+        command.arg(address);
+        if let Some((stdout, stderr)) = output_within(&mut command, BROWSER_LIMIT) {
+            return (
+                String::from_utf8_lossy(&stdout).into_owned(),
+                String::from_utf8_lossy(&stderr).into_owned(),
+            );
+        }
+        eprintln!(
+            "the browser was still running after {} s and was stopped (try {attempt} of 2)",
+            BROWSER_LIMIT.as_secs()
+        );
+    }
+    panic!(
+        "the browser did not finish a page within {} s, twice",
+        BROWSER_LIMIT.as_secs()
+    );
+}
+
+/// What `command` printed on stdout and stderr, or `None` when it was still
+/// running at `limit`, in which case it is killed.
+fn output_within(command: &mut Command, limit: Duration) -> Option<(Vec<u8>, Vec<u8>)> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the browser starts");
+    // read as it comes: a full pipe would stall the browser
+    let drain = |mut pipe: Box<dyn Read + Send>| {
+        let (send, take) = mpsc::channel::<Vec<u8>>();
+        thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+                if send.send(chunk[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        take
+    };
+    let stdout = drain(Box::new(child.stdout.take().unwrap()));
+    let stderr = drain(Box::new(child.stderr.take().unwrap()));
+    let started = Instant::now();
+    loop {
+        if child
+            .try_wait()
+            .expect("the browser can be waited on")
+            .is_some()
+        {
+            break;
+        }
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    // a helper the browser left behind can hold its pipes open: what was printed
+    // before it exited is taken, without waiting on the helper
+    let gather = |take: mpsc::Receiver<Vec<u8>>| {
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut all = Vec::new();
+        while let Ok(chunk) = take.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            all.extend(chunk);
+        }
+        all
+    };
+    Some((gather(stdout), gather(stderr)))
+}
+
+#[test]
+fn a_browser_that_does_not_exit_is_stopped_at_its_limit() {
+    // the guard behind every test here: a hung browser costs its limit, not the job's
+    let mut sleeper = if cfg!(windows) {
+        let mut command = Command::new("powershell");
+        command.args(["-NoProfile", "-Command", "Start-Sleep -Seconds 60"]);
+        command
+    } else {
+        let mut command = Command::new("sleep");
+        command.arg("60");
+        command
+    };
+    let started = Instant::now();
+    assert!(output_within(&mut sleeper, Duration::from_secs(2)).is_none());
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "stopped at its limit, not left to finish"
+    );
+    // one that ends in time hands back what it printed
+    let mut echo = if cfg!(windows) {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "echo printed"]);
+        command
+    } else {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo printed"]);
+        command
+    };
+    let (stdout, _) = output_within(&mut echo, Duration::from_secs(20)).expect("it ends in time");
+    assert_eq!(String::from_utf8_lossy(&stdout).trim(), "printed");
+}
+
 /// Run `scenario`, the body of an async function, in the page and hand back
 /// what it returned. `None` when there is no browser to run it in.
 fn page(scenario: &str) -> Option<Value> {
@@ -148,35 +284,17 @@ fn page_after(before: &str, scenario: &str) -> Option<Value> {
     let file = dir.path().join("page.html");
     fs::write(&file, html).unwrap();
 
-    let mut command = Command::new(browser);
-    command
-        .arg("--headless=new")
-        .arg("--disable-gpu")
-        .arg("--no-first-run")
-        .arg("--allow-file-access-from-files")
-        // a profile of its own, so the person's browser is left alone
-        .arg(format!(
-            "--user-data-dir={}",
-            dir.path().join("profile").display()
-        ))
-        .arg("--virtual-time-budget=6000")
-        .arg("--dump-dom");
-    if cfg!(target_os = "linux") {
-        // the browser's own sandbox is refused on some Linux hosts. only our own files are loaded.
-        command.arg("--no-sandbox");
-    }
-    let out = command
-        .arg(address(&file))
-        .output()
-        .expect("the browser starts");
-    let dom = String::from_utf8_lossy(&out.stdout);
+    let (dom, stderr) = dump_dom(
+        &browser,
+        &address(&file),
+        &["--allow-file-access-from-files"],
+        dir.path(),
+    );
     let open = r#"<script id="result" type="application/json">"#;
-    let from = dom.find(open).unwrap_or_else(|| {
-        panic!(
-            "the page gave no result. stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        )
-    }) + open.len();
+    let from = dom
+        .find(open)
+        .unwrap_or_else(|| panic!("the page gave no result. stderr: {stderr}"))
+        + open.len();
     let to = from + dom[from..].find("</script>").unwrap();
     let value: Value = serde_json::from_str(&dom[from..to]).unwrap();
     assert!(
@@ -3318,29 +3436,12 @@ fn under_policy(scenario: &str) -> Option<Value> {
         }
     });
     let dir = tempfile::tempdir().unwrap();
-    let mut command = Command::new(browser);
-    command
-        .arg("--headless=new")
-        .arg("--disable-gpu")
-        .arg("--no-first-run")
-        .arg(format!(
-            "--user-data-dir={}",
-            dir.path().join("profile").display()
-        ))
-        .arg("--virtual-time-budget=6000")
-        .arg("--dump-dom");
-    if cfg!(target_os = "linux") {
-        command.arg("--no-sandbox");
-    }
-    let out = command.arg(&address).output().expect("the browser starts");
-    let dom = String::from_utf8_lossy(&out.stdout);
+    let (dom, stderr) = dump_dom(&browser, &address, &[], dir.path());
     let open = r#"<script id="result" type="application/json">"#;
-    let from = dom.find(open).unwrap_or_else(|| {
-        panic!(
-            "the page gave no result: {}",
-            String::from_utf8_lossy(&out.stderr)
-        )
-    }) + open.len();
+    let from = dom
+        .find(open)
+        .unwrap_or_else(|| panic!("the page gave no result: {stderr}"))
+        + open.len();
     let to = from + dom[from..].find("</script>").unwrap();
     Some(serde_json::from_str(&dom[from..to]).unwrap())
 }
