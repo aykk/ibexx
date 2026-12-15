@@ -1,0 +1,24 @@
+IB0-r1 30 answers, 0 empty
+IB0-r2 30 answers, 0 empty
+IBG-r1 30 answers, 0 empty
+IBG-r2 30 answers, 0 empty
+IBGT-r1 30 answers, 0 empty
+IBGT-r2 30 answers, 0 empty
+IBR-r1 30 answers, 0 empty
+IBR-r2 30 answers, 0 empty
+IBT-r1 30 answers, 2 empty
+IBT-r2 30 answers, 0 empty
+OMP-r1 30 answers, 0 empty
+OMP-r2 30 answers, 0 empty
+IB0-r1 graded: Report written to IB0-r1.z3-IB0-r1.json
+IB0-r2 graded: Report written to IB0-r2.z3-IB0-r2.json
+IBG-r1 graded: Report written to IBG-r1.z3-IBG-r1.json
+IBG-r2 graded: Report written to IBG-r2.z3-IBG-r2.json
+IBGT-r1 graded: Report written to IBGT-r1.z3-IBGT-r1.json
+IBGT-r2 graded: Report written to IBGT-r2.z3-IBGT-r2.json
+IBR-r1 graded: Report written to IBR-r1.z3-IBR-r1.json
+IBR-r2 graded: Report written to IBR-r2.z3-IBR-r2.json
+IBT-r1 graded: Report written to IBT-r1.z3-IBT-r1.json
+IBT-r2 graded: Report written to IBT-r2.z3-IBT-r2.json
+OMP-r1 graded: Report written to OMP-r1.z3-OMP-r1.json
+OMP-r2 graded: Report written to OMP-r2.z3-OMP-r2.json

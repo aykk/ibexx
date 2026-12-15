@@ -1,0 +1,6 @@
+--- pass 1 tasks 1 and 2, spent so far 0.0000, C: has 14 GB, 03:47
+IBM astropy__astropy-14096 r1 rec exit=1 wall=1s patch=0b
+IBM sympy__sympy-21612 r1 rec exit=1 wall=1s patch=0b
+OMP astropy__astropy-14096 r1 rec exit=0 wall=63s patch=768b
+IB astropy__astropy-14096 r1 rec exit=0 wall=80s patch=768b
+OMP sympy__sympy-21612 r1 rec exit=0 wall=93s patch=577b

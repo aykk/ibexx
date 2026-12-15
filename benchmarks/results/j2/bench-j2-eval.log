@@ -1,0 +1,12 @@
+CARRIED-r1 30 answers, 2 empty
+CARRIED-r2 30 answers, 1 empty
+FRESH-r1 30 answers, 1 empty
+FRESH-r2 30 answers, 0 empty
+ONE-r1 30 answers, 0 empty
+ONE-r2 30 answers, 0 empty
+CARRIED-r1 graded: Report written to CARRIED-r1.j2-CARRIED-r1.json
+CARRIED-r2 graded: Report written to CARRIED-r2.j2-CARRIED-r2.json
+FRESH-r1 graded: Report written to FRESH-r1.j2-FRESH-r1.json
+FRESH-r2 graded: Report written to FRESH-r2.j2-FRESH-r2.json
+ONE-r1 graded: Report written to ONE-r1.j2-ONE-r1.json
+ONE-r2 graded: Report written to ONE-r2.j2-ONE-r2.json

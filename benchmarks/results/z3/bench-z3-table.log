@@ -1,0 +1,405 @@
+arm   task                               rep resolved empty cap   exit wall   cost$   req  api err kept attempts
+IB0   astropy__astropy-14096             1   True     False False 0    119.5  0.0016  22   0       
+IB0   astropy__astropy-14096             2   True     False False 0    197.9  0.0020  25   0       
+IB0   django__django-11299               1   True     False False 0    113.1  0.0009  19   0       
+IB0   django__django-11299               2   True     False False 0    48.5   0.0007  12   0       
+IB0   django__django-13109               1   True     False False 0    121.3  0.0005  16   0       
+IB0   django__django-13109               2   True     False False 0    26.3   0.0003  10   0       
+IB0   django__django-13406               1   True     False False 0    386.3  0.0021  23   0       
+IB0   django__django-13406               2   True     False False 0    242.4  0.0040  38   0       
+IB0   django__django-13569               1   True     False False 0    235.3  0.0011  18   0       
+IB0   django__django-13569               2   True     False False 0    45.3   0.0009  12   0       
+IB0   django__django-13837               1   True     False False 0    298.1  0.0032  33   0       
+IB0   django__django-13837               2   True     False False 0    28.1   0.0005  7    0       
+IB0   django__django-14034               1   True     False False 0    324.6  0.0060  53   0       
+IB0   django__django-14034               2   True     False False 0    311.2  0.0063  45   0       
+IB0   django__django-14170               1   False    False False 0    124.1  0.0021  30   0       
+IB0   django__django-14170               2   False    False False 0    71.2   0.0010  23   0       
+IB0   django__django-15467               1   True     False False 0    23.0   0.0001  5    0       
+IB0   django__django-15467               2   True     False False 0    40.5   0.0003  14   0       
+IB0   django__django-16569               1   True     False False 0    36.3   0.0002  5    0       
+IB0   django__django-16569               2   True     False False 0    23.7   0.0002  10   0       
+IB0   django__django-16901               1   True     False False 0    83.2   0.0010  20   0       
+IB0   django__django-16901               2   True     False False 0    77.9   0.0009  18   0       
+IB0   matplotlib__matplotlib-13989       1   True     False False 0    256.4  0.0012  22   0       
+IB0   matplotlib__matplotlib-13989       2   True     False False 0    46.8   0.0005  13   0       
+IB0   psf__requests-2317                 1   False    False False 0    248.3  0.0012  24   0       
+IB0   psf__requests-2317                 2   False    False False 0    168.5  0.0007  18   0       
+IB0   pydata__xarray-3993                1   True     False False 0    527.8  0.0068  53   0       
+IB0   pydata__xarray-3993                2   False    False False 0    77.0   0.0015  22   0       
+IB0   pydata__xarray-4687                1   True     False False 0    362.3  0.0138  85   0       
+IB0   pydata__xarray-4687                2   False    False False 0    129.4  0.0028  33   0       
+IB0   pylint-dev__pylint-4551            1   True     False True  124  900.0  0.0082  61   1       
+IB0   pylint-dev__pylint-4551            2   True     False False 0    93.6   0.0030  31   0       
+IB0   pylint-dev__pylint-4604            1   False    False False 0    209.7  0.0008  20   0       
+IB0   pylint-dev__pylint-4604            2   False    False False 0    46.4   0.0009  16   0       
+IB0   pylint-dev__pylint-6903            1   True     False False 0    304.8  0.0010  15   0       
+IB0   pylint-dev__pylint-6903            2   True     False False 0    38.2   0.0006  11   0       
+IB0   pytest-dev__pytest-10356           1   True     False False 0    893.3  0.0144  85   0       
+IB0   pytest-dev__pytest-10356           2   False    False False 0    92.7   0.0022  22   0       
+IB0   scikit-learn__scikit-learn-25102   1   True     False True  124  900.0  0.0104  77   1       
+IB0   scikit-learn__scikit-learn-25102   2   True     False False 0    197.5  0.0056  41   0       
+IB0   sphinx-doc__sphinx-10449           1   True     False False 0    340.5  0.0062  44   0       
+IB0   sphinx-doc__sphinx-10449           2   True     False False 0    46.4   0.0010  11   0       
+IB0   sphinx-doc__sphinx-8548            1   True     False False 0    451.9  0.0078  62   0       
+IB0   sphinx-doc__sphinx-8548            2   True     False False 0    128.2  0.0050  36   0       
+IB0   sphinx-doc__sphinx-9229            1   True     False False 0    553.6  0.0131  92   0       
+IB0   sphinx-doc__sphinx-9229            2   True     False False 0    401.7  0.0104  67   0       
+IB0   sphinx-doc__sphinx-9461            1   True     False False 0    443.6  0.0086  58   0       
+IB0   sphinx-doc__sphinx-9461            2   True     False False 0    395.3  0.0159  87   0       
+IB0   sympy__sympy-12489                 1   True     False True  124  900.0  0.0155  86   0       
+IB0   sympy__sympy-12489                 2   True     False False 0    332.8  0.0124  56   0       
+IB0   sympy__sympy-13877                 1   True     False False 0    738.8  0.0124  87   0       
+IB0   sympy__sympy-13877                 2   True     False False 0    382.9  0.0101  62   1       
+IB0   sympy__sympy-15349                 1   True     False False 0    140.9  0.0010  18   0       
+IB0   sympy__sympy-15349                 2   True     False False 0    65.3   0.0008  16   0       
+IB0   sympy__sympy-16597                 1   True     False False 0    755.2  0.0068  51   0       
+IB0   sympy__sympy-16597                 2   True     False False 0    507.3  0.0068  54   0       
+IB0   sympy__sympy-21612                 1   True     False False 0    428.4  0.0066  65   0       
+IB0   sympy__sympy-21612                 2   True     False False 0    345.9  0.0047  50   0       
+IB0   sympy__sympy-24539                 1   True     False False 0    282.5  0.0022  38   0       
+IB0   sympy__sympy-24539                 2   True     False False 0    37.6   0.0006  16   0       
+IBG   astropy__astropy-14096             1   True     False False 0    133.2  0.0018  23   0       
+IBG   astropy__astropy-14096             2   True     False False 0    198.1  0.0021  24   0       
+IBG   django__django-11299               1   True     False False 0    46.6   0.0006  12   0       
+IBG   django__django-11299               2   True     False False 0    27.5   0.0004  9    0       
+IBG   django__django-13109               1   True     False False 0    84.6   0.0004  16   0       
+IBG   django__django-13109               2   True     False False 0    10.3   0.0001  5    0       
+IBG   django__django-13406               1   True     False False 0    625.5  0.0022  23   0       
+IBG   django__django-13406               2   True     False False 0    138.2  0.0018  23   0       
+IBG   django__django-13569               1   True     False False 0    178.3  0.0005  13   0       
+IBG   django__django-13569               2   True     False False 0    98.7   0.0014  26   0       
+IBG   django__django-13837               1   True     False False 0    376.1  0.0044  38   0       
+IBG   django__django-13837               2   True     False False 0    25.0   0.0004  8    0       
+IBG   django__django-14034               1   True     False False 0    261.6  0.0037  36   0       
+IBG   django__django-14034               2   True     False False 0    596.1  0.0164  105  0       
+IBG   django__django-14170               1   False    False False 0    106.5  0.0021  24   0       
+IBG   django__django-14170               2   False    False False 0    76.0   0.0014  24   0       
+IBG   django__django-15467               1   True     False False 0    28.7   0.0002  8    0       
+IBG   django__django-15467               2   True     False False 0    18.7   0.0002  8    0       
+IBG   django__django-16569               1   True     False False 0    28.5   0.0002  6    0       
+IBG   django__django-16569               2   True     False False 0    13.8   0.0001  6    0       
+IBG   django__django-16901               1   True     False False 0    77.7   0.0007  19   0       
+IBG   django__django-16901               2   True     False False 0    77.8   0.0009  20   0       
+IBG   matplotlib__matplotlib-13989       1   True     False False 0    115.1  0.0008  14   0       
+IBG   matplotlib__matplotlib-13989       2   True     False False 0    40.4   0.0005  15   0       
+IBG   psf__requests-2317                 1   False    False False 0    108.8  0.0005  14   0       
+IBG   psf__requests-2317                 2   False    False False 0    61.2   0.0008  22   0       
+IBG   pydata__xarray-3993                1   True     False False 0    312.1  0.0025  32   0       
+IBG   pydata__xarray-3993                2   False    False False 0    32.8   0.0006  11   0       
+IBG   pydata__xarray-4687                1   True     False False 0    195.9  0.0035  40   0       
+IBG   pydata__xarray-4687                2   True     False False 0    112.6  0.0020  29   0       
+IBG   pylint-dev__pylint-4551            1   True     False False 0    429.0  0.0057  48   0       
+IBG   pylint-dev__pylint-4551            2   True     False False 0    124.4  0.0037  38   0       
+IBG   pylint-dev__pylint-4604            1   False    False False 0    171.0  0.0005  12   0       
+IBG   pylint-dev__pylint-4604            2   False    False False 0    138.0  0.0019  23   0       
+IBG   pylint-dev__pylint-6903            1   True     False False 0    501.4  0.0011  21   0       
+IBG   pylint-dev__pylint-6903            2   True     False False 0    38.8   0.0005  11   0       
+IBG   pytest-dev__pytest-10356           1   False    False False 0    497.6  0.0061  42   0       
+IBG   pytest-dev__pytest-10356           2   False    False False 0    95.4   0.0016  25   0       
+IBG   scikit-learn__scikit-learn-25102   1   True     False False 0    291.1  0.0035  42   0       
+IBG   scikit-learn__scikit-learn-25102   2   True     False False 0    156.0  0.0032  27   0       
+IBG   sphinx-doc__sphinx-10449           1   True     False False 0    776.3  0.0096  88   0       
+IBG   sphinx-doc__sphinx-10449           2   True     False False 0    82.7   0.0021  20   0       
+IBG   sphinx-doc__sphinx-8548            1   True     False False 0    449.2  0.0070  44   0       
+IBG   sphinx-doc__sphinx-8548            2   True     False False 0    366.5  0.0089  47   0       
+IBG   sphinx-doc__sphinx-9229            1   True     False False 0    360.0  0.0073  53   0       
+IBG   sphinx-doc__sphinx-9229            2   True     False False 0    316.5  0.0079  49   0       
+IBG   sphinx-doc__sphinx-9461            1   True     False False 0    777.6  0.0122  82   0       
+IBG   sphinx-doc__sphinx-9461            2   True     False False 0    405.6  0.0127  84   0       
+IBG   sympy__sympy-12489                 1   True     False False 0    884.0  0.0134  60   0       
+IBG   sympy__sympy-12489                 2   True     False False 0    301.2  0.0078  57   0       
+IBG   sympy__sympy-13877                 1   True     False False 0    649.1  0.0133  100  0       
+IBG   sympy__sympy-13877                 2   True     False False 0    103.9  0.0025  23   0       
+IBG   sympy__sympy-15349                 1   True     False False 0    63.9   0.0006  11   0       
+IBG   sympy__sympy-15349                 2   True     False False 0    30.8   0.0004  10   0       
+IBG   sympy__sympy-16597                 1   False    False False 0    782.6  0.0078  57   0       
+IBG   sympy__sympy-16597                 2   True     False False 0    192.9  0.0041  36   0       
+IBG   sympy__sympy-21612                 1   True     False False 0    261.5  0.0040  57   0       
+IBG   sympy__sympy-21612                 2   True     False False 0    390.2  0.0059  61   0       
+IBG   sympy__sympy-24539                 1   True     False False 0    69.9   0.0005  16   0       
+IBG   sympy__sympy-24539                 2   True     False False 0    38.6   0.0004  15   0       
+IBGT  astropy__astropy-14096             1   True     False False 0    176.7  0.0020  22   0       
+IBGT  astropy__astropy-14096             2   True     False False 0    166.8  0.0017  21   0       
+IBGT  django__django-11299               1   True     False False 0    44.8   0.0008  10   0       
+IBGT  django__django-11299               2   True     False False 0    47.1   0.0004  11   0       
+IBGT  django__django-13109               1   True     False False 0    121.6  0.0003  10   0       
+IBGT  django__django-13109               2   True     False False 0    15.8   0.0002  6    0       
+IBGT  django__django-13406               1   True     False True  124  900.0  0.0022  33   0       
+IBGT  django__django-13406               2   True     False False 0    179.8  0.0046  27   0       
+IBGT  django__django-13569               1   True     False False 0    208.7  0.0008  18   0       
+IBGT  django__django-13569               2   True     False False 0    38.5   0.0006  14   0       
+IBGT  django__django-13837               1   True     False False 0    74.8   0.0008  12   0       
+IBGT  django__django-13837               2   True     False False 0    23.3   0.0004  6    0       
+IBGT  django__django-14034               1   False    False True  124  900.0  0.0054  44   1       
+IBGT  django__django-14034               2   True     False False 0    362.6  0.0084  54   0       
+IBGT  django__django-14170               1   False    False False 0    102.7  0.0021  26   0       
+IBGT  django__django-14170               2   False    False False 0    129.1  0.0026  27   0       
+IBGT  django__django-15467               1   True     False False 0    23.1   0.0002  6    0       
+IBGT  django__django-15467               2   True     False False 0    30.8   0.0004  11   0       
+IBGT  django__django-16569               1   True     False False 0    19.8   0.0001  5    0       
+IBGT  django__django-16569               2   True     False False 0    32.4   0.0003  12   0       
+IBGT  django__django-16901               1   True     False False 0    92.9   0.0011  23   0       
+IBGT  django__django-16901               2   True     False False 0    179.3  0.0022  33   0       
+IBGT  matplotlib__matplotlib-13989       1   True     False False 0    131.8  0.0006  15   0       
+IBGT  matplotlib__matplotlib-13989       2   True     False False 0    73.0   0.0016  24   0       
+IBGT  psf__requests-2317                 1   False    False False 0    106.6  0.0007  19   0       
+IBGT  psf__requests-2317                 2   False    False False 0    26.3   0.0003  11   0       
+IBGT  pydata__xarray-3993                1   False    False False 0    113.4  0.0011  18   0       
+IBGT  pydata__xarray-3993                2   True     False False 0    42.6   0.0008  14   0       
+IBGT  pydata__xarray-4687                1   True     False False 0    221.2  0.0065  51   0       
+IBGT  pydata__xarray-4687                2   True     False False 0    102.5  0.0027  24   0       
+IBGT  pylint-dev__pylint-4551            1   True     False False 0    453.9  0.0063  57   0       
+IBGT  pylint-dev__pylint-4551            2   True     False False 0    109.9  0.0036  30   0       
+IBGT  pylint-dev__pylint-4604            1   False    False False 0    256.9  0.0009  18   0       
+IBGT  pylint-dev__pylint-4604            2   False    False False 0    70.5   0.0010  17   0       
+IBGT  pylint-dev__pylint-6903            1   True     False False 0    96.7   0.0005  8    0       
+IBGT  pylint-dev__pylint-6903            2   True     False False 0    34.8   0.0007  11   0       
+IBGT  pytest-dev__pytest-10356           1   False    False True  124  900.0  0.0081  51   0       
+IBGT  pytest-dev__pytest-10356           2   True     False False 0    111.4  0.0016  16   0       
+IBGT  scikit-learn__scikit-learn-25102   1   True     False False 0    288.1  0.0047  50   0       
+IBGT  scikit-learn__scikit-learn-25102   2   True     False False 0    162.6  0.0041  35   0       
+IBGT  sphinx-doc__sphinx-10449           1   True     False False 0    593.2  0.0079  61   0       
+IBGT  sphinx-doc__sphinx-10449           2   True     False False 0    96.7   0.0028  23   0       
+IBGT  sphinx-doc__sphinx-8548            1   True     False False 0    466.8  0.0067  42   0       
+IBGT  sphinx-doc__sphinx-8548            2   False    False True  124  900.0  0.0206  75   1       
+IBGT  sphinx-doc__sphinx-9229            1   True     False False 0    433.6  0.0080  54   0       
+IBGT  sphinx-doc__sphinx-9229            2   True     False False 0    337.9  0.0086  49   0       
+IBGT  sphinx-doc__sphinx-9461            1   True     False False 0    681.8  0.0131  66   0       
+IBGT  sphinx-doc__sphinx-9461            2   True     False False 0    160.6  0.0058  31   0       
+IBGT  sympy__sympy-12489                 1   True     False False 0    801.2  0.0109  58   0       
+IBGT  sympy__sympy-12489                 2   True     False False 0    165.9  0.0040  37   0       
+IBGT  sympy__sympy-13877                 1   True     False False 0    555.4  0.0066  46   0       
+IBGT  sympy__sympy-13877                 2   True     False False 0    108.2  0.0021  24   0       
+IBGT  sympy__sympy-15349                 1   True     False False 0    151.9  0.0010  20   0       
+IBGT  sympy__sympy-15349                 2   True     False False 0    77.8   0.0005  11   0       
+IBGT  sympy__sympy-16597                 1   False    False False 0    427.0  0.0064  38   0       
+IBGT  sympy__sympy-16597                 2   True     False True  124  900.0  0.0061  62   1       
+IBGT  sympy__sympy-21612                 1   True     False False 0    257.3  0.0047  58   0       
+IBGT  sympy__sympy-21612                 2   True     False False 0    431.7  0.0070  50   0       
+IBGT  sympy__sympy-24539                 1   True     False False 0    71.3   0.0006  15   0       
+IBGT  sympy__sympy-24539                 2   True     False False 0    45.4   0.0005  19   0       
+IBR   astropy__astropy-14096             1   True     False False 0    109.7  0.0015  19   0       
+IBR   astropy__astropy-14096             2   True     False False 0    178.4  0.0017  24   0       
+IBR   django__django-11299               1   True     False False 0    44.8   0.0006  10   0       
+IBR   django__django-11299               2   True     False False 0    54.5   0.0007  16   0       
+IBR   django__django-13109               1   True     False False 0    215.6  0.0020  34   0       
+IBR   django__django-13109               2   True     False False 0    43.0   0.0002  8    0       
+IBR   django__django-13406               1   False    False True  124  900.0  0.0046  36   0       
+IBR   django__django-13406               2   True     False False 0    82.8   0.0014  19   0       
+IBR   django__django-13569               1   True     False False 0    347.5  0.0028  42   0       
+IBR   django__django-13569               2   True     False False 0    100.7  0.0018  23   0       
+IBR   django__django-13837               1   True     False False 0    158.5  0.0018  20   0       
+IBR   django__django-13837               2   True     False False 0    41.6   0.0009  10   0       
+IBR   django__django-14034               1   True     False True  124  900.0  0.0097  87   1       
+IBR   django__django-14034               2   False    False False 0    140.1  0.0024  19   0       
+IBR   django__django-14170               1   False    False False 0    136.3  0.0027  32   0       
+IBR   django__django-14170               2   False    False False 0    50.8   0.0008  17   0       
+IBR   django__django-15467               1   True     False False 0    89.3   0.0007  16   0       
+IBR   django__django-15467               2   True     False False 0    21.5   0.0002  8    0       
+IBR   django__django-16569               1   True     False False 0    55.8   0.0003  10   0       
+IBR   django__django-16569               2   True     False False 0    14.4   0.0001  6    0       
+IBR   django__django-16901               1   True     False False 0    76.1   0.0009  20   0       
+IBR   django__django-16901               2   True     False False 0    127.6  0.0020  26   0       
+IBR   matplotlib__matplotlib-13989       1   True     False False 0    88.4   0.0004  12   0       
+IBR   matplotlib__matplotlib-13989       2   True     False False 0    46.0   0.0006  16   0       
+IBR   psf__requests-2317                 1   False    False False 0    237.9  0.0010  17   0       
+IBR   psf__requests-2317                 2   False    False False 0    156.0  0.0008  12   0       
+IBR   pydata__xarray-3993                1   True     False False 0    414.7  0.0034  40   0       
+IBR   pydata__xarray-3993                2   True     False False 0    97.1   0.0017  28   0       
+IBR   pydata__xarray-4687                1   True     False False 0    542.5  0.0172  103  0       
+IBR   pydata__xarray-4687                2   True     False False 0    312.3  0.0066  68   0       
+IBR   pylint-dev__pylint-4551            1   True     False False 0    801.4  0.0119  79   0       
+IBR   pylint-dev__pylint-4551            2   True     False False 0    90.1   0.0031  29   0       
+IBR   pylint-dev__pylint-4604            1   False    False False 0    511.8  0.0029  46   0       
+IBR   pylint-dev__pylint-4604            2   False    False False 0    67.5   0.0011  16   0       
+IBR   pylint-dev__pylint-6903            1   True     False False 0    254.9  0.0012  21   0       
+IBR   pylint-dev__pylint-6903            2   True     False False 0    35.6   0.0007  10   0       
+IBR   pytest-dev__pytest-10356           1   True     False True  124  900.0  0.0123  81   1       
+IBR   pytest-dev__pytest-10356           2   True     False False 0    94.4   0.0026  19   0       
+IBR   scikit-learn__scikit-learn-25102   1   True     False True  124  900.0  0.0118  77   0       
+IBR   scikit-learn__scikit-learn-25102   2   True     False False 0    170.0  0.0064  35   0       
+IBR   sphinx-doc__sphinx-10449           1   True     False False 0    318.6  0.0052  46   0       
+IBR   sphinx-doc__sphinx-10449           2   True     False False 0    74.6   0.0019  22   0       
+IBR   sphinx-doc__sphinx-8548            1   True     False False 0    443.4  0.0086  53   0       
+IBR   sphinx-doc__sphinx-8548            2   True     False False 0    226.0  0.0088  44   0       
+IBR   sphinx-doc__sphinx-9229            1   True     False False 0    522.2  0.0111  62   0       
+IBR   sphinx-doc__sphinx-9229            2   True     False False 0    472.9  0.0141  82   0       
+IBR   sphinx-doc__sphinx-9461            1   True     False False 0    682.2  0.0113  81   0       
+IBR   sphinx-doc__sphinx-9461            2   True     False False 0    266.2  0.0096  67   0       
+IBR   sympy__sympy-12489                 1   True     False True  124  900.0  0.0136  86   0       
+IBR   sympy__sympy-12489                 2   True     False False 0    285.2  0.0121  70   0       
+IBR   sympy__sympy-13877                 1   True     False False 0    259.8  0.0083  57   0       
+IBR   sympy__sympy-13877                 2   True     False False 0    301.9  0.0072  51   0       
+IBR   sympy__sympy-15349                 1   True     False False 0    186.0  0.0017  32   0       
+IBR   sympy__sympy-15349                 2   True     False False 0    65.6   0.0013  17   0       
+IBR   sympy__sympy-16597                 1   False    False False 0    830.4  0.0053  37   1       
+IBR   sympy__sympy-16597                 2   True     False True  124  900.0  0.0091  47   0       
+IBR   sympy__sympy-21612                 1   True     False False 0    309.3  0.0096  72   0       
+IBR   sympy__sympy-21612                 2   True     False False 0    350.7  0.0061  50   0       
+IBR   sympy__sympy-24539                 1   True     False False 0    232.5  0.0018  33   0       
+IBR   sympy__sympy-24539                 2   True     False False 0    39.0   0.0005  16   0       
+IBT   astropy__astropy-14096             1   True     False False 0    146.9  0.0025  24   0       
+IBT   astropy__astropy-14096             2   True     False False 0    121.4  0.0012  14   0       
+IBT   django__django-11299               1   True     False False 0    328.7  0.0036  42   0       
+IBT   django__django-11299               2   True     False False 0    37.9   0.0007  11   0       
+IBT   django__django-13109               1   True     False False 0    104.9  0.0005  14   0       
+IBT   django__django-13109               2   True     False False 0    11.7   0.0001  5    0       
+IBT   django__django-13406               1   True     False False 0    816.3  0.0045  45   0       
+IBT   django__django-13406               2   True     False False 0    292.5  0.0063  45   0       
+IBT   django__django-13569               1   False    True  False 0    195.4  0.0004  7    0       
+IBT   django__django-13569               2   True     False False 0    53.1   0.0009  18   0       
+IBT   django__django-13837               1   True     False False 0    95.5   0.0008  14   0       
+IBT   django__django-13837               2   True     False False 0    27.7   0.0006  8    0       
+IBT   django__django-14034               1   False    True  True  124  900.0  0.0055  51   1       
+IBT   django__django-14034               2   True     False False 0    411.9  0.0077  67   0       
+IBT   django__django-14170               1   False    False False 0    151.6  0.0029  33   0       
+IBT   django__django-14170               2   False    False False 0    75.1   0.0012  24   0       
+IBT   django__django-15467               1   True     False False 0    75.7   0.0005  14   0       
+IBT   django__django-15467               2   True     False False 0    60.0   0.0006  15   0       
+IBT   django__django-16569               1   True     False False 0    59.3   0.0003  11   0       
+IBT   django__django-16569               2   True     False False 0    44.7   0.0004  18   0       
+IBT   django__django-16901               1   True     False False 0    64.6   0.0006  16   0       
+IBT   django__django-16901               2   True     False False 0    49.2   0.0004  13   0       
+IBT   matplotlib__matplotlib-13989       1   True     False False 0    143.6  0.0008  16   0       
+IBT   matplotlib__matplotlib-13989       2   True     False False 0    79.0   0.0009  22   0       
+IBT   psf__requests-2317                 1   False    False False 0    221.9  0.0013  22   0       
+IBT   psf__requests-2317                 2   False    False False 0    181.0  0.0007  19   0       
+IBT   pydata__xarray-3993                1   True     False False 0    391.2  0.0043  39   0       
+IBT   pydata__xarray-3993                2   True     False False 0    44.1   0.0007  13   0       
+IBT   pydata__xarray-4687                1   True     False False 0    296.8  0.0088  69   0       
+IBT   pydata__xarray-4687                2   False    False False 0    136.4  0.0029  25   0       
+IBT   pylint-dev__pylint-4551            1   True     False False 0    773.3  0.0114  77   0       
+IBT   pylint-dev__pylint-4551            2   True     False False 0    125.2  0.0046  38   0       
+IBT   pylint-dev__pylint-4604            1   False    False False 0    317.2  0.0013  28   0       
+IBT   pylint-dev__pylint-4604            2   False    False False 0    90.3   0.0013  23   0       
+IBT   pylint-dev__pylint-6903            1   True     False False 0    253.5  0.0019  23   0       
+IBT   pylint-dev__pylint-6903            2   True     False False 0    36.5   0.0004  10   0       
+IBT   pytest-dev__pytest-10356           1   True     False False 0    845.6  0.0143  87   0       
+IBT   pytest-dev__pytest-10356           2   False    False False 0    103.3  0.0021  24   0       
+IBT   scikit-learn__scikit-learn-25102   1   True     False True  124  900.0  0.0127  78   1       
+IBT   scikit-learn__scikit-learn-25102   2   True     False False 0    341.1  0.0073  57   0       
+IBT   sphinx-doc__sphinx-10449           1   True     False False 0    283.0  0.0045  36   0       
+IBT   sphinx-doc__sphinx-10449           2   True     False False 0    46.5   0.0011  12   0       
+IBT   sphinx-doc__sphinx-8548            1   True     False False 0    540.9  0.0088  54   0       
+IBT   sphinx-doc__sphinx-8548            2   True     False False 0    228.2  0.0074  53   0       
+IBT   sphinx-doc__sphinx-9229            1   True     False False 0    575.5  0.0111  81   0       
+IBT   sphinx-doc__sphinx-9229            2   True     False False 0    400.9  0.0113  77   0       
+IBT   sphinx-doc__sphinx-9461            1   True     False False 0    689.7  0.0140  97   0       
+IBT   sphinx-doc__sphinx-9461            2   True     False False 0    130.2  0.0038  30   0       
+IBT   sympy__sympy-12489                 1   True     False True  124  900.0  0.0134  77   1       
+IBT   sympy__sympy-12489                 2   True     False False 0    250.9  0.0079  50   1       
+IBT   sympy__sympy-13877                 1   True     False False 0    471.8  0.0098  71   0       
+IBT   sympy__sympy-13877                 2   True     False False 0    237.5  0.0079  48   0       
+IBT   sympy__sympy-15349                 1   True     False False 0    141.6  0.0010  22   0       
+IBT   sympy__sympy-15349                 2   True     False False 0    27.0   0.0004  10   0       
+IBT   sympy__sympy-16597                 1   True     False True  124  900.0  0.0053  39   0       
+IBT   sympy__sympy-16597                 2   True     False False 0    303.6  0.0062  46   0       
+IBT   sympy__sympy-21612                 1   True     False False 0    315.6  0.0073  69   0       
+IBT   sympy__sympy-21612                 2   True     False False 0    625.1  0.0133  105  0       
+IBT   sympy__sympy-24539                 1   True     False False 0    103.1  0.0007  13   0       
+IBT   sympy__sympy-24539                 2   True     False False 0    31.4   0.0004  13   0       
+OMP   astropy__astropy-14096             1   True     False False 0    45.5   0.0008  12   0       
+OMP   astropy__astropy-14096             2   True     False False 0    88.0   0.0014  17   0       
+OMP   django__django-11299               1   True     False False 0    134.9  0.0013  12   0       
+OMP   django__django-11299               2   True     False False 0    77.2   0.0013  11   0       
+OMP   django__django-13109               1   True     False False 0    78.1   0.0007  12   0       
+OMP   django__django-13109               2   True     False False 0    38.9   0.0008  14   0       
+OMP   django__django-13406               1   True     False False 0    264.0  0.0020  20   0       
+OMP   django__django-13406               2   True     False False 0    101.6  0.0027  21   0       
+OMP   django__django-13569               1   True     False False 0    728.6  0.0028  20   0       
+OMP   django__django-13569               2   True     False False 0    44.4   0.0007  10   0       
+OMP   django__django-13837               1   True     False False 0    67.2   0.0010  14   0       
+OMP   django__django-13837               2   True     False False 0    62.5   0.0015  14   0       
+OMP   django__django-14034               1   True     False False 0    120.2  0.0024  24   0       
+OMP   django__django-14034               2   True     False False 0    723.7  0.0032  24   1       
+OMP   django__django-14170               1   True     False False 0    87.2   0.0022  21   0       
+OMP   django__django-14170               2   False    False False 0    42.8   0.0007  12   0       
+OMP   django__django-15467               1   True     False False 0    142.8  0.0017  26   0       
+OMP   django__django-15467               2   True     False False 0    35.0   0.0007  11   0       
+OMP   django__django-16569               1   True     False False 0    78.5   0.0008  12   0       
+OMP   django__django-16569               2   True     False False 0    27.4   0.0004  8    0       
+OMP   django__django-16901               1   True     False False 0    100.6  0.0020  22   0       
+OMP   django__django-16901               2   True     False False 0    153.6  0.0025  28   0       
+OMP   matplotlib__matplotlib-13989       1   True     False False 0    124.5  0.0012  11   0       
+OMP   matplotlib__matplotlib-13989       2   True     False False 0    24.7   0.0006  8    0       
+OMP   psf__requests-2317                 1   False    False False 0    111.5  0.0009  12   0       
+OMP   psf__requests-2317                 2   False    False False 0    33.6   0.0006  11   0       
+OMP   pydata__xarray-3993                1   True     False False 0    167.2  0.0016  22   0       
+OMP   pydata__xarray-3993                2   True     False False 0    52.9   0.0011  14   0       
+OMP   pydata__xarray-4687                1   True     False False 0    105.0  0.0019  21   0       
+OMP   pydata__xarray-4687                2   True     False False 0    108.0  0.0025  27   0       
+OMP   pylint-dev__pylint-4551            1   True     False False 0    301.1  0.0065  34   0       
+OMP   pylint-dev__pylint-4551            2   True     False False 0    73.0   0.0026  22   0       
+OMP   pylint-dev__pylint-4604            1   False    False False 0    159.5  0.0013  17   0       
+OMP   pylint-dev__pylint-4604            2   False    False False 0    67.4   0.0015  20   0       
+OMP   pylint-dev__pylint-6903            1   True     False False 1    82.1   0.0007  8    1       
+OMP   pylint-dev__pylint-6903            2   True     False False 0    53.4   0.0008  12   0       
+OMP   pytest-dev__pytest-10356           1   True     False False 0    103.3  0.0012  16   0       
+OMP   pytest-dev__pytest-10356           2   True     False False 0    61.8   0.0015  16   0       
+OMP   scikit-learn__scikit-learn-25102   1   True     False False 0    410.9  0.0063  43   0       
+OMP   scikit-learn__scikit-learn-25102   2   True     False False 0    77.7   0.0024  21   0       
+OMP   sphinx-doc__sphinx-10449           1   True     False False 0    159.1  0.0022  22   0       
+OMP   sphinx-doc__sphinx-10449           2   True     False False 0    24.5   0.0007  7    0       
+OMP   sphinx-doc__sphinx-8548            1   True     False False 0    273.0  0.0031  32   0       
+OMP   sphinx-doc__sphinx-8548            2   True     False False 0    244.6  0.0103  38   0       
+OMP   sphinx-doc__sphinx-9229            1   True     False False 0    894.2  0.0151  71   0       
+OMP   sphinx-doc__sphinx-9229            2   True     False False 0    324.3  0.0078  50   0       
+OMP   sphinx-doc__sphinx-9461            1   True     False False 0    217.2  0.0025  27   0       
+OMP   sphinx-doc__sphinx-9461            2   True     False False 0    88.9   0.0032  21   0       
+OMP   sympy__sympy-12489                 1   True     False False 0    270.4  0.0032  26   0       
+OMP   sympy__sympy-12489                 2   True     False False 0    121.3  0.0040  26   0       
+OMP   sympy__sympy-13877                 1   True     False False 0    90.6   0.0017  19   0       
+OMP   sympy__sympy-13877                 2   True     False False 0    54.5   0.0009  10   0       
+OMP   sympy__sympy-15349                 1   True     False False 0    173.5  0.0021  21   0       
+OMP   sympy__sympy-15349                 2   True     False False 0    38.7   0.0004  8    0       
+OMP   sympy__sympy-16597                 1   True     False False 0    134.4  0.0020  19   0       
+OMP   sympy__sympy-16597                 2   True     False False 0    87.8   0.0022  17   0       
+OMP   sympy__sympy-21612                 1   True     False False 0    119.0  0.0023  29   0       
+OMP   sympy__sympy-21612                 2   True     False False 0    121.8  0.0018  22   0       
+OMP   sympy__sympy-24539                 1   True     False False 0    74.4   0.0006  12   0       
+OMP   sympy__sympy-24539                 2   True     False False 0    26.3   0.0004  9    0       
+
+runs: 360. tasks with both passes of every arm: 30 of 30
+
+per arm, over the tasks with both passes of every arm:
+  IB0   resolved 51 of 60 (pass 1: 27, pass 2: 24, own gap 3) | empty 0 | hit the cap 3 | ended in an error 0 | not graded 0 | cost: total 0.260, mean 0.0043 | requests mean 36 | wall mean 269 s
+  IBG   resolved 50 of 60 (pass 1: 25, pass 2: 25, own gap 0) | empty 0 | hit the cap 0 | ended in an error 0 | not graded 0 | cost: total 0.210, mean 0.0035 | requests mean 32 | wall mean 233 s
+  IBGT  resolved 49 of 60 (pass 1: 23, pass 2: 26, own gap 3) | empty 0 | hit the cap 5 | ended in an error 0 | not graded 0 | cost: total 0.207, mean 0.0035 | requests mean 29 | wall mean 247 s
+  IBR   resolved 51 of 60 (pass 1: 25, pass 2: 26, own gap 1) | empty 0 | hit the cap 6 | ended in an error 0 | not graded 0 | cost: total 0.273, mean 0.0046 | requests mean 37 | wall mean 288 s
+  IBT   resolved 50 of 60 (pass 1: 25, pass 2: 25, own gap 0) | empty 2 | hit the cap 4 | ended in an error 0 | not graded 0 | cost: total 0.256, mean 0.0043 | requests mean 36 | wall mean 277 s
+  OMP   resolved 55 of 60 (pass 1: 28, pass 2: 27, own gap 1) | empty 0 | hit the cap 0 | ended in an error 1 | not graded 0 | cost: total 0.135, mean 0.0023 | requests mean 20 | wall mean 148 s
+largest gap between one arm's own two passes: 3
+
+pair by pair (bootstrap over tasks, 10000 resamples, seed 20261214):
+  IB0 minus IBG: +1 resolved runs of 60; 95% interval -2 to +4; tasks where the two differ: 3 (2 for IB0, 1 for IBG) -> no difference found
+      cost of IB0 over IBG: 1.28 times (95% interval 1.10 to 1.49) -> higher
+  IB0 minus IBGT: +2 resolved runs of 60; 95% interval -2 to +6; tasks where the two differ: 4 (3 for IB0, 1 for IBGT) -> no difference found
+      cost of IB0 over IBGT: 1.24 times (95% interval 1.04 to 1.49) -> higher
+  IB0 minus IBR: +0 resolved runs of 60; 95% interval -5 to +5; tasks where the two differ: 6 (3 for IB0, 3 for IBR) -> no difference found
+      cost of IB0 over IBR: 0.88 times (95% interval 0.77 to 1.01) -> no difference found
+  IB0 minus IBT: +1 resolved runs of 60; 95% interval -2 to +4; tasks where the two differ: 3 (2 for IB0, 1 for IBT) -> no difference found
+      cost of IB0 over IBT: 0.99 times (95% interval 0.83 to 1.17) -> no difference found
+  IB0 minus OMP: -4 resolved runs of 60; 95% interval -8 to -1; tasks where the two differ: 4 (0 for IB0, 4 for OMP) -> a difference by the rule
+      cost of IB0 over OMP: 1.40 times (95% interval 1.01 to 1.93) -> higher
+  IBG minus IBGT: +1 resolved runs of 60; 95% interval -2 to +4; tasks where the two differ: 3 (2 for IBG, 1 for IBGT) -> no difference found
+      cost of IBG over IBGT: 0.97 times (95% interval 0.84 to 1.15) -> no difference found
+  IBG minus IBR: -1 resolved runs of 60; 95% interval -7 to +4; tasks where the two differ: 4 (2 for IBG, 2 for IBR) -> no difference found
+      cost of IBG over IBR: 0.69 times (95% interval 0.58 to 0.83) -> lower
+  IBG minus IBT: +0 resolved runs of 60; 95% interval -5 to +5; tasks where the two differ: 6 (3 for IBG, 3 for IBT) -> no difference found
+      cost of IBG over IBT: 0.78 times (95% interval 0.64 to 0.95) -> lower
+  IBG minus OMP: -5 resolved runs of 60; 95% interval -10 to -1; tasks where the two differ: 4 (0 for IBG, 4 for OMP) -> a difference by the rule
+      cost of IBG over OMP: 1.10 times (95% interval 0.80 to 1.50) -> no difference found
+  IBGT minus IBR: -2 resolved runs of 60; 95% interval -6 to +2; tasks where the two differ: 4 (1 for IBGT, 3 for IBR) -> no difference found
+      cost of IBGT over IBR: 0.71 times (95% interval 0.59 to 0.86) -> lower
+  IBGT minus IBT: -1 resolved runs of 60; 95% interval -5 to +3; tasks where the two differ: 5 (2 for IBGT, 3 for IBT) -> no difference found
+      cost of IBGT over IBT: 0.80 times (95% interval 0.67 to 0.95) -> lower
+  IBGT minus OMP: -6 resolved runs of 60; 95% interval -11 to -2; tasks where the two differ: 6 (0 for IBGT, 6 for OMP) -> a difference by the rule
+      cost of IBGT over OMP: 1.13 times (95% interval 0.85 to 1.48) -> no difference found
+  IBR minus IBT: +1 resolved runs of 60; 95% interval -3 to +5; tasks where the two differ: 5 (3 for IBR, 2 for IBT) -> no difference found
+      cost of IBR over IBT: 1.12 times (95% interval 0.92 to 1.37) -> no difference found
+  IBR minus OMP: -4 resolved runs of 60; 95% interval -8 to -1; tasks where the two differ: 4 (0 for IBR, 4 for OMP) -> a difference by the rule
+      cost of IBR over OMP: 1.58 times (95% interval 1.21 to 2.06) -> higher
+  IBT minus OMP: -5 resolved runs of 60; 95% interval -9 to -1; tasks where the two differ: 5 (0 for IBT, 5 for OMP) -> a difference by the rule
+      cost of IBT over OMP: 1.41 times (95% interval 1.05 to 1.89) -> higher
+

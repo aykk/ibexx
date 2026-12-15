@@ -44,6 +44,11 @@ In the order of the diary. The letters D and F were each used twice; the date te
 | J | a climb judged by a reviewer against one go, on bug fixes, small model | `run_j.sh`, `chain_j.sh`, `rec_rl.sh`, `rec_addon_rl.py`, `cost_rl.py`, `collect_rl.py`, `explore_j.py`, `memguard.sh` | `j` |
 | H8 | shortening a session of 445 messages at 500,000 and at 100,000 tokens, small model | `gen_project_long.py`, `drive_session_rl.py`, `chain_h8.sh`, `chain_h8_again.sh`, `collect_h8.py` | `h8` |
 | Z | Ibexx beside Claude Code, Codex and OMP on test M's bug fixes, one small model | `run_z.sh`, `chain_z.sh`, `after_j_z.sh`, `collect_rl.py` | `z` |
+| Z2 | Ibexx's reasoning setting against OMP's cost, same tasks and model | `run_z2.sh`, `chain_z2.sh`, `after_z2_j2.sh`, `collect_rl.py` | `z2` |
+| J2 | the climb carried in one conversation, against fresh attempts and one go | `run_j2.sh`, `chain_j2.sh`, `explore_j.py`, `collect_rl.py` | `j2` |
+| Z3 | guidance on how to work, two tool changes and a re-check, against OMP | `run_z3.sh`, `chain_z3.sh`, `after_j2_z3.sh`, `z3-rules.md`, `explore_z.py`, `collect_rl.py` | `z3` |
+| Z4 | the same guidance in the system prompt, on 30 tasks it was not written from | `run_z4.sh`, `chain_z4.sh`, `pick_z4.py`, `setup_z4.sh`, `explore_z.py`, `collect_rl.py` | `z4` |
+| J3 | the carried climb after its patience fix, against one go | `run_j3.sh`, `chain_j3.sh`, `collect_rl.py` | `j3` |
 
 Smaller checks, each with its plan and result in its own folder of `results/`: `memory-live`, `paste-picture-live`, `plan-first-live`, `plan-first-small-live`, `pong-cost`, `save-point-speed`, `session-list-speed`, `skills-live`.
 

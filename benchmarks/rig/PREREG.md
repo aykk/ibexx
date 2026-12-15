@@ -2566,3 +2566,436 @@ What follows, as fixed before the runs: no winner is named. The README's benchma
 Money: test Z spent 0.836 dollars by the recorder at the first list: 0.829 on the 240 counted runs and 0.007 on practice. The limit was 5.00. At the second list the counted runs come to 1.060; the address's own count of the key rose by 1.061 over the batch (15.264 to 16.325), so the second list is what is charged. At 03:36 the address said 16.33 dollars spent and 9.70 left, for tests J, H8 and Z together.
 
 Limits: one small model through a reseller; Python bug fixes in famous projects, whose fixes this model very likely knows; defaults of the day; 2 passes; three cores a run and eight runs side by side; the memory guard was up and killed nothing.
+
+## Test Z2: is plain Ibexx's extra work in test Z the reasoning setting? (2026-12-13, 03:43, fixed before any model run of it, practice included)
+
+Why: in test Z plain Ibexx made twice the requests of OMP and Codex for the same fixes. Read from each tool's own record of its 60 runs after the grades (`explore_z.py`; a rough sorting of shell commands by their words, the same for every tool):
+- Calls before the first change to a file: Ibexx 11.2, Claude Code 12.2, Codex 14.1, OMP 12.0. Finding the place costs all four the same.
+- Changes to files a run: Ibexx 6.8 (edits 4.2, whole files written 2.6), Claude Code 5.8, Codex 1.5, OMP 1.7. Tests and Python run in the project's container: 17.5, 18.2, 10.6 and 9.1 times. Calls after the last change: 5.8, 5.8, 8.3, 7.0.
+- Calls in all: 48.1, 47.5, 28.2, 25.8. So the difference is the loop of change and try: Ibexx and Claude Code go round it four times as often.
+- What each asked of the model, as written before test Z: OMP asks for reasoning effort "high" and its replies name 3,472 reasoning tokens a run. Codex's own record holds reasoning items (12 in the one run read). Claude Code's own report names 0 thinking tokens (the one run read). Ibexx sends no effort unless `--effort` is given, so the address's default applied, which its list calls "low".
+The two tools that got reasoning needed half the calls. That is a guess from four tools, not a finding.
+
+Question: with reasoning asked for, does Ibexx need fewer requests, less money and less time for the same fixes, and is it then level with OMP?
+
+Arms, the same 30 tasks, model, recorder, jail, cap and cores as test Z, two tasks of four runs side by side, pass 1 of every task before pass 2:
+- IB: Ibexx 0.9.6 as in test Z, nothing said about effort.
+- IBM: the same with `--effort medium`.
+- IBH: the same with `--effort high`.
+- OMP: as in test Z, again, to see how far a second day differs from the first.
+
+Metrics, every run: requests and cost from the recorder at the first price list (the second beside it), wall time, resolved by `swebench eval` 5.0.2.
+
+Bars, for IBH (the effort OMP and Claude Code ask for). IBM is reported by the same rules beside it.
+1. Against IB in this batch: cost lower by test Z's rule (the 95 percent bootstrap interval of the ratio, geometric mean over tasks, leaves out 1; 10,000 resamples, seed 20261213), and resolved not lower by test Z's rule.
+2. Against OMP in this batch: the interval of IBH's cost over OMP's does not lie wholly above 1.
+3. Wall time: IBH's mean at most 1.5 times OMP's.
+What missing them means: bar 1 missed, the setting is not the cause and the loop is in Ibexx's tools or instructions; next is reading the loops themselves. Bar 1 met and 2 or 3 missed: the setting is part of it and the rest is still open.
+
+Check of the batch: IB here beside IB in test Z (50 of 60, 0.44 cents, 47 requests, 263 s) and OMP here beside OMP there (54 of 60, 0.18 cents, 23 requests, 86 s).
+
+Prediction, before any run: IBH makes 24 to 32 requests a run and costs 0.20 to 0.32 cents; IB again 42 to 50 and 0.40 to 0.50. IBH resolves 50 to 56 of 60. IBM lands between IB and IBH. Bar 1 met. Bar 2 met narrowly: IBH costs 1.0 to 1.4 times OMP. Bar 3 missed: IBH takes 130 to 180 s on the mean against OMP's 80 to 95, because Ibexx's commands run long (in test Z its capped runs sat in commands that ran into the 120-second limit). How it would fail: the address does not act on `reasoning_effort` from Ibexx as it does from OMP, or the model reasons and still goes round the loop.
+
+What follows, fixed now: no default changes by this result alone. If bar 1 is met, "ask for reasoning where the address takes it" goes into the plan put to the owner, with these numbers. Nothing is said about other models: Anthropic's current models think by their own default with nothing asked (read in `src/model.rs` and the flag's own help), so this is about addresses whose default is low or off.
+
+Practice, not counted: IBH once on test R's task 31, to see the address takes the setting from Ibexx and the run ends.
+
+Money: about 1 dollar at the first list. Nothing new starts at 2.50.
+
+Limits: as test Z. One model, one address; the setting's effect on another model is not measured.
+
+### Test Z2, the first start and one arm changed (2026-12-13, written 03:51; nothing counted, nothing graded)
+
+Practice, not counted (03:44): IBH on test R's task 31 ran to the end. The request carried `reasoning_effort: high` and the address answered 200. 34 requests, 192 s, 0.43 cents. Ibexx's replies from this address do not name reasoning tokens (it does not stream; OMP's streamed replies do), so whether the model reasoned is not seen in the numbers, only in what the runs do.
+
+The batch started at 03:47 and was stopped by me at 03:49. Both IBM runs of the first round ended in a second with HTTP 400: "This model does not offer reasoning effort medium. Use off, low, high, or max." No IBM run reached the model. The other six runs of the round were cut off with it or had just ended; none is counted. Their folders are kept as `runs/z2-false-start`. They cost 1.1 cents by the recorder.
+
+Changed, before any counted run: the arm IBM (`--effort medium`) is replaced by IBL (`--effort low`). Why this one: the address's list names "low" as this model's default, so IBL should be the IB arm said aloud. If IB and IBL come out alike, the default is what the list says and their spread is how far two runs of one setting differ in this batch. If they differ, "nothing said" is not "low" at this address. IBL has no bar. The bars for IBH, the other arms, the tasks, the rule and the prediction stay as written; the prediction's line about IBM falls away, and for IBL I predict: like IB, within 4 resolved and 15 per 100 of its cost.
+
+The batch started again from its first round at 03:49 with the arms IB, IBL, IBH and OMP. A run made again is counted under a recorder name ending in `.try2`.
+
+### Test Z2, stopped by me at 04:32 with 30 of 240 runs made (2026-12-13, written 04:38; nothing graded, no bar read)
+
+Why: the Windows disk under the Linux machine was filling. It had 14 GB free at 03:47 and 8.8 GB at 04:31, and the batch starts nothing new under 8. I stopped it before that line, with two runs in flight, so that no round would run the disk out.
+
+What took the room and the memory, read at 04:29 to 04:32:
+- Linux held 8.9 GB of its 10.9 GB and had begun to swap; its swap file on the Windows disk had grown to 3.19 GB.
+- Two runs, IB and IBH on django-16901, had each started Django's whole test suite (`python tests/runtests.py --parallel 8`). Their containers stood at 3.98 and 3.47 GB of the 4 GB each may hold.
+- Windows had 0.6 to 0.8 GB of 15.8 GB free. At 04:29 Claude Code stopped two of my background shells for that: the idle session that keeps Linux up and the one waiting for the batch. I did not start them again.
+- The memory guard killed nothing: no single program passed 4 GB.
+
+State: pass 1 of tasks 1 to 6 is whole for all four arms (24 runs), and 6 runs of tasks 7 and 8 had ended. The two runs in flight (IB and IBH, django-16901) were cut off and their folders removed. 0.13 dollars spent by the recorder, the first start included.
+
+What I saw of the runs: the batch log's own lines (exit code, seconds, patch bytes) and the recorder's cost of the first start's cut-off runs. No run was graded and no arm was summed.
+
+How it goes on: the batch can be started again as it is; a finished run is not made twice and a cut-off run is made again under a name ending in `.try2`. It is not started again until the Windows disk has room. The Linux disk file is 293 GB; making it smaller needs administrator rights, so it waits for the owner.
+
+Found by it, for the list of gaps: an Ibexx agent on a Django task ran the project's whole test suite on eight processes, twice at once. Whether the other tools' agents do the same on that task is not checked.
+
+### Test Z, inside Ibexx's 60 runs (2026-12-13, read 04:52, written 13:46; exploratory)
+
+Read from each run's own event log (`z_ib_loops.sh` in the session's scratch folder), to see whether the loop of change and try is trouble with a tool:
+- `edit_file` failed 0.3 times a run and succeeded 3.9 times (7 of the 18 failures a missing `new` argument, the rest text not found). `write_file` failed 0.2 times and succeeded 2.4 times: 1.4 test or repro scripts a run, 1.2 other files. So failed edits are not the loop.
+- Shell commands: 34.5 a run, 4.1 of them ending with an error (a failing test is one). A command sent before in the same run, word for word: 0.9 a run. Ran 30 s or more: 0.67 a run. Ran into the 120-second limit: 0.22 a run.
+- Seconds inside tools a run: shell 88.5, waiting on a background job 10.0. With 159 s waiting on the model that is the 263 s of wall time.
+- The most edits and writes to one file in a run: 3.5 on the mean, 15 at the most.
+- The system prompt says nothing about testing or checking (`src/agent.rs`, SYSTEM_PROMPT).
+So the model itself goes round: it writes a script, runs it, edits again. Nothing here says why it does so more in Ibexx and Claude Code than in OMP and Codex; test Z2 asks whether the reasoning setting is why.
+
+### Test Z2, taken up again at 13:37 (2026-12-13, written 13:46; nothing graded, no bar read)
+
+The owner said to go on with it and to clear the disk. 969 checkouts that old tests had left were removed inside Linux (each run's diff, logs and record stay), and the Linux disk file was made smaller with the owner's administrator rights: 293.2 GB to 186.7 GB. The Windows disk has 115 GB free.
+
+The batch started again at 13:37 from where it stood, 30 of 240 runs. The two runs cut off at 04:32 (IB and IBH on django-16901, pass 1) are made again first, two side by side and not eight, under recorder names ending in `.try2`; that is the one round whose load differs from the rest. The idle session that keeps Linux up is a detached Windows process this time, since Claude Code ends background shells of its own when Windows is short of memory.
+
+## Test J2: does a climb that carries its conversation on cost about what one run costs, and end as well? (2026-12-13, written 13:46, fixed before any model run of it)
+
+Why: test J found a judged climb level with one plain run at 6.4 times the cost, with each attempt costing about a whole run and no later attempt changing a grade in any of the 60 climbs. The owner called that cost indefensible and approved a redesign. It is in PR 185: on the command line one conversation runs through a climb; after an attempt the agent is told what became of it and goes on; told it may leave things as they are, an attempt that changes no file ends the climb; `--patience` is 2 unless set. `--fresh` gives the old behaviour. PR 183 is in it too: a reviewer out of reading turns is asked once for its answer.
+
+Question: on test J's tasks and model, does the redesigned climb cost at most one and a half times one plain run, with as many tasks resolved, and without throwing work away unjudged?
+
+Arms, one binary (main after PR 185, built in WSL, its commit and sha256 written at the start of the batch), model deepseek-v4.1-flash-fast, nothing said about effort, the flags of test J otherwise:
+- ONE: `ibexx run`, 15-minute cap. As test J's ONE.
+- CARRIED: `ibexx climb --judge --attempts 3`, the new default. 45-minute limit of its own and a hard stop two minutes later.
+- FRESH: the same with `--fresh`. It is test J's JUDGE arm with the reviewer's fix and the fix of the diff it is shown (PR 179).
+Test J's 30 tasks, the three arms of a task side by side, two tasks at a time on six slots of four cores (test J ran three tasks of two arms on the same six slots), pass 1 of every task before pass 2. Graded by `swebench eval` 5.0.2.
+
+Bars for CARRIED, by test J's rules (95 percent bootstrap interval over tasks, 10,000 resamples, seed 20261213; a difference in resolved counts must also be larger than the largest gap between one arm's own two passes):
+1. Cost: CARRIED over ONE, geometric mean over tasks, is at most 1.5, and the interval's upper end is under 2.0.
+2. Work: resolved runs of 60 not lower than ONE's by the rule.
+3. Verdicts: at most 2 of 100 attempts end with no verdict.
+4. No climb ends with nothing kept after an attempt of its that changed a file.
+What missing them means. Bar 2 missed: the default goes back to attempts that start from nothing, and that is said first. Bar 1 missed with 2 met: it is said by how much; the redesign stays if it is cheaper than FRESH by the rule, and what is left of the cost is looked for in the attempts' own records. Bars 3 or 4 missed: the reviewer's fix did not do what it was for.
+
+Also reported, every run: requests, wall time, attempts made and kept, how each climb ended (nothing left to try, patience, attempts used, time), and for FRESH the same figures as for CARRIED. Checks of the batch: ONE here beside test J's ONE (51 of 60, 0.48 cents, 255 s), FRESH beside test J's JUDGE (50 of 60, 2.22 cents, 36 of 177 attempts with no verdict).
+
+Prediction, before any run: CARRIED makes 2.0 to 2.5 attempts a climb and ends with "nothing left to try" in more than half of its climbs. It costs 1.3 to 1.9 times ONE: bar 1 is a coin toss, the interval's upper end likely over 2.0. It resolves within 3 of ONE: bar 2 met. FRESH costs 5 to 7 times ONE and resolves within 3 of ONE. Attempts with no verdict: under 5 of 100 in both climbs, so bar 3 may be missed narrowly; bar 4 met. How it would fail: the model changes something in every attempt because it is asked to look, so no climb ends early; or, carried on, it works from what it remembers of files that were put back and breaks a fix.
+
+What follows, fixed now: if bars 1 to 4 are met, the carried climb stays the default and the README's sentence about `--judge` gets these numbers beside test J's, in its three languages. Nothing is said about a climb by a score: that needs a test of its own on test N's tasks, written down before it runs. Nothing is said about large models.
+
+Money: about 2.3 dollars at the first price list (ONE 0.3, FRESH 1.3, CARRIED 0.7). Nothing new starts at 4.00. It starts when test Z2's batch has ended, so the two never share cores.
+
+Limits: as test J. One small model, the same for agent and reviewer; 3 attempts; bug fixes this model very likely knows, so little room to gain and the question here is cost and loss.
+
+### Test Z2 result (runs 2026-12-13, 03:49 to 04:32 and 13:37 to 17:22, graded by 18:29, collected 18:30, written 18:31)
+
+My guess was wrong. Asked for reasoning, Ibexx did not get cheaper or faster: it made more requests, cost half again as much and took half again as long, for the same fixes. The setting is not why plain Ibexx costs more than OMP.
+
+Resolved runs of 60: IB 54 (27 and 27), IBL 53 (26 and 27), IBH 54 (26 and 28), OMP 54 (27 and 27). Largest gap between one arm's own two passes: 2. Every pair: no difference found.
+
+Bars for IBH:
+1. Against IB: cost lower by the rule. Missed, and the other way: IBH costs 1.5 times IB (IB over IBH 0.67, interval 0.58 to 0.76). Resolved not lower: held (54 and 54).
+2. Against OMP: IBH's cost over OMP's 2.45 times (1.99 to 3.01), wholly above 1. Missed.
+3. Wall time: IBH's mean 323 s against at most 160 (1.5 times OMP's 107). Missed.
+
+Every run is in `results/z2/bench-z2-table.log` and `results/z2/results.jsonl`. A run, by arm:
+- Cost at the first price list: OMP 0.20 cents, IBL 0.42, IB 0.45, IBH 0.64. In all 0.119, 0.251, 0.271 and 0.381 dollars (0.147, 0.343, 0.370 and 0.512 at the second list).
+- Requests, mean: OMP 24, IBL 40, IB 43, IBH 53. IBH over IB 1.25 times (1.13 to 1.38).
+- Wall, mean: OMP 107 s, IB 231, IBL 237, IBH 323. IBH over IB 1.47 times (1.18 to 1.85).
+- Output tokens: OMP 7,441, IB 14,288, IBL 14,688, IBH 21,408.
+- Hit the 15-minute cap: OMP 0, IB 3, IBL 4, IBH 7 of 60. No run ended with an error of its own or left an empty patch. The address failed 1, 4, 5 and 1 requests (IB, IBL, IBH, OMP).
+- Tasks where the arms differ: django-14170 (IBH 1 of 2, the others 0), sympy-13877 (IBH 1, the others 2), sympy-16597 (IBL 1, the others 2).
+
+IB against OMP, the gap this test was about: cost 1.63 times (1.28 to 2.08), requests 1.60 times (1.38 to 1.86), wall 1.75 times (1.36 to 2.25), the same 54 resolved. In test Z it was 1.69 times the cost and 50 against 54.
+
+Checks of the batch:
+- IB and IBL are alike: cost 1.03 times (0.88 to 1.22), 54 and 53 resolved. So "nothing said" is "low" at this address, as its list says, and that is how far two runs of one setting differ here.
+- IB here beside IB in test Z: 54 against 50 resolved, 0.45 against 0.44 cents, 43 against 47 requests, 231 against 263 s. OMP: 54 and 54, 0.20 against 0.18 cents, 24 against 23 requests, 107 against 86 s. The second day was a little slower for both.
+- Made again under `.try2`: the eight runs of the first start's first round and the two cut off at 04:32. The first start and the cut-off runs cost 0.02 dollars beside the counted 1.02; the practice run cost 0.004 more.
+
+Predictions. IBH 24 to 32 requests and 0.20 to 0.32 cents: wrong, 53 and 0.64. IB 42 to 50 requests and 0.40 to 0.50 cents: held. IBH resolves 50 to 56: held. IBL like IB: held. Bar 1 met: wrong. Bar 2 met narrowly: wrong. Bar 3 missed: held, by more than I said. The way I said it could fail was the second one: the model reasons and still goes round the loop, and the reasoning is paid for on top.
+
+What it means: with the same model, the same tasks and the same reasoning setting, OMP needs half the requests Ibexx does. What is left that differs is what each tool tells the model and which tools it hands it: OMP's first prompt is 10,298 tokens, Ibexx's 2,676, and Ibexx's says nothing on how to go about a change (read at 04:52). As fixed before the runs, next is reading the loops themselves, and then a test of its own with its bars written first. No default changes: `--effort` stays unset by default, and on this model setting it high buys nothing.
+
+Money: test Z2 spent 1.04 dollars by the recorder at the first list (limit 2.50). At 18:30 the address said 17.73 dollars spent by the key and 8.30 left.
+
+Limits: as test Z. One model at one address; what the setting does on another model is not measured. Ibexx's replies from this address do not name reasoning tokens, so that the model reasoned more under IBH is read from its 21,408 output tokens a run against 14,288, not counted directly.
+
+### Test J2, started at 18:33 (2026-12-13, written 18:34; nothing counted yet, nothing graded)
+
+The build queued behind test Z2 did not make the binary: the Rust in Linux was 1.89 and main needs 1.90. The script found that the program it had was not the one under test (it knew no `--fresh`) and started nothing. No model was reached.
+
+Built by hand at 18:32 with the newest stable Rust (cargo 1.100.1), installed beside the default one, which is pinned for another project and left as it is. The binary: Ibexx 0.9.6 from main at 353356d (after PRs 183, 184 and 185), sha256 69f20c02f39eaf1f7fa12346a29014f9d46212dc5d7800bf828908ba04589563. The batch started at 18:33 as written: ONE, CARRIED and FRESH of two tasks side by side.
+
+## Test Z3: do guidance on how to work and two better tools bring plain Ibexx to OMP's cost? (2026-12-14, written 00:41, fixed before any model run of it)
+
+Why: tests Z and Z2 found plain Ibexx at 1.6 to 1.7 times OMP's cost and requests for the same fixes, and the reasoning setting is not why. Read from the tools' own records: all four find the place in 11 to 14 calls; Ibexx then changes files 6.8 times a run and runs tests or Python 17.5 times, OMP 1.7 and 9.1. OMP's system prompt tells the model to use the fewest turns, to edit in one pass and not to check again; Ibexx's says nothing on how to work. The owner approved a plan on 2026-12-14: guidance first, then an edit tool that takes several edits, then a better search, each measured alone.
+
+What is tested:
+- Guidance: eight lines on how to work (`rig/z3-rules.md`), written by me before any run of it, from what test Z's records showed and not from any outcome. Given as the rules file of the run's own Ibexx folder, which a session reads at its start. No program is changed for it.
+- Tools: PR 187. `edit_file` takes several edits to one file in one call; `search` takes context lines, a file filter, ignore-case and two more modes.
+
+Arms, the same 30 tasks, model, jail, 15-minute cap and three cores a run as test Z; the five arms of one task side by side, one task at a time (tests Z and Z2 ran two tasks of four); pass 1 of every task before pass 2:
+- IB0: Ibexx from main at 353356d, the binary of test J2.
+- IBG: the same binary with the guidance.
+- IBT: Ibexx from main after PR 187, built in WSL, its commit and sha256 written at the start of the batch.
+- IBGT: that binary with the guidance.
+- OMP 19.5.1, as in test Z.
+
+Bars for IBGT, by test Z's rules within this batch (seed 20261214):
+1. Against IB0: requests lower and cost lower (each ratio's interval wholly under 1), and resolved not lower.
+2. Against OMP: the interval of IBGT's cost over OMP's does not lie wholly above 1.
+3. Wall time: IBGT's mean at most 1.5 times OMP's.
+Reported beside them and no bar: the owner's own goal of at most 22 requests and 85 s a run; IBG against IB0 and IBT against IB0 by the same rules, which say which of the two does the work; each arm's calls by kind (`explore_z.py`), how many runs used `edits` and how many used a new option of `search`.
+
+These 30 tasks are the ones the gap was found on, and the guidance was written with their records in view. So a result here is not yet a claim: whatever meets bar 1 is run once more on 30 tasks neither I nor the guidance has seen, with its own entry, before any default or any sentence in the README changes. If the guidance misses bar 1, its wording may be changed once and run again on these 30, and that is said; the unseen tasks are used once.
+
+Prediction, before any run: IBG makes 28 to 36 requests a run (IB0 40 to 47) and costs 0.28 to 0.36 cents. IBT lands within a tenth of IB0: the model goes on using the shell, and under a quarter of its runs use `edits`. IBGT is like IBG. Resolved: every arm within 3 of IB0. Bar 1 met. Bar 2 missed: IBGT costs 1.3 to 1.7 times OMP. Bar 3 missed: 150 to 200 s against about 100. How it would fail: the model takes no notice of a rules file; or it works in fewer steps and stops checking, and fixes break.
+
+What follows, fixed now: if IBG or IBGT meets bar 1, the guidance goes into the system prompt in a PR of its own and the test on unseen tasks is written down. The tool changes stay in main unless IBT comes out worse than IB0 by the rule.
+
+Money: about 1.3 dollars at the first price list. Nothing new starts at 3.00. It starts when test J2's batch and grading have ended.
+
+Limits: as test Z. One small model; a rules file is not the system prompt, though both reach the model at the start of a session.
+
+### Test Z3, one arm added and one binary changed, before any run of it (2026-12-14, written 01:08)
+
+The owner said, the same night, that a prompt line is not engineering and that the mechanism on the harness side should be looked for as well. One is built: with `--recheck`, after a reply that changed files the harness runs the agent's last test command again itself and puts how it ended under the change (PR 189, off by default). It gets an arm of its own here, so that a test cycle is not spent on it alone.
+
+- New arm IBR: the binary of IBT with `--recheck`, no guidance. Six arms of one task side by side, three cores each.
+- The binary of IBT, IBGT and IBR is built from main after PR 189, not after PR 187 as written above. It also holds PR 188, which prints lines at the end of a run and changes nothing the model sees. IB0 and IBG keep test J2's binary.
+- Bar for IBR, against IBT in this batch: requests lower by the rule, cost not higher by the rule, resolved not lower by the rule. Reported: how many times a run's check was run again, how many of those passed, and the seconds they took.
+- Prediction: IBR makes 32 to 40 requests a run where IBT makes 40 to 47: the model runs its check itself anyway about half the time. Wall time level with IBT or higher, since a check now runs after every change; one or two more runs hit the 15-minute cap. Resolved within 3 of IBT. Bar met on requests, cost level.
+- Money: about 1.6 dollars now. The stop stays at 3.00.
+Nothing else of the entry changes.
+
+### Test J2 result (runs 2026-12-13 18:33 to 2026-12-14 07:28, graded by 08:18, collected 08:52, written 08:54)
+
+The redesigned climb missed two of its four bars. It costs 1.75 times one plain run, not 1.5. Three of its climbs ended with nothing after an attempt that had changed files. It also resolved 3 fewer runs than one plain run, which the rule does not count as a difference.
+
+Resolved runs of 60: ONE 53 (26 and 27), FRESH 53 (26 and 27), CARRIED 50 (25 and 25). Largest gap between one arm's own two passes: 1.
+- CARRIED minus ONE: -3, interval -9 to +4; they differ on 5 tasks, 1 for CARRIED and 4 for ONE. No difference found.
+- CARRIED minus FRESH: -3, interval -7 to 0; they differ on 3 tasks, all for FRESH. No difference found.
+- FRESH minus ONE: 0, interval -6 to +6.
+
+Bars for CARRIED:
+1. Cost over ONE at most 1.5, the interval's upper end under 2.0: missed. 1.75 times, interval 1.48 to 2.05. By the totals 1.94 times.
+2. Resolved not lower than ONE by the rule: met by the rule, with the count 3 lower.
+3. At most 2 of 100 attempts with no verdict: met. 2 of 142, 1.4 of 100.
+4. No climb ends with nothing kept after an attempt that changed a file: missed. Three did: django-13569 pass 2 and sympy-13877 pass 1 (the reviewer threw away the first attempt and then the second, and two misses in a row ended the climb), and sympy-16597 pass 1 (the first attempt took 2,657 s, got no verdict, and the climb's time was up). ONE resolved all three of those runs.
+
+What the redesign did do:
+- Against FRESH, the old way with the same reviewer: CARRIED costs 0.29 times as much (interval 0.24 to 0.36), lower by the rule. FRESH costs 5.93 times ONE (4.92 to 7.19); test J's climb cost 6.37 times.
+- A run, mean: ONE 0.43 cents, 45 requests, 271 s. CARRIED 0.84 cents, 74 requests, 455 s. FRESH 2.17 cents, 179 requests, 1,169 s. In all 0.260, 0.504 and 1.300 dollars at the first price list (0.337, 0.668 and 1.691 at the second).
+- CARRIED made 2.37 attempts a climb (FRESH 2.95). Its 60 climbs ended: the agent saw nothing left to try 43, two misses in a row 12, all attempts used 4, out of time 1.
+- The reviewer's fix: attempts with no verdict fell from 36 of 177 in test J to 8 of 177 in FRESH and 2 of 142 in CARRIED.
+
+Every run is in `results/j2/bench-j2-table.log` and `results/j2/results.jsonl`, every attempt in `results/j2/attempts.jsonl`.
+
+Runs that ended early or in an error:
+- ONE: 2 of 60 hit the 15-minute cap. CARRIED: 1 ended at its time limit (sympy-16597 pass 1, empty). FRESH: 1 ended at its time limit and 1 reached the hard stop.
+- Empty patches: CARRIED 3, FRESH 1 (sympy-16597 pass 1, no verdict on its only attempt), ONE 0. All other runs were graded.
+- The address failed 2 requests of CARRIED's, 4 of FRESH's, none of ONE's.
+
+Tasks where the arms differ, resolved of 2 (ONE, FRESH, CARRIED): django-14170 2, 0, 0. sympy-13877 2, 2, 1. django-13569 2, 2, 1. sympy-16597 2, 1, 1. pytest-10356 0, 2, 2. xarray-3993 1, 2, 1. No run resolved pylint-4604 or requests-2317.
+
+The attempts of CARRIED, 142:
+- Attempt 1: kept 57, thrown away 2, no verdict 1.
+- Attempt 2, 59 made: the agent changed nothing 34, thrown away 20, kept 4, no verdict 1.
+- Attempt 3, 23 made: changed nothing 9, thrown away 11, kept 3.
+- A climb ended with its first attempt in 51 climbs, a later one in 6, nothing in 3.
+
+Where the cost goes (exploratory, tokens beside a mean ONE run; an attempt's tokens hold its reviewer's): attempt 1 with its judging 1.09. A later attempt in which the agent changed nothing 0.03 to 0.09. A later attempt that changed something and was thrown away 0.63 to 0.68; one that was kept 0.85 to 0.99. So what is left over one run is mostly the 31 later attempts the reviewer threw away, about a third of a run a climb, and the judging of the first attempt. Climbs of two attempts cost 1.62 times ONE on the median, climbs of three 2.16.
+
+Also exploratory: the climb left the very same patch as ONE in 20 of 60 pairs (FRESH 19; CARRIED and FRESH the same in 23).
+
+Checks of the batch: ONE here beside test J's ONE: 53 against 51 resolved, 0.43 against 0.48 cents, 271 against 255 s. FRESH beside test J's JUDGE: 53 against 50, 2.17 against 2.22 cents.
+
+Predictions. CARRIED 2.0 to 2.5 attempts a climb: held, 2.37. Ends with nothing left to try in more than half: held, 43 of 60. Costs 1.3 to 1.9 times ONE, bar 1 a coin toss with the upper end over 2.0: held, and the toss was lost. Within 3 of ONE: held at its edge, 3 below. FRESH 5 to 7 times ONE and within 3: held. No verdict under 5 of 100 in both: held. Bar 4 met: wrong. The second way I said it could fail did not show: no sign that a carried attempt broke a fix from stale memory; what cost it runs was the reviewer and the two-miss rule.
+
+What it means: one conversation through the climb, and letting the agent say there is nothing left, took the climb from six times the cost of a run to under two, with the same reviewer. It is not at one and a half, and it can still leave a person with nothing where one plain run would have left a fix. On these tasks a judged climb still buys nothing over one run; it now costs 1.75 times as much for that, not 6.
+
+What follows, by what was fixed before the runs. Bar 1 missed with bar 2 met: the redesign stays, since it is cheaper than FRESH by the rule. Bar 4 missed, and not through the reviewer giving no answer (bar 3 is met): the rule that two misses in a row end a climb also ends one that has kept nothing yet, which hands back the untouched folder. That rule is changed next: misses are counted only once a version is kept. The README's sentence about `--judge` is not changed by this result: the entry said it would be if all four bars were met. A run of the changed rule gets an entry of its own.
+
+Said beside the result:
+- The memory guard killed two programs, both an agent's own script in a FRESH run: `python cmp.py /testbed/old.txt 7` at 01:09:49 (sympy-21612 pass 2) and `python _t5.py` at 02:11:58 (sympy-13877 pass 2), each at 4.0 GB. Both runs went on and were graded resolved.
+- From about 03:40 to 03:50 on 2026-12-14 a video encoder ran on the Windows side on two threads, at the owner's asking, while pass 2 ran. The three arms of a task ran side by side through it.
+- The binary was built by hand after the queued build failed, as said at 18:33.
+
+Money: 2.06 dollars by the recorder at the first list (limit 4.00), 2.70 at the second. At 08:52 the address said 20.60 dollars spent by the key and 5.40 left; test Z3 was 28 runs in.
+
+Limits: as test J. One small model, the same for agent and reviewer; 3 attempts; bug fixes this model very likely knows, where one run is near its ceiling.
+
+### Test Z3 result (runs 2026-12-14 08:20 to 14:57, graded by 16:37, collected 17:17, written 17:19)
+
+OMP fixed more than every arm of Ibexx in this batch, and by the rule: OMP 55 of 60, the Ibexx arms 49 to 51. In tests Z and Z2 the gap was inside the noise; here it is not. IBGT also missed bar 3: its runs took 247 s on the mean against 222 allowed. The re-check (IBR) missed its bar, and the two tool changes (IBT) did nothing for cost. What worked is the guidance: it cut requests and cost by about a fifth with no loss by the rule, and the tools add nothing to it.
+
+Resolved runs of 60 (pass 1 and pass 2): OMP 55 (28, 27). IB0 51 (27, 24). IBR 51 (25, 26). IBG 50 (25, 25). IBT 50 (25, 25). IBGT 49 (23, 26). Largest gap between one arm's own two passes: 3.
+- Against OMP, every Ibexx arm resolves fewer by the rule: IB0 -4 (interval -8 to -1), IBR -4 (-8 to -1), IBG -5 (-10 to -1), IBT -5 (-9 to -1), IBGT -6 (-10 to -2). The tasks behind it: OMP 2 of 2 where Ibexx arms have 1 on xarray-4687, django-14034, pytest-10356, xarray-3993 and sympy-16597, and OMP 1 of 2 on django-14170, which no Ibexx run resolved.
+- Between the Ibexx arms no difference was found. IBGT against IB0: -2 (-6 to +2).
+
+Bars for IBGT:
+1. Against IB0, requests and cost lower and resolved not lower: met. Requests 0.82 times (0.73 to 0.91), cost 0.80 times (0.67 to 0.96), resolved -2 (-6 to +2).
+2. Against OMP, the cost interval not wholly above 1: met. 1.13 times (0.86 to 1.48) by the rule; by the batch's totals 1.53 times (0.207 against 0.135 dollars). Requests 1.34 times (1.14 to 1.57), wall time 1.41 times (1.06 to 1.86).
+3. Wall time at most 1.5 times OMP's: missed. 247 s against 148 s, the bar 222. Five IBGT runs hit the 15-minute cap, against 3 of IB0's and none of OMP's; without them IBGT's mean is 188 s.
+
+Reported beside the bars:
+- IBG against IB0, the guidance alone: requests 0.87 times (0.79 to 0.97), cost 0.78 (0.67 to 0.91), wall 0.80 (0.68 to 0.94), resolved -1 (-5 to +2). It meets bar 1's terms by itself.
+- IBT against IB0, the tools alone: requests 1.00 (0.89 to 1.12), cost 1.01 (0.85 to 1.20), wall 1.00 (0.86 to 1.16), resolved -1 (-4 to +2). No difference either way.
+- IBGT against IBT: cost 0.80 (0.67 to 0.95). IBG against IBGT: cost 1.03 times, no difference.
+- The owner's goal of at most 22 requests and 85 s a run: no arm of Ibexx is near it. IBGT 29 requests and 247 s on the mean, 24 and 130 s on the median. OMP 20 and 148 s, 19 and 96 s on the median.
+- A run, mean: IB0 0.43 cents, 36 requests, 269 s. IBG 0.35, 32, 233. IBT 0.43, 36, 277. IBGT 0.35, 29, 247. IBR 0.46, 37, 288. OMP 0.23, 20, 148.
+
+Bar for IBR, against IBT: missed. Requests 1.05 times (0.92 to 1.21), not lower. Cost 1.12 (0.93 to 1.36), not higher by the rule. Resolved +1 (-3 to +5). The harness ran a check again 108 times, in 31 of 60 runs (11 runs once, one run 16 times); 102 passed; 2.7 s each on the mean. The model did not run fewer checks of its own for it: tests in the container 5.6 a run against IBT's 5.4, Python in the container 9.6 against 8.0.
+
+Use of the new tool options, runs of 60 that used them: `edits` IBT 24, IBGT 31, IBR 23 (64, 68 and 56 calls). A new option of `search` IBT 23, IBGT 35, IBR 23; `context` most, then `glob`, then `mode`. IB0's binary has neither; one of its runs tried `edits` once.
+
+Calls by kind, from each tool's own record (exploratory, `explore_z.py`), a run:
+- IB0 40.3 calls in 35.0 replies: shell 31.0 (looking 11.4, Python in the container 9.9, tests 5.8, changing 1.2), read 3.2, edit 2.9, write 1.6, search 1.3.
+- IBGT 33.3 calls in 28.0 replies: shell 23.5 (looking 6.6, Python 8.8, tests 5.0, changing 0.6), read 3.7, search 3.1, edit 2.3, write 0.5.
+- OMP 24.8 calls in 18.8 replies: shell 20.2 (looking 9.9, Python 4.8, tests 3.5, changing 0.3), read 2.4, edit 1.3, web search 0.4.
+- So the guidance's saving is in looking: fewer shell looks, a few more searches and reads. Calls after the last change did not fall (IB0 7.0, IBGT 6.7, OMP 6.1). What is left against OMP: Python run in the container nearly twice as often, more test runs, and fewer calls a reply (1.19 against 1.32; OMP made 316 replies with two calls where IBGT made 266).
+
+Every run is in `results/z3/bench-z3-table.log` and `results/z3/results.jsonl`.
+
+Runs that ended early or in an error:
+- Hit the 15-minute cap: IB0 3, IBG 0, IBT 4, IBGT 5, IBR 6, OMP 0. Of those 18, 13 were graded resolved.
+- Empty patches: IBT 2 (django-13569 pass 1 after 7 requests and 195 s; django-14034 pass 1 at the cap). All other runs were graded.
+- OMP ended one run with exit code 1 (pylint-6903 pass 1, 82 s, 8 requests); its patch was graded resolved.
+- The address failed requests: IB0 3, IBGT 3, IBR 3, IBT 4, OMP 2, IBG 0.
+
+Predictions. IBG 28 to 36 requests and 0.28 to 0.36 cents: held, 31.9 and 0.35. IB0 40 to 47 requests: wrong, 36; the same binary made 45 a run in test J2's ONE arm at the same cost and time. IBT within a tenth of IB0: held. Under a quarter of IBT's runs use `edits`: wrong, 24 of 60. IBGT like IBG: held. Every arm within 3 of IB0: held. Bar 1 met: held. Bar 2 missed at 1.3 to 1.7 times OMP: wrong, 1.13 by the rule and met; by the totals 1.53, inside what I said. Bar 3 missed: held, at 247 s, above the 150 to 200 I said. IBR 32 to 40 requests where IBT makes 40 to 47: IBR 37 but IBT 36, so the bar I said would be met was missed. IBR's wall level or higher and one or two more runs at the cap: held, 288 against 277 s and 6 against 4. Of the two ways the guidance could fail, neither showed by the rule; IBGT's first pass, 23, is the lowest pass of the batch.
+
+What it means: eight lines on how to work, read at the start of a session, take a fifth off Ibexx's requests and cost on this model with no loss found. The tools and the re-check, the harness-side changes, did nothing measurable here. Ibexx is still behind OMP on every measure in this batch: fewer fixes, 1.3 times the requests, 1.4 times the time, and 1.1 to 1.5 times the cost depending on how it is counted.
+
+What follows, by what was fixed before the runs. IBG and IBGT met bar 1, so the guidance goes into the system prompt in a pull request of its own, and that build is run on 30 tasks neither I nor the guidance has seen, with its own entry, before it is merged or any sentence of the README changes. The tool changes stay in main: IBT is not worse than IB0 by the rule. `--recheck` stays off by default: its bar was missed.
+
+Said beside the result:
+- The guard killed nothing in this batch.
+- These are the tasks the guidance was written from, as the entry said.
+
+Money: 1.34 dollars by the recorder at the first list (limit 3.00), 1.78 at the second. The address: 20.41 dollars spent by the key and 5.62 left at the start, 21.99 and 4.03 at the end.
+
+Limits: as test Z. One small model; 30 bug fixes it likely knows; a rules file, not the system prompt.
+
+## Test Z4: does the guidance, now in the system prompt, cut requests and cost on tasks it was not written from? (2026-12-14, written 17:28, fixed before the tasks are picked and before any run)
+
+Why: test Z3's guidance met its bar on the 30 tasks it was written from. Its entry said it runs once more on 30 tasks neither it nor I have seen before it ships. It is now in the system prompt (pull request 192, a draft), which is what would ship, so that is what is run.
+
+Tasks: 30 SWE-bench Verified tasks, 10 of each of the three difficulty labels test M used, in the order of a shuffle with seed 20261214. Left out: every task that any earlier run of mine used, read from the task of every `meta.json` under `runs/` and every task file under `secret/`, and test R's practice task. Picked by `pick_z4.py`, its list written at the start of the batch. I do not read the tasks' text before the runs.
+
+Arms, the same model, jail, 15-minute cap, task text and three cores a run as test Z3; the three arms of a task side by side, two tasks at a time; pass 1 of every task before pass 2:
+- BASE: Ibexx from main at 0f7385ec (the base of pull request 192), built in WSL.
+- GUIDE: Ibexx from pull request 192 at dc1373fc: the same code with the guidance in the system prompt.
+- OMP 19.5.1, as in test Z3.
+
+Bars for GUIDE against BASE, by test Z's rules within this batch (seed 20261214):
+1. Requests lower: the interval of the ratio wholly under 1.
+2. Cost lower: the interval wholly under 1.
+3. Resolved not lower by the rule.
+Reported beside them and no bar: GUIDE and BASE each against OMP on requests, cost, wall time and resolved; calls by kind (`explore_z.py`).
+
+Prediction: GUIDE makes 0.80 to 0.92 times BASE's requests and costs 0.75 to 0.92 times as much; resolved within 3 of BASE; all three bars met, which I put at about 6 in 10. OMP resolves 2 to 5 more than BASE, as in test Z3, and BASE costs 1.3 to 1.6 times OMP. How it would fail: the lines fit the tasks they were written from and not others; or in the system prompt they act less than as a rules file.
+
+What follows, fixed now: all three bars met, pull request 192 is merged. Any missed, it is closed, and the guidance stays out. The README says nothing of it either way.
+
+Money: about 0.9 dollars at the second price list. Nothing new starts at 2.00 by the recorder. At 17:18 the address said 4.03 dollars left.
+
+Limits: one small model; bug fixes in Python; 30 tasks of a benchmark this model may know.
+
+### Test Z4 result (runs started 2026-12-14 17:42 to 19:42, graded by 20:04, collected 22:13, written 22:14)
+
+The guidance missed two of its three bars on tasks it was not written from. GUIDE made 0.92 times BASE's requests (interval 0.80 to 1.06) and cost 0.86 times as much (0.73 to 1.02): both intervals reach past 1, so no saving is shown. On the tasks it was written from (test Z3) the same lines cut about a fifth; here the estimates are smaller and inside the noise. By what was fixed before the run, pull request 192 is closed and the guidance stays out of the system prompt. OMP again took fewer requests, less time and less money than either Ibexx build, by the rule.
+
+Resolved runs of 60 (pass 1 and pass 2): OMP 52 (27, 25). BASE 49 (25, 24). GUIDE 49 (25, 24). Largest gap between one arm's own two passes: 2.
+- GUIDE against BASE: +0 (-4 to +4). They differ on four tasks, two each way: GUIDE 2 of 2 where BASE had 1 on django-15563 and pylint-4970; BASE 2 of 2 where GUIDE had 1 on django-15572, and 1 where GUIDE had 0 on astropy-14369.
+- Against OMP no difference was found by the rule: BASE -3 (-7 to +1), GUIDE -3 (-8 to +1). OMP resolved 1 of 2 on sympy-13798 and django-12325, which no Ibexx run resolved; OMP had 1 of 2 on django-13112, where both Ibexx builds had 2.
+- Resolved by no run: django-16667, requests-1724.
+
+Bars for GUIDE against BASE:
+1. Requests lower: missed. 0.92 times (0.80 to 1.06).
+2. Cost lower: missed. 0.86 times (0.73 to 1.02).
+3. Resolved not lower by the rule: met. +0 (-4 to +4).
+
+Reported beside the bars:
+- Wall time, GUIDE over BASE: 0.91 times (0.78 to 1.07).
+- Against OMP, ratio of geometric means over tasks: BASE requests 1.72 (1.42 to 2.08), cost 1.64 (1.20 to 2.23), wall 1.91 (1.49 to 2.48). GUIDE requests 1.59 (1.30 to 1.92), cost 1.42 (1.03 to 1.91), wall 1.74 (1.33 to 2.25). Both cost more than OMP by the rule.
+- A run, mean (median): BASE 0.38 cents, 31.8 requests (24), 139 s (104). GUIDE 0.33 cents, 29.3 requests (24), 124 s (82). OMP 0.14 cents, 15.5 requests (14), 49 s (46).
+
+Calls by kind, from each tool's own record (exploratory, `explore_z.py`), a run:
+- BASE 36.0 calls in 30.8 replies: shell 27.0 (looking 11.8, Python in the container 8.8, tests 4.4, changing 0.7), read 3.8, search 2.5, edit 2.1, write 0.7.
+- GUIDE 32.9 calls in 28.3 replies: shell 24.9 (looking 10.1, Python 9.0, tests 3.9, changing 0.7), read 3.1, edit 2.1, search 1.9, write 0.9.
+- OMP 20.0 calls in 14.4 replies: shell 15.7 (looking 7.8, Python 4.1, tests 2.3, changing 0.2), read 2.5, edit 1.1, web search 0.4.
+- Calls before the first change: BASE 15.8, GUIDE 13.1, OMP 11.2. After the last change: 5.7, 5.6, 5.6. Calls a reply: 1.17, 1.16, 1.38. What GUIDE saved is in looking before the first change, as in test Z3, and less of it: shell looks fell from 11.8 to 10.1 here, from 11.4 to 6.6 there (IB0 to IBGT). Against OMP the gap is the same as in test Z3: about twice the replies, twice the Python run in the container, and fewer calls a reply.
+
+Every run is in `results/z4/bench-z4-table.log` and `results/z4/results.jsonl`.
+
+Runs that ended early or in an error:
+- Hit the 15-minute cap: BASE 1 (django-16661 pass 2, graded resolved), GUIDE 0, OMP 0.
+- Empty patches: none. Every run was graded.
+- The address failed a request: BASE 1 (the same run), OMP 1 (pylint-4970 pass 2, resolved), GUIDE 0.
+- The guard killed nothing in this batch; its two kills on record were on 2026-12-14 at 01:09 and 02:11, before it.
+
+Predictions. GUIDE 0.80 to 0.92 times BASE's requests: held, at the edge, 0.92. 0.75 to 0.92 times the cost: held, 0.86. Resolved within 3 of BASE: held, 0. All three bars met, which I put at about 6 in 10: wrong. The estimates landed where I said, but the effect is smaller than the noise of 30 tasks. OMP resolves 2 to 5 more than BASE: held, 3, though not a difference by the rule. BASE costs 1.3 to 1.6 times OMP: wrong by a little, 1.64. Of the two ways I said it could fail, the lines fitting the tasks they were written from (Z3: 0.82 and 0.80; here 0.92 and 0.86) and the system prompt acting less than a rules file, this batch cannot tell which, or whether both.
+
+What it means: test Z3's saving did not carry to 30 fresh tasks by the rule. It may be real and smaller, or nothing; 30 tasks cannot say which.
+
+What follows, by what was fixed before the run: pull request 192 is closed and the guidance stays out. The README says nothing of it.
+
+Money: 0.51 dollars by the recorder at the first list (limit 2.00), 0.65 at the second (BASE 0.30, GUIDE 0.25, OMP 0.11), under the 0.9 planned. The address: 3.98 dollars left at 17:42, 3.01 at 22:13, with test J3 running since 20:06 (0.32 by the recorder at 22:13).
+
+Limits: as test Z. One small model; 30 bug fixes in Python it may know.
+
+## Test J3: the judged climb after its patience fix (2026-12-14, written 17:28, fixed before any run)
+
+Why: test J2's carried climb missed bar 4 because two misses in a row also ended a climb that had kept nothing, which hands back the untouched folder. Pull request 190 changed that: misses are counted only once a version is kept. This test runs it.
+
+Arms, test M's 30 tasks as in test J2, two passes, the same model, jail and caps (a climb gets three times the 15 minutes): ONE, one run; CARRIED, `climb --judge --attempts 3`, its conversation carried on. Both from main at 0f7385ec, the binary of test Z4's BASE. The two arms of a task side by side, two tasks at a time. It starts when test Z4 and its grading have ended.
+
+Bars for CARRIED against ONE, test J2's:
+1. Cost at most 1.5 times ONE, the interval's upper end under 2.0.
+2. Resolved not lower by the rule.
+3. At most 2 of 100 attempts with no verdict.
+4. No climb ends with nothing kept after an attempt that changed a file.
+
+Prediction: bar 4 met; bar 3 met; bar 2 met by the rule; bar 1 missed again, 1.7 to 2.0 times ONE, a little above test J2's 1.75 because climbs that kept nothing now go on. How it would fail: a climb that kept nothing runs on to its time limit and still ends empty.
+
+What follows, fixed now: if all four are met, the README's sentence on `--judge` says what it costs and buys on this test. If bar 4 is missed, the cause is found before anything else is built on the climb.
+
+Money: about 1.0 dollar at the second list. Nothing new starts at 1.50 by the recorder.
+
+Limits: as test J2. Bug fixes this model likely knows, where one run is near its ceiling, so the climb has little room to show a gain.
+
+### Test J3 result (runs 2026-12-14 20:05 to 23:55, graded by 2026-12-15 00:29, collected 01:23, written 01:25)
+
+The judged climb met all four bars, and it still fixes nothing one run does not. It resolved 48 of 60 against ONE's 51. The three tasks where the two differ all went ONE's way, and the rule counts that as no difference only because the interval's upper end is exactly 0. Bar 4 is met, but the case the patience fix changes did not come up: no climb had its first two attempts thrown away, so this batch does not run the fix itself. Bar 1 was met against my prediction: 1.43 times ONE (interval 1.19 to 1.72), 1.70 by the totals.
+
+Resolved runs of 60 (pass 1 and pass 2): ONE 51 (26, 25). CARRIED 48 (24, 24). Largest gap between one arm's own two passes: 1.
+- CARRIED minus ONE: -3, interval -7 to +0. They differ on 3 tasks, all for ONE: xarray-4687 (ONE 2 of 2, CARRIED 1), pytest-10356 (1, 0), sympy-16597 (1, 0). On the last two ONE itself split its passes. In all three CARRIED kept only its first attempt. No difference found by the rule.
+- Resolved by no run: django-14170, pylint-4604, requests-2317.
+
+Bars for CARRIED against ONE:
+1. Cost at most 1.5 times ONE, the interval's upper end under 2.0: met. 1.43 times, interval 1.19 to 1.72. By the totals 1.70 times. Pair by pair the median is 1.43, from 0.19 to 10.17; 31 of 60 pairs are at 1.5 or under.
+2. Resolved not lower by the rule: met, at its edge. -3, interval -7 to +0.
+3. At most 2 of 100 attempts with no verdict: met. 0 of 133.
+4. No climb ends with nothing kept after an attempt that changed a file: met. 0 of 60, and no patch was empty.
+
+Reported beside the bars:
+- A run, mean (median): ONE 0.34 cents (0.18), 31.5 requests (24), 190 s (112). CARRIED 0.58 cents (0.24), 47.9 requests (36), 283 s (166).
+- CARRIED made 2.22 attempts a climb: 47 climbs of two, 13 of three. Its 60 climbs ended: the agent saw nothing left to try 54, two misses in a row after a kept version 3, all attempts used 3.
+- The attempts, 133. Attempt 1: kept 57, thrown away 3. Attempt 2, 60 made: the agent changed nothing 47, thrown away 8, kept 5. Attempt 3, 13 made: changed nothing 7, thrown away 5, kept 1. A climb ended with its first attempt in 54 climbs, a later one in 6, nothing in 0.
+- The three climbs whose first attempt was thrown away (django-11299 pass 2, sympy-13877 pass 1, sympy-21612 pass 2) each kept attempt 2 and were resolved; ONE resolved those tasks in both passes. Test J2's rule would have let these go on too, since one miss did not end a climb.
+- A later attempt was kept in 6 climbs. Four of them were resolved, on tasks the two arms resolved equally often; the other two were pylint-4604, which no run resolved.
+
+Exploratory:
+- The climb left the very same patch as ONE in 20 of 60 pairs, as in test J2.
+- Why bar 1 moved: later attempts changed nothing more often than in test J2 (attempt 2: 47 of 60, against 34 of 59) and were thrown away less (8 against 20). Test J2 found the thrown-away later attempts carried most of the climb's cost over one run. This is a reading of the counts, not a tested cause.
+- ONE here beside test J2's ONE: 51 against 53 resolved, 0.34 against 0.43 cents, 31.5 against 45 requests, 190 against 271 s. The binary is newer here (0f7385ec), so this is not a same-against-same check.
+
+Every run is in `results/j3/bench-j3-table.log` and `results/j3/results.jsonl`, every attempt in `results/j3/attempts.jsonl`.
+
+Runs that ended early or in an error:
+- Hit the 15-minute cap: ONE 1 (sphinx-9229 pass 2, graded resolved). No climb reached its 45 minutes.
+- Empty patches: none. Every run was graded.
+- The address failed requests: CARRIED 5, all in one run (sympy-13877 pass 1, resolved). ONE 4 in three runs (django-13406 pass 2, sphinx-8548 pass 2, sphinx-9229 pass 2 with 2), all resolved.
+- The guard killed nothing in this batch; its two kills on record were on 2026-12-14 at 01:09 and 02:11, before it.
+
+Predictions. Bar 4 met: held, though the case it was for did not come up. Bar 3 met: held, 0 of 133. Bar 2 met by the rule: held, at its edge. Bar 1 missed at 1.7 to 2.0 times ONE: wrong, 1.43 and met; by the totals 1.70, inside the range I gave. The way I said it could fail, a climb that kept nothing running on to its time limit and ending empty, did not show: every climb kept something, and none reached its limit.
+
+What it means: on these tasks the climb now costs about one and a half runs and did not leave anyone with nothing. It still buys nothing over one run: 3 fewer resolved, inside the rule's noise but all one way.
+
+What follows. The entry said that with all four bars met, the README's sentence on `--judge` would say what it costs and buys on this test. After it was written, the owner set a rule (2026-12-14): the README and the site show only comparisons Ibexx wins. Here the climb costs more and fixes no more, so the README is not changed and the result stays in this record. That departs from what was fixed before the run, for that rule. Bar 4 is met, so nothing here blocks further work on the climb; a climb whose first two attempts are thrown away still has no run behind it.
+
+Money: 0.55 dollars by the recorder at the first list (limit 1.50), 0.70 at the second (ONE 0.26, CARRIED 0.44), under the 1.0 planned. The address: 2.81 dollars left at 01:23.
+
+Limits: as test J2. One small model, the same for agent and reviewer; 3 attempts; 30 bug fixes it likely knows, where one run is near its ceiling.
