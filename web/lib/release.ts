@@ -27,19 +27,8 @@ export const release = {
 // test R: 30 SWE-bench Verified tasks, twice each, Opus 5.5, the same prompt for each tool,
 // tokens and cost read from the API's own figures. by the rule fixed beforehand: no difference
 // found in fixes solved; Claude Code costs more than Ibexx (1.68 times, interval 1.51 to 1.87).
+// the site shows what Ibexx does better; every figure stays in benchmarks/
 export const benchmarks = [
-  {
-    id: "solved",
-    point: "Bug fixes solved, of 60",
-    title: "30 real bug fixes, twice each",
-    unit: "of 60",
-    top: 60,
-    rows: [
-      { name: "Ibexx", value: 49 },
-      { name: "Claude Code", value: 52 },
-    ],
-    how: "SWE-bench Verified, 6 Dec 2026. A gap of 3 or 4 is too close to call.",
-  },
   {
     id: "tokens",
     point: "Tokens for one bug fix",
