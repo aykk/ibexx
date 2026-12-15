@@ -46,7 +46,7 @@
 - Keeps a long session going: past 500,000 tokens it drops the output of old tool calls, and your messages and its replies stay word for word.
   - `--shorten-at 60000` moves the mark and `--shorten-at 0` never shortens; in the app, Settings has a box for it
   - a summary is written only when nothing is left to drop
-- Flags a weakened test: at the end of a run it says if an assertion was removed, a skip mark was added or a test was deleted, and if "tests pass" was said with no test run since the last change.
+- Flags a weakened test: under the reply in a chat, and at the end of a run, it says if an assertion was removed, a skip mark was added or a test was deleted, and if "tests pass" was said with no test run since the last change.
 - Climbs to a goal: it only keeps code that beats your benchmark (accuracy, speed, tests passed), checked on tests the agent never sees.
   - `ibexx climb "raise the accuracy of train.py" --score "python score.py dev" --holdout "python score.py heldout"`
   - `--score` prints the number to beat, `--holdout` scores on data the agent never sees
