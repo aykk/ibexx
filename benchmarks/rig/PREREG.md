@@ -2955,3 +2955,47 @@ What follows, fixed now: if all four are met, the README's sentence on `--judge`
 Money: about 1.0 dollar at the second list. Nothing new starts at 1.50 by the recorder.
 
 Limits: as test J2. Bug fixes this model likely knows, where one run is near its ceiling, so the climb has little room to show a gain.
+
+### Test J3 result (runs 2026-12-14 20:05 to 23:55, graded by 2026-12-15 00:29, collected 01:23, written 01:25)
+
+The judged climb met all four bars, and it still fixes nothing one run does not. It resolved 48 of 60 against ONE's 51. The three tasks where the two differ all went ONE's way, and the rule counts that as no difference only because the interval's upper end is exactly 0. Bar 4 is met, but the case the patience fix changes did not come up: no climb had its first two attempts thrown away, so this batch does not run the fix itself. Bar 1 was met against my prediction: 1.43 times ONE (interval 1.19 to 1.72), 1.70 by the totals.
+
+Resolved runs of 60 (pass 1 and pass 2): ONE 51 (26, 25). CARRIED 48 (24, 24). Largest gap between one arm's own two passes: 1.
+- CARRIED minus ONE: -3, interval -7 to +0. They differ on 3 tasks, all for ONE: xarray-4687 (ONE 2 of 2, CARRIED 1), pytest-10356 (1, 0), sympy-16597 (1, 0). On the last two ONE itself split its passes. In all three CARRIED kept only its first attempt. No difference found by the rule.
+- Resolved by no run: django-14170, pylint-4604, requests-2317.
+
+Bars for CARRIED against ONE:
+1. Cost at most 1.5 times ONE, the interval's upper end under 2.0: met. 1.43 times, interval 1.19 to 1.72. By the totals 1.70 times. Pair by pair the median is 1.43, from 0.19 to 10.17; 31 of 60 pairs are at 1.5 or under.
+2. Resolved not lower by the rule: met, at its edge. -3, interval -7 to +0.
+3. At most 2 of 100 attempts with no verdict: met. 0 of 133.
+4. No climb ends with nothing kept after an attempt that changed a file: met. 0 of 60, and no patch was empty.
+
+Reported beside the bars:
+- A run, mean (median): ONE 0.34 cents (0.18), 31.5 requests (24), 190 s (112). CARRIED 0.58 cents (0.24), 47.9 requests (36), 283 s (166).
+- CARRIED made 2.22 attempts a climb: 47 climbs of two, 13 of three. Its 60 climbs ended: the agent saw nothing left to try 54, two misses in a row after a kept version 3, all attempts used 3.
+- The attempts, 133. Attempt 1: kept 57, thrown away 3. Attempt 2, 60 made: the agent changed nothing 47, thrown away 8, kept 5. Attempt 3, 13 made: changed nothing 7, thrown away 5, kept 1. A climb ended with its first attempt in 54 climbs, a later one in 6, nothing in 0.
+- The three climbs whose first attempt was thrown away (django-11299 pass 2, sympy-13877 pass 1, sympy-21612 pass 2) each kept attempt 2 and were resolved; ONE resolved those tasks in both passes. Test J2's rule would have let these go on too, since one miss did not end a climb.
+- A later attempt was kept in 6 climbs. Four of them were resolved, on tasks the two arms resolved equally often; the other two were pylint-4604, which no run resolved.
+
+Exploratory:
+- The climb left the very same patch as ONE in 20 of 60 pairs, as in test J2.
+- Why bar 1 moved: later attempts changed nothing more often than in test J2 (attempt 2: 47 of 60, against 34 of 59) and were thrown away less (8 against 20). Test J2 found the thrown-away later attempts carried most of the climb's cost over one run. This is a reading of the counts, not a tested cause.
+- ONE here beside test J2's ONE: 51 against 53 resolved, 0.34 against 0.43 cents, 31.5 against 45 requests, 190 against 271 s. The binary is newer here (0f7385ec), so this is not a same-against-same check.
+
+Every run is in `results/j3/bench-j3-table.log` and `results/j3/results.jsonl`, every attempt in `results/j3/attempts.jsonl`.
+
+Runs that ended early or in an error:
+- Hit the 15-minute cap: ONE 1 (sphinx-9229 pass 2, graded resolved). No climb reached its 45 minutes.
+- Empty patches: none. Every run was graded.
+- The address failed requests: CARRIED 5, all in one run (sympy-13877 pass 1, resolved). ONE 4 in three runs (django-13406 pass 2, sphinx-8548 pass 2, sphinx-9229 pass 2 with 2), all resolved.
+- The guard killed nothing in this batch; its two kills on record were on 2026-12-14 at 01:09 and 02:11, before it.
+
+Predictions. Bar 4 met: held, though the case it was for did not come up. Bar 3 met: held, 0 of 133. Bar 2 met by the rule: held, at its edge. Bar 1 missed at 1.7 to 2.0 times ONE: wrong, 1.43 and met; by the totals 1.70, inside the range I gave. The way I said it could fail, a climb that kept nothing running on to its time limit and ending empty, did not show: every climb kept something, and none reached its limit.
+
+What it means: on these tasks the climb now costs about one and a half runs and did not leave anyone with nothing. It still buys nothing over one run: 3 fewer resolved, inside the rule's noise but all one way.
+
+What follows. The entry said that with all four bars met, the README's sentence on `--judge` would say what it costs and buys on this test. After it was written, the owner set a rule (2026-12-14): the README and the site show only comparisons Ibexx wins. Here the climb costs more and fixes no more, so the README is not changed and the result stays in this record. That departs from what was fixed before the run, for that rule. Bar 4 is met, so nothing here blocks further work on the climb; a climb whose first two attempts are thrown away still has no run behind it.
+
+Money: 0.55 dollars by the recorder at the first list (limit 1.50), 0.70 at the second (ONE 0.26, CARRIED 0.44), under the 1.0 planned. The address: 2.81 dollars left at 01:23.
+
+Limits: as test J2. One small model, the same for agent and reviewer; 3 attempts; 30 bug fixes it likely knows, where one run is near its ceiling.

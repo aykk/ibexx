@@ -48,6 +48,7 @@ In the order of the diary. The letters D and F were each used twice; the date te
 | J2 | the climb carried in one conversation, against fresh attempts and one go | `run_j2.sh`, `chain_j2.sh`, `explore_j.py`, `collect_rl.py` | `j2` |
 | Z3 | guidance on how to work, two tool changes and a re-check, against OMP | `run_z3.sh`, `chain_z3.sh`, `after_j2_z3.sh`, `z3-rules.md`, `explore_z.py`, `collect_rl.py` | `z3` |
 | Z4 | the same guidance in the system prompt, on 30 tasks it was not written from | `run_z4.sh`, `chain_z4.sh`, `pick_z4.py`, `setup_z4.sh`, `explore_z.py`, `collect_rl.py` | `z4` |
+| J3 | the carried climb after its patience fix, against one go | `run_j3.sh`, `chain_j3.sh`, `collect_rl.py` | `j3` |
 
 Smaller checks, each with its plan and result in its own folder of `results/`: `memory-live`, `paste-picture-live`, `plan-first-live`, `plan-first-small-live`, `pong-cost`, `save-point-speed`, `session-list-speed`, `skills-live`.
 

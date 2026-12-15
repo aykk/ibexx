@@ -1,0 +1,5 @@
+batch started Mon Dec 14 20:05:03 EST 2026, cap 900 s, tools ONE CARRIED, model deepseek-v4.1-flash-fast
+ibexx: ibexx 0.9.6 at 0f7385ecc90427ecf0aaf18cebdd21796a05d2d2, binary sha256 a75e57d9810e6283e25bbac1e5d04d337856ff04c985e3e4390bd8a1a1ac0990
+recorder: Mitmproxy: 12.3.1
+credits at the start: {"key_spent": 22.58335, "available": 3.44432}
+credits at the end: {"key_spent": 23.214603, "available": 2.813067}

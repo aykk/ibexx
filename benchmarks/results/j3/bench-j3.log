@@ -1,0 +1,150 @@
+--- pass 1 tasks 1 and 2, spent so far 0.0000, C: has 79 GB, 20:05
+ONE astropy__astropy-14096 r1 rec exit=0 wall=108s patch=1203b
+CARRIED astropy__astropy-14096 r1 rec exit=0 wall=166s patch=1102b
+ONE sympy__sympy-21612 r1 rec exit=0 wall=357s patch=577b
+CARRIED sympy__sympy-21612 r1 rec exit=0 wall=745s patch=695b
+--- pass 1 tasks 3 and 4, spent so far 0.0266, C: has 79 GB, 20:17
+ONE django__django-14170 r1 rec exit=0 wall=120s patch=617b
+CARRIED django__django-14170 r1 rec exit=0 wall=207s patch=617b
+ONE pydata__xarray-4687 r1 rec exit=0 wall=322s patch=2288b
+CARRIED pydata__xarray-4687 r1 rec exit=0 wall=380s patch=1693b
+--- pass 1 tasks 5 and 6, spent so far 0.0448, C: has 79 GB, 20:23
+ONE django__django-13569 r1 rec exit=0 wall=66s patch=530b
+CARRIED django__django-13569 r1 rec exit=0 wall=73s patch=540b
+ONE sympy__sympy-13877 r1 rec exit=0 wall=278s patch=572b
+CARRIED sympy__sympy-13877 r1 rec exit=0 wall=873s patch=572b
+--- pass 1 tasks 7 and 8, spent so far 0.0626, C: has 79 GB, 20:38
+ONE sympy__sympy-15349 r1 rec exit=0 wall=36s patch=475b
+CARRIED sympy__sympy-15349 r1 rec exit=0 wall=45s patch=475b
+ONE django__django-16901 r1 rec exit=0 wall=57s patch=1369b
+CARRIED django__django-16901 r1 rec exit=0 wall=61s patch=1240b
+--- pass 1 tasks 9 and 10, spent so far 0.0654, C: has 79 GB, 20:39
+ONE pylint-dev__pylint-4604 r1 rec exit=0 wall=184s patch=780b
+ONE django__django-14034 r1 rec exit=0 wall=357s patch=1590b
+CARRIED django__django-14034 r1 rec exit=0 wall=603s patch=1665b
+CARRIED pylint-dev__pylint-4604 r1 rec exit=0 wall=815s patch=1063b
+--- pass 1 tasks 11 and 12, spent so far 0.1030, C: has 78 GB, 20:53
+ONE pylint-dev__pylint-6903 r1 rec exit=0 wall=31s patch=716b
+CARRIED pylint-dev__pylint-6903 r1 rec exit=0 wall=39s patch=760b
+ONE django__django-13406 r1 rec exit=0 wall=62s patch=394b
+CARRIED django__django-13406 r1 rec exit=0 wall=235s patch=1454b
+--- pass 1 tasks 13 and 14, spent so far 0.1092, C: has 78 GB, 20:57
+ONE sympy__sympy-24539 r1 rec exit=0 wall=22s patch=533b
+ONE psf__requests-2317 r1 rec exit=0 wall=37s patch=1332b
+CARRIED sympy__sympy-24539 r1 rec exit=0 wall=44s patch=533b
+CARRIED psf__requests-2317 r1 rec exit=0 wall=155s patch=899b
+--- pass 1 tasks 15 and 16, spent so far 0.1111, C: has 78 GB, 21:00
+ONE sphinx-doc__sphinx-10449 r1 rec exit=0 wall=66s patch=1978b
+ONE matplotlib__matplotlib-13989 r1 rec exit=0 wall=65s patch=480b
+CARRIED matplotlib__matplotlib-13989 r1 rec exit=0 wall=87s patch=480b
+CARRIED sphinx-doc__sphinx-10449 r1 rec exit=0 wall=178s patch=1832b
+--- pass 1 tasks 17 and 18, spent so far 0.1172, C: has 78 GB, 21:03
+ONE django__django-16569 r1 rec exit=0 wall=15s patch=688b
+ONE django__django-13109 r1 rec exit=0 wall=20s patch=638b
+CARRIED django__django-13109 r1 rec exit=0 wall=28s patch=638b
+CARRIED django__django-16569 r1 rec exit=0 wall=41s patch=688b
+--- pass 1 tasks 19 and 20, spent so far 0.1180, C: has 78 GB, 21:03
+CARRIED django__django-11299 r1 rec exit=0 wall=32s patch=668b
+ONE django__django-15467 r1 rec exit=0 wall=37s patch=715b
+CARRIED django__django-15467 r1 rec exit=0 wall=39s patch=715b
+ONE django__django-11299 r1 rec exit=0 wall=50s patch=668b
+--- pass 1 tasks 21 and 22, spent so far 0.1197, C: has 78 GB, 21:04
+ONE sphinx-doc__sphinx-9461 r1 rec exit=0 wall=158s patch=4812b
+CARRIED sphinx-doc__sphinx-9461 r1 rec exit=0 wall=161s patch=5736b
+ONE sphinx-doc__sphinx-9229 r1 rec exit=0 wall=327s patch=1711b
+CARRIED sphinx-doc__sphinx-9229 r1 rec exit=0 wall=543s patch=1730b
+--- pass 1 tasks 23 and 24, spent so far 0.1591, C: has 78 GB, 21:13
+ONE pytest-dev__pytest-10356 r1 rec exit=0 wall=129s patch=2067b
+CARRIED pytest-dev__pytest-10356 r1 rec exit=0 wall=167s patch=1860b
+CARRIED scikit-learn__scikit-learn-25102 r1 rec exit=0 wall=225s patch=4647b
+ONE scikit-learn__scikit-learn-25102 r1 rec exit=0 wall=411s patch=4992b
+--- pass 1 tasks 25 and 26, spent so far 0.1799, C: has 78 GB, 21:20
+CARRIED pydata__xarray-3993 r1 rec exit=0 wall=55s patch=2847b
+ONE pydata__xarray-3993 r1 rec exit=0 wall=105s patch=2930b
+ONE sphinx-doc__sphinx-8548 r1 rec exit=0 wall=315s patch=4554b
+CARRIED sphinx-doc__sphinx-8548 r1 rec exit=0 wall=382s patch=3962b
+--- pass 1 tasks 27 and 28, spent so far 0.2063, C: has 78 GB, 21:27
+ONE pylint-dev__pylint-4551 r1 rec exit=0 wall=116s patch=7045b
+CARRIED pylint-dev__pylint-4551 r1 rec exit=0 wall=144s patch=7045b
+ONE sympy__sympy-12489 r1 rec exit=0 wall=147s patch=8738b
+CARRIED sympy__sympy-12489 r1 rec exit=0 wall=176s patch=9547b
+--- pass 1 tasks 29 and 30, spent so far 0.2233, C: has 78 GB, 21:30
+ONE django__django-13837 r1 rec exit=0 wall=35s patch=1044b
+CARRIED django__django-13837 r1 rec exit=0 wall=72s patch=1156b
+CARRIED sympy__sympy-16597 r1 rec exit=0 wall=236s patch=409b
+ONE sympy__sympy-16597 r1 rec exit=0 wall=337s patch=10414b
+--- pass 2 tasks 1 and 2, spent so far 0.2343, C: has 78 GB, 21:35
+CARRIED astropy__astropy-14096 r2 rec exit=0 wall=66s patch=885b
+ONE astropy__astropy-14096 r2 rec exit=0 wall=93s patch=1204b
+ONE sympy__sympy-21612 r2 rec exit=0 wall=269s patch=577b
+CARRIED sympy__sympy-21612 r2 rec exit=0 wall=1522s patch=1796b
+--- pass 2 tasks 3 and 4, spent so far 0.2739, C: has 78 GB, 22:01
+CARRIED django__django-14170 r2 rec exit=0 wall=73s patch=617b
+ONE django__django-14170 r2 rec exit=0 wall=106s patch=617b
+ONE pydata__xarray-4687 r2 rec exit=0 wall=173s patch=2299b
+CARRIED pydata__xarray-4687 r2 rec exit=0 wall=178s patch=2273b
+--- pass 2 tasks 5 and 6, spent so far 0.2877, C: has 78 GB, 22:04
+ONE django__django-13569 r2 rec exit=0 wall=71s patch=540b
+CARRIED django__django-13569 r2 rec exit=0 wall=114s patch=540b
+CARRIED sympy__sympy-13877 r2 rec exit=0 wall=198s patch=572b
+ONE sympy__sympy-13877 r2 rec exit=0 wall=329s patch=1740b
+--- pass 2 tasks 7 and 8, spent so far 0.3055, C: has 78 GB, 22:09
+ONE django__django-16901 r2 rec exit=0 wall=32s patch=1369b
+ONE sympy__sympy-15349 r2 rec exit=0 wall=37s patch=475b
+CARRIED django__django-16901 r2 rec exit=0 wall=47s patch=1240b
+CARRIED sympy__sympy-15349 r2 rec exit=0 wall=60s patch=475b
+--- pass 2 tasks 9 and 10, spent so far 0.3084, C: has 78 GB, 22:11
+ONE pylint-dev__pylint-4604 r2 rec exit=0 wall=78s patch=1558b
+ONE django__django-14034 r2 rec exit=0 wall=374s patch=1590b
+CARRIED pylint-dev__pylint-4604 r2 rec exit=0 wall=480s patch=1510b
+CARRIED django__django-14034 r2 rec exit=0 wall=615s patch=1590b
+--- pass 2 tasks 11 and 12, spent so far 0.3436, C: has 78 GB, 22:21
+CARRIED pylint-dev__pylint-6903 r2 rec exit=0 wall=26s patch=361b
+ONE pylint-dev__pylint-6903 r2 rec exit=0 wall=30s patch=422b
+CARRIED django__django-13406 r2 rec exit=0 wall=273s patch=1454b
+ONE django__django-13406 r2 rec exit=0 wall=776s patch=394b
+--- pass 2 tasks 13 and 14, spent so far 0.3551, C: has 78 GB, 22:34
+CARRIED sympy__sympy-24539 r2 rec exit=0 wall=34s patch=815b
+ONE sympy__sympy-24539 r2 rec exit=0 wall=38s patch=533b
+ONE psf__requests-2317 r2 rec exit=0 wall=145s patch=1356b
+CARRIED psf__requests-2317 r2 rec exit=0 wall=301s patch=1361b
+--- pass 2 tasks 15 and 16, spent so far 0.3575, C: has 78 GB, 22:39
+ONE matplotlib__matplotlib-13989 r2 rec exit=0 wall=396s patch=480b
+CARRIED sphinx-doc__sphinx-10449 r2 rec exit=0 wall=407s patch=2121b
+CARRIED matplotlib__matplotlib-13989 r2 rec exit=0 wall=417s patch=480b
+ONE sphinx-doc__sphinx-10449 r2 rec exit=0 wall=540s patch=2121b
+--- pass 2 tasks 17 and 18, spent so far 0.3737, C: has 77 GB, 22:48
+ONE django__django-16569 r2 rec exit=0 wall=11s patch=688b
+ONE django__django-13109 r2 rec exit=0 wall=16s patch=638b
+CARRIED django__django-13109 r2 rec exit=0 wall=21s patch=638b
+CARRIED django__django-16569 r2 rec exit=0 wall=31s patch=688b
+--- pass 2 tasks 19 and 20, spent so far 0.3745, C: has 77 GB, 22:49
+CARRIED django__django-15467 r2 rec exit=0 wall=26s patch=715b
+ONE django__django-11299 r2 rec exit=0 wall=39s patch=668b
+ONE django__django-15467 r2 rec exit=0 wall=41s patch=731b
+CARRIED django__django-11299 r2 rec exit=0 wall=97s patch=668b
+--- pass 2 tasks 21 and 22, spent so far 0.3778, C: has 77 GB, 22:50
+ONE sphinx-doc__sphinx-9461 r2 rec exit=0 wall=505s patch=5738b
+ONE sphinx-doc__sphinx-9229 r2 rec exit=124 wall=900s patch=577561b
+CARRIED sphinx-doc__sphinx-9229 r2 rec exit=0 wall=946s patch=2765b
+CARRIED sphinx-doc__sphinx-9461 r2 rec exit=0 wall=1977s patch=7267b
+--- pass 2 tasks 23 and 24, spent so far 0.4707, C: has 77 GB, 23:23
+ONE pytest-dev__pytest-10356 r2 rec exit=0 wall=64s patch=1896b
+CARRIED pytest-dev__pytest-10356 r2 rec exit=0 wall=88s patch=1841b
+ONE scikit-learn__scikit-learn-25102 r2 rec exit=0 wall=211s patch=4992b
+CARRIED scikit-learn__scikit-learn-25102 r2 rec exit=0 wall=456s patch=4647b
+--- pass 2 tasks 25 and 26, spent so far 0.4870, C: has 77 GB, 23:31
+CARRIED pydata__xarray-3993 r2 rec exit=0 wall=55s patch=4142b
+ONE pydata__xarray-3993 r2 rec exit=0 wall=59s patch=3091b
+CARRIED sphinx-doc__sphinx-8548 r2 rec exit=0 wall=560s patch=3962b
+ONE sphinx-doc__sphinx-8548 r2 rec exit=0 wall=737s patch=3962b
+--- pass 2 tasks 27 and 28, spent so far 0.5132, C: has 77 GB, 23:43
+ONE pylint-dev__pylint-4551 r2 rec exit=0 wall=128s patch=7045b
+ONE sympy__sympy-12489 r2 rec exit=0 wall=220s patch=9610b
+CARRIED pylint-dev__pylint-4551 r2 rec exit=0 wall=264s patch=7045b
+CARRIED sympy__sympy-12489 r2 rec exit=0 wall=265s patch=9497b
+--- pass 2 tasks 29 and 30, spent so far 0.5382, C: has 77 GB, 23:48
+CARRIED django__django-13837 r2 rec exit=0 wall=26s patch=1156b
+ONE django__django-13837 r2 rec exit=0 wall=187s patch=1157b
+CARRIED sympy__sympy-16597 r2 rec exit=0 wall=362s patch=4378b
+ONE sympy__sympy-16597 r2 rec exit=0 wall=436s patch=4304b
