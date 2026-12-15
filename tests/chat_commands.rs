@@ -580,3 +580,42 @@ fn a_line_that_starts_with_a_bang_is_run_by_the_person_and_the_agent_hears_of_it
     // one reply was paid for: the two commands cost none
     assert_eq!(saved.matches(r#""role":"assistant""#).count(), 1, "{saved}");
 }
+
+#[test]
+fn a_reply_that_says_the_tests_pass_without_a_test_run_is_flagged_under_it() {
+    let (_guard, ws) = workspace();
+    fs::create_dir_all(ws.join("tests")).unwrap();
+    fs::write(ws.join("calc.txt"), "a - b\n").unwrap();
+    fs::write(
+        ws.join("tests/test_calc.py"),
+        "def test_sum():\n    assert total == 3\n",
+    )
+    .unwrap();
+    // first turn: it changes the code, takes an assertion out of the test, and says all is well.
+    // second turn: a plain answer, which earns nothing
+    let mut chat = chat(
+        &ws,
+        r#"[
+          {"tool_calls": [
+            {"name": "edit_file", "args": {"path": "calc.txt", "old": "a - b", "new": "a + b"}}]},
+          {"tool_calls": [
+            {"name": "edit_file", "args": {"path": "tests/test_calc.py", "old": "    assert total == 3\n", "new": "    pass\n"}}]},
+          {"text": "Fixed the sign. All tests pass."},
+          {"text": "It adds the two numbers."}
+        ]"#,
+    );
+    chat.say("fix the sign");
+    wait_for(
+        &chat.told,
+        "ibexx: check this: Said the tests pass, but no test command ran after the last change (tests/test_calc.py).",
+    );
+    wait_for(
+        &chat.told,
+        "ibexx: check this: Changed a test: an assertion was removed in tests/test_calc.py.",
+    );
+    chat.say("what does it do now?");
+    wait_for(&chat.said, "It adds the two numbers.");
+    let (_, told) = chat.end();
+    // each said once, at the turn that earned it, and not again at the next
+    assert_eq!(told.matches("check this").count(), 2, "{told}");
+}

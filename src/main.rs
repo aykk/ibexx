@@ -1728,12 +1728,24 @@ fn chat(
         let first_save = first_save.clone();
         // where the work stands, and the lines of it already on the screen
         let plan = Mutex::new((ibexx::status::Tracker::new(), Vec::<String>::new()));
+        // what the record says against the work, under the reply that earned it,
+        // as `ibexx run` says it at its end
+        let watch = Mutex::new(ibexx::flags::Watch::new());
         agent.log.observe(move |event| {
             if let Event::ModelResponse {
                 text: Some(text), ..
             } = event
             {
                 println!("{}", text.trim());
+            }
+            {
+                let mut watch = watch.lock().expect("watch lock poisoned");
+                let before = watch.flags().len();
+                if watch.take(event) {
+                    for flag in &watch.flags()[before..] {
+                        eprintln!("ibexx: check this: {}", flag.text);
+                    }
+                }
             }
             if let Event::SavePointsOff { files } = event {
                 eprintln!(
