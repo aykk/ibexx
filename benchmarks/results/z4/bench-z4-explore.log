@@ -1,0 +1,12 @@
+BASE: runs read 60 of 60 | replies with a call 30.8 | calls 36.0 | calls a reply 1.17 | replies with 1, 2, 3, 4 or more calls: [1567, 248, 27, 4]
+    by tool: shell 27.0, read_file 3.8, search 2.5, edit_file 2.1, write_file 0.7
+    shell commands by kind: look 11.8, env: python 8.8, env: tests 4.4, other 1.0, change 0.7, python outside the container 0.3
+    calls before the first change 15.8, after the last change 5.7
+GUIDE: runs read 60 of 60 | replies with a call 28.3 | calls 32.9 | calls a reply 1.16 | replies with 1, 2, 3, 4 or more calls: [1442, 243, 13, 2]
+    by tool: shell 24.9, read_file 3.1, edit_file 2.1, search 1.9, write_file 0.9, list_dir 0.1, read 0.0
+    shell commands by kind: look 10.1, env: python 9.0, env: tests 3.9, other 0.9, change 0.7, python outside the container 0.2
+    calls before the first change 13.1, after the last change 5.6
+OMP: runs read 60 of 60 | replies with a call 14.4 | calls 20.0 | calls a reply 1.38 | replies with 1, 2, 3, 4 or more calls: [583, 248, 28, 8]
+    by tool: bash 15.7, read 2.5, edit 1.1, web_search 0.4, grep 0.2, write 0.0, glob 0.0
+    shell commands by kind: look 7.8, env: python 4.1, env: tests 2.3, other 0.9, python outside the container 0.3, change 0.2
+    calls before the first change 11.2, after the last change 5.6

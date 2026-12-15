@@ -2893,6 +2893,49 @@ Money: about 0.9 dollars at the second price list. Nothing new starts at 2.00 by
 
 Limits: one small model; bug fixes in Python; 30 tasks of a benchmark this model may know.
 
+### Test Z4 result (runs started 2026-12-14 17:42 to 19:42, graded by 20:04, collected 22:13, written 22:14)
+
+The guidance missed two of its three bars on tasks it was not written from. GUIDE made 0.92 times BASE's requests (interval 0.80 to 1.06) and cost 0.86 times as much (0.73 to 1.02): both intervals reach past 1, so no saving is shown. On the tasks it was written from (test Z3) the same lines cut about a fifth; here the estimates are smaller and inside the noise. By what was fixed before the run, pull request 192 is closed and the guidance stays out of the system prompt. OMP again took fewer requests, less time and less money than either Ibexx build, by the rule.
+
+Resolved runs of 60 (pass 1 and pass 2): OMP 52 (27, 25). BASE 49 (25, 24). GUIDE 49 (25, 24). Largest gap between one arm's own two passes: 2.
+- GUIDE against BASE: +0 (-4 to +4). They differ on four tasks, two each way: GUIDE 2 of 2 where BASE had 1 on django-15563 and pylint-4970; BASE 2 of 2 where GUIDE had 1 on django-15572, and 1 where GUIDE had 0 on astropy-14369.
+- Against OMP no difference was found by the rule: BASE -3 (-7 to +1), GUIDE -3 (-8 to +1). OMP resolved 1 of 2 on sympy-13798 and django-12325, which no Ibexx run resolved; OMP had 1 of 2 on django-13112, where both Ibexx builds had 2.
+- Resolved by no run: django-16667, requests-1724.
+
+Bars for GUIDE against BASE:
+1. Requests lower: missed. 0.92 times (0.80 to 1.06).
+2. Cost lower: missed. 0.86 times (0.73 to 1.02).
+3. Resolved not lower by the rule: met. +0 (-4 to +4).
+
+Reported beside the bars:
+- Wall time, GUIDE over BASE: 0.91 times (0.78 to 1.07).
+- Against OMP, ratio of geometric means over tasks: BASE requests 1.72 (1.42 to 2.08), cost 1.64 (1.20 to 2.23), wall 1.91 (1.49 to 2.48). GUIDE requests 1.59 (1.30 to 1.92), cost 1.42 (1.03 to 1.91), wall 1.74 (1.33 to 2.25). Both cost more than OMP by the rule.
+- A run, mean (median): BASE 0.38 cents, 31.8 requests (24), 139 s (104). GUIDE 0.33 cents, 29.3 requests (24), 124 s (82). OMP 0.14 cents, 15.5 requests (14), 49 s (46).
+
+Calls by kind, from each tool's own record (exploratory, `explore_z.py`), a run:
+- BASE 36.0 calls in 30.8 replies: shell 27.0 (looking 11.8, Python in the container 8.8, tests 4.4, changing 0.7), read 3.8, search 2.5, edit 2.1, write 0.7.
+- GUIDE 32.9 calls in 28.3 replies: shell 24.9 (looking 10.1, Python 9.0, tests 3.9, changing 0.7), read 3.1, edit 2.1, search 1.9, write 0.9.
+- OMP 20.0 calls in 14.4 replies: shell 15.7 (looking 7.8, Python 4.1, tests 2.3, changing 0.2), read 2.5, edit 1.1, web search 0.4.
+- Calls before the first change: BASE 15.8, GUIDE 13.1, OMP 11.2. After the last change: 5.7, 5.6, 5.6. Calls a reply: 1.17, 1.16, 1.38. What GUIDE saved is in looking before the first change, as in test Z3, and less of it: shell looks fell from 11.8 to 10.1 here, from 11.4 to 6.6 there (IB0 to IBGT). Against OMP the gap is the same as in test Z3: about twice the replies, twice the Python run in the container, and fewer calls a reply.
+
+Every run is in `results/z4/bench-z4-table.log` and `results/z4/results.jsonl`.
+
+Runs that ended early or in an error:
+- Hit the 15-minute cap: BASE 1 (django-16661 pass 2, graded resolved), GUIDE 0, OMP 0.
+- Empty patches: none. Every run was graded.
+- The address failed a request: BASE 1 (the same run), OMP 1 (pylint-4970 pass 2, resolved), GUIDE 0.
+- The guard killed nothing in this batch; its two kills on record were on 2026-12-14 at 01:09 and 02:11, before it.
+
+Predictions. GUIDE 0.80 to 0.92 times BASE's requests: held, at the edge, 0.92. 0.75 to 0.92 times the cost: held, 0.86. Resolved within 3 of BASE: held, 0. All three bars met, which I put at about 6 in 10: wrong. The estimates landed where I said, but the effect is smaller than the noise of 30 tasks. OMP resolves 2 to 5 more than BASE: held, 3, though not a difference by the rule. BASE costs 1.3 to 1.6 times OMP: wrong by a little, 1.64. Of the two ways I said it could fail, the lines fitting the tasks they were written from (Z3: 0.82 and 0.80; here 0.92 and 0.86) and the system prompt acting less than a rules file, this batch cannot tell which, or whether both.
+
+What it means: test Z3's saving did not carry to 30 fresh tasks by the rule. It may be real and smaller, or nothing; 30 tasks cannot say which.
+
+What follows, by what was fixed before the run: pull request 192 is closed and the guidance stays out. The README says nothing of it.
+
+Money: 0.51 dollars by the recorder at the first list (limit 2.00), 0.65 at the second (BASE 0.30, GUIDE 0.25, OMP 0.11), under the 0.9 planned. The address: 3.98 dollars left at 17:42, 3.01 at 22:13, with test J3 running since 20:06 (0.32 by the recorder at 22:13).
+
+Limits: as test Z. One small model; 30 bug fixes in Python it may know.
+
 ## Test J3: the judged climb after its patience fix (2026-12-14, written 17:28, fixed before any run)
 
 Why: test J2's carried climb missed bar 4 because two misses in a row also ended a climb that had kept nothing, which hands back the untouched folder. Pull request 190 changed that: misses are counted only once a version is kept. This test runs it.

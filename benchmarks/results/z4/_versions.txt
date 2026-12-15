@@ -1,0 +1,8 @@
+batch started Mon Dec 14 17:42:20 EST 2026, cap 900 s, tools BASE GUIDE OMP, model deepseek-v4.1-flash-fast
+ibexx of BASE: ibexx 0.9.6 at 0f7385ecc90427ecf0aaf18cebdd21796a05d2d2, binary sha256 a75e57d9810e6283e25bbac1e5d04d337856ff04c985e3e4390bd8a1a1ac0990
+ibexx of GUIDE: ibexx 0.9.6 at dc1373fc4750f33496d064898c65573f576c3880, binary sha256 97bad186f7b0a9caefb372f46e4216ad5f1183cc3aeba4af57344bcf5f8e0546
+tasks: sympy__sympy-13798 django__django-16667 django__django-15563 django__django-13568 django__django-11551 mwaskom__seaborn-3069 django__django-14140 pydata__xarray-7233 django__django-16661 scikit-learn__scikit-learn-10297 django__django-13410 pydata__xarray-4629 django__django-13112 django__django-13807 psf__requests-1724 django__django-15987 django__django-12419 django__django-15572 pylint-dev__pylint-4970 matplotlib__matplotlib-25287 django__django-13344 django__django-11885 django__django-15268 django__django-15128 astropy__astropy-14369 django__django-12325 sympy__sympy-13852 django__django-15957 sphinx-doc__sphinx-11510 pytest-dev__pytest-5787
+omp: omp/19.5.1
+recorder: Mitmproxy: 12.3.1
+credits at the start: {"key_spent": 21.994367, "available": 4.033303}
+credits at the end: {"key_spent": 22.58335, "available": 3.44432}

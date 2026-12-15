@@ -129,7 +129,8 @@ def calls_cx(run):
 
 READ = {"IB": calls_ib, "OMP": calls_omp, "CC": calls_cc, "CX": calls_cx}
 # test Z3's arms are all Ibexx but OMP: an arm's record is read by the start of its name
-reader = lambda arm: READ.get(arm) or READ["IB" if arm.startswith("IB") else arm]  # noqa: E731
+# every arm that is not another tool is an Ibexx build, whatever it is named (test Z4: BASE, GUIDE)
+reader = lambda arm: READ.get(arm) or READ["IB"]  # noqa: E731
 SHELL = {"shell", "bash", "Bash", "exec_command"}
 EDIT = {"edit_file", "write_file", "edit", "write", "Edit", "Write", "apply_patch"}
 
