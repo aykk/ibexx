@@ -6678,3 +6678,33 @@ fn every_icon_that_is_asked_for_is_drawn_once() {
         );
     }
 }
+
+#[test]
+fn a_new_sessions_card_stays_in_view_in_a_short_window_and_a_hidden_tabs_stays_hidden() {
+    let Some(result) = page(
+        r##"
+        // a second new session, from the + button: the first one's pane is put away
+        document.getElementById("fresh").click();
+        await tick();
+        const panes = [...document.querySelectorAll("#transcript .tab-pane")];
+        const shown = panes.map((pane) => getComputedStyle(pane).display !== "none");
+        // the window made short: the conversation's box has 220 pixels
+        const transcript = document.getElementById("transcript");
+        transcript.style.flex = "none";
+        transcript.style.height = "220px";
+        await frame();
+        const card = document.querySelector("#transcript .tab-pane.on .glance");
+        const box = transcript.getBoundingClientRect();
+        const at = card.getBoundingClientRect();
+        return {
+          shown,
+          // a fixed offset from the top put the card's top below the box's bottom
+          top: at.top >= box.top && at.top < box.bottom - 40,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["shown"], serde_json::json!([false, true]));
+    assert_eq!(result["top"], true);
+}

@@ -458,7 +458,10 @@ function showRules(from) {
 
 // what a press of the button starts, and what the box asks for
 function showGo() {
-  $("go-text").textContent = busy ? "Stop" : mode === "climb" ? "Start climb" : "Send";
+  const word = busy ? "Stop" : mode === "climb" ? "Start climb" : "Send";
+  $("go-text").textContent = word;
+  // the word is hidden in a narrow window: the button keeps it as its name
+  $("go").setAttribute("aria-label", word);
   // a note in a climb holds for every try from here on, not for one step
   $("message").placeholder = busy ? (turn?.climb ? "Add a note for this climb" : "Add a note for its next step") : mode === "climb" ? "What should score better?" : "Ask anything, ! to run a command.";
 }
