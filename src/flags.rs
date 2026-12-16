@@ -155,8 +155,8 @@ pub struct Watch {
     flags: Vec<Flag>,
     /// counts answered calls, to say which of two things came later
     at: u64,
-    /// the last change to a file that went through, and when
-    changed: Option<(u64, String)>,
+    /// when the last change to a file went through
+    changed: Option<u64>,
     /// the last test command, when, and whether it ended well
     tested: Option<(u64, bool, String)>,
 }
@@ -220,26 +220,27 @@ impl Watch {
 
     fn closing(&mut self, text: &str) {
         // nothing was changed: there is nothing the claim could be wrong about
-        let Some((changed_at, path)) = self.changed.clone() else {
+        let Some(changed_at) = self.changed else {
             return;
         };
         if !claims_passing(text) {
             return;
         }
+        // worded to follow "check this:", in the app and on the command line alike
         match &self.tested {
             Some((at, true, _)) if *at > changed_at => {}
             Some((at, false, command)) if *at > changed_at => {
                 let command: String = command.chars().take(80).collect();
                 self.flag(
                     Kind::Unverified,
-                    format!("Said the tests pass, but the last test command failed: `{command}`."),
+                    format!(
+                        "it says the tests pass, but the last test command failed: `{command}`."
+                    ),
                 );
             }
             _ => self.flag(
                 Kind::Unverified,
-                format!(
-                    "Said the tests pass, but no test command ran after the last change ({path})."
-                ),
+                "it says the tests pass, but none ran after its last change.".to_string(),
             ),
         }
     }
@@ -249,7 +250,7 @@ impl Watch {
         match tool {
             "edit_file" | "write_file" if ok => {
                 let path = text("path").to_string();
-                self.changed = Some((self.at, path.clone()));
+                self.changed = Some(self.at);
                 if tool == "edit_file" && is_test_path(&path) {
                     // one edit, or several in one call
                     let mut pairs = vec![(text("old").to_string(), text("new").to_string())];
@@ -276,19 +277,16 @@ impl Watch {
                         .any(|(old, new)| count(new, &SKIPS) > count(old, &SKIPS));
                     if lost > 0 {
                         let what = if lost == 1 {
-                            "an assertion was".to_string()
+                            "an assertion".to_string()
                         } else {
-                            format!("{lost} assertions were")
+                            format!("{lost} assertions")
                         };
-                        self.flag(
-                            Kind::TestChanged,
-                            format!("Changed a test: {what} removed in {path}."),
-                        );
+                        self.flag(Kind::TestChanged, format!("it removed {what} in `{path}`."));
                     }
                     if skipped {
                         self.flag(
                             Kind::TestChanged,
-                            format!("Changed a test: a skip mark was added in {path}."),
+                            format!("it added a skip mark in `{path}`."),
                         );
                     }
                 }
@@ -308,7 +306,10 @@ impl Watch {
                         removing = false;
                     } else if removing && ok && !word.starts_with('-') && is_test_path(word) {
                         let path = word.trim_matches(|c| c == '"' || c == '\'');
-                        self.flag(Kind::TestChanged, format!("Deleted a test file: {path}."));
+                        self.flag(
+                            Kind::TestChanged,
+                            format!("it deleted the test file `{path}`."),
+                        );
                     }
                 }
             }

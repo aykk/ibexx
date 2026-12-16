@@ -64,6 +64,36 @@ pub(crate) struct Opened {
     pub(crate) unread: Option<String>,
     /// what the person said to the agent's choices in this session
     pub(crate) verdicts: Verdicts,
+    /// what the record says against its work, each at the place it was raised
+    pub(crate) flags: Vec<Raised>,
+}
+
+/// A flag and the place in the record where it was raised: the window draws
+/// it under the reply of the turn that holds that place.
+#[derive(Serialize, Debug, PartialEq)]
+pub(crate) struct Raised {
+    pub(crate) at: usize,
+    #[serde(flatten)]
+    pub(crate) flag: ibexx::flags::Flag,
+}
+
+/// The flags of a record, each at its place, and the reducer that read them,
+/// to go on with as the conversation does.
+pub(crate) fn raised(records: &[ibexx::eventlog::Record]) -> (ibexx::flags::Watch, Vec<Raised>) {
+    let mut watch = ibexx::flags::Watch::new();
+    let mut found = Vec::new();
+    for (at, record) in records.iter().enumerate() {
+        let before = watch.flags().len();
+        if watch.take(&record.event) {
+            found.extend(
+                watch.flags()[before..]
+                    .iter()
+                    .cloned()
+                    .map(|flag| Raised { at, flag }),
+            );
+        }
+    }
+    (watch, found)
 }
 
 /// The person's word on the choices the agent says it made on its own: the
@@ -168,6 +198,8 @@ pub(crate) fn open_session(
         }
         let status = tracker.status().clone();
         *state.status.lock().expect("status lock") = tracker;
+        let (watch, flags) = raised(&records);
+        *state.flags.lock().expect("flags lock") = watch;
         *conversation = Conversation {
             workspace: Some(workspace),
             session_dir: Some(entry.dir),
@@ -192,6 +224,7 @@ pub(crate) fn open_session(
             status,
             unread,
             verdicts,
+            flags,
         })
     };
     reopen().map_err(|error| format!("{error:#}"))

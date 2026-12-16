@@ -348,6 +348,9 @@ async function reopen(name) {
   // down: its cost is then unknown, and not a guess from the model picked today.
   let ranOn = "";
   const unanswered = new Set(); // calls the reply asked for that have no result yet
+  // the flags the record raised, by the place each was raised at
+  const flagsAt = new Map();
+  for (const flag of opened.flags || []) flagsAt.set(flag.at, [...(flagsAt.get(flag.at) || []), flag]);
   // how a turn ended, from the word the log has for it. every turn was drawn as finished
   // before: one that broke with an error or was stopped looked as if it had simply ended.
   const ending = (reason) => {
@@ -399,6 +402,7 @@ async function reopen(name) {
       if (record.type === "model_response") for (const call of record.tool_calls) unanswered.add(call.id);
       if (record.type === "tool_result") unanswered.delete(record.call_id);
       onEvent(record);
+      if (turn) turn.flags.push(...(flagsAt.get(index) || []));
     }
     last = record.ts_ms || last;
   }
@@ -2457,7 +2461,7 @@ function open(text, pictures = [], logged = 0, at = 0, ranOn = null) {
   const model = ranOn === null ? $("model").value : ranOn;
   plan.from.clear();
   // `since` is the save point the folder was at when the request began, for its card in basecamp
-  turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), asked: Date.now(), modelMs: 0, input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "", said: text, since: all.saves.at(-1)?.id || null };
+  turn = { box, steps, count, tools: 0, facts: [], replyStart: 0, lines: new Map(), started: Date.now(), asked: Date.now(), modelMs: 0, input: 0, output: 0, read: 0, dollars: PRICES[model] ? 0 : null, model, replyText: "", flags: [], said: text, since: all.saves.at(-1)?.id || null };
   camp.said.push(text);
   setBusy(true);
   showPanel();
@@ -3067,6 +3071,13 @@ function onFinished(finished) {
     prose(said, finished.text);
     turn.box.append(said);
   }
+  // what the record says against the work, under the reply: a weakened test, "tests pass" with
+  // no test run behind it. said, not blocked: the person may have asked for the change
+  for (const flag of turn.flags || []) {
+    const line = el("div", "flag");
+    inline(line, `Check this: ${flag.text}`);
+    turn.box.append(line);
+  }
   if (finished.error) turn.box.append(el("div", "problem", finished.error));
   else if (finished.stop !== "done") turn.box.append(el("div", "problem", finished.stop === "stopped" ? "Stopped" : `Stopped: ${finished.stop}`));
   all.ms += Date.now() - turn.started;
@@ -3226,6 +3237,13 @@ listen("ibexx-text-restart", (message) =>
 );
 listen("ibexx-ask", (message) => route(message, onAsk));
 listen("ibexx-finished", (message) => route(message, onFinished));
+// raised as the work goes, drawn when the turn ends. a climb's tries are sessions of their own,
+// and the engine raises none for them
+listen("ibexx-flag", (message) =>
+  route(message, (flag) => {
+    if (turn && !turn.climb) turn.flags.push(flag);
+  }),
+);
 
 // a click on Send is not taken before this moment
 let sendAfter = 0;

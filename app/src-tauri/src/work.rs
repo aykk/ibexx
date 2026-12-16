@@ -145,16 +145,29 @@ pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// What a session's record takes in is shown in its tab as it happens: each
 /// event, and where the work stands by it, for the side panel. A message's
-/// turn is watched this way, and so is each try of a climb.
-pub(crate) fn watch(app: &AppHandle, shared: &Arc<Tab>, log: &EventLog) {
+/// turn is watched this way, and so is each try of a climb. `flagged` is for
+/// the tab's own conversation: a try is a session of its own, and what it did
+/// is not held against the conversation's next reply.
+pub(crate) fn watch(app: &AppHandle, shared: &Arc<Tab>, log: &EventLog, flagged: bool) {
     log.observe({
         let (app, shared) = (app.clone(), shared.clone());
         move |event| {
             let _ = app.emit("ibexx-event", on_tab(shared.id, event));
             let at = ibexx::eventlog::now_ms();
-            let mut tracker = shared.status.lock().expect("status lock");
-            if tracker.take(event, at) {
-                let _ = app.emit("ibexx-status", on_tab(shared.id, tracker.status()));
+            {
+                let mut tracker = shared.status.lock().expect("status lock");
+                if tracker.take(event, at) {
+                    let _ = app.emit("ibexx-status", on_tab(shared.id, tracker.status()));
+                }
+            }
+            if flagged {
+                let mut flags = shared.flags.lock().expect("flags lock");
+                let before = flags.flags().len();
+                if flags.take(event) {
+                    for flag in &flags.flags()[before..] {
+                        let _ = app.emit("ibexx-flag", on_tab(shared.id, flag));
+                    }
+                }
             }
         }
     });
@@ -316,6 +329,7 @@ pub(crate) fn turn(
                 ..Conversation::default()
             };
             *shared.status.lock().expect("status lock") = Tracker::new();
+            *shared.flags.lock().expect("flags lock") = ibexx::flags::Watch::new();
         }
         if conversation.session_dir.is_none() {
             let dir = stamped(&ibexx::home::project_data(&workspace).join("sessions"))?;
@@ -343,7 +357,7 @@ pub(crate) fn turn(
     for event in std::mem::take(&mut *shared.unwritten.lock().expect("unwritten lock")) {
         log.append(event)?;
     }
-    watch(app, shared, &log);
+    watch(app, shared, &log, true);
     // which model this turn runs on, for whoever prices the session later
     log.append(ibexx::eventlog::Event::Model {
         name: model.to_string(),

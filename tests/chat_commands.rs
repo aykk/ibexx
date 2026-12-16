@@ -607,11 +607,11 @@ fn a_reply_that_says_the_tests_pass_without_a_test_run_is_flagged_under_it() {
     chat.say("fix the sign");
     wait_for(
         &chat.told,
-        "ibexx: check this: Said the tests pass, but no test command ran after the last change (tests/test_calc.py).",
+        "ibexx: check this: it says the tests pass, but none ran after its last change.",
     );
     wait_for(
         &chat.told,
-        "ibexx: check this: Changed a test: an assertion was removed in tests/test_calc.py.",
+        "ibexx: check this: it removed an assertion in `tests/test_calc.py`.",
     );
     chat.say("what does it do now?");
     wait_for(&chat.said, "It adds the two numbers.");

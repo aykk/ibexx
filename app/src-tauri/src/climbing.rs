@@ -570,7 +570,7 @@ pub(crate) fn climb_in(
         );
         // what a try does is shown as a message's work is: each step, its
         // plan in the side panel, a question answered, and what it spent
-        watch(app, shared, &log);
+        watch(app, shared, &log, false);
         log.append(Event::Model {
             name: model.to_string(),
         })?;

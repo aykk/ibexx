@@ -1532,13 +1532,13 @@ fn a_run_that_says_the_tests_pass_without_running_any_is_told_so_at_its_end() {
     let said = text(&run.stderr);
     assert!(run.status.success(), "{said}");
     assert!(
-        said.contains(
-            "ibexx: check this: Changed a test: an assertion was removed in tests/test_calc.py."
-        ),
+        said.contains("ibexx: check this: it removed an assertion in `tests/test_calc.py`."),
         "{said}"
     );
     assert!(
-        said.contains("ibexx: check this: Said the tests pass, but no test command ran after the last change (tests/test_calc.py)."),
+        said.contains(
+            "ibexx: check this: it says the tests pass, but none ran after its last change."
+        ),
         "{said}"
     );
 
@@ -1627,7 +1627,7 @@ fn with_recheck_the_last_test_command_is_run_again_after_a_change_and_the_agent_
     assert!(!log.contains("recheck"), "{log}");
     assert!(!kept.contains("was run again"), "{kept}");
     assert!(
-        said.contains("check this: Said the tests pass, but no test command ran after the last change (value.txt)."),
+        said.contains("check this: it says the tests pass, but none ran after its last change."),
         "{said}"
     );
 }

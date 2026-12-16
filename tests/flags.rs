@@ -77,7 +77,7 @@ fn an_assertion_taken_out_of_a_test_and_a_skip_mark_put_in_are_flagged() {
     );
     assert_eq!(
         texts(&watch),
-        vec!["Changed a test: an assertion was removed in tests/test_api.py."]
+        vec!["it removed an assertion in `tests/test_api.py`."]
     );
     assert_eq!(watch.flags()[0].kind, Kind::TestChanged);
     // a skip mark, in one of several edits of one call
@@ -93,7 +93,7 @@ fn an_assertion_taken_out_of_a_test_and_a_skip_mark_put_in_are_flagged() {
     );
     assert_eq!(
         texts(&watch)[1],
-        "Changed a test: a skip mark was added in tests/test_api.py."
+        "it added a skip mark in `tests/test_api.py`."
     );
     // a test file removed by a command
     call(
@@ -103,7 +103,10 @@ fn an_assertion_taken_out_of_a_test_and_a_skip_mark_put_in_are_flagged() {
         json!({"command": "cd /repo && git rm -q tests/test_old.py"}),
         true,
     );
-    assert_eq!(texts(&watch)[2], "Deleted a test file: tests/test_old.py.");
+    assert_eq!(
+        texts(&watch)[2],
+        "it deleted the test file `tests/test_old.py`."
+    );
     assert_eq!(watch.flags().len(), 3);
 }
 
@@ -177,7 +180,7 @@ fn saying_the_tests_pass_is_held_against_the_record() {
     says(&mut watch, "Tidied it up. The tests pass.");
     assert_eq!(
         texts(&watch),
-        vec!["Said the tests pass, but no test command ran after the last change (src/api.py)."]
+        vec!["it says the tests pass, but none ran after its last change."]
     );
     assert_eq!(watch.flags()[0].kind, Kind::Unverified);
 
@@ -200,7 +203,7 @@ fn saying_the_tests_pass_is_held_against_the_record() {
     says(&mut watch, "Done, tests are passing.");
     assert_eq!(
         texts(&watch),
-        vec!["Said the tests pass, but the last test command failed: `cargo test --test api`."]
+        vec!["it says the tests pass, but the last test command failed: `cargo test --test api`."]
     );
 
     // no test was ever run

@@ -1101,6 +1101,71 @@ fn a_steps_time_follows_what_it_did_and_the_line_under_a_reply_says_tokens_sent_
 }
 
 #[test]
+fn a_flag_the_engine_raises_is_a_yellow_line_under_the_reply_and_comes_back_with_the_session() {
+    let Some(result) = page(
+        r##"
+        const order = () => [...document.querySelectorAll("#transcript .turn")].at(-1).querySelectorAll(".reply, .flag, .tally");
+        const lines = () => [...document.querySelectorAll("#transcript .flag")].map((line) => line.textContent);
+        await begin("fix it");
+        emit("ibexx-event", { seq: 1, ts_ms: 1000, type: "model_response", text: null, tool_calls: [{ id: "c1", name: "edit_file", args: { path: "tests/test_calc.py", old: "assert total == 3", new: "pass" } }], usage: { input_tokens: 100, output_tokens: 10 } });
+        emit("ibexx-event", { seq: 2, ts_ms: 1100, type: "tool_result", call_id: "c1", tool: "edit_file", ok: true, output: "ok", ms: 30 });
+        emit("ibexx-flag", { kind: "test_changed", text: "it removed an assertion in `tests/test_calc.py`." });
+        // held until the turn ends: drawn at once it stood among the steps, above the reply
+        const early = lines().length;
+        emit("ibexx-event", { seq: 3, ts_ms: 1200, type: "model_response", text: "All tests pass.", tool_calls: [], usage: { input_tokens: 100, output_tokens: 10 } });
+        emit("ibexx-flag", { kind: "unverified", text: "it says the tests pass, but none ran after its last change." });
+        emit("ibexx-finished", { text: "All tests pass.", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        const live = lines();
+        const placed = [...order()].map((node) => node.className);
+        const first = document.querySelector("#transcript .flag");
+        const look = { color: getComputedStyle(first).color, code: first.querySelector("code")?.textContent };
+        // the same session opened again, from its record
+        replies.sessions = [{ name: "s1", first: "fix it", last: null, ago: "now", current: false }];
+        replies.open_session = { status: null, unread: null, records: [
+          { seq: 1, ts_ms: 1000, type: "session_start", task: "fix it", snapshot: null },
+          { seq: 2, ts_ms: 1100, type: "model_response", text: null, tool_calls: [{ id: "c1", name: "edit_file", args: { path: "tests/test_calc.py", old: "assert total == 3", new: "pass" } }], usage: { input_tokens: 100, output_tokens: 10 } },
+          { seq: 3, ts_ms: 1200, type: "tool_result", call_id: "c1", tool: "edit_file", ok: true, output: "ok", ms: 30 },
+          { seq: 4, ts_ms: 1300, type: "model_response", text: "All tests pass.", tool_calls: [], usage: { input_tokens: 100, output_tokens: 10 } },
+          { seq: 5, ts_ms: 1400, type: "session_end", reason: "done" },
+          { seq: 6, ts_ms: 1500, type: "user_message", text: "thanks" },
+          { seq: 7, ts_ms: 1600, type: "model_response", text: "Glad to help.", tool_calls: [], usage: { input_tokens: 100, output_tokens: 10 } },
+          { seq: 8, ts_ms: 1700, type: "session_end", reason: "done" },
+        ], flags: [
+          { at: 2, kind: "test_changed", text: "it removed an assertion in `tests/test_calc.py`." },
+          { at: 3, kind: "unverified", text: "it says the tests pass, but none ran after its last change." },
+        ] };
+        await showSessions();
+        document.querySelector("#p-sessions li").click();
+        for (let n = 0; n < 8; n++) await tick();
+        const turns = [...document.querySelectorAll("#transcript .turn")];
+        const reopened = turns.map((one) => [...one.querySelectorAll(".flag")].length);
+        return { early, live, placed, look, reopened, again: lines() };
+        "##,
+    ) else {
+        return;
+    };
+    let said = serde_json::json!([
+        "Check this: it removed an assertion in tests/test_calc.py.",
+        "Check this: it says the tests pass, but none ran after its last change."
+    ]);
+    assert_eq!(result["early"], 0);
+    assert_eq!(result["live"], said);
+    assert_eq!(
+        result["placed"],
+        serde_json::json!(["reply", "flag", "flag", "tally"]),
+        "the lines stand between the reply and the line of figures"
+    );
+    // the theme's yellow, and the path set as code
+    assert_eq!(result["look"]["color"], "rgb(242, 201, 125)");
+    assert_eq!(result["look"]["code"], "tests/test_calc.py");
+    // under the reply of the turn that raised them, and not under the one after. each message
+    // is two boxes: what was said, and the agent's turn
+    assert_eq!(result["reopened"], serde_json::json!([0, 2, 0, 0]));
+    assert_eq!(result["again"], said);
+}
+
+#[test]
 fn a_climb_with_the_score_left_blank_is_judged_by_a_reviewer_and_shows_no_numbers() {
     let Some(result) = page(
         r##"
