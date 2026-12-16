@@ -38,6 +38,10 @@ pub enum Event {
         /// the turn runs on
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// How long the reply took to write, from its first word to its last
+        /// piece, when that could be timed: see `Completion::writing_ms`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        writing_ms: Option<u64>,
     },
     GateDecision {
         call_id: String,

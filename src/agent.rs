@@ -1189,6 +1189,7 @@ impl Agent {
                 tool_calls: completion.tool_calls.clone(),
                 usage: completion.usage,
                 model: completion.model.clone(),
+                writing_ms: completion.writing_ms,
             })?;
             if completion.text.is_some() {
                 last_text = completion.text.clone();

@@ -229,6 +229,7 @@ pub(crate) fn tell_chat(
             tool_calls: Vec::new(),
             usage: Default::default(),
             model: None,
+            writing_ms: None,
         });
     }
 }

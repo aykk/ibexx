@@ -18,6 +18,7 @@ fn call(watch: &mut Watch, id: &str, name: &str, args: Value, ok: bool) {
         }],
         usage: Usage::default(),
         model: None,
+        writing_ms: None,
     });
     watch.take(&Event::ToolResult {
         call_id: id.to_string(),
@@ -35,6 +36,7 @@ fn says(watch: &mut Watch, text: &str) {
         tool_calls: Vec::new(),
         usage: Usage::default(),
         model: None,
+        writing_ms: None,
     });
 }
 

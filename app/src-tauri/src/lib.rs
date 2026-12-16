@@ -2038,6 +2038,7 @@ for line in sys.stdin:
             }],
             usage: Default::default(),
             model: None,
+            writing_ms: None,
         };
         let done = |id: &str| Event::ToolResult {
             call_id: id.to_string(),
@@ -2051,6 +2052,7 @@ for line in sys.stdin:
             tool_calls: Vec::new(),
             usage: Default::default(),
             model: None,
+            writing_ms: None,
         };
         let events = vec![
             call(

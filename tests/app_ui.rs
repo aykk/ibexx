@@ -1074,9 +1074,8 @@ fn a_steps_time_follows_what_it_did_and_the_line_under_a_reply_says_tokens_sent_
         // pixels, and a time could not be told from the one above it
         const gap = Math.round(at(rows[0].querySelector(".took")).left - at(rows[0].querySelector(".target")).right);
         const steps = rows.map((row) => [row.querySelector(".verb").textContent, row.querySelector(".took").textContent, Math.round(at(row).height)]);
-        emit("ibexx-event", { seq: 4, ts_ms: 3000, type: "model_response", text: "Done.", tool_calls: [], usage: { input_tokens: 47000, output_tokens: 1800 } });
-        // 27 seconds of waiting for the model, as a clock would have counted them
-        turn.modelMs = 27000;
+        // the first reply began with its calls and was not timed. this one was written in 15 seconds
+        emit("ibexx-event", { seq: 4, ts_ms: 3000, type: "model_response", text: "Done.", tool_calls: [], usage: { input_tokens: 47000, output_tokens: 1800 }, writing_ms: 15000 });
         emit("ibexx-finished", { text: "Done.", stop: "done", error: null, next: null, unread: null });
         await tick();
         const line = document.querySelector("#transcript .tally");
@@ -1091,13 +1090,50 @@ fn a_steps_time_follows_what_it_did_and_the_line_under_a_reply_says_tokens_sent_
         result["steps"],
         serde_json::json!([["Shell", "25.2 s", 30], ["Job output", "15.0 s", 30]])
     );
-    // sent, written, and written a second: 3,200 tokens in 27 seconds
-    assert_eq!(result["figures"], serde_json::json!(["91k", "3k", "119"]));
+    // sent, written, and written a second: the timed reply's 1,800 tokens in 15 seconds. the
+    // untimed one's 1,400 are left out of the rate, not set against no time
+    assert_eq!(result["figures"], serde_json::json!(["91k", "3k", "120"]));
     let words = result["words"].as_str().unwrap();
     assert!(
         words.contains("tokens") && words.contains("tokens/s") && !words.contains("tok "),
         "{words}"
     );
+}
+
+#[test]
+fn how_fast_it_wrote_shows_only_when_a_reply_was_timed_and_comes_back_with_the_session() {
+    let Some(result) = page(
+        r##"
+        const rate = () => [...document.querySelectorAll("#transcript .tally")].map((line) => line.textContent.includes("tokens/s") ? [...line.querySelectorAll("b")][3].textContent : null);
+        // it reasoned out of sight before each reply, so neither was timed
+        await begin("explain it");
+        emit("ibexx-event", { seq: 1, ts_ms: 1000, type: "model_response", text: null, tool_calls: [{ id: "c1", name: "read_file", args: { path: "a.rs" } }], usage: { input_tokens: 900, output_tokens: 800 } });
+        emit("ibexx-event", { seq: 2, ts_ms: 1100, type: "tool_result", call_id: "c1", tool: "read_file", ok: true, output: "ok", ms: 30 });
+        emit("ibexx-event", { seq: 3, ts_ms: 9000, type: "model_response", text: "It adds.", tool_calls: [], usage: { input_tokens: 1000, output_tokens: 2400 } });
+        emit("ibexx-finished", { text: "It adds.", stop: "done", error: null, next: null, unread: null });
+        await tick();
+        const untimed = rate();
+        // the same session opened again, a second reply timed in its record: 600 tokens in 4 seconds
+        replies.sessions = [{ name: "s1", first: "explain it", last: null, ago: "now", current: false }];
+        replies.open_session = { status: null, unread: null, flags: [], records: [
+          { seq: 1, ts_ms: 1000, type: "session_start", task: "explain it", snapshot: null },
+          { seq: 2, ts_ms: 9000, type: "model_response", text: "It adds.", tool_calls: [], usage: { input_tokens: 1000, output_tokens: 2400 } },
+          { seq: 3, ts_ms: 9100, type: "session_end", reason: "done" },
+          { seq: 4, ts_ms: 9500, type: "user_message", text: "and then?" },
+          { seq: 5, ts_ms: 14000, type: "model_response", text: "Then it returns.", tool_calls: [], usage: { input_tokens: 1100, output_tokens: 600 }, writing_ms: 4000 },
+          { seq: 6, ts_ms: 14100, type: "session_end", reason: "done" },
+        ] };
+        await showSessions();
+        document.querySelector("#p-sessions li").click();
+        for (let n = 0; n < 8; n++) await tick();
+        return { untimed, reopened: rate() };
+        "##,
+    ) else {
+        return;
+    };
+    // no number at all: 3,200 tokens over the whole wait would have read as a speed it never wrote at
+    assert_eq!(result["untimed"], serde_json::json!([null]));
+    assert_eq!(result["reopened"], serde_json::json!([null, "150"]));
 }
 
 #[test]
