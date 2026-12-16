@@ -23,7 +23,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -168,6 +168,19 @@ pub struct Completion {
     /// asked for: a fallback that answered in its place. Its tokens are
     /// that model's, at that model's price.
     pub model: Option<String>,
+    /// How long the reply took to write, in milliseconds, from its first
+    /// word to its last piece. None when that time is not the writing of
+    /// every token counted: the reply came whole, it began with no words, or
+    /// the model reasoned out of sight first. Hidden reasoning is counted in
+    /// the tokens, and its time cannot be told apart from waiting.
+    pub writing_ms: Option<u64>,
+}
+
+/// From the first word of a reply to its last piece, when both came.
+fn writing(first_word: Option<Instant>, last_piece: Option<Instant>) -> Option<u64> {
+    let ms = last_piece?.checked_duration_since(first_word?)?.as_millis() as u64;
+    // one piece is no length of time to divide by
+    (ms > 0).then_some(ms)
 }
 
 /// A tool as the model sees it.
@@ -335,6 +348,8 @@ struct ScriptStep {
     tool_calls: Vec<ScriptCall>,
     #[serde(default)]
     usage: Usage,
+    #[serde(default)]
+    writing_ms: Option<u64>,
 }
 
 /// Replays a fixed list of responses, one per turn.
@@ -349,7 +364,8 @@ impl ScriptedModel {
         }
     }
 
-    /// Parse a script: a JSON array of `{text?, tool_calls?: [{name, args}], usage?}`.
+    /// Parse a script: a JSON array of
+    /// `{text?, tool_calls?: [{name, args}], usage?, writing_ms?}`.
     pub fn from_json(json: &str) -> Result<Self> {
         let raw: Vec<ScriptStep> = serde_json::from_str(json).context("parsing model script")?;
         let mut next_id = 0usize;
@@ -376,6 +392,7 @@ impl ScriptedModel {
                 usage: step.usage,
                 raw: None,
                 model: None,
+                writing_ms: step.writing_ms,
             })
             .collect();
         Ok(Self::new(steps))
@@ -394,9 +411,7 @@ impl Model for ScriptedModel {
         Ok(steps.pop_front().unwrap_or(Completion {
             text: Some("(script finished)".to_string()),
             tool_calls: Vec::new(),
-            usage: Usage::default(),
-            raw: None,
-            model: None,
+            ..Completion::default()
         }))
     }
 }
@@ -534,12 +549,13 @@ impl OpenAiCompat {
             .get("tool_calls")
             .filter(|calls| calls.as_array().is_some_and(|calls| !calls.is_empty()))
             .map(|calls| json!({ "tool_calls": calls }));
+        // the reply came whole, so it has no time of writing of its own
         Ok(Completion {
             text,
             tool_calls,
             usage,
             raw,
-            model: None,
+            ..Completion::default()
         })
     }
 }
@@ -1263,11 +1279,24 @@ impl Anthropic {
         on: &dyn Fn(Live<'_>),
         halted: &dyn Fn() -> bool,
     ) -> std::result::Result<Value, Broken> {
+        Self::read_stream_timed(stream, on, halted).map(|(message, _)| message)
+    }
+
+    /// As [`Anthropic::read_stream`], with the time from the first word to
+    /// the last piece of any kind. The clock starts at a word, not at a tool
+    /// call: the API holds each argument back until it is written whole, so
+    /// a call's first piece comes after time spent writing it.
+    fn read_stream_timed(
+        stream: impl Read,
+        on: &dyn Fn(Live<'_>),
+        halted: &dyn Fn() -> bool,
+    ) -> std::result::Result<(Value, Option<u64>), Broken> {
         let mut message = json!({});
         let mut blocks: Vec<Value> = Vec::new();
         // a tool call's arguments arrive as pieces of JSON text
         let mut arguments: Vec<String> = Vec::new();
         let mut ended = false;
+        let (mut first_word, mut last_piece) = (None, None);
         for line in BufReader::new(stream).lines() {
             let line = line.map_err(|e| Broken::Cut(e.to_string()))?;
             // looked at with every line that comes in: text arrives many times
@@ -1300,6 +1329,7 @@ impl Anthropic {
                         continue;
                     };
                     let piece = |key: &str| delta.get(key).and_then(Value::as_str).unwrap_or("");
+                    last_piece = Some(Instant::now());
                     // added to in place: copied whole for every piece, a long
                     // reply cost time that grew with the square of its length
                     let mut add = |field: &str, more: &str| match block.get_mut(field) {
@@ -1308,6 +1338,9 @@ impl Anthropic {
                     };
                     match delta.get("type").and_then(Value::as_str) {
                         Some("text_delta") => {
+                            if !piece("text").is_empty() {
+                                first_word.get_or_insert(Instant::now());
+                            }
                             add("text", piece("text"));
                             on(Live::Text(piece("text")));
                         }
@@ -1375,8 +1408,12 @@ impl Anthropic {
                 "the stream ended before the reply did".to_string(),
             ));
         }
+        // reasoning comes back summarised or empty, never whole, yet all of
+        // it is in the count of tokens written: what it took is not known
+        let reasoned = blocks.iter().any(is_reasoning);
         message["content"] = Value::Array(blocks);
-        Ok(message)
+        let took = writing(first_word, last_piece).filter(|_| !reasoned);
+        Ok((message, took))
     }
 
     /// Turn a response body into a [`Completion`].
@@ -1471,6 +1508,7 @@ impl Anthropic {
             },
             raw: Some(Value::Array(blocks.clone())),
             model: None,
+            writing_ms: None,
         })
     }
 }
@@ -1808,15 +1846,17 @@ impl Model for Anthropic {
                         shown.set(true);
                         on(piece);
                     };
-                    match Self::read_stream(response.into_reader(), &tap, &|| self.halted()) {
-                        Ok(message) => {
+                    match Self::read_stream_timed(response.into_reader(), &tap, &|| self.halted()) {
+                        Ok((message, writing_ms)) => {
                             if refused.is_some() {
                                 self.drop_reasoning.store(true, Ordering::Relaxed);
                                 eprintln!(
                                     "ibexx: Anthropic refused this conversation with its earlier reasoning and took it without. Going on without it."
                                 );
                             }
-                            return Self::parse_response(&message);
+                            let mut completion = Self::parse_response(&message)?;
+                            completion.writing_ms = writing_ms;
+                            return Ok(completion);
                         }
                         // given up by the person: not tried again, and not an error
                         Err(Broken::Halted) => return Err(anyhow::Error::new(Halted)),
@@ -2024,10 +2064,24 @@ impl ChatGpt {
         let mut completed = false;
         let mut cut_off: Option<String> = None;
         let mut data = String::new();
+        // as with Anthropic: from the first word to the last piece of any kind
+        let (mut first_word, mut last_piece) = (None, None);
         let mut handle = |data: &str| -> Result<()> {
             let Ok(event) = serde_json::from_str::<Value>(data) else {
                 return Ok(());
             };
+            let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+            if kind.ends_with(".delta") {
+                last_piece = Some(Instant::now());
+            }
+            if kind == "response.output_text.delta"
+                && event
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .is_some_and(|piece| !piece.is_empty())
+            {
+                first_word.get_or_insert(Instant::now());
+            }
             match event.get("type").and_then(Value::as_str) {
                 // the finished form of a message, a tool call or sealed
                 // reasoning. the pieces that came before it are not needed.
@@ -2139,12 +2193,17 @@ impl ChatGpt {
         } else if !completed {
             bail!("the answer stopped before it was complete");
         }
+        // sealed reasoning is in the count of tokens written, and its time is not known
+        let reasoned = items
+            .iter()
+            .any(|item| item.get("type").and_then(Value::as_str) == Some("reasoning"));
         Ok(Completion {
             text: (!text.is_empty()).then(|| text.join("\n")),
             tool_calls,
             usage,
             raw: Some(json!({ RESPONSES_RAW: items })),
             model: None,
+            writing_ms: writing(first_word, last_piece).filter(|_| !reasoned),
         })
     }
 }
@@ -2474,6 +2533,187 @@ mod tests {
             assert!(message.is_some());
             println!("20000 pieces each: {:?}", began.elapsed());
         }
+    }
+
+    /// A stream that hands over its events one at a time, each after a wait
+    /// in milliseconds, as a server does while the model writes.
+    struct Slow(VecDeque<(u64, Vec<u8>)>);
+
+    impl Read for Slow {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some((wait, bytes)) = self.0.pop_front() else {
+                return Ok(0);
+            };
+            std::thread::sleep(Duration::from_millis(wait));
+            let n = bytes.len().min(buf.len());
+            buf[..n].copy_from_slice(&bytes[..n]);
+            if n < bytes.len() {
+                self.0.push_front((0, bytes[n..].to_vec()));
+            }
+            Ok(n)
+        }
+    }
+
+    fn slow(events: Vec<(u64, Value)>) -> Slow {
+        Slow(
+            events
+                .into_iter()
+                .map(|(wait, event)| (wait, format!("data: {event}\n\n").into_bytes()))
+                .collect(),
+        )
+    }
+
+    /// Anthropic's events for a reply whose blocks come in as `middle` says,
+    /// after a wait of `before` for its first event and of `after` for its end.
+    fn anthropic(before: u64, middle: Vec<(u64, Value)>, after: u64) -> Slow {
+        let mut events = vec![(
+            before,
+            json!({"type": "message_start", "message": {"id": "m", "role": "assistant", "content": [], "usage": {"input_tokens": 9, "output_tokens": 1}}}),
+        )];
+        events.extend(middle);
+        events.push((
+            after,
+            json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 40}}),
+        ));
+        events.push((0, json!({"type": "message_stop"})));
+        slow(events)
+    }
+
+    fn start(index: u64, block: Value) -> Value {
+        json!({"type": "content_block_start", "index": index, "content_block": block})
+    }
+
+    fn delta(index: u64, delta: Value) -> Value {
+        json!({"type": "content_block_delta", "index": index, "delta": delta})
+    }
+
+    fn words(index: u64, text: &str) -> Value {
+        delta(index, json!({"type": "text_delta", "text": text}))
+    }
+
+    fn timed(stream: Slow) -> Option<u64> {
+        let (_, took) = Anthropic::read_stream_timed(stream, &|_| {}, &|| false)
+            .ok()
+            .unwrap();
+        took
+    }
+
+    #[test]
+    fn a_reply_is_timed_from_its_first_word_to_its_last_piece() {
+        // 600 ms before the first word and 600 after the last piece are
+        // waiting, not writing; the 200 between are writing, its call too
+        let took = timed(anthropic(
+            600,
+            vec![
+                (0, start(0, json!({"type": "text", "text": ""}))),
+                (0, words(0, "Let me")),
+                (100, words(0, " look.")),
+                (
+                    0,
+                    start(
+                        1,
+                        json!({"type": "tool_use", "id": "t", "name": "read_file", "input": {}}),
+                    ),
+                ),
+                (
+                    100,
+                    delta(
+                        1,
+                        json!({"type": "input_json_delta", "partial_json": "{\"path\": \"a\"}"}),
+                    ),
+                ),
+                (0, json!({"type": "content_block_stop", "index": 1})),
+            ],
+            600,
+        ))
+        .expect("a reply of words and a call is timed");
+        assert!((200..600).contains(&took), "{took} ms");
+    }
+
+    #[test]
+    fn a_reply_that_reasoned_out_of_sight_or_began_with_a_call_has_no_time() {
+        // the reasoning comes back empty and signed, its tokens in the count
+        let reasoned = timed(anthropic(
+            0,
+            vec![
+                (
+                    0,
+                    start(
+                        0,
+                        json!({"type": "thinking", "thinking": "", "signature": ""}),
+                    ),
+                ),
+                (
+                    0,
+                    delta(0, json!({"type": "signature_delta", "signature": "sig"})),
+                ),
+                (0, start(1, json!({"type": "text", "text": ""}))),
+                (0, words(1, "Done")),
+                (100, words(1, " now.")),
+            ],
+            0,
+        ));
+        assert_eq!(reasoned, None);
+        // a call's arguments are held back until whole: from its first piece
+        // the clock would miss the time spent writing it
+        let called = timed(anthropic(
+            0,
+            vec![
+                (
+                    0,
+                    start(
+                        0,
+                        json!({"type": "tool_use", "id": "t", "name": "read_file", "input": {}}),
+                    ),
+                ),
+                (
+                    0,
+                    delta(
+                        0,
+                        json!({"type": "input_json_delta", "partial_json": "{\"path\": "}),
+                    ),
+                ),
+                (
+                    100,
+                    delta(
+                        0,
+                        json!({"type": "input_json_delta", "partial_json": "\"a\"}"}),
+                    ),
+                ),
+                (0, json!({"type": "content_block_stop", "index": 0})),
+            ],
+            0,
+        ));
+        assert_eq!(called, None);
+    }
+
+    #[test]
+    fn a_chatgpt_reply_is_timed_unless_it_reasoned() {
+        let answer = |reasoning: bool| {
+            let mut events = Vec::new();
+            if reasoning {
+                events.push((
+                    0,
+                    json!({"type": "response.output_item.done", "item": {"type": "reasoning", "encrypted_content": "sealed"}}),
+                ));
+            }
+            events.extend([
+                (0, json!({"type": "response.output_text.delta", "delta": "Hi"})),
+                (150, json!({"type": "response.output_text.delta", "delta": " there"})),
+                (
+                    0,
+                    json!({"type": "response.output_item.done", "item": {"type": "message", "content": [{"type": "output_text", "text": "Hi there"}]}}),
+                ),
+                (
+                    300,
+                    json!({"type": "response.completed", "response": {"usage": {"input_tokens": 5, "output_tokens": 3}}}),
+                ),
+            ]);
+            ChatGpt::parse_stream(slow(events)).unwrap().writing_ms
+        };
+        let took = answer(false).expect("a reply of words is timed");
+        assert!((150..450).contains(&took), "{took} ms");
+        assert_eq!(answer(true), None);
     }
 
     fn tools() -> Vec<ToolSpec> {

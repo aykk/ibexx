@@ -243,6 +243,34 @@ fn all_session_events(ws: &Path) -> String {
 }
 
 #[test]
+fn a_reply_keeps_how_long_it_took_to_write_in_the_record_only_when_it_was_timed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let ws = root.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let script = root.join("script.json");
+    fs::write(
+        &script,
+        r#"[
+          {"tool_calls": [{"name": "list_dir", "args": {}}], "usage": {"output_tokens": 30}},
+          {"text": "Nothing to change.", "usage": {"output_tokens": 300}, "writing_ms": 2500}
+        ]"#,
+    )
+    .unwrap();
+    let run = ibexx(&ws, &["run", "look", "--script", script.to_str().unwrap()]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let replies: Vec<serde_json::Value> = all_session_events(&ws)
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["type"] == "model_response")
+        .collect();
+    assert_eq!(replies.len(), 2);
+    // a reply that could not be timed says nothing of it, not 0
+    assert!(replies[0].get("writing_ms").is_none(), "{}", replies[0]);
+    assert_eq!(replies[1]["writing_ms"], 2500);
+}
+
+#[test]
 fn climb_with_fresh_gives_each_attempt_a_session_of_its_own() {
     let (_guard, ws, script) = climb_project(
         r#"[

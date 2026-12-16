@@ -1451,6 +1451,7 @@ fn run_outside_agent(
         tool_calls: Vec::new(),
         usage: Usage::default(),
         model: None,
+        writing_ms: None,
     })?;
 
     let now = store.snapshot(workspace)?;
@@ -3606,6 +3607,7 @@ fn describe(event: &Event) -> String {
             tool_calls,
             usage,
             model,
+            ..
         } => format!(
             "model     {}{} call(s), {} tokens{}{}",
             // a fallback that answered in place of the model picked
