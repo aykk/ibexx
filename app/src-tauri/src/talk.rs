@@ -318,6 +318,7 @@ pub(crate) fn new_conversation(
     state.write_asks.store(false, Ordering::SeqCst);
     state.unwritten.lock().expect("unwritten lock").clear();
     *state.status.lock().expect("status lock") = Tracker::new();
+    *state.flags.lock().expect("flags lock") = ibexx::flags::Watch::new();
     // a new conversation gets a fresh browser, with nothing left open in
     // it. this tab's: another tab's work goes on in its own
     *state.browser.lock().expect("tab browser lock") = None;

@@ -266,6 +266,9 @@ struct Tab {
     allowed: Mutex<Vec<&'static str>>,
     /// where the work stands: the agent's plan held against what happened
     status: Mutex<Tracker>,
+    /// what the conversation's record says against its work: a weakened test,
+    /// "tests pass" with no test run behind it. as `ibexx chat` says it
+    flags: Mutex<ibexx::flags::Watch>,
     /// the person switched "ask before a file change" on in the side panel
     write_asks: AtomicBool,
     /// the log of the turn under way, so that what the person does in the
@@ -2022,6 +2025,80 @@ for line in sys.stdin:
         let kept = servers.lock().unwrap();
         assert_eq!(kept.by_folder.len(), 1);
         assert!(kept.by_folder.contains_key(&two));
+    }
+
+    #[test]
+    fn a_reopened_session_has_its_flags_at_the_places_they_were_raised() {
+        let call = |id: &str, args: serde_json::Value| Event::ModelResponse {
+            text: None,
+            tool_calls: vec![ibexx::tools::ToolCall {
+                id: id.to_string(),
+                name: "edit_file".to_string(),
+                args,
+            }],
+            usage: Default::default(),
+            model: None,
+        };
+        let done = |id: &str| Event::ToolResult {
+            call_id: id.to_string(),
+            tool: "edit_file".to_string(),
+            ok: true,
+            output: String::new(),
+            ms: 1,
+        };
+        let says = |text: &str| Event::ModelResponse {
+            text: Some(text.to_string()),
+            tool_calls: Vec::new(),
+            usage: Default::default(),
+            model: None,
+        };
+        let events = vec![
+            call(
+                "a",
+                serde_json::json!({"path": "src/calc.py", "old": "a - b", "new": "a + b"}),
+            ),
+            done("a"),
+            call(
+                "b",
+                serde_json::json!({"path": "tests/test_calc.py", "old": "assert total == 3", "new": "pass"}),
+            ),
+            done("b"),
+            says("Fixed the sign. All tests pass."),
+        ];
+        let records: Vec<ibexx::eventlog::Record> = events
+            .into_iter()
+            .enumerate()
+            .map(|(n, event)| ibexx::eventlog::Record {
+                seq: n as u64,
+                ts_ms: n as u64,
+                event,
+            })
+            .collect();
+        let (watch, found) = raised(&records);
+        let places: Vec<(usize, &str)> = found
+            .iter()
+            .map(|one| (one.at, one.flag.text.as_str()))
+            .collect();
+        assert_eq!(
+            places,
+            vec![
+                (3, "it removed an assertion in `tests/test_calc.py`."),
+                (
+                    4,
+                    "it says the tests pass, but none ran after its last change."
+                ),
+            ]
+        );
+        // the conversation goes on from there: the same flag is not raised twice
+        assert_eq!(watch.flags().len(), 2);
+        // the window reads the place and the words side by side
+        let sent = serde_json::to_value(&found[0]).unwrap();
+        assert_eq!(sent["at"], 3);
+        assert_eq!(sent["kind"], "test_changed");
+        assert_eq!(
+            sent["text"],
+            "it removed an assertion in `tests/test_calc.py`."
+        );
     }
 
     #[test]
