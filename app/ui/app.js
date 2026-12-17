@@ -4277,6 +4277,86 @@ function feedbackAddress() {
 }
 $("feedback").onclick = () => invoke("open_link", { url: feedbackAddress() }).catch((problem) => ($("state").textContent = String(problem)));
 
+// ------------------------------------------------------------ updates
+
+// a newer release, looked for a little after the window opens and every six hours. its card
+// comes once for each version; the button stays until the release is put in. the engine
+// checks the release's signature, installs it and starts the new app.
+const RELEASES = "https://github.com/aykk/ibexx/releases/tag/v";
+let offered = null;
+let installing = false;
+async function lookForUpdate() {
+  let offer;
+  try {
+    offer = await invoke("update_check");
+  } catch {
+    // offline, or the releases could not be read: nothing to say
+    return;
+  }
+  if (!offer || installing) return;
+  offered = offer;
+  $("update").hidden = false;
+  $("update").title = `Ibexx ${offer.version} is out: install it and restart`;
+  $("update-title").textContent = `Ibexx ${offer.version} is out`;
+  $("update-line").textContent = `You have ${offer.current}. Ibexx restarts to finish.`;
+  if (localStorage.getItem("update-offered") !== offer.version) {
+    localStorage.setItem("update-offered", offer.version);
+    showUpdateCard(true);
+  }
+}
+function showUpdateCard(open) {
+  $("update-pop").hidden = !open;
+  $("update").setAttribute("aria-expanded", String(open));
+  if (open) $("update-go").focus();
+}
+function updateButton(words, meter) {
+  $("update-words").textContent = words;
+  $("update-meter").hidden = !meter;
+  $("update").classList.toggle("busy", installing);
+}
+// while an agent works the engine will not put the release in: it is asked again until the work
+// has ended, and the button says why it waits
+async function installUpdate() {
+  installing = true;
+  updateButton("Updating", true);
+  try {
+    await invoke("update_install");
+  } catch (problem) {
+    if (String(problem) === "busy") {
+      updateButton("Waiting", false);
+      $("update").title = "Ibexx updates when the work under way ends";
+      setTimeout(installUpdate, 3000);
+      return;
+    }
+    installing = false;
+    updateButton("Update", false);
+    // the updater's own words start a sentence of their own: here they go on this one
+    const why = plainError(String(problem)).replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase());
+    $("update-line").textContent = `The update did not go through: ${why}`;
+    showUpdateCard(true);
+  }
+}
+listen("ibexx-update-progress", ({ payload }) => {
+  if (payload.total) $("update-meter").firstElementChild.style.width = `${Math.min(100, (100 * payload.done) / payload.total)}%`;
+});
+$("update").onclick = () => {
+  if (!installing) showUpdateCard($("update-pop").hidden);
+};
+$("update-later").onclick = () => showUpdateCard(false);
+$("update-go").onclick = () => {
+  showUpdateCard(false);
+  installUpdate();
+};
+$("update-notes").onclick = () => offered && invoke("open_link", { url: RELEASES + offered.version }).catch(() => {});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("update-pop").hidden) showUpdateCard(false);
+});
+document.addEventListener("pointerdown", (event) => {
+  if (!$("update-pop").hidden && !event.target.closest(".update-holder")) showUpdateCard(false);
+});
+setTimeout(lookForUpdate, 4000);
+setInterval(lookForUpdate, 6 * 60 * 60 * 1000);
+
 // ------------------------------------------------------------ climbs
 
 // a climb from the app: asked for in the message box, and its tries as they come. the climb itself

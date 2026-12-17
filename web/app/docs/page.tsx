@@ -148,7 +148,7 @@ export default function Docs() {
           <p>The command line, in one line:</p>
           <Command />
           <p>
-            <code>ibexx update</code> replaces it with the latest release.
+            The app shows an Update button at the top right when a newer release is out, and installs it in one click. On the command line, <code>ibexx chat</code> asks once a day whether to update, and <code>ibexx update</code> replaces it with the latest release.
           </p>
 
           <h2 id="start">Start</h2>

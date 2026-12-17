@@ -71,6 +71,25 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 .frame.bottom { gap: 8px; min-height: 28px; padding: 0 14px; border-top: 1px solid var(--line); font: 12px var(--mono); color: var(--label); }
 /* set apart from the state beside it, or the two read as one phrase */
 #feedback { margin-right: 14px; color: var(--label); }
+/* a newer release: a button in the brand's colour, and under it a card that comes once */
+.update-holder { margin-right: 6px; }
+.update-button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border: 1px solid rgba(238, 157, 104, 0.45); border-radius: 7px; background: rgba(238, 157, 104, 0.12); color: var(--peach); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.update-button[hidden] { display: none; }
+.update-button:hover, .update-button:focus-visible { background: rgba(238, 157, 104, 0.2); outline: none; }
+.update-button .icon { width: 15px; height: 15px; }
+.update-button.busy .icon { display: none; }
+.update-button .meter { width: 46px; height: 4px; border-radius: 2px; background: rgba(238, 157, 104, 0.22); overflow: hidden; }
+.update-button .meter i { display: block; width: 0; height: 100%; background: var(--peach); transition: width 0.2s; }
+.update-pop { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; width: 290px; padding: 16px 16px 14px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--raised); box-shadow: 0 18px 40px -14px #000; }
+.update-pop h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; color: var(--bright); }
+.update-pop p { margin: 0 0 14px; font-size: 13px; color: var(--label); }
+.update-pop .row { display: flex; align-items: center; gap: 8px; }
+.update-pop .go { height: 32px; padding: 0 14px; border-radius: 7px; background: var(--peach); color: #0b0b0d; font-size: 13px; font-weight: 600; }
+.update-pop .go:hover, .update-pop .go:focus-visible { background: #f6ad7c; outline: none; }
+.update-pop .later { height: 32px; padding: 0 12px; border-radius: 7px; color: var(--body); font-size: 13px; }
+.update-pop .later:hover, .update-pop .later:focus-visible { background: var(--hover); outline: none; }
+.update-pop .notes { margin-left: auto; font-size: 12.5px; color: var(--label); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+.update-pop .notes:hover, .update-pop .notes:focus-visible { color: var(--bright); outline: none; }
 #feedback:hover, #feedback:focus-visible { color: var(--bright); outline: none; }
 
 .mark { width: 20px; height: 20px; fill: var(--peach); flex: none; }
@@ -774,7 +793,8 @@ p.none { margin: 8px 0 0; min-height: 18px; }
    and still moves and closes the window */
 body.at-home .frame.tabs, body.at-home .body, body.at-home .frame.bottom { display: none; }
 body.at-home .frame.top { position: absolute; top: 0; left: 0; right: 0; z-index: 60; background: none; }
-body.at-home .frame.top > :not(.spacer):not(#window-buttons) { display: none; }
+/* a newer release is offered on the home screen too: it is where the app opens */
+body.at-home .frame.top > :not(.spacer):not(#window-buttons):not(.update-holder) { display: none; }
 .home { flex: 1; display: grid; grid-template-columns: 1fr minmax(420px, 1.15fr); min-height: 0; }
 .home[hidden] { display: none; }
 .home-art { position: relative; background: var(--backdrop) url(map.svg) center / cover fixed; border-right: 1px solid var(--line); }

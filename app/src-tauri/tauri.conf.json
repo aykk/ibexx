@@ -37,5 +37,16 @@
     "android": {
       "debugApplicationIdSuffix": ".debug"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZGRTY4OEQ5NTY2RDdCM0UKUldRK2UyMVcyWWptYitJb3hLSzJzT1l1eXIzeElaTDNiMTYyS2NXanFxdS8xZUxoYmUwQ093M00K",
+      "endpoints": [
+        "https://github.com/aykk/ibexx/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

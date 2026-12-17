@@ -42,13 +42,18 @@ jobs:
           cargo build --release --locked -p ibexx-grammars
       - name: Build the app and its installer
         working-directory: app
-        # the Tauri command line, pinned to the version of the library the app is built on
-        run: npx --yes @tauri-apps/cli@2.13.0 build --bundles nsis -- --locked
+        # the Tauri command line, pinned to the version of the library the app is built on. the
+        # installer is signed with the update key too: an installed app takes it as its update
+        run: npx --yes @tauri-apps/cli@2.13.0 build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - name: Collect the files
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           mkdir out
           cp app/src-tauri/target/release/bundle/nsis/*-setup.exe "out/Ibexx-$version-windows-x64-setup.exe"
+          cp app/src-tauri/target/release/bundle/nsis/*-setup.exe.sig "out/Ibexx-$version-windows-x64-setup.exe.sig"
           # the program and its grammars, which belong in the same folder
           mkdir "ibexx-$version"
           cp target/release/ibexx.exe target/release/ibexx_grammars.dll "ibexx-$version/"
@@ -116,12 +121,19 @@ jobs:
           lipo -info ibexx
       - name: Build the app and its disk image
         working-directory: app
-        run: npx --yes @tauri-apps/cli@2.13.0 build --target universal-apple-darwin --bundles dmg -- --locked
+        # the app on its own as well, packed and signed with the update key: what an installed
+        # app downloads to update itself
+        run: npx --yes @tauri-apps/cli@2.13.0 build --target universal-apple-darwin --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - name: Collect the files
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           mkdir out
           cp app/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg "out/Ibexx-$version-macos.dmg"
+          cp app/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz "out/Ibexx-$version-macos.app.tar.gz"
+          cp app/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig "out/Ibexx-$version-macos.app.tar.gz.sig"
           cp ibexx "out/ibexx-$version-macos"
           ls -l out
       - uses: actions/upload-artifact@v4
@@ -187,6 +199,29 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - name: Write what installed apps read to update
+        # latest.json, at the latest release's address in the app's settings: each system's file
+        # and its signature, read from the .sig the build wrote. one universal app for both Macs
+        run: |
+          cd out
+          version="${GITHUB_REF_NAME#v}"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          python3 - "$version" "$base" <<'EOF'
+          import datetime, json, pathlib, sys
+          version, base = sys.argv[1], sys.argv[2]
+          def entry(name):
+              return {"url": f"{base}/{name}", "signature": pathlib.Path(name + ".sig").read_text().strip()}
+          windows = entry(f"Ibexx-{version}-windows-x64-setup.exe")
+          mac = entry(f"Ibexx-{version}-macos.app.tar.gz")
+          feed = {
+              "version": version,
+              "notes": f"https://github.com/aykk/ibexx/releases/tag/v{version}",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {"windows-x86_64": windows, "darwin-aarch64": mac, "darwin-x86_64": mac},
+          }
+          pathlib.Path("latest.json").write_text(json.dumps(feed, indent=2) + "\n")
+          EOF
+          cat latest.json
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}

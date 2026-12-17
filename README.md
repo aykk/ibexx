@@ -29,7 +29,7 @@
   - Desktop app for [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.7/Ibexx-0.9.7-windows-x64-setup.exe) or [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.7/Ibexx-0.9.7-macos.dmg)
   - `curl -fsSL https://www.ibexx.dev/install.sh | sh` for the command line on Mac and Linux
   - `irm https://www.ibexx.dev/install.ps1 | iex` in PowerShell for the command line on Windows
-  - `ibexx update` installs a newer release; it says once a day when one is out, unless `"update_check": false` is in your settings
+  - The app shows an Update button when a newer release is out and installs it in one click. On the command line `ibexx chat` asks once a day whether to update, and `ibexx update` installs it. `"update_check": false` in your settings turns both off
 - Basecamp, the panel beside the chat, checks the agent's plan against what actually ran, and shows the assumptions it made on its own (keep, reject or correct each), changes it didn't mention (a package added, a function left unfinished, a test weakened), the files it changed, and the session's tokens, cache hits, cost and time.
   - `ibexx log --plan` prints the plan in the terminal
 - Steer it mid-task: your message reaches the agent before its next step.

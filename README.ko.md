@@ -29,7 +29,7 @@
   - 데스크톱 앱: [Windows](https://github.com/aykk/ibexx/releases/download/v0.9.7/Ibexx-0.9.7-windows-x64-setup.exe) 또는 [Mac](https://github.com/aykk/ibexx/releases/download/v0.9.7/Ibexx-0.9.7-macos.dmg)
   - Mac과 Linux 명령줄: `curl -fsSL https://www.ibexx.dev/install.sh | sh`
   - Windows 명령줄: PowerShell에서 `irm https://www.ibexx.dev/install.ps1 | iex`
-  - `ibexx update`로 새 버전을 설치합니다. 새 버전이 나오면 하루에 한 번 알려 주며, 설정에 `"update_check": false`를 넣으면 알리지 않습니다
+  - 새 버전이 나오면 앱에 Update 버튼이 나타나고, 한 번 눌러 설치합니다. 명령줄에서는 `ibexx chat`이 하루에 한 번 업데이트할지 묻고, `ibexx update`로 바로 설치합니다. 설정에 `"update_check": false`를 넣으면 둘 다 끕니다
 - 채팅 옆 패널인 Basecamp가 에이전트의 계획을 실제로 실행된 내용과 대조하고, 에이전트가 스스로 세운 가정(유지, 거절, 바로 고치기), 말하지 않은 변경(추가한 패키지, 덜 끝낸 함수, 약해진 테스트), 바뀐 파일, 세션의 토큰, 캐시 적중, 비용, 시간을 보여 줍니다.
   - `ibexx log --plan`으로 터미널에서 계획을 봅니다
 - 작업 도중에도 방향을 바꿀 수 있고, 보낸 메시지는 에이전트의 다음 단계 전에 전달됩니다.

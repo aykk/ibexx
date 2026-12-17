@@ -311,13 +311,41 @@ pub struct Seen {
     pub told_ms: u64,
 }
 
-/// The line to show now: when a newer release than `current` was seen and
+/// The newer release to tell of now: one later than `current` was seen and
 /// nobody was told in the last day.
-pub fn notice(seen: &Seen, now_ms: u64, current: &str) -> Option<String> {
+fn due<'a>(seen: &'a Seen, now_ms: u64, current: &str) -> Option<&'a str> {
     let latest = seen.latest.as_deref()?;
-    (newer(latest, current) && now_ms.saturating_sub(seen.told_ms) >= DAY_MS).then(|| {
+    (newer(latest, current) && now_ms.saturating_sub(seen.told_ms) >= DAY_MS).then_some(latest)
+}
+
+/// The line to show now, when there is a release to tell of.
+pub fn notice(seen: &Seen, now_ms: u64, current: &str) -> Option<String> {
+    due(seen, now_ms, current).map(|latest| {
         format!("ibexx: Ibexx {latest} is out (this is {current}). `ibexx update` installs it.")
     })
+}
+
+/// The question a chat starts with in its place: the person is there to answer it.
+pub fn question(seen: &Seen, now_ms: u64, current: &str) -> Option<String> {
+    due(seen, now_ms, current).map(|latest| {
+        format!("ibexx: Ibexx {latest} is out (this is {current}). Update now? [y/N] ")
+    })
+}
+
+/// Whether an answer to [`question`] is a yes. Anything else, an empty line
+/// among them, is a no.
+pub fn yes(answer: &str) -> bool {
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+/// What the start of a command did about a newer release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Said {
+    Nothing,
+    /// a line, or a question answered no
+    Told,
+    /// asked, and the person said yes
+    UpdateNow,
 }
 
 /// Said at the start of a command, once a day at most: a newer release is
@@ -325,13 +353,17 @@ pub fn notice(seen: &Seen, now_ms: u64, current: &str) -> Option<String> {
 /// again on a thread of its own, for the next time; nothing waits on it.
 /// Not when `"update_check": false` is in the settings, nor when standard
 /// error is not a terminal: a script or a test is not told, and asks nothing.
-pub fn check(home: Option<&Path>) {
-    let Some(home) = home else { return };
+/// With `ask`, as a chat starts, and someone at the keyboard to answer, the
+/// line is a question instead: a yes is for the caller to act on.
+pub fn check(home: Option<&Path>, ask: bool) -> Said {
+    let Some(home) = home else {
+        return Said::Nothing;
+    };
     if !std::io::stderr().is_terminal() {
-        return;
+        return Said::Nothing;
     }
     if crate::settings::load(Some(home)).is_ok_and(|set| set.update_check == Some(false)) {
-        return;
+        return Said::Nothing;
     }
     let file = home.join(SEEN_FILE);
     let mut seen: Seen = fs::read(&file)
@@ -339,8 +371,24 @@ pub fn check(home: Option<&Path>) {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let now = crate::eventlog::now_ms();
-    if let Some(line) = notice(&seen, now, env!("CARGO_PKG_VERSION")) {
+    let current = env!("CARGO_PKG_VERSION");
+    let mut said = Said::Nothing;
+    if let Some(asked) =
+        question(&seen, now, current).filter(|_| ask && std::io::stdin().is_terminal())
+    {
+        eprint!("{asked}");
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        said = if yes(&answer) {
+            Said::UpdateNow
+        } else {
+            Said::Told
+        };
+        seen.told_ms = now;
+        keep(&file, &seen);
+    } else if let Some(line) = notice(&seen, now, current) {
         eprintln!("{line}");
+        said = Said::Told;
         seen.told_ms = now;
         keep(&file, &seen);
     }
@@ -353,6 +401,7 @@ pub fn check(home: Option<&Path>) {
             }
         });
     }
+    said
 }
 
 fn keep(file: &Path, seen: &Seen) {
@@ -454,5 +503,32 @@ mod tests {
         // the same version as this one, or nothing seen yet: nothing to say
         assert_eq!(notice(&seen, DAY_MS, "1.0.0"), None);
         assert_eq!(notice(&Seen::default(), DAY_MS, "0.9.3"), None);
+    }
+
+    #[test]
+    fn a_chat_asks_once_a_day_and_only_a_yes_updates() {
+        let seen = Seen {
+            checked_ms: 0,
+            latest: Some("1.0.0".into()),
+            told_ms: 0,
+        };
+        assert_eq!(
+            question(&seen, DAY_MS, "0.9.3").as_deref(),
+            Some("ibexx: Ibexx 1.0.0 is out (this is 0.9.3). Update now? [y/N] ")
+        );
+        // asked an hour ago, or nothing newer: no question
+        let told = Seen {
+            told_ms: DAY_MS,
+            ..seen.clone()
+        };
+        assert_eq!(question(&told, DAY_MS + 3_600_000, "0.9.3"), None);
+        assert_eq!(question(&seen, DAY_MS, "1.0.0"), None);
+        for answer in ["y\n", "Y\r\n", " yes ", "YES"] {
+            assert!(yes(answer), "{answer:?}");
+        }
+        // Enter alone takes the default, which is no
+        for answer in ["\n", "", "n", "no", "yep", "sure"] {
+            assert!(!yes(answer), "{answer:?}");
+        }
     }
 }
