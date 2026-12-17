@@ -4608,8 +4608,10 @@ fn a_tip_the_card_would_cut_off_under_its_i_opens_over_it() {
         const card = document.querySelector("#prefs .prefs-card");
         // what scrolls in a short window: the settings, under the title and over Done
         const body = card.querySelector(".setup-body");
-        // a short window: the settings scroll, and the last (i) sits at the edge of what shows
-        card.style.maxHeight = "300px";
+        // a short window: the settings scroll, and the last (i) sits at the edge of what shows.
+        // the title and Done take their share of it: at 300 a tip under the first (i) had no
+        // room on Linux, whose letters are taller
+        card.style.maxHeight = "400px";
         const button = document.querySelectorAll("#prefs .prefs-label .info")[1];
         const tip = button.nextElementSibling;
         body.scrollTop = 0;
