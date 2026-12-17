@@ -1647,7 +1647,7 @@ dependencies = [
 
 [[package]]
 name = "ibexx"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "anyhow",
  "clap",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "ibexx-app"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "anyhow",
  "ibexx",
