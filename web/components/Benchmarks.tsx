@@ -3,7 +3,7 @@ import { benchmarks } from "@/lib/release";
 // one plain card for each thing measured: a short title, a bar for each row, the figure at the
 // bar's end, one small line under it. the highlighted rows wear the brand's colour.
 type Row = { name: string; value: number; show?: string; ours?: boolean };
-export type Chart = { id: string; point: string; title: string; unit: string; top?: number; rows: Row[]; how: string };
+export type Chart = { id: string; point: string; title: string; unit: string; top?: number; rows: Row[]; how?: string };
 
 const format = (value: number) => (value >= 10000 && value % 1000 === 0 ? `${value / 1000}k` : value.toLocaleString("en-US"));
 
@@ -32,7 +32,7 @@ export function Charts({ charts }: { charts: Chart[] }) {
                 </li>
               ))}
             </ul>
-            <p className="how">{chart.how}</p>
+            {chart.how && <p className="how">{chart.how}</p>}
           </figure>
         );
       })}
