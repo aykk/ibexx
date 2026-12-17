@@ -1,0 +1,22 @@
+name: Feedback
+description: Something that broke, got in the way, or that you want Ibexx to do.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what you want
+      description: A bug, something confusing, or an idea. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+  - type: input
+    id: version
+    attributes:
+      label: Ibexx version
+  - type: input
+    id: system
+    attributes:
+      label: System
