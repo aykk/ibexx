@@ -978,6 +978,52 @@ pub fn resolve_write(ctx: &ToolCtx, rel: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The top of the git repository `workspace` lies in, when that is a folder
+/// above it. Found by `.git` alone, so nothing runs. None when the workspace
+/// is a repository's top, or in none.
+pub fn repository_above(workspace: &Path) -> Option<PathBuf> {
+    let here = resolved(workspace);
+    let top = here.ancestors().find(|at| at.join(".git").exists())?;
+    (top != here).then(|| top.to_path_buf())
+}
+
+/// The workspace's path from the top of the repository above it, as git
+/// writes paths.
+fn from_top(workspace: &Path, top: &Path) -> String {
+    let here = resolved(workspace);
+    here.strip_prefix(top)
+        .map(|inside| inside.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default()
+}
+
+/// What the agent is told when its folder lies below its git repository's
+/// top: git gives paths from the top, and the file tools take them from the
+/// folder. Not told, an agent opened one folder down read the paths `git
+/// status` gave and found none of them (issue 207). Empty otherwise, so the
+/// first message of every other session is as it was.
+pub fn folder_note(workspace: &Path) -> String {
+    let Some(top) = repository_above(workspace) else {
+        return String::new();
+    };
+    format!(
+        "\n\nThe folder you work in is `{}/` of a git repository whose top is above it. Git gives paths from that top; the file tools take them from this folder and reach nothing above it.",
+        from_top(workspace, &top)
+    )
+}
+
+/// Why a path the file tools did not find is not there, when it is there
+/// from the top of the repository the workspace lies in: git gave it.
+fn outside_folder(ctx: &ToolCtx, rel: &str) -> Option<String> {
+    let top = repository_above(&ctx.workspace)?;
+    if Path::new(rel).is_absolute() || !top.join(rel).exists() {
+        return None;
+    }
+    Some(format!(
+        "`{rel}` is not in this folder. It is there from the top of the git repository this folder, `{}/`, lies in: git gives paths from that top, and the file tools take them from this folder and reach nothing above it.",
+        from_top(&ctx.workspace, &top)
+    ))
+}
+
 /// everything a command started, so one that ran out of time can be stopped whole.
 #[cfg(windows)]
 pub(crate) mod tree {
@@ -1741,6 +1787,11 @@ impl Tool for ReadFile {
     fn run_full(&self, ctx: &ToolCtx, args: &Value) -> Result<Returned> {
         let rel = str_arg(args, "path")?;
         let path = resolve_read(ctx, rel)?;
+        if !path.exists() {
+            if let Some(said) = outside_folder(ctx, rel) {
+                bail!(said);
+            }
+        }
         // asked before it is read: a file is read whole even when a few
         // lines of it are wanted
         let size = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
@@ -1826,6 +1877,11 @@ impl Tool for ListDir {
         let rel = args.get("path").and_then(Value::as_str).unwrap_or(".");
         // listed from where the folder really is, as a search is walked
         let path = resolved(&resolve_read(ctx, rel)?);
+        if !path.exists() {
+            if let Some(said) = outside_folder(ctx, rel) {
+                bail!(said);
+            }
+        }
         let home = ctx.home.as_deref().map(resolved);
         let ignoring = ctx.ignoring();
         let mut names = Vec::new();

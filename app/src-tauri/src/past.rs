@@ -179,7 +179,11 @@ pub(crate) fn open_session(
         ibexx::sessions::claim(home.as_deref(), &workspace, &entry.dir)?;
         let mut messages = ibexx::sessions::conversation(&entry)?;
         // the harness's own first message, whatever the folder came with
-        let mut notes = ibexx::memory::opening(ibexx::home::dir().as_deref(), &workspace);
+        let mut notes = ibexx::tools::folder_note(&workspace);
+        notes.push_str(&ibexx::memory::opening(
+            ibexx::home::dir().as_deref(),
+            &workspace,
+        ));
         // the code map, made anew, when the settings turn it on
         let set = ibexx::settings::load(home.as_deref()).unwrap_or_default();
         if ibexx::settings::maps(&set) {

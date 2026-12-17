@@ -4323,3 +4323,83 @@ fn search_shows_the_lines_around_a_match_keeps_to_some_files_and_can_list_or_cou
         .unwrap_err();
     assert!(format!("{refused:#}").contains("matches, files or count"));
 }
+
+#[test]
+fn a_greeting_is_answered_in_words() {
+    // told nothing of a message that asks for no work, a model answered "hi"
+    // with 16 tool calls through the person's uncommitted changes (issue 207)
+    assert!(
+        SYSTEM_PROMPT.contains(
+            "A message that asks for no work, such as a greeting, is answered in words, with no tool calls."
+        ),
+        "{SYSTEM_PROMPT}"
+    );
+}
+
+#[test]
+fn a_folder_below_its_repositorys_top_is_told_so_and_a_path_from_the_top_says_why_it_is_not_there()
+{
+    // a repository whose top is one folder above the one the agent works in,
+    // as a tester opened it: git names files from the top
+    let (_guard, top) = workspace();
+    fs::create_dir_all(top.join(".git")).unwrap();
+    write(&top, "README.md", "# the project\n");
+    write(&top, "pkg/a.py", "x = 1\n");
+    let ws = top.join("pkg");
+    let nested = rig(
+        &ws,
+        script(json!([{"text": "Hello."}])),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    nested.agent.start(&mut messages, "hi").unwrap();
+    let first = messages[0].content.clone();
+    assert!(first.starts_with(SYSTEM_PROMPT));
+    assert!(
+        first.contains(
+            "The folder you work in is `pkg/` of a git repository whose top is above it."
+        ),
+        "{first}"
+    );
+    // carried on later, the first message is written the same
+    let mut carried = vec![Message::system(first.clone()), Message::user("hi")];
+    ibexx::agent::own_brief(&mut carried, &ibexx::tools::folder_note(&ws));
+    assert_eq!(carried[0].content, first);
+
+    // a path git gave, from the top: the read says why it is not here
+    let ctx = ToolCtx::new(ws.clone());
+    let read = ibexx::tools::ReadFile;
+    let said = read
+        .run(&ctx, &json!({"path": "README.md"}))
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("`README.md` is not in this folder"), "{said}");
+    assert!(said.contains("`pkg/`"), "{said}");
+    let listed = ibexx::tools::ListDir
+        .run(&ctx, &json!({"path": "pkg"}))
+        .unwrap_err()
+        .to_string();
+    assert!(listed.contains("`pkg` is not in this folder"), "{listed}");
+    // a file that is nowhere is not said to be above
+    let nowhere = read
+        .run(&ctx, &json!({"path": "missing.md"}))
+        .unwrap_err()
+        .to_string();
+    assert!(!nowhere.contains("not in this folder"), "{nowhere}");
+    // and what is in the folder reads as ever
+    assert_eq!(read.run(&ctx, &json!({"path": "a.py"})).unwrap(), "x = 1\n");
+
+    // the top of a repository is told nothing more
+    let at_top = rig(
+        &top,
+        script(json!([{"text": "Hello."}])),
+        Policy::read_only(),
+        Registry::builtin(),
+        Budget::unlimited(),
+    );
+    let mut messages = Vec::new();
+    at_top.agent.start(&mut messages, "hi").unwrap();
+    assert_eq!(messages[0].content, SYSTEM_PROMPT);
+}
