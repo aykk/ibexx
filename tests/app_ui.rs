@@ -1570,6 +1570,100 @@ fn a_question_under_an_open_diff_is_not_answered_by_the_keys_that_close_or_scrol
 }
 
 #[test]
+fn feedback_in_the_bottom_bar_opens_githubs_form_with_the_version_and_system_and_nothing_else() {
+    let Some(result) = page_after(
+        r#"window.__TAURI__.app = { getVersion: async () => "0.9.7" };"#,
+        r##"
+        await tick();
+        const button = document.getElementById("feedback");
+        const box = (node) => node.getBoundingClientRect();
+        const bar = button.closest(".frame.bottom");
+        const state = document.getElementById("state");
+        button.click();
+        await tick();
+        const asked = calls.filter((call) => call.command === "open_link").map((call) => call.args.url);
+        const page = new URL(asked[0]);
+        return {
+          inBar: !!bar, before: !!(button.compareDocumentPosition(state) & Node.DOCUMENT_POSITION_FOLLOWING),
+          apart: Math.round(box(state).left - box(button).right), words: button.textContent,
+          opened: asked.length, at: page.origin + page.pathname, asks: [...page.searchParams.keys()],
+          template: page.searchParams.get("template"), version: page.searchParams.get("version"),
+          system: ["Windows", "macOS", "Linux"].includes(page.searchParams.get("system")),
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["inBar"], true);
+    assert_eq!(
+        result["before"], true,
+        "it stands before the state, at the right"
+    );
+    // set apart, or "Feedback Ready" read as one phrase
+    assert!(result["apart"].as_i64().unwrap() >= 20, "{result}");
+    assert_eq!(result["words"], "Feedback");
+    assert_eq!(result["opened"], 1);
+    assert_eq!(result["at"], "https://github.com/aykk/ibexx/issues/new");
+    // the form, the version and the system: no folder, session or model of the person's
+    assert_eq!(
+        result["asks"],
+        serde_json::json!(["template", "version", "system"])
+    );
+    assert_eq!(result["template"], "feedback.yml");
+    assert_eq!(result["version"], "0.9.7");
+    assert_eq!(result["system"], true);
+}
+
+#[test]
+fn the_feedback_form_has_the_fields_the_app_fills_in() {
+    // a field the app fills in by its id must be in the form, or GitHub drops what was filled in
+    let form = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/ISSUE_TEMPLATE/feedback.yml"),
+    )
+    .unwrap();
+    for id in ["what", "version", "system"] {
+        assert!(form.contains(&format!("id: {id}\n")), "no field {id}");
+    }
+    let app =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("app/ui/app.js")).unwrap();
+    assert!(app.contains(r#"searchParams.set("template", "feedback.yml")"#));
+}
+
+#[test]
+fn a_providers_error_is_shown_as_its_message_not_its_json() {
+    let Some(result) = page(
+        r##"
+        const said = [];
+        for (const error of [
+          'Anthropic returned HTTP 401: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+          'model endpoint returned HTTP 400: {"detail":"model not found"}',
+          'model endpoint returned HTTP 502: <html>bad gateway</html>',
+          'Anthropic returned HTTP 400: {"type":"error"}',
+        ]) {
+          await begin("hello");
+          emit("ibexx-finished", { text: null, stop: "done", next: null, unread: null, error });
+          await tick();
+          said.push([...document.querySelectorAll("#transcript .problem")].at(-1).textContent);
+          document.getElementById("setup").hidden = true;
+        }
+        return said;
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        result,
+        serde_json::json!([
+            "Anthropic returned HTTP 401: invalid x-api-key",
+            "model endpoint returned HTTP 400: model not found",
+            // no JSON, or none with a message: shown as it came
+            "model endpoint returned HTTP 502: <html>bad gateway</html>",
+            "Anthropic returned HTTP 400: {\"type\":\"error\"}"
+        ])
+    );
+}
+
+#[test]
 fn a_key_the_provider_refuses_brings_back_the_step_that_connects_one() {
     let Some(result) = page(
         r##"
@@ -3925,6 +4019,45 @@ fn what_a_closed_tabs_work_still_sends_does_not_land_in_the_tab_that_took_its_pl
 }
 
 #[test]
+fn every_verdict_of_a_climbs_tries_reads_on_one_line() {
+    let Some(result) = page(
+        r##"
+        const box = document.getElementById("message");
+        pickMode("Climb");
+        box.value = "Raise the number";
+        document.getElementById("climb-score").value = "cat value.txt";
+        press(box, "Enter");
+        for (let n = 0; n < 6; n++) await tick();
+        emit("ibexx-climb", { tab: 0, type: "start", score: { value: 5, runs: [5], ms: 3 } });
+        const verdicts = ["kept", "rejected", "no_change", "no_score", "tampered"];
+        verdicts.forEach((verdict, n) => emit("ibexx-climb", { tab: 0, type: "attempt", attempt: n + 1, verdict, note: "changed a guarded path: score.py", score: verdict === "kept" ? { value: 7, runs: [7], ms: 2 } : null }));
+        await frame();
+        const cells = [...document.querySelectorAll("#transcript .attempts .verdict")].slice(1);
+        // the lines the words were set on: a cell is as high as its row, whatever it holds
+        const lines = (cell) => {
+          const words = document.createRange();
+          words.selectNodeContents(cell);
+          return new Set([...words.getClientRects()].map((rect) => Math.round(rect.top))).size;
+        };
+        return cells.map((cell) => [cell.textContent, lines(cell) === 1]);
+        "##,
+    ) else {
+        return;
+    };
+    // in 120 pixels the longest broke in two, under a row that read on one line
+    assert_eq!(
+        result,
+        serde_json::json!([
+            ["kept", true],
+            ["not better", true],
+            ["no change", true],
+            ["no score", true],
+            ["touched a guarded file", true]
+        ])
+    );
+}
+
+#[test]
 fn a_climb_is_asked_for_in_the_message_box_runs_in_the_engine_and_its_tries_come_in_as_they_are_made(
 ) {
     let Some(result) = page(
@@ -4473,32 +4606,36 @@ fn a_tip_the_card_would_cut_off_under_its_i_opens_over_it() {
         document.getElementById("prefs-open").click();
         for (let n = 0; n < 4; n++) await tick();
         const card = document.querySelector("#prefs .prefs-card");
-        // a short window: the card scrolls, and the last (i) sits at the edge of what shows
-        card.style.maxHeight = "300px";
+        // what scrolls in a short window: the settings, under the title and over Done
+        const body = card.querySelector(".setup-body");
+        // a short window: the settings scroll, and the last (i) sits at the edge of what shows.
+        // the title and Done take their share of it: at 300 a tip under the first (i) had no
+        // room on Linux, whose letters are taller
+        card.style.maxHeight = "400px";
         const button = document.querySelectorAll("#prefs .prefs-label .info")[1];
         const tip = button.nextElementSibling;
-        card.scrollTop = 0;
-        card.scrollTop += button.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom + 6;
+        body.scrollTop = 0;
+        body.scrollTop += button.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom + 6;
         button.click();
         await tick();
         const box = (node) => node.getBoundingClientRect();
-        const low = {{ up: tip.classList.contains("up"), inside: box(tip).bottom <= box(card).bottom && box(tip).top >= box(card).top, over: box(tip).bottom <= box(button).top }};
+        const low = {{ up: tip.classList.contains("up"), inside: box(tip).bottom <= box(body).bottom && box(tip).top >= box(body).top, over: box(tip).bottom <= box(button).top }};
         // with room under it, it opens under it as before
         button.click();
-        card.scrollTop = card.scrollHeight;
+        body.scrollTop = body.scrollHeight;
         const top = document.querySelector("#prefs-switches .info");
-        card.scrollTop = 0;
+        body.scrollTop = 0;
         top.click();
         await tick();
         const first = top.nextElementSibling;
-        const high = {{ up: first.classList.contains("up"), inside: box(first).bottom <= box(card).bottom, under: box(first).top >= box(top).bottom }};
+        const high = {{ up: first.classList.contains("up"), inside: box(first).bottom <= box(body).bottom, under: box(first).top >= box(top).bottom }};
         // and the same (i), with room again, goes back under
         top.click();
         card.style.maxHeight = "2000px";
         button.click();
         await tick();
-        const roomy = {{ up: tip.classList.contains("up"), scrolls: card.scrollHeight > card.clientHeight }};
-        return {{ low, high, roomy, scrolled: card.scrollTop }};
+        const roomy = {{ up: tip.classList.contains("up"), scrolls: body.scrollHeight > body.clientHeight }};
+        return {{ low, high, roomy, scrolled: body.scrollTop }};
         "##
     )) else {
         return;
@@ -4514,6 +4651,35 @@ fn a_tip_the_card_would_cut_off_under_its_i_opens_over_it() {
         "{result}"
     );
     assert_eq!(result["roomy"]["up"], false, "{result}");
+}
+
+#[test]
+fn in_a_short_window_the_settings_scroll_and_done_stays_in_sight() {
+    let Some(result) = page(&format!(
+        r##"{PREFS}
+        document.getElementById("prefs-open").click();
+        for (let n = 0; n < 4; n++) await tick();
+        const card = document.querySelector("#prefs .prefs-card");
+        const body = card.querySelector(".setup-body");
+        const done = document.getElementById("prefs-done");
+        // a window 600 pixels high leaves the card 524
+        card.style.maxHeight = "524px";
+        await tick();
+        const box = (node) => node.getBoundingClientRect();
+        const seen = () => box(done).bottom <= box(card).bottom && box(done).top >= box(card).top;
+        const before = seen();
+        body.scrollTop = body.scrollHeight;
+        await tick();
+        return {{ scrolls: body.scrollHeight > body.clientHeight, before, after: seen(), title: box(card.querySelector("h1")).top >= box(card).top }};
+        "##
+    )) else {
+        return;
+    };
+    // the settings scroll between the title and Done, and both stay where they are
+    assert_eq!(
+        result,
+        serde_json::json!({"scrolls": true, "before": true, "after": true, "title": true})
+    );
 }
 
 /// What the settings screen is handed in these tests.

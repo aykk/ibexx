@@ -69,6 +69,9 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 #window-buttons #win-close:hover { background: #c42b1c; color: #fff; }
 .frame.tabs { gap: 6px; min-height: 42px; padding: 0 14px; border-bottom: 1px solid var(--line); }
 .frame.bottom { gap: 8px; min-height: 28px; padding: 0 14px; border-top: 1px solid var(--line); font: 12px var(--mono); color: var(--label); }
+/* set apart from the state beside it, or the two read as one phrase */
+#feedback { margin-right: 14px; color: var(--label); }
+#feedback:hover, #feedback:focus-visible { color: var(--bright); outline: none; }
 
 .mark { width: 20px; height: 20px; fill: var(--peach); flex: none; }
 /* the name beside the mark is set in Monaspace Xenon, shipped as its makers released it
@@ -134,10 +137,11 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 /* a climb set up in a tab, and its tries as they come */
 .climb-meta { margin: 4px 0 6px; font: 12px var(--mono); color: var(--label); }
 .attempts { margin: 6px 0 0; padding: 0; list-style: none; }
-.attempts li { display: grid; grid-template-columns: 64px 1fr 120px 80px; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+/* room for the longest verdict on one line: in 120 pixels "touched a guarded file" broke in two */
+.attempts li { display: grid; grid-template-columns: 64px 1fr 160px 80px; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .attempts .n { font: 12px var(--mono); color: var(--label); }
 .attempts .note { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.attempts .verdict { color: var(--label); }
+.attempts .verdict { color: var(--label); white-space: nowrap; }
 .attempts .verdict.kept { color: var(--peach); }
 .attempts .score { text-align: right; font: 12.5px var(--mono); color: var(--bright); }
 .attempts .start { color: var(--label); }
@@ -694,7 +698,11 @@ p.none { margin: 8px 0 0; min-height: 18px; }
 .setup-foot .send:disabled { opacity: 0.4; cursor: default; }
 .setup-foot .link { color: var(--body); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; font-size: 12px; }
 .setup-foot .link:hover, .setup-foot .link:focus-visible { color: var(--bright); outline: none; }
-.prefs-card { width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 76px); overflow-y: auto; }
+/* in a short window the settings scroll and Done stays in sight: the whole card scrolled, and
+   Done went under the window's edge */
+.prefs-card { display: flex; flex-direction: column; width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 76px); }
+.prefs-card .setup-body { min-height: 0; overflow-y: auto; }
+.prefs-card .setup-foot { flex: none; }
 .prefs-card .setup-row { width: 100%; }
 .pref { position: relative; gap: 6px; cursor: pointer; }
 .pref .switch { position: relative; flex: none; width: 40px; height: 20px; margin-left: auto; border-radius: 6px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line-strong); transition: box-shadow 0.12s; }
