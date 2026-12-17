@@ -78,8 +78,10 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 .update-button:hover, .update-button:focus-visible { background: rgba(238, 157, 104, 0.2); outline: none; }
 .update-button .icon { width: 15px; height: 15px; }
 .update-button.busy .icon { display: none; }
-.update-button .meter { width: 46px; height: 4px; border-radius: 2px; background: rgba(238, 157, 104, 0.22); overflow: hidden; }
-.update-button .meter i { display: block; width: 0; height: 100%; background: var(--peach); transition: width 0.2s; }
+.update-meter { width: 46px; height: 4px; border-radius: 2px; background: rgba(238, 157, 104, 0.22); overflow: hidden; }
+/* the context bar is a .meter too: this one has a name of its own, so hidden is hidden */
+.update-meter[hidden] { display: none; }
+.update-meter i { display: block; width: 0; height: 100%; background: var(--peach); transition: width 0.2s; }
 .update-pop { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; width: 290px; padding: 16px 16px 14px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--raised); box-shadow: 0 18px 40px -14px #000; }
 .update-pop h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; color: var(--bright); }
 .update-pop p { margin: 0 0 14px; font-size: 13px; color: var(--label); }

@@ -7098,6 +7098,8 @@ fn a_newer_release_shows_the_update_button_and_its_card_once_and_later_keeps_the
           rightEdges: Math.round(box(card).right - box(button).right),
           inside: box(card).right <= innerWidth && box(card).left >= 0,
           focused: document.activeElement && document.activeElement.id,
+          // no download yet: no bar beside the word
+          bar: box(document.getElementById("update-meter")).width,
         };
         document.getElementById("update-later").click();
         await tick();
@@ -7130,6 +7132,7 @@ fn a_newer_release_shows_the_update_button_and_its_card_once_and_later_keeps_the
     assert!(first["rightEdges"].as_i64().unwrap().abs() <= 1, "{result}");
     assert_eq!(first["inside"], true, "{result}");
     assert_eq!(first["focused"], "update-go");
+    assert_eq!(first["bar"], 0, "{result}");
     assert_eq!(result["later"]["button"], true, "Later keeps the button");
     assert_eq!(result["later"]["card"], false);
     assert_eq!(
