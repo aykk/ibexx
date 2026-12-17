@@ -2349,6 +2349,19 @@ function block(isYou, at = 0) {
   return { box, who };
 }
 
+// a provider's error ends in the JSON it sent. what a person reads of it is its message: the
+// whole object, braces and types, was shown under a refused key
+function plainError(text) {
+  const at = text.indexOf("{");
+  if (at < 0) return text;
+  try {
+    const sent = JSON.parse(text.slice(at));
+    const message = sent?.error?.message || sent?.message || sent?.detail;
+    if (typeof message === "string" && message.trim()) return text.slice(0, at) + message.trim();
+  } catch {}
+  return text;
+}
+
 function tally() {
   const t = turn;
   // a climb's tries keep their own count, in their own sessions: a line of this turn's would read 0
@@ -3080,7 +3093,7 @@ function onFinished(finished) {
     inline(line, `Check this: ${flag.text}`);
     turn.box.append(line);
   }
-  if (finished.error) turn.box.append(el("div", "problem", finished.error));
+  if (finished.error) turn.box.append(el("div", "problem", plainError(finished.error)));
   else if (finished.stop !== "done") turn.box.append(el("div", "problem", finished.stop === "stopped" ? "Stopped" : `Stopped: ${finished.stop}`));
   all.ms += Date.now() - turn.started;
   tally();
@@ -4241,10 +4254,28 @@ $("home-key-field").onkeydown = async (event) => {
     homeSaid(String(problem), "problem");
   }
 };
+let appVersion = "";
 window.__TAURI__.app
   ?.getVersion?.()
-  .then((version) => ($("home-version").textContent = `v${version}`))
+  .then((version) => {
+    appVersion = version;
+    $("home-version").textContent = `v${version}`;
+  })
   .catch(() => {});
+
+// feedback: the project's form on GitHub, with the version and the system filled in. nothing
+// else of the person's goes into the address: no folder, no session, no model
+const FEEDBACK = "https://github.com/aykk/ibexx/issues/new";
+function feedbackAddress() {
+  const page = new URL(FEEDBACK);
+  page.searchParams.set("template", "feedback.yml");
+  if (appVersion) page.searchParams.set("version", appVersion);
+  const agent = navigator.userAgent;
+  const system = /Windows/.test(agent) ? "Windows" : /Mac OS X|Macintosh/.test(agent) ? "macOS" : /Linux/.test(agent) ? "Linux" : "";
+  if (system) page.searchParams.set("system", system);
+  return page.href;
+}
+$("feedback").onclick = () => invoke("open_link", { url: feedbackAddress() }).catch((problem) => ($("state").textContent = String(problem)));
 
 // ------------------------------------------------------------ climbs
 
