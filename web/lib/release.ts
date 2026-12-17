@@ -38,12 +38,11 @@ export const benchmarks = [
       { name: "Ibexx", value: 81000 },
       { name: "Claude Code", value: 227000 },
     ],
-    how: "Counted at the API. Most are cached.",
   },
   {
     id: "cost",
     point: "Cost of one bug fix",
-    title: "Mean over the same 60 runs, list price",
+    title: "Mean over the same 60 runs",
     unit: "dollars",
     rows: [
       { name: "Ibexx", value: 0.118, show: "$0.12" },
@@ -56,9 +55,8 @@ export const benchmarks = [
 // a real climb, run on 6 Dec 2026 with Opus 5.5: a numpy model for Fashion-MNIST, eight tries.
 // the score is accuracy on images the agent may measure against (0.8573 to 0.9030); the hidden
 // test is the official test set, never in the folder (0.8468 to 0.8990). 7 tries kept, 1 thrown
-// away. the record is bench/results/demo-fm/climb-take2-record.jsonl.
+// away; it took 14 minutes and about $0.48. the record is bench/results/demo-fm/climb-take2-record.jsonl.
 export const climb = {
   command:
     'ibexx climb "Raise the dev accuracy of the Fashion-MNIST model in train.py." --score "python score.py" --holdout "python holdout.py" --protect score.py --protect data',
-  how: "Real run: Opus 5.5, 8 tries, 14 minutes, about $0.48.",
 };

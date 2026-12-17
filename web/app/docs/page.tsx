@@ -107,8 +107,11 @@ function Table({ head, rows }: { head: string[]; rows: string[][] }) {
       <tbody>
         {rows.map((row) => (
           <tr key={row[0]}>
+            {/* on a phone the rows stand one under another, and a third column says its name */}
             {row.map((cell, n) => (
-              <td key={n}>{cell}</td>
+              <td key={n} data-label={n >= 2 ? head[n] : undefined}>
+                {cell}
+              </td>
             ))}
           </tr>
         ))}

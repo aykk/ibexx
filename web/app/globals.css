@@ -220,7 +220,7 @@ h1 {
 .command.powershell code::before { content: "PS> "; }
 .install { display: flex; flex-direction: column; align-items: center; width: min(100%, 580px); margin-top: 18px; }
 .install .tabs button { height: 30px; padding: 0 13px; font-size: 13.5px; }
-pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--well); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); white-space: pre-wrap; font: 13px/1.65 var(--mono); color: var(--bright); }
+pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--well); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); overflow-x: auto; scrollbar-width: thin; font: 13px/1.65 var(--mono); color: var(--bright); }
 .copy { flex: none; height: 32px; padding: 0 14px; border-radius: 6px; background: var(--hover); font-size: 13px; color: var(--bright); }
 .copy:hover, .copy:focus-visible { background: var(--line-strong); outline: none; }
 .meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 26px; margin: 16px 0 0; font: 13px var(--mono); color: var(--label); }
@@ -268,6 +268,12 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 .figures dd { margin: 0; font: 600 clamp(18px, 2.2vw, 24px) var(--name); color: var(--bright); }
 /* the arrow between a score before and after is not a figure, and stays quiet */
 .figures dd i { font-style: normal; color: var(--label); }
+/* where the seven do not fit on one line: the two scores, then the five others, none left alone */
+@media (max-width: 1279px) {
+  .figures { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 16px 8px; max-width: 760px; margin-inline: auto; }
+  .figures div { grid-column: span 2; }
+  .figures .lead { grid-column: span 5; }
+}
 
 /* ------------------------------------------------------------ the climb and the benchmarks */
 
@@ -296,7 +302,6 @@ picture { display: block; }
 .band > * { min-width: 0; }
 .band-text p { margin: 0 0 18px; max-width: 520px; text-shadow: 0 0 10px var(--backdrop); }
 .band-text p.how { margin: 0; }
-pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--well); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); white-space: pre-wrap; font: 13px/1.65 var(--mono); color: var(--bright); }
 
 /* the charts of one section on one sheet of dark glass, a line between them. their rows share
    one set of lines, so the bars stand level from card to card. */
@@ -355,10 +360,20 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 .topo-looks button[aria-pressed="true"] { border-color: var(--peach); color: var(--bright); }
 .topo-frame { position: relative; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--window); }
 .topo-frame iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; }
-.topo-still { display: grid; gap: 12px; justify-items: center; }
-.topo-still .shot:first-child { max-width: 300px; }
-.topo-how { margin-top: 14px; max-width: 760px; }
-.topo-how b { font-weight: 600; color: var(--body); }
+/* the picture in its place: the frame the live map has, moved sideways on a phone */
+.topo-still { display: block; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--window); }
+.topo-still::-webkit-scrollbar { display: none; }
+/* never smaller than the map laid out at its least (components/Topo.tsx), so its words can be read */
+.topo-still img { display: block; width: max(100%, 860px); max-width: none; height: auto; }
+/* where that is wider than the frame, the edge it runs on from fades, as more to come */
+@media (max-width: 1019px) {
+  .topo-still { -webkit-mask-image: linear-gradient(90deg, #000 86%, transparent); mask-image: linear-gradient(90deg, #000 86%, transparent); }
+}
+/* a phone has the side panel's picture: as wide as the room, nothing to move */
+@media (max-width: 480px) {
+  .topo-still { overflow: hidden; -webkit-mask-image: none; mask-image: none; }
+  .topo-still img { width: 100%; }
+}
 
 /* the benchmarks: the heading and the charts on one sheet. the charts give up their own
    frame for it and run to its edges, a line over each row of them */
@@ -374,22 +389,23 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
    here and not by the page's script, with the frame's height held by its shape: the page is
    laid out once, and nothing under the map moves when the map arrives. the same words are in
    components/Topo.tsx */
-.topo-live, .topo-live-words { display: none; }
+.topo-live { display: none; }
 .topo-frame { aspect-ratio: 1128 / 640; }
-@media (min-width: 1100px) and (pointer: fine) {
+@media (min-width: 820px) and (pointer: fine) {
   .topo-live { display: block; }
-  .topo-live-words { display: inline; }
-  .topo-still, .topo-still-words { display: none; }
+  .topo-still { display: none; }
 }
 
-/* under this width the twelve columns leave a tile's words a column of one word a line: the
-   parts stand two abreast, the plan as tall as the two beside it */
+/* under this width four columns leave a tile's words a column of one word a line: the parts
+   stand in two columns, each part under the one before it, so no column is left with a gap */
 @media (max-width: 1179px) {
-  .readings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .readings { display: block; columns: 2; column-gap: 14px; }
+  .readings > * { break-inside: avoid; margin-bottom: 14px; }
+  .readings .block-head { column-span: all; }
   .block-head.split, .climbing { grid-template-columns: minmax(0, 1fr); align-items: start; }
 }
 @media (max-width: 620px) {
-  .readings { grid-template-columns: minmax(0, 1fr); }
+  .readings { columns: 1; }
 }
 
 /* ------------------------------------------------------------ the last screen and the foot */
@@ -422,7 +438,8 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
 /* ------------------------------------------------------------ the docs */
 
 .docs { position: relative; z-index: 1; flex: 1; width: 100%; max-width: 1120px; margin: 0 auto; padding: clamp(24px, 4vw, 48px) var(--side) 88px; display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: clamp(22px, 4vw, 56px); }
-.docs-nav { position: sticky; top: 84px; align-self: start; display: flex; flex-direction: column; gap: 9px; font-size: 14.5px; }
+/* in a short window the list scrolls in itself, so its last names are not out of reach */
+.docs-nav { position: sticky; top: 84px; align-self: start; display: flex; flex-direction: column; gap: 9px; max-height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: none; font-size: 14.5px; }
 .docs-nav a { color: var(--body); text-decoration: none; text-shadow: 0 0 10px var(--backdrop); }
 .docs-nav a:hover { color: var(--bright); }
 /* read at length: a plain backing, no map behind the words */
@@ -456,22 +473,37 @@ pre.well { margin: 0 0 12px; padding: 12px 16px; border: 1px solid var(--line); 
   .route-box { --w: 160vw; }
   .buttons { flex-direction: column; width: 100%; }
   .button { width: 100%; }
-  .figures { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 8px; }
-  .figures .lead { grid-column: 1 / -1; }
+  /* the five others three and two, the two in the middle */
+  .figures { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px 8px; }
+  .figures .lead { grid-column: span 3; }
+  .figures div:nth-last-child(2) { grid-column: 2 / span 2; }
+  .figures div:last-child { grid-column: 4 / span 2; }
   .docs { grid-template-columns: 1fr; }
-  .docs-nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 6px 16px; }
+  .docs-nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 6px 16px; max-height: none; overflow: visible; }
   .docs-body td:first-child { white-space: normal; }
   /* nothing runs off the side of a phone: the bar gives way before it is cut, a block of
-     code breaks onto a second line, and the pictures show what can be read */
+     code keeps its lines and moves sideways in its box (a flag broken across two lines would
+     read as two), and the pictures show what can be read */
   .nav nav { min-width: 0; }
   .nav .star { flex: none; }
-  .docs-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   /* a command stays on one line, moved sideways by a finger, and so does the window: each
      fades at the edge it runs on from, so it reads as more to come and not as cut short */
   .command code { font-size: 13px; -webkit-mask-image: linear-gradient(90deg, #000 86%, transparent); mask-image: linear-gradient(90deg, #000 86%, transparent); }
   .demo-picture { -webkit-mask-image: linear-gradient(90deg, #000 82%, transparent); mask-image: linear-gradient(90deg, #000 82%, transparent); }
 }
+/* a docs table on a phone: each row one under another, its name first, the column a cell
+   came from said before it where the row's name and words do not say it */
+@media (max-width: 560px) {
+  .docs-body table, .docs-body tbody, .docs-body tr, .docs-body td { display: block; }
+  .docs-body thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .docs-body tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .docs-body td { padding: 0; border: 0; }
+  .docs-body td:first-child { margin-bottom: 4px; }
+  .docs-body td + td + td { margin-top: 6px; }
+  .docs-body td[data-label]::before { content: attr(data-label) ": "; color: var(--label); }
+}
 @media (max-width: 430px) {
+  .figures .lead { grid-column: 1 / -1; }
   .nav { gap: 10px; }
   .nav .version { display: none; }
   .nav nav { gap: 11px; font-size: 13px; }

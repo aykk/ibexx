@@ -7,7 +7,6 @@ import { Nav, StarButton } from "@/components/Nav";
 import { Route } from "@/components/Route";
 import { Summit } from "@/components/Summit";
 import { Topo } from "@/components/Topo";
-import map from "@/demo/map.json";
 import { climb, release } from "@/lib/release";
 
 export default function Page() {
@@ -92,7 +91,7 @@ export default function Page() {
                 </div>
               </dl>
             </header>
-            <Topo files={map.files} />
+            <Topo />
           </div>
         </section>
 
@@ -101,12 +100,9 @@ export default function Page() {
             <header className="block-head">
               <h2>Give your agent a score to climb</h2>
               <p>Keeps a change only if the score goes up, and confirms the gain on data the agent never sees.</p>
-              <p className="how">{climb.how}</p>
-              <p className="how">
-                No score? <code>--judge</code> uses a reviewer.
-              </p>
             </header>
-            <pre className="well">{climb.command.replace(/ --/g, " \\\n  --")}</pre>
+            {/* one part a line, so no line is wrapped: a window too narrow for one moves it sideways */}
+            <pre className="well">{climb.command.replace("climb \"", "climb \\\n  \"").replace(/ --/g, " \\\n  --")}</pre>
           </div>
         </section>
 

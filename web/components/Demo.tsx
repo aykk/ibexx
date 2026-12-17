@@ -78,6 +78,8 @@ export function Demo() {
     const ready = (event: MessageEvent) => {
       if (event.data && event.data.ibexxDemo === "ready") {
         loaded.current = true;
+        // a window made narrow and wide again loads the app anew: it is started again too
+        begun.current = false;
         begin();
       }
       // the app has moved on to another part by itself: the buttons follow it
