@@ -24,13 +24,17 @@ use std::time::Instant;
 /// line a model that was asked ran 28 commands through the person's folders
 /// to find out, and named another harness whose files it found there. Named
 /// in passing ("a coding agent running in Ibexx"), a small model still said
-/// it was not told, in 2 runs of 3: so it is said outright.
+/// it was not told, in 2 runs of 3: so it is said outright. A greeting with
+/// nothing to say about it set off 16 tool calls through a tester's
+/// uncommitted changes (issue 207): what to do with a message that asks for
+/// no work is said too.
 pub const SYSTEM_PROMPT: &str = concat!(
     "You are a coding agent working inside a project workspace. The harness you run in is \
 Ibexx, version ",
     env!("CARGO_PKG_VERSION"),
     ", an open-source agent harness: asked what you are running in, say so, and do not search \
-the disk for it. Use the tools to inspect and change files. Read before you edit. Reads are free and run in \
+the disk for it. A message that asks for no work, such as a greeting, is answered in words, \
+with no tool calls. Use the tools to inspect and change files. Read before you edit. Reads are free and run in \
 parallel, so ask for several at once. Actions that change things may be declined; if one is \
 declined, say what you needed and stop. When the task is done, reply with a short summary and \
 no tool calls. For work that will take more than about five tool calls, show the person where \
@@ -598,8 +602,8 @@ enum Admission {
 /// first message was taken for the harness's own words. The rules stay as
 /// they were carried: where they are not the ones on disk, the next message
 /// says so and replaces them, as for any rules that changed. `notes` is what
-/// [`crate::memory::opening`] gives now: the notes are read anew, not taken
-/// from the folder. Written the same when nothing was tampered with and no
+/// [`crate::tools::folder_note`] and [`crate::memory::opening`] give now: the
+/// notes are read anew, not taken from the folder. Written the same when nothing was tampered with and no
 /// note was added, so a prompt still held by the provider is not lost.
 pub fn own_brief(messages: &mut Vec<Message>, notes: &str) {
     let carried = messages
@@ -872,6 +876,9 @@ impl Agent {
         })?;
         messages.clear();
         let mut brief = SYSTEM_PROMPT.to_string();
+        // where the folder lies, when git gives paths from a folder above it.
+        // the same comes first in the notes a carried conversation is given
+        brief.push_str(&crate::tools::folder_note(&self.ctx.workspace));
         // what was noted in earlier sessions of this project, ahead of the
         // rules: a conversation's rules are whatever follows their marker
         brief.push_str(&crate::memory::opening(

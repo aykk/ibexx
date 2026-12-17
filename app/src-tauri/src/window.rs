@@ -74,7 +74,20 @@ pub(crate) fn glance(workspace: String) -> Option<Glance> {
     {
         return None;
     }
-    let status = git(&["status", "--porcelain=v1", "-z", "--untracked-files=normal"])?;
+    // in a folder below the repository's top, its own changes alone, named
+    // from the folder: status gives paths from the top, and a card of the
+    // whole repository led to a review of files the agent cannot reach
+    let prefix = git(&["rev-parse", "--show-prefix"])
+        .map(|prefix| prefix.trim().to_string())
+        .unwrap_or_default();
+    let status = git(&[
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+        "--",
+        ".",
+    ])?;
     let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"])
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty());
@@ -83,15 +96,21 @@ pub(crate) fn glance(workspace: String) -> Option<Glance> {
         "diff",
         "--numstat",
         "-z",
+        "--relative",
         "--no-textconv",
         "--no-ext-diff",
         "HEAD",
     ])
     .unwrap_or_default();
-    Some(glance_of(&status, &counts, branch))
+    Some(glance_of(&status, &counts, branch, &prefix))
 }
 
-pub(crate) fn glance_of(status: &str, numstat: &str, branch: Option<String>) -> Glance {
+pub(crate) fn glance_of(
+    status: &str,
+    numstat: &str,
+    branch: Option<String>,
+    prefix: &str,
+) -> Glance {
     let mut counted = std::collections::HashMap::new();
     let mut fields = numstat.split('\0');
     while let Some(field) = fields.next() {
@@ -116,6 +135,7 @@ pub(crate) fn glance_of(status: &str, numstat: &str, branch: Option<String>) -> 
             continue;
         }
         let (code, path) = field.split_at(3);
+        let path = path.strip_prefix(prefix).unwrap_or(path);
         // a move or a copy is followed by where it came from
         if code.contains('R') || code.contains('C') {
             fields.next();

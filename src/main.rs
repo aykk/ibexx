@@ -1539,7 +1539,8 @@ fn carried(
     // named by the person, so theirs from now on
     sessions::claim(home.as_deref(), workspace, &entry.dir)?;
     let mut messages = sessions::conversation(&entry)?;
-    let mut notes = ibexx::memory::opening(home::dir().as_deref(), workspace);
+    let mut notes = ibexx::tools::folder_note(workspace);
+    notes.push_str(&ibexx::memory::opening(home::dir().as_deref(), workspace));
     // the code map is made anew, not taken from the folder: a session's
     // folder can come with a project, and its words are not the harness's
     if args.topo {

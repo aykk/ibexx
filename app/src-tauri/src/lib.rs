@@ -1610,10 +1610,46 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_below_its_repositorys_top_shows_its_own_changes_named_from_it() {
+        let dir = std::env::temp_dir().join(format!("ibexx-glance-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pkg = dir.join("pkg");
+        std::fs::create_dir_all(&pkg).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["-c", "user.email=a@b", "-c", "user.name=a"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        std::fs::write(dir.join("README.md"), "one\n").unwrap();
+        std::fs::write(pkg.join("a.py"), "one\n").unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "one"]);
+        std::fs::write(dir.join("README.md"), "two\n").unwrap();
+        std::fs::write(pkg.join("a.py"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(pkg.join("b.py"), "new\n").unwrap();
+        let card = glance(pkg.to_string_lossy().into_owned());
+        let _ = std::fs::remove_dir_all(&dir);
+        let card = card.expect("a card for a folder in a repository");
+        let named: Vec<&str> = card.changed.iter().map(|c| c.path.as_str()).collect();
+        // the README above the folder is not its change, and each path is
+        // one the file tools open from the folder
+        assert_eq!(named, ["a.py", "b.py"]);
+        assert_eq!(card.changed[0].added, Some(2), "counted by the same name");
+        assert!(card.changed[1].new);
+    }
+
+    #[test]
     fn a_glance_names_each_changed_file_with_its_lines_and_counts_the_rest() {
         let status = "M  src/model.rs\0?? notes.md\0R  src/new.rs\0src/old.rs\0 M a\0 M b\0 M c\0";
         let numstat = "14\t3\tsrc/model.rs\0-\t-\tlogo.png\x002\t0\t\0src/old.rs\0src/new.rs\0";
-        let glance = glance_of(status, numstat, Some("main".into()));
+        let glance = glance_of(status, numstat, Some("main".into()), "");
         assert_eq!(glance.branch.as_deref(), Some("main"));
         assert_eq!(glance.more, 1, "six changed, five shown");
         assert_eq!(
@@ -1638,7 +1674,7 @@ mod tests {
         assert_eq!(glance.changed[2].path, "src/new.rs");
         assert_eq!(glance.changed[2].added, Some(2));
         // a clean folder: nothing changed, nothing more
-        let clean = glance_of("", "", None);
+        let clean = glance_of("", "", None, "");
         assert!(clean.changed.is_empty());
         assert_eq!(clean.more, 0);
     }
