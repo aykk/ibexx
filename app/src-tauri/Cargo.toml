@@ -27,3 +27,6 @@ tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2"
 ibexx = { path = "../.." }
 url = "2"
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-updater = "2"

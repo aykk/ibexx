@@ -2272,6 +2272,32 @@ fn chat_command(
     Ok(())
 }
 
+/// A yes to the question a chat starts with: the latest release in this
+/// program's place, then the chat started again on it, with the same words.
+/// One that cannot be put in is said, and the chat goes on as it is.
+fn update_and_go_on() -> Result<()> {
+    let program = std::env::current_exe().context("finding this program")?;
+    match ibexx::update::update(&program) {
+        Ok(ibexx::update::Updated::To { from, to }) => {
+            eprintln!("ibexx: Ibexx {to} is installed, in place of {from}.");
+            let status = std::process::Command::new(&program)
+                .args(std::env::args_os().skip(1))
+                .status()
+                .context("starting the new version")?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Ok(ibexx::update::Updated::Latest(version)) => {
+            eprintln!("ibexx: Ibexx {version} is the latest.");
+        }
+        Err(problem) => {
+            eprintln!(
+                "ibexx: the update did not go through ({problem:#}). Going on with this version."
+            );
+        }
+    }
+    Ok(())
+}
+
 fn real_main() -> Result<()> {
     let mut cli = Cli::parse();
     if let Ok(program) = std::env::current_exe() {
@@ -2279,7 +2305,11 @@ fn real_main() -> Result<()> {
         ibexx::update::tidy(&program);
     }
     if !matches!(cli.command, Cmd::Update) {
-        ibexx::update::check(home::dir().as_deref());
+        // a chat asks, as the person is there; a run or a climb only says
+        let chat = matches!(cli.command, Cmd::Chat { .. });
+        if ibexx::update::check(home::dir().as_deref(), chat) == ibexx::update::Said::UpdateNow {
+            update_and_go_on()?;
+        }
     }
     // what the person set once, for whatever no flag says this time
     let climb = matches!(cli.command, Cmd::Climb { .. });

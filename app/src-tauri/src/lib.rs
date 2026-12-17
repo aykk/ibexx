@@ -33,6 +33,7 @@ mod past;
 mod servers;
 mod settings;
 mod talk;
+mod updates;
 mod window;
 mod work;
 
@@ -462,7 +463,9 @@ pub fn run() {
     ibexx::tools::start_helpers_without_a_window();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Arc::new(Shared::default()))
+        .manage(updates::Found::default())
         .on_window_event(|window, event| {
             // the window is closed while the agent works: the work is told to
             // stop, which ends a command that is running, and gets a moment to
@@ -538,7 +541,9 @@ pub fn run() {
             set_gate,
             is_folder,
             show_folder,
-            opening
+            opening,
+            updates::update_check,
+            updates::update_install
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Ibexx app");

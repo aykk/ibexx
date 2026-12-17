@@ -5,7 +5,7 @@
 //! allows a command to run. These tests drive the real `app/ui` files. They
 //! need a Chromium browser, and say so when none is found.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -7075,4 +7075,202 @@ fn a_new_sessions_card_stays_in_view_in_a_short_window_and_a_hidden_tabs_stays_h
     };
     assert_eq!(result["shown"], serde_json::json!([false, true]));
     assert_eq!(result["top"], true);
+}
+
+#[test]
+fn a_newer_release_shows_the_update_button_and_its_card_once_and_later_keeps_the_button() {
+    let Some(result) = page(
+        r##"
+        replies.update_check = { version: "0.9.8", current: "0.9.7" };
+        await lookForUpdate();
+        await tick();
+        const button = document.getElementById("update");
+        const card = document.getElementById("update-pop");
+        const box = (node) => node.getBoundingClientRect();
+        const shown = (node) => !node.hidden && box(node).width > 0;
+        const first = {
+          button: shown(button), card: shown(card), words: button.textContent.trim(),
+          title: document.getElementById("update-title").textContent,
+          line: document.getElementById("update-line").textContent,
+          beforeSettings: !!(button.compareDocumentPosition(document.getElementById("prefs-open")) & Node.DOCUMENT_POSITION_FOLLOWING),
+          inHeader: !!button.closest(".frame.top"),
+          // the card hangs from the button, its right edge under the button's, inside the window
+          rightEdges: Math.round(box(card).right - box(button).right),
+          inside: box(card).right <= innerWidth && box(card).left >= 0,
+          focused: document.activeElement && document.activeElement.id,
+          // no download yet: no bar beside the word
+          bar: box(document.getElementById("update-meter")).width,
+        };
+        document.getElementById("update-later").click();
+        await tick();
+        const later = { button: shown(button), card: shown(card) };
+        // looked for again, the same version: the card does not come back by itself
+        await lookForUpdate();
+        await tick();
+        const again = { button: shown(button), card: shown(card), offered: localStorage.getItem("update-offered") };
+        button.click();
+        await tick();
+        const pressed = shown(card);
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+        await tick();
+        return { first, later, again, pressed, escaped: !shown(card) };
+        "##,
+    ) else {
+        return;
+    };
+    let first = &result["first"];
+    assert_eq!(first["button"], true, "{result}");
+    assert_eq!(first["card"], true, "{result}");
+    assert_eq!(first["words"], "Update");
+    assert_eq!(first["title"], "Ibexx 0.9.8 is out");
+    assert_eq!(first["line"], "You have 0.9.7. Ibexx restarts to finish.");
+    assert_eq!(
+        first["beforeSettings"], true,
+        "at the right, before Settings"
+    );
+    assert_eq!(first["inHeader"], true);
+    assert!(first["rightEdges"].as_i64().unwrap().abs() <= 1, "{result}");
+    assert_eq!(first["inside"], true, "{result}");
+    assert_eq!(first["focused"], "update-go");
+    assert_eq!(first["bar"], 0, "{result}");
+    assert_eq!(result["later"]["button"], true, "Later keeps the button");
+    assert_eq!(result["later"]["card"], false);
+    assert_eq!(
+        result["again"]["card"], false,
+        "the card comes once a version"
+    );
+    assert_eq!(result["again"]["offered"], "0.9.8");
+    assert_eq!(result["pressed"], true, "the button opens it again");
+    assert_eq!(result["escaped"], true);
+}
+
+#[test]
+fn no_newer_release_or_no_answer_leaves_the_top_bar_as_it_was() {
+    let Some(result) = page(
+        r##"
+        const hidden = () => document.getElementById("update").hidden && document.getElementById("update-pop").hidden;
+        replies.update_check = null;
+        await lookForUpdate();
+        const latest = hidden();
+        replies.update_check = () => Promise.reject("error sending request: offline");
+        await lookForUpdate();
+        return { latest, offline: hidden(), said: document.getElementById("state").textContent };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["latest"], true, "{result}");
+    assert_eq!(result["offline"], true, "{result}");
+    assert!(!result["said"].as_str().unwrap().contains("offline"));
+}
+
+#[test]
+fn update_now_waits_for_work_to_end_then_shows_the_download_and_says_why_it_failed() {
+    let Some(result) = page(
+        r##"
+        replies.update_check = { version: "0.9.8", current: "0.9.7" };
+        let tries = 0;
+        replies.update_install = () => (++tries === 1 ? Promise.reject("busy") : new Promise(() => {}));
+        await lookForUpdate();
+        await tick();
+        const button = document.getElementById("update");
+        const words = () => document.getElementById("update-words").textContent;
+        const meter = document.getElementById("update-meter");
+        // every label the button shows, in turn
+        const said = [];
+        new MutationObserver(() => said.push(words())).observe(document.getElementById("update-words"), { childList: true, characterData: true, subtree: true });
+        document.getElementById("update-go").click();
+        for (let i = 0; i < 40 && button.title !== "Ibexx updates when the work under way ends"; i++) await tick();
+        const waiting = { card: !document.getElementById("update-pop").hidden, title: button.title };
+        await new Promise((done) => setTimeout(done, 3200));
+        await tick();
+        const going = { tries, said, words: words(), meter: !meter.hidden };
+        await emit("ibexx-update-progress", { done: 50, total: 200 });
+        const filled = meter.firstElementChild.style.width;
+        // pressed again while it installs: nothing more is started
+        button.click();
+        await tick();
+        const pressedAgain = { tries, card: !document.getElementById("update-pop").hidden };
+        return { waiting, going, filled, pressedAgain };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["waiting"]["card"], false, "{result}");
+    // it waited, said so, and went on once the work had ended
+    assert_eq!(
+        result["going"]["said"],
+        json!(["Updating", "Waiting", "Updating"]),
+        "{result}"
+    );
+    assert_eq!(
+        result["waiting"]["title"],
+        "Ibexx updates when the work under way ends"
+    );
+    assert_eq!(
+        result["going"]["tries"], 2,
+        "asked again once the work ended"
+    );
+    assert_eq!(result["going"]["words"], "Updating");
+    assert_eq!(result["going"]["meter"], true);
+    assert_eq!(result["filled"], "25%");
+    assert_eq!(result["pressedAgain"]["tries"], 2);
+    assert_eq!(result["pressedAgain"]["card"], false);
+
+    let Some(failed) = page(
+        r##"
+        replies.update_check = { version: "0.9.8", current: "0.9.7" };
+        replies.update_install = () => Promise.reject("The signature verification failed");
+        await lookForUpdate();
+        await tick();
+        document.getElementById("update-go").click();
+        for (let i = 0; i < 40 && document.getElementById("update-pop").hidden; i++) await tick();
+        return {
+          words: document.getElementById("update-words").textContent,
+          card: !document.getElementById("update-pop").hidden,
+          line: document.getElementById("update-line").textContent,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(failed["words"], "Update", "{failed}");
+    assert_eq!(failed["card"], true);
+    assert_eq!(
+        failed["line"],
+        "The update did not go through: the signature verification failed"
+    );
+}
+
+#[test]
+fn the_update_button_and_its_card_show_on_the_home_screen_where_the_app_opens() {
+    // the app opens on its home screen, whose top bar shows only the window's buttons: there
+    // the button and its card were in the page and seen by no one
+    let Some(result) = page_after(
+        "window.keepHome = true;",
+        r##"
+        await tick();
+        replies.update_check = { version: "0.9.8", current: "0.9.7" };
+        await lookForUpdate();
+        await tick();
+        const box = (node) => node.getBoundingClientRect();
+        const seen = (node) => box(node).width > 0 && box(node).height > 0 && getComputedStyle(node).visibility !== "hidden";
+        const button = document.getElementById("update");
+        const card = document.getElementById("update-pop");
+        // on top, where it is: the topmost thing at the button's middle is the button
+        const at = document.elementFromPoint(box(button).left + box(button).width / 2, box(button).top + box(button).height / 2);
+        return {
+          home: document.body.classList.contains("at-home"),
+          button: seen(button), card: seen(card), onTop: !!(at && at.closest("#update")),
+          inside: box(card).right <= innerWidth && box(card).left >= 0 && box(card).top >= 0,
+        };
+        "##,
+    ) else {
+        return;
+    };
+    assert_eq!(result["home"], true, "{result}");
+    assert_eq!(result["button"], true, "{result}");
+    assert_eq!(result["card"], true, "{result}");
+    assert_eq!(result["onTop"], true, "{result}");
+    assert_eq!(result["inside"], true, "{result}");
 }

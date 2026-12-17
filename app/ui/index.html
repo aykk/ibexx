@@ -21,6 +21,23 @@
     <div id="folder-menu" class="menu" role="menu" hidden></div>
   </span>
   <span class="spacer" data-tauri-drag-region></span>
+  <!-- a newer release: the button stays until it is put in, the card comes once a version -->
+  <span class="menu-holder update-holder">
+    <button id="update" class="update-button" aria-haspopup="dialog" aria-expanded="false" hidden>
+      <svg class="icon"><use href="#i-download"/></svg>
+      <span id="update-words">Update</span>
+      <span id="update-meter" class="update-meter" hidden><i></i></span>
+    </button>
+    <div id="update-pop" class="update-pop" role="dialog" aria-labelledby="update-title" hidden>
+      <h3 id="update-title"></h3>
+      <p id="update-line"></p>
+      <div class="row">
+        <button id="update-go" class="go">Update now</button>
+        <button id="update-later" class="later">Later</button>
+        <button id="update-notes" class="notes">What's new</button>
+      </div>
+    </div>
+  </span>
   <button id="prefs-open" class="icon-button" title="Settings" aria-label="Settings">
     <svg class="icon"><use href="#i-settings"/></svg>
   </button>
@@ -464,6 +481,7 @@
     <symbol id="i-win-restore" viewBox="0 0 16 16"><rect x="3.5" y="5.5" width="7" height="7" rx="1"/><path d="M5.5 5.5v-2h7v7h-2"/></symbol>
     <symbol id="i-win-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2.5 L19 11 H13.7 V21.5 H10.3 V11 H5Z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 15.5 L17.5 9.5 H13.6 V2.5 H10.4 V9.5 H6.5Z"/><path fill="currentColor" stroke="none" d="M3 15 H5.6 V18.6 H18.4 V15 H21 V21.2 H3Z"/></symbol>
     <symbol id="i-downarrow" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 21.5 L19 13 H13.7 V2.5 H10.3 V13 H5Z"/></symbol>
     <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/></symbol>
     <symbol id="i-working" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9" /></symbol>
